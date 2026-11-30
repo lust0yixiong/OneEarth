@@ -1209,9 +1209,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
           </label>
         </div>}
         </div>
-        {(!publicLayer || !toolsHost) && <div className="map-hint">
-          {frame.loading || (publicLayer ? "拖动旋转 · 滚轮缩放" : "拖动旋转 · 滚轮缩放 · 点击网格探索")}
-        </div>}
+        {frame.loading && (!publicLayer || !toolsHost) && (
+          <div className="map-hint">{frame.loading}</div>
+        )}
 
       </div>
       {!publicLayer && policy && (
