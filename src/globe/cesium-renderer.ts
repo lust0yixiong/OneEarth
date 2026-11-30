@@ -337,9 +337,16 @@ export function createCesiumRenderer(
     onCatalogueFrame({runId: result.taskId, batchId: result.batchId, renderer: "cesium", datasetIds, observedAt: Date.now()});
   }
 
+  function renderScale() {
+    return Math.min(window.devicePixelRatio, moving || flying ? 1 : 2);
+  }
+
   function draw() {
     requestedFrame = 0;
     if (disposed) return;
+    // The widget's recommended resolution starts at one drawing pixel per CSS pixel.
+    widget.resolutionScale = renderScale();
+    widget.resize();
     const state = getScene();
     canvas.dataset.focusWidth = String(canvas.clientWidth);
     if (state.camera !== storedCamera) {
@@ -417,6 +424,7 @@ export function createCesiumRenderer(
       moving = false;
       if (!flying) commit();
     }
+    if (widget.resolutionScale !== renderScale()) schedule();
   });
   const removePost = scene.postRender.addEventListener(() => {
     if (observationMode && (poseChanged(renderedPose) ||
