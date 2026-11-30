@@ -192,8 +192,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
 
   function paint(width: number, height: number, mode: PaintedDistribution["mode"], counts: Map<string, number>,
     catalogue: ProjectedCell[], mesh: ProjectedCell[], lowAlpha: boolean, scenes: boolean, zoom: number,
-    projectionScale: number, limb: Path2D | undefined, interacting: boolean) {
-    const ratio = Math.min(1, (interacting ? 360 : 640) / Math.max(width, height));
+    projectionScale: number, limb: Path2D | undefined, ratio: number) {
     const w = Math.ceil(width * ratio), h = Math.ceil(height * ratio);
     bufferIndex = 1 - bufferIndex;
     const result = overlays[bufferIndex];
@@ -211,7 +210,10 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       }
       ctx.globalAlpha = 1;
     } else if (counts.size) {
-      const raster = prepareCanvas(intensity, w, h, ratio);
+      // Keep the cost of smoothing bounded while painting paths at the output resolution.
+      const heatRatio = Math.min(ratio, 640 / Math.max(width, height));
+      const heatWidth = Math.ceil(width * heatRatio), heatHeight = Math.ceil(height * heatRatio);
+      const raster = prepareCanvas(intensity, heatWidth, heatHeight, heatRatio);
       for (const cell of catalogue) {
         const shade = Math.round(255 * heatIntensity(counts.get(cell.id) ?? 0));
         if (!shade) continue;
@@ -220,16 +222,17 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         raster.lineWidth = .5;
         raster.stroke(cell.outline);
       }
-      const rgba = raster.getImageData(0, 0, w, h).data;
-      if (strength.length !== w * h) {
-        strength = new Float32Array(w * h);
-        heatScratch = {middle: new Float32Array(w * h), output: new Float32Array(w * h)};
+      const rgba = raster.getImageData(0, 0, heatWidth, heatHeight).data;
+      const sampleCount = heatWidth * heatHeight;
+      if (strength.length !== sampleCount) {
+        strength = new Float32Array(sampleCount);
+        heatScratch = {middle: new Float32Array(sampleCount), output: new Float32Array(sampleCount)};
       }
       for (let i = 0; i < strength.length; i++) strength[i] = rgba[4 * i] * rgba[4 * i + 3] / 65025;
       const sample = catalogue.find(cell => counts.has(cell.id));
-      const sigma = sample ? Math.max(.8, Math.min(3, projectionScale * Math.sqrt(sample.area) * .35 * ratio)) : 1;
-      const smoothed = smoothHeatField(strength, w, h, sigma, heatScratch);
-      const image = ctx.createImageData(w, h);
+      const sigma = sample ? Math.max(.8, Math.min(3, projectionScale * Math.sqrt(sample.area) * .35 * heatRatio)) : 1;
+      const smoothed = smoothHeatField(strength, heatWidth, heatHeight, sigma, heatScratch);
+      const image = raster.createImageData(heatWidth, heatHeight);
       for (let i = 0; i < smoothed.length; i++) {
         const value = smoothed[i];
         if (value < .025) continue;
@@ -240,7 +243,12 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         image.data[offset + 2] = color[2];
         image.data[offset + 3] = Math.round((lowAlpha ? 235 * .62 : 235) * Math.min(1, value / .2));
       }
-      ctx.putImageData(image, 0, 0);
+      if (heatWidth === w && heatHeight === h) {
+        ctx.putImageData(image, 0, 0);
+      } else {
+        raster.putImageData(image, 0, 0);
+        ctx.drawImage(intensity, 0, 0, width, height);
+      }
     }
     if (mesh.length) {
       ctx.strokeStyle = zoom < 2 ? "rgba(59,98,88,.11)" : "rgba(54,99,97,.20)";
@@ -328,12 +336,15 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         canvas.dataset.coverageSource="server-index";
       }
       const counts = new Map([...(result?.cells??[])].filter(([id,count])=>count>0&&result?.ready.has(id)));
-      const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, interacting, [...counts]]);
+      const longestSide = Math.max(width, height);
+      const ratio = interacting ? Math.min(1, 360 / longestSide)
+        : Math.min(canvas.width / width, canvas.height / height, 4096 / longestSide);
+      const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio, [...counts]]);
       if (fingerprint !== renderKey) {
         renderKey = fingerprint;
         cellsVisible = catalogue.filter(cell => cell.onScreen && counts.has(cell.id)).length;
         if (counts.size || mesh.length) {
-          paint(width, height, mode, counts, catalogue, mesh, !!state.basemap, scenes, current.zoom, scale, limb, interacting);
+          paint(width, height, mode, counts, catalogue, mesh, !!state.basemap, scenes, current.zoom, scale, limb, ratio);
           painted = {mode, grid: evidenceGrid.key, count: cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length};
         } else {
           quad.show = false;
