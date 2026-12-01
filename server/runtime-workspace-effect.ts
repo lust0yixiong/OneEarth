@@ -29,6 +29,7 @@ export async function runWorkspaceActionEffect(services:RuntimeServices,effects:
   if(effect.status!=="received"||!receipt)return new TaskParked();
   signal.throwIfAborted();
   if(receipt.kind==="catalogue-presentation")return finish(retained.message+"\n\n"+presentationMessage(receipt.presentation.items));
+  if(receipt.kind!=="flight")return new TaskParked();
   const flight=receipt.flight;
   if(flight.state!=="arrived")return finish(
     flight.state==="superseded"?"飞行已被后续地图操作替代，本轮未查询目录。":

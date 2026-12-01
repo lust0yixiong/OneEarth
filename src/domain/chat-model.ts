@@ -1,6 +1,8 @@
 export interface ChatModel {
   executor: "codex" | "claude";
   model: string;
+  /** Registered product adapter/profile; omitted by archived pre-registry rounds. */
+  adapterId?: string;
   provider?: "native" | "deepseek" | "custom";
   endpoint?: string;
 }
@@ -16,6 +18,7 @@ export function resolvedChatModel(config: ChatModel): ChatModel {
 }
 export function validChatModel(value: unknown): value is ChatModel {
   const v = value as Partial<ChatModel> | null;
+  if (v?.adapterId!==undefined && (typeof v.adapterId!=="string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$/.test(v.adapterId))) return false;
   if (v?.provider && !["native","deepseek","custom"].includes(v.provider)) return false;
   if (v?.provider === "custom") {
     try {

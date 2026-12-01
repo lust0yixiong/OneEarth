@@ -18,7 +18,7 @@ type ReadOutcome={searches:SearchRun[];issues?:string[]};
 export type ResearchEvidenceAuthority={allowDiscovery:boolean;allowReread?:boolean;discoveryLimit?:string;sourcePolicy?:DiscoverySourcePolicy};
 /** Only server-held parent evidence can preserve an earlier channel boundary.
  * References and attachments identify objects; they do not grant discovery. */
-export function researchEvidenceAuthority(question:string,plan:TurnPlan,prior?:DiscoveryResponse):ResearchEvidenceAuthority{
+export function researchEvidenceAuthority(question:string,plan:Pick<TurnPlan,"action"|"targets">,prior?:DiscoveryResponse):ResearchEvidenceAuthority{
   const explicit=explicitDiscoverySourcePolicy(question);
   const referenced=plan.targets.some(target=>(prior?.answerNotes?.references||[]).some(ref=>ref.kind==="web"?ref.url===target.url:ref.id===target.id));
   let inherited:DiscoverySourcePolicy|undefined;

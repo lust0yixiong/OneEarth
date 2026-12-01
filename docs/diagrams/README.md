@@ -2,7 +2,7 @@
 
 ## 公开逻辑主图
 
-[OneEarth 主架构图](oneearth-public-architecture.png)由 [README](../../README.md#当前工作台) 和[架构与接口现状](../架构与接口现状.md#公开逻辑架构)共用。图中包括同一浏览器工作台内的 Chat 与 Cesium、5474 的同源网关和运行时、持久化队列、多实例 worker、独立发现与时空服务。实线用于现行组件，虚线用于预留接入。[连线说明](../架构与接口现状.md#主图连线说明)
+[OneEarth 主架构图](oneearth-public-architecture.png)由 [README](../../README.md#当前工作台) 和[架构与接口现状](../架构与接口现状.md#公开逻辑架构)共用。图中包括同一浏览器工作台内的 Chat 与 Cesium、5474 的同源网关和运行时、持久化队列、多实例 worker、独立发现与时空服务。实线用于统一执行器候选已实现的链路，虚线用于预留接入。正式在运版本见发布记录。[连线说明](../架构与接口现状.md#主图连线说明)
 
 [规划图快照](oneearth-planned-architecture.png)记录数据处理智能体、统一表征数据服务和独立工具服务的连线。其生成源为 [render-planned-architecture.py](render-planned-architecture.py)。
 
@@ -19,6 +19,8 @@ python3 docs/diagrams/render-public-architecture.py /tmp/oneearth-public-archite
 [Mac mini v0.2.0-rc.10 横版实况图](oneearth-mac-mini-rc10.png)对应正式发布源码 `7d44a0b`。图中仅画 rc.10 已发布的调用关系，工作台入口和内部服务以逻辑名称标记。任务提交与领取、研究取证与浏览预览另有图注。[架构现状与 rc.10 图注](../架构与接口现状.md#rc10-图注) · [正式验收](../../evidence/product/ACCEPTANCE.md#mac-mini-rc10-公开网络工具与局域网正式发布)
 
 ## 目标与阶段设计
+
+[已确认的统一执行器目标图](oneearth-unified-executor-target.svg)记录执行器决策、统一受理、worker 推进和原回执续接的目标关系。
 
 | 图 | 用途 |
 | --- | --- |

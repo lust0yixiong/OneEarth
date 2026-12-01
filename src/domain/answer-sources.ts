@@ -2,9 +2,9 @@ import {literatureText} from "./literature-label";
 import {assetById,type Asset} from "./datasets";
 import {paperRecords} from "./paper-record";
 import {observationById} from "./push-observations";
-import type {AnswerReference,Message,CitationType,AnswerNotes} from "./types";
+import type {AnswerReference,DatasetMetadataFact,EvidenceDocument,Message,CitationType,AnswerNotes} from "./types";
 import {referenceCitationType} from "./citation-types";
-import {hasReadWebExcerpt,webEvidenceStage} from "./web-preview";
+import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage} from "./web-preview";
 import {webMaterial} from "./web-material";
 
 export interface CitationDetails {type:CitationType;channel:string;evidence:string;nature?:string;material?:string}
@@ -45,6 +45,12 @@ export function citationDetails(ref:AnswerReference,notes?:Partial<AnswerNotes>)
     evidence:type==="data"?"已接入实体数据目录与附带资料":"公开目录元数据与资料说明"};
 }
 
+export function messageCitationDetails(ref:AnswerReference,message:Message,number?:number) {
+  if(ref.kind!=="web"||!message.answerReferenceFacts?.length)return citationDetails(ref,message.answerNotes);
+  const saved=numberedAnswerReference(message,number)?.savedSource;
+  return citationDetails(ref,saved?{webSources:[saved]}:undefined);
+}
+
 export function sourcesFor(m:Message) {
   const notes=m.answerNotes;
   const inline:AnswerReference[]=notes?.references ?? (notes?.webSources || []).map(h=>({kind:"web",title:h.title,url:h.url}));
@@ -59,6 +65,29 @@ export function sourcesFor(m:Message) {
     keys.add(id);const a=assetById.get(id);refs.push({kind:"asset",id,title:a?.title||id,source:a?.source||""});
   }
   return {inline,refs};
+}
+export function savedDatasetForReference(message:Message,id:string,number?:number){
+  const quoted=numberedAnswerReference(message,number);
+  if(quoted?.reference.kind==="asset"&&quoted.reference.id===id)return quoted.datasetMetadata;
+  return message.datasetMetadata?.find(item=>item.id===id);
+}
+export function savedDatasetDocument(fact:DatasetMetadataFact):EvidenceDocument{
+  const details=[["数据集编号",fact.id],["发布版次",fact.publishedVersion??"目录未另列版次"],["发布方",fact.source],
+    ...(fact.publication?[["目录同步时间",fact.publication.synced]]:[]),
+    ["原记录摘要",fact.contentDigest]];
+  return {id:"saved-dataset:"+fact.id+":"+fact.contentDigest,title:fact.title,scope:"本轮保存的目录资料",
+    source:fact.source,version:fact.publishedVersion,tabs:[
+      {kind:"table",label:"原目录身份",columns:["字段","原记录"],rows:details},
+      {kind:"text",label:"原目录说明",body:[fact.description,fact.limitation].filter(Boolean).join("\n\n")},
+    ]};
+}
+export type SourceRow={reference:AnswerReference;number?:number};
+export function sourceRows(message:Message,references:AnswerReference[]):SourceRow[]{
+  const inline=message.answerNotes?.references;
+  return references.map(reference=>{
+    const index=inline?.indexOf(reference)??-1;
+    return index<0?{reference}:{reference,number:index+1};
+  });
 }
 export type AssetReference=Extract<AnswerReference,{kind:"asset"}>;
 export function linkedPapers(asset:Asset|undefined) {

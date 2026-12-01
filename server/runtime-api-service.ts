@@ -1,3 +1,13 @@
+import {bindWorkspaceCollectionSnapshot,workspaceCollectionSnapshotRoutes} from "./workspace-collection-snapshots";
+import {persistedLegacyExecutorContinuation} from "./runtime-action-legacy-continuation";
+import {runtimeActionInventory,runtimeActionInventoryRoutes} from "./runtime-action-inventory";
+import {createRuntimeActions,workspaceResearchActionHandlers} from "./runtime-action-factory";
+import {catalogueActionRoutes} from "./runtime-map-operation";
+import {productClarificationHistory} from "./postgres-product-clarification";
+import {readExecutorAuthority,equalExecutorKey} from "./executor-run-authority";
+import {recoverProductPlanning} from "./product-planning-recovery";
+import {AgUiInputError} from "./ag-ui-input";
+import {productExecutorAdapters} from "./product-executor";
 import express from "express";
 import { mkdirSync } from "node:fs";
 import { resultSnapshots } from "./result-snapshots";
@@ -13,7 +23,7 @@ import { runtimeWebToolStore } from "./runtime-web-tool-store";
 import { runtimeWebToolChannel } from "./runtime-web-tool-router";
 import { agUiWorkbench } from "./ag-ui-workbench";
 import { agUiWorkspaceInventory } from "./ag-ui-workspace-inventory";
-import { nativeAgUiPath } from "../src/domain/native-ag-ui";
+import { nativeAgUiMaxBodyBytes,nativeAgUiPath } from "../src/domain/native-ag-ui";
 import { prepareRuntimeChat } from "./runtime-chat-turn";
 import { runtimeServices } from "./runtime-services";
 import { closeRuntimeModelCapacity } from "./runtime-model-capacity";
@@ -26,6 +36,8 @@ import {runtimeMapOperations} from "./runtime-map-operation";
 import {workspaceDiscoveryOperations,workspaceDiscoveryRoutes} from "./workspace-discovery-operations";
 import {projectWorkspaceDiscoveryRun} from "./ag-ui-persistence";
 import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
+import {executorLoopForInput,prepareExecutorLoop} from "./executor-loop";
+import type {ExecutorLoopAdapters} from "./executor-loop-contract";
 
 const badRequest: express.ErrorRequestHandler = (_error, _req, res, next) => {
   if (res.headersSent) { next(_error); return; }
@@ -33,7 +45,7 @@ const badRequest: express.ErrorRequestHandler = (_error, _req, res, next) => {
 };
 
 /** The workbench serves the business API and mounts the tool callback on loopback. */
-export async function createRuntimeApi(state: string) {
+export async function createRuntimeApi(state: string, options:{executorLoopAdapters?:ExecutorLoopAdapters}={}) {
   mkdirSync(state, {recursive:true, mode:0o700});
   const dispose: (() => void | Promise<void>)[] = [];
   dispose.push(closeRuntimeModelCapacity);
@@ -59,8 +71,12 @@ export async function createRuntimeApi(state: string) {
     const tasks = await postgresTaskStore("runtime");
     dispose.push(() => tasks.close());
     if(!tasks.operations)throw Error("运行时业务操作存储不可用。");
+    const adapters=options.executorLoopAdapters??await productExecutorAdapters(tasks.operations);
+    const runtimeActions=options.executorLoopAdapters?undefined:await createRuntimeActions(tasks);
+    if(runtimeActions)stopWork.push(()=>runtimeActions.stopActive());
     const mapOperations=runtimeMapOperations(tasks.operations);
-    const workspaceDiscovery=workspaceDiscoveryOperations(tasks.operations,projectWorkspaceDiscoveryRun);
+    await mapOperations.initialize();
+    const workspaceDiscovery=workspaceDiscoveryOperations(tasks.operations,projectWorkspaceDiscoveryRun,tasks.runtimeStatus,tasks.chat,runtimeActions?.admission);
     const webTools = await runtimeWebToolStore();
     dispose.push(() => webTools.close());
     const webChannel = await runtimeWebToolChannel(webTools);
@@ -77,21 +93,56 @@ export async function createRuntimeApi(state: string) {
     dispose.push(() => snapshots.close());
 
     const business = express.Router();
+    if(runtimeActions)business.get("/api/runtime/executors",(_req,res)=>res.set("Cache-Control","no-store").json({profiles:runtimeActions.profiles()}));
     // Coverage and feed routes own their streaming formats and body limits.
     business.use(queries.router);
     business.use("/api/results", snapshots.router);
-    business.use(["/api/paper-records", nativeAgUiPath], express.json({limit:"256kb"}));
+    business.use(["/api/paper-records", nativeAgUiPath], express.json({limit:nativeAgUiMaxBodyBytes}));
     business.use("/api/workspaces",express.json({limit:"24kb"}));
+    if(runtimeActions){
+      catalogueActionRoutes(business,tasks.operations,runtimeActions.admission);
+      workspaceCollectionSnapshotRoutes(business,tasks.operations);
+    }
+    workspaceResearchStateRoutes(business,workspaceResearch,runtimeActions?workspaceResearchActionHandlers(tasks.operations,runtimeActions.admission):undefined);
+    if(runtimeActions)runtimeActionInventoryRoutes(business,runtimeActionInventory(tasks.operations,runtimeActions.admission));
     workspaceDiscoveryRoutes(business,workspaceDiscovery);
-    workspaceResearchStateRoutes(business,workspaceResearch);
     workspaceEffectRoutes(business,{write:async(...input)=>
       (await mapOperations.receipt(...input))??tasks.workspaceEffects.write(...input)});
     business.put("/api/tasks/:taskId/tool-calls/:toolCallId/receipt", express.json({limit:"16kb"}));
     business.use("/api/paper-records", runtimePaperRoutes());
     business.use(observationMaterialsRoutes());
-    const chat = await agUiWorkbench(business, tasks, (id,input,caseObservation,layerObservation) =>
-      prepareRuntimeChat(services, id, input, tasks.chat.latestCompleted, {publicAnswer:true,caseObservation,layerObservation}),
-      resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery);
+    const chat = await agUiWorkbench(business, tasks, async (id,input,caseObservation,layerObservation,operationKey,sources,pageHash) => {
+      const body=input as import("./runtime-turn-handoff").RuntimeTurnInput;
+      const parent=body.previousTaskId?(await tasks.terminal(body.previousTaskId))?.result as Record<string,unknown>|undefined:undefined;
+      const productCardHistory=body.previousTaskId&&parent?.clarificationPrompt!==undefined
+        ?await productClarificationHistory(tasks.operations,body.previousTaskId,body.conversationId):false;
+      const actionPath=runtimeActions?.enabled(body);
+      const reservedParent=!!parent&&(parent.clarificationPrompt!==undefined&&!productCardHistory||parent.questionCheck!==undefined||parent.workspacePending!==undefined||
+        !actionPath&&(parent.observationCheckResult!==undefined||parent.caseObservation!==undefined||parent.layerObservation!==undefined));
+      const legacy=reservedParent&&!body.serverRuntimeAction&&!body.serverProductClarification
+       ?persistedLegacyExecutorContinuation(body,body.previousTaskId?await tasks.get(body.previousTaskId):undefined,parent):undefined;
+      if(legacy&&await tasks.operations.transaction(db=>readExecutorAuthority(db,legacy.parentRunId)))throw new AgUiInputError("原执行器卡片需要原授权与标准续接，不能降级为旧轮处理。",409,"EXECUTOR_CONTINUATION_IDENTITY_UNCONFIRMED");
+      if(legacy){
+       body.config=legacy.config;body.deepseekTools=legacy.deepseekTools;
+       const prepared=await prepareRuntimeChat(services,id,body,tasks.chat.latestCompleted,{publicAnswer:true,caseObservation,layerObservation});
+       return "error" in prepared?prepared:{...prepared,legacyExecutorBudget:legacy.budget};
+      }
+      if(runtimeActions&&body.config.adapterId&&!runtimeActions.enabled(body)&&!body.serverProductClarification)throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
+      if(actionPath&&reservedParent&&!body.serverRuntimeAction)throw new AgUiInputError("原卡片续接身份尚未核对，请使用原运行的标准续接与凭据。",409,"EXECUTOR_CONTINUATION_IDENTITY_UNCONFIRMED");
+      if(body.context.workspaceCollectionReference){
+       await bindWorkspaceCollectionSnapshot(tasks.operations,id,body,operationKey,pageHash);
+      }
+      if(actionPath)return runtimeActions!.prepare(id,body,operationKey,workspaceResearch,sources,pageHash,{...(body.context.caseObservationRef!==undefined?{caseObservation}:{}),...(body.context.layerObservationRef!==undefined?{layerObservation}:{})});
+      const native=caseObservation||layerObservation||reservedParent&&!body.serverProductClarification?undefined:executorLoopForInput(adapters,input);
+      if(!native&&(sources?.discoveryRunReference||sources?.discoveryReference))throw new AgUiInputError("此原任务需要既有的确认或观测续接流程。",422,"EXECUTOR_CAPABILITY_UNSUPPORTED");
+      if(native){
+       const parent=body.serverProductClarification;
+       if(parent&&native.adapter.revision!==parent.revision)throw new AgUiInputError("原追问执行器版本暂不可用。",409,"PRODUCT_CLARIFICATION_ADAPTER_UNAVAILABLE");
+       return prepareExecutorLoop(id,native.body,operationKey,native.adapter,tasks,workspaceDiscovery,workspaceResearch,native.adapter.capabilities?.approvedContext?{operations:tasks.operations,sources}:undefined);
+      }
+      return prepareRuntimeChat(services,id,input,tasks.chat.latestCompleted,{publicAnswer:true,caseObservation,layerObservation});
+    },
+      resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery,body=>!!runtimeActions?.enabled(body)||!!executorLoopForInput(adapters,body)?.adapter.capabilities?.approvedContext,tasks.operations,async(id,body)=>await runtimeActions?.recoverPlanning(id,body)||recoverProductPlanning(tasks,workspaceDiscovery,adapters,id,body));
     stopWork.push(() => chat.close());
     cataloguePresentationRoutes(business,tasks.cataloguePresentation);
     agUiWorkspaceInventory(business, tasks, tasks.chat.agUiPendingWorkspaceCalls,
@@ -104,12 +155,13 @@ export async function createRuntimeApi(state: string) {
       res.sendStatus(cancelled?204:409);
     });
     taskStatusRoutes(business, "/api/tasks", {...tasks,
+      runtimeStatus:workspaceDiscovery.statusForAuthorizedRun,
       get:async id=>{
         const task=await tasks.get(id);
         return task&&JSON.parse(task.body)?.type!=="workspace-operation"?task:undefined;
       },
       finish:async(id,status,result)=>{
-        if(status==="cancelled"){
+        if(status==="cancelled"&&!JSON.parse((await tasks.get(id))?.body??"{}").serverRuntimeAction){
           const answer=await mapOperations.cancelRun(id,result);
           if(answer!==undefined)return answer;
         }
@@ -117,6 +169,8 @@ export async function createRuntimeApi(state: string) {
       }},
       {researchRecords:true,chatIdentity:true,
         authorizeTask:async(task,req)=>{
+          const authority=await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id));
+          if(authority&&!equalExecutorKey(authority.access_hash,req.get(workspaceDiscoveryAccessHeader)))return false;
           const archive=await tasks.chat.workspaceDiscoveryArchive(task.id);
           return !archive||workspaceDiscovery.authorizeArchive(archive,JSON.parse(task.body).conversationId,req.get(workspaceDiscoveryAccessHeader));
         },
@@ -126,7 +180,7 @@ export async function createRuntimeApi(state: string) {
         readWorkspaceEffect:async(...input)=>(await mapOperations.read(...input))??tasks.workspaceEffects.read(...input),
         readWorkspaceEffects:mapOperations.history,
         recoverRecord:async task=>(await recoverObservationRecord(tasks,task))??recoverObservationResearchRecord(tasks,task),
-        onCancelled:id=>chat.cancel(id)});
+        onCancelled:id=>{chat.cancel(id);void runtimeActions?.stopRun(id,"cancelled").catch(()=>console.error("OneEarth could not persist native local stop confirmation"));}});
     business.use(badRequest);
 
     const internal = express.Router();

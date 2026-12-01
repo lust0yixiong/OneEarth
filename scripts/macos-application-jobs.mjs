@@ -110,7 +110,7 @@ export function macosApplicationJobs(directory, domain) {
         try {
           await stop(stopOrder);
           await quiescent();
-          if (replacing) await beforeRestore?.();
+          await beforeRestore?.(previous,{replacing});
           for (const old of previous) {
             if (old.content) place(old.label,old.content);
             else if (existsSync(file(old.label))) unlinkSync(file(old.label));

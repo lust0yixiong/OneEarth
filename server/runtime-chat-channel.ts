@@ -1,3 +1,4 @@
+import type {ExecutorRunAuthority} from "./executor-run-authority";
 import {modelExecutionContext} from "./model-execution-context";
 import type {Router} from "express";
 import type {PostgresChatMessages} from "./postgres-chat-messages";
@@ -11,9 +12,9 @@ import {runtimeTurnContext} from "./runtime-turn-context";
 import {reconcileWorkspaceRefusal} from "./workspace-recovery";
 import {workspaceActionFields,workspaceToolCallId} from "../src/domain/native-workspace-tool";
 
-export type ChatPreparation = {error: string} | {kind: "research"; checkpoint?: Payload} |
-  {kind: "foreground"; run(id: string, signal: AbortSignal, emit: (event: Payload) => void): Promise<
-    {kind: "reply"; payload: Payload} | {kind: "research"; handoff: Payload; checkpoint?: Payload}>};
+export type ChatPreparation = {error: string} | ({kind: "research"; checkpoint?: Payload} |
+  {kind: "foreground"; executorAuthority?:ExecutorRunAuthority; run(id: string, signal: AbortSignal, emit: (event: Payload) => void): Promise<
+    {kind: "reply"; payload: Payload} | {kind: "research"; handoff: Payload; checkpoint?: Payload} | {kind: "handed-off"}>})&{legacyExecutorBudget?:import("./runtime-action-legacy-continuation").LegacyExecutorBudgetBinding};
 
 const interrupted = {error: "服务中断了本轮消息。请重新发送以继续。", code: "chat_interrupted"};
 
@@ -50,6 +51,7 @@ export async function runtimeChatChannel(app: Router, tasks: TaskStore & {chat: 
         const outcome = await requestPerformance.run(timings, () => modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>run(id,signal,emit)));
         await pending;
         signal.throwIfAborted();
+        if (outcome.kind === "handed-off") return;
         if (outcome.kind === "research") await chat.promote(id, outcome.handoff, outcome.checkpoint);
         else await chat.finish(id, outcome.payload.error ? "failed" : "complete", workspaceReply(id, outcome.payload));
       } catch {

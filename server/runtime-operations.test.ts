@@ -31,7 +31,7 @@ test("one PostgreSQL operation queue serves browser, service, and human waits wi
     assert.equal((await actions.create(initial)).currentStepId,browser.stepId);
     assert.deepEqual(await other.create({...initial,input:{a:1,b:2}}),await actions.read(operationId));
     await assert.rejects(other.create({...initial,wait:undefined}),TaskConflict);
-    await assert.rejects(other.create({...initial,operationId:randomUUID()}),TaskConflict);
+    await assert.rejects(other.create({...initial,operationId:randomUUID(),turnId:randomUUID()}),TaskConflict);
     assert.equal((await actions.readForRun(ordinaryRun.runId))?.operationId,operationId);
     assert.equal(await actions.wait(operationId,service,{}),undefined);
     assert.equal(await first.finish(operationId,"cancelled",{error:"Wrong public ID"}),false);

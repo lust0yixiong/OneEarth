@@ -9,9 +9,11 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 import type {DiscoveryBinding,DiscoveryA2AOptions,MaterialEvent} from "./discovery-a2a-client";
 
 const hash=(value:unknown)=>createHash("sha256").update(JSON.stringify(value,(_k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)).digest("hex");
+const runtimeTurnStepKind="runtime-turn-step.v1";
 export const workspaceDiscoveryStepKind="workspace-discovery-step.v1";
+type CancellationCheck={reconciled?:boolean;nextCheckAt?:number;acceptedMessageIds?:string[]};
 export type DurableDelegation={operation:"discover"|"read";messageId:string;inputHash:string;grant?:string;reserved?:boolean;submitted?:boolean;submittedAt?:number;submissionAttempts?:number;binding?:DiscoveryBinding;lastSeq?:number;result?:unknown;events:MaterialEvent[];seen?:Record<string,{id:string;fingerprint:string}>;request?:{kind:string;input:Record<string,unknown>;taskId?:string};polls?:number;envelope?:string};
-export type WorkspaceDiscoveryStepState=Payload&{kind:typeof workspaceDiscoveryStepKind;delegation:DurableDelegation;cancellation?:{reconciled?:boolean}};
+export type WorkspaceDiscoveryStepState=Payload&{kind:typeof workspaceDiscoveryStepKind;delegation:DurableDelegation;cancellation?:CancellationCheck};
 function isWorkspaceDiscoveryStep(value:Payload|undefined):value is WorkspaceDiscoveryStepState {
  return value?.kind===workspaceDiscoveryStepKind;
 }
@@ -29,7 +31,7 @@ export function semanticModelInput(prompt:string){
  }catch{}
  return {semanticHash:hash(prompt)};
 }
-export type RuntimeStepState=Payload&{kind:"runtime-turn-step.v1";fingerprint:string;startedAt:number;models:SavedModel[];delegations:DurableDelegation[];ids:Record<string,string>;windows:number[];cancellation?:{reconciled?:boolean}};
+export type RuntimeStepState=Payload&{kind:typeof runtimeTurnStepKind;fingerprint:string;startedAt:number;models:SavedModel[];delegations:DurableDelegation[];ids:Record<string,string>;windows:number[];cancellation?:CancellationCheck};
 export const runtimeStepContext=new AsyncLocalStorage<RuntimeStep>();
 export class RuntimeStep{
  replaying=false;private collecting=false;private materialEvent:Payload|undefined;
@@ -78,10 +80,10 @@ export class RuntimeStep{
   this.signal.throwIfAborted();if(!await this.tasks.park?.(this.taskId,this.state,Date.now()+1000,{workerReleased:true,runtimePhase:{phase,...(operation?{operation}:{})}}))throw Error("研究步骤未能安全让出。");throw new TaskParked();
  }
 }
-export function isRuntimeStep(value:unknown):value is RuntimeStepState{return !!value&&typeof value==="object"&&(value as RuntimeStepState).kind==="runtime-turn-step.v1";}
+export function isRuntimeStep(value:unknown):value is RuntimeStepState{return !!value&&typeof value==="object"&&(value as RuntimeStepState).kind===runtimeTurnStepKind;}
 export async function createRuntimeStep(tasks:TaskStore,id:string,body:RuntimeTurnInput,checkpoint:Payload|undefined,signal:AbortSignal,emit:(payload:Payload)=>void){
  const fingerprint=runtimeTurnFingerprint(body);
- const state:RuntimeStepState=isRuntimeStep(checkpoint)?structuredClone(checkpoint):{kind:"runtime-turn-step.v1",fingerprint,startedAt:Date.now(),models:[],delegations:[],ids:{},windows:[]};
+ const state:RuntimeStepState=isRuntimeStep(checkpoint)?structuredClone(checkpoint):{kind:runtimeTurnStepKind,fingerprint,startedAt:Date.now(),models:[],delegations:[],ids:{},windows:[]};
  if(state.fingerprint!==fingerprint)throw Error("研究恢复输入与原步骤不一致。");
  const step=new RuntimeStep(tasks,id,state,signal,emit);await step.save();return step;
 }
@@ -94,36 +96,45 @@ async function withStopLock(id:string,run:()=>Promise<void>){
  try{held=!!(await client.query("SELECT pg_try_advisory_lock(7142542,hashtext($1)) AS held",[id])).rows[0]?.held;if(held)await run();}
  finally{if(held)await client.query("SELECT pg_advisory_unlock(7142542,hashtext($1))",[id]).catch(()=>{});client.release();await pool.end();}
 }
+const stopRecheckIntervalMs=30_000;
 /** Cancellation is a new durable fact; it never resumes a cancelled fold. */
-export async function reconcileRuntimeStops(tasks:TaskStore){
- const known=await tasks.pendingRemoteStops?.()??[],cancelled=await tasks.cancelledSteps?.()??[];
- const delegations=(checkpoint:Payload|undefined):DurableDelegation[]|undefined=>{
-  if(isRuntimeStep(checkpoint))return checkpoint.delegations;
-  if(isWorkspaceDiscoveryStep(checkpoint)&&checkpoint.delegation?.operation==="discover")return [checkpoint.delegation];
- };
- for(const id of new Set([...known.map(stop=>stop.id),...cancelled.filter(saved=>delegations(saved.checkpoint)).map(saved=>saved.id)]))await withStopLock(id,async()=>{
+export async function reconcileRuntimeStops(
+ tasks:Pick<TaskStore,"get"|"dueRemoteStops"|"cancelledSteps"|"step"|"runtimeStatus"|"recordRemoteStop"|"cancelStep">,now=Date.now,
+){
+ const known=await tasks.dueRemoteStops?.(now()-stopRecheckIntervalMs)??[];
+ const cancelled=await tasks.cancelledSteps?.({kinds:[runtimeTurnStepKind,workspaceDiscoveryStepKind],checkAt:now()})??[];
+ for(const id of new Set([...known.map(stop=>stop.id),...cancelled.map(saved=>saved.id)]))await withStopLock(id,async()=>{
   if((await tasks.get(id))?.status!=="cancelled")return;
-  const status=await tasks.runtimeStatus?.(id);
-  for(const stop of status?.remoteStops?.filter(stop=>stop.state==="pending")??[]){
-   const remoteState=await stopAcceptedDiscovery(stop.discoveryTaskId);await tasks.recordRemoteStop?.(id,{discoveryTaskId:stop.discoveryTaskId,state:remoteState?"confirmed":"unconfirmed",...(remoteState?{remoteState}:{})});
+  // A different worker may have checked these receipts before this lock was acquired.
+  for(const {discoveryTaskId} of await tasks.dueRemoteStops?.(now()-stopRecheckIntervalMs,id)??[]){
+   const remoteState=await stopAcceptedDiscovery(discoveryTaskId);
+   await tasks.recordRemoteStop?.(id,{discoveryTaskId,state:remoteState?"confirmed":"unconfirmed",...(remoteState?{remoteState}:{})});
   }
-  const checkpoint=await tasks.step?.(id),entries=delegations(checkpoint);
-  if(!entries||(isRuntimeStep(checkpoint)||isWorkspaceDiscoveryStep(checkpoint))&&checkpoint.cancellation?.reconciled===true)return;
+  const checkpoint=await tasks.step?.(id);
+  if(!isRuntimeStep(checkpoint)&&!isWorkspaceDiscoveryStep(checkpoint))return;
+  if(checkpoint.cancellation?.reconciled||(checkpoint.cancellation?.nextCheckAt??0)>now())return;
+  const entries=isRuntimeStep(checkpoint)?checkpoint.delegations:checkpoint.delegation?.operation==="discover"?[checkpoint.delegation]:[];
+  const tracked=new Set((await tasks.runtimeStatus?.(id))?.remoteStops?.map(stop=>stop.discoveryTaskId));
+  const accepted=new Set(checkpoint.cancellation?.acceptedMessageIds);
   let reconciled=true;
   for(const entry of entries){
    let binding=entry.binding;
-   if(!binding&&entry.submitted&&entry.request){
-    const found=await lookupDiscoveryDelegation(process.env.ONEEARTH_DISCOVERY_URL||"http://127.0.0.1:5275",{messageId:entry.messageId,...entry.request},AbortSignal.timeout(3000));
-    if(found.state==="accepted")binding={transport:"a2a",messageId:entry.messageId,discoveryId:found.taskId,state:"TASK_STATE_WORKING"};
-    else if(found.state==="unknown"||entry.submittedAt!==undefined&&Date.now()-entry.submittedAt<3500){reconciled=false;continue;}
+   if(!binding&&entry.submitted&&!accepted.has(entry.messageId)){
+    const found=entry.request?await lookupDiscoveryDelegation(process.env.ONEEARTH_DISCOVERY_URL||"http://127.0.0.1:5275",
+      {messageId:entry.messageId,...entry.request},AbortSignal.timeout(3000)):undefined;
+    // A lookup with no record does not settle whether the original submission was accepted.
+    if(found?.state!=="accepted"){reconciled=false;continue;}
+    binding={transport:"a2a",messageId:entry.messageId,discoveryId:found.taskId,state:"TASK_STATE_WORKING"};
    }
-   if(binding){
-    const latest=await tasks.runtimeStatus?.(id);if(latest?.remoteStops?.some(stop=>stop.discoveryTaskId===binding!.discoveryId))continue;
-    await tasks.recordRemoteStop?.(id,{discoveryTaskId:binding.discoveryId,state:"pending"});
+   if(!binding)continue;
+   if(!tracked.has(binding.discoveryId)){
+    if(tasks.recordRemoteStop&&!await tasks.recordRemoteStop(id,{discoveryTaskId:binding.discoveryId,state:"pending"}))continue;
+    tracked.add(binding.discoveryId);
     const remoteState=await stopAcceptedDiscovery(binding.discoveryId,binding.contextId);
     await tasks.recordRemoteStop?.(id,{discoveryTaskId:binding.discoveryId,state:remoteState?"confirmed":"unconfirmed",...(remoteState?{remoteState}:{})});
    }
+   if(!entry.binding)accepted.add(entry.messageId);
   }
-  if(reconciled)await tasks.cancelStep?.(id,{reconciled:true});
+  await tasks.cancelStep?.(id,reconciled?{reconciled:true}:{reconciled:false,nextCheckAt:now()+stopRecheckIntervalMs,acceptedMessageIds:[...accepted]});
  });
 }

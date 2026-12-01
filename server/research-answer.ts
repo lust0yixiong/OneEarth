@@ -38,6 +38,7 @@ import {packSynthesisContext,answerTimeBudget,synthesisTimeLimitMs} from "./synt
 import {ExecutorFailure} from "./executor-failure";
 import {verifiedDeliveryMaterials} from "./answer-delivery-materials";
 import {isResearchTimeout} from "./research-progress";
+import {answerLimitations} from "../src/domain/answer-limitations";
 
 // Only bundled public catalogue entries may authorize a structured file URL.
 const publishedFileUrls=new Set(cases.flatMap(c=>c.needs.flatMap(n=>
@@ -288,7 +289,6 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     const searches:SearchRun[]=retrieval?.searches || turn?.searches || [];
     const readReceipts=sourceReadReceipts(searches);
     const discoveryStatus=retrieval?"result-returned":turn?.discoveryAttempt??"not-started";
-    const webIssue=retrieval?.issues.join("\n") || turn?.searches.filter(r=>r.status==="failed").map(r=>"指定来源未能读取："+(r.error||"尚未取得正文")).join("；") || "";
     const selectedWeb:WebHit[]=turn?turn.plan.targets.flatMap(t=>t.url&&t.kind!=="asset"?[{title:t.title,url:t.url,discoveredBy:t.discoveredBy,snippet:t.kind==="excerpt"?"用户本轮提供的摘录见 workspace.citation；本轮未独立回读完整来源。":"本轮指定的来源身份；身份本身不代表已读正文。"}]:[]):context.attachedScope?.flatMap(i=>i.kind==="reference" && i.reference.kind==="web"?
       [{title:i.reference.title,url:i.reference.url,snippet:"用户主动引用的来源，引用本身不代表已读正文。",referenceType:i.reference.referenceType,discoveredBy:"user" as const}]:[]) || [];
     const userSources=new Set(turn?turn.plan.targets.filter(t=>t.discoveredBy==="user").flatMap(t=>t.url?[t.url]:[]):selectedWeb.map(h=>h.url));
@@ -357,7 +357,7 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     webResults:webHits.map((h,i)=>({...h,linkMaterial:webMaterial(h.url),ref:"S"+(rows.length+i+1)})),
     documentedDataAccessLinks:[...accessLinks].filter(([url])=>publicMaterialUrl(url)).map(([url,kinds])=>({url,kinds:[...kinds]})),
     searchStatus:{paper:paperTrace || undefined,paperNotices:retrieval?.paperNotices,
-      webChecks:retrieval?.webChecks,webIssue:webIssue || undefined, web:searches.map(r=>({engine:r.engine,query:r.query,status:r.status,hits:r.hits.length,total:r.total,error:r.error,warning:r.warning,cacheStoredAt:r.cacheStoredAt}))},
+      webChecks:retrieval?.webChecks,web:searches.map(r=>({engine:r.engine,query:r.query,status:r.status,hits:r.hits.length,total:r.total,cacheStoredAt:r.cacheStoredAt}))},
     constellationStatus:constellationFeed && {configured:constellationFeed.configured,checkedAt:constellationFeed.checkedAt,
       scope:base.pushFeed ? "按 lookup.conditions 查询接收库" : "仅刷新最新接收目录；不能据此判定任意地点和时段的匹配数量",
       matched:base.pushFeed ? base.pushFeed.records.length : undefined},
@@ -489,7 +489,7 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     return {...base,message:modelSafeText(message),...(answerDelivery?{answerDelivery}:{}),researchIntent:retrieval?.plan.researchIntent||turn?.plan.researchIntent,conversationContext:retrieval?.plan.conversationContext||turn?.plan.conversationContext,
       conversationEvidence:rememberReadEvidence(previousReadings,searches,memoryOptions),modelExecutor:executor.name,modelIds:sources.map(s=>s.id),
       conversationAssertionEvidence:rememberCurrentAssertionReadings(previousAssertions,rows,sources.map(s=>s.id),target),
-      answerNotes:{researchNotes:answer.researchNotes,references:answer.references,sources,searches,webSources:savedWebSources,limitation:modelSafeText([answer.limitation,webIssue].filter(Boolean).join("\n")),followUp:modelSafeText(answer.followUp),reviewed:rows.length,
+      answerNotes:{researchNotes:answer.researchNotes,references:answer.references,sources,searches,webSources:savedWebSources,limitation:answerLimitations(modelSafeText(answer.limitation)),followUp:modelSafeText(answer.followUp),reviewed:rows.length,
         elapsedMs:Date.now()-start,executor:executor.name==="codex"?"Codex":"Claude Code"}};
     }finally{budget.close();}
 

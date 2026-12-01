@@ -11,13 +11,13 @@ OneEarth 用于提出研究问题、核对数据和文献依据，以及在球�
 
 ## 当前工作台
 
-Mac mini 常驻 5474 运行 **v0.2.0-rc.13**（`b762002`），设置页显示实际运行版本。工作台支持本机与获准的局域网访问。案例页提供四张使用统一球体缩略图尺寸的可视化卡片，科学问题案例区保持空白。[现状与访问范围](docs/架构与接口现状.md) · [最新正式验收](evidence/product/ACCEPTANCE.md#mac-mini-球体分辨率与底栏提示正式发布) · [GitHub 预发布](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.2.0-rc.13)
+Mac mini 常驻 5474 运行 **v0.2.0-rc.13**（`6fa8032`），设置页显示实际运行版本。工作台支持本机与获准的局域网访问。案例页提供四张使用统一球体缩略图尺寸的可视化卡片，科学问题案例区保持空白。[现状与访问范围](docs/架构与接口现状.md) · [最新正式验收](evidence/product/ACCEPTANCE.md#mac-mini-球体分辨率与底栏提示正式发布) · [GitHub 预发布](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.2.0-rc.13)
 
 工作台与运行时 API 共用同源入口。Chat 以 AG-UI 1.0 提交运行并接收 SSE，断流后按原运行编号读取状态和归档。默认模型为 DeepSeek Flash。需要推理摘要时，可在设置中选择 Codex 原有服务下标有「思考摘要」的 `gpt-6.1-sol`。研究 worker 支持多实例，从同一队列按租约领取。工作台「查找资料」与 Chat 明确发起的资料发现共用运行时受理。[浏览器接口](docs/工作台-AG-UI.md) · [现行进程拓扑](docs/架构与接口现状.md#现行进程拓扑)
 
 [![OneEarth 主架构图，点击查看大图](docs/diagrams/oneearth-public-architecture.png)](docs/diagrams/oneearth-public-architecture.png)
 
-主图的实线显示 5474 已部署链路，虚线标出预留接入。Chat 和 Cesium 共用工作台。运行时 API 与多个 worker 通过 PostgreSQL 交接，各服务的存储沿所属服务连线。[主图连线说明](docs/架构与接口现状.md#主图连线说明) · [规划图及其他版本](docs/diagrams/README.md)
+主图的实线显示统一执行器候选链路，虚线标出预留接入。正常工作台将 Chat 和界面动作交运行时登记与核权，worker 领取已受理操作，实际回执回到原执行器。正式在运版本和验收见发布记录。[主图连线说明](docs/架构与接口现状.md#主图连线说明) · [规划图及其他版本](docs/diagrams/README.md)
 
 ## 从这里开始
 

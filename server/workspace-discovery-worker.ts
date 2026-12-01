@@ -1,3 +1,4 @@
+import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {createHash} from "node:crypto";
 import type {PoolClient} from "pg";
 import {toolsOff} from "../src/domain/deepseek-tools";
@@ -31,7 +32,7 @@ type DiscoveryCheckpoint=WorkspaceDiscoveryStepState & {
   deadline:number;
   validatedResult?:WorkspaceDiscoveryResult;
 };
-export type WorkspaceDiscoveryProjection=(db:PoolClient,runId:string,status:"complete"|"failed",result?:WorkspaceDiscoveryResult)=>Promise<boolean>;
+export type WorkspaceDiscoveryProjection=(db:PoolClient,runId:string,status:"complete"|"failed",result?:WorkspaceDiscoveryResult,operationId?:string)=>Promise<boolean>;
 
 type Item=WorkspaceDiscoveryResult["items"][number];
 function text(value:unknown,limit:number){
@@ -77,6 +78,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
  * commit its final service receipt with the operation result and any real Chat projection. */
 export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<RuntimeServices,"tasks"|"coverage">,
   operations:RuntimeOperationsStore,operation:RuntimeOperation,signal:AbortSignal,project?:WorkspaceDiscoveryProjection):Promise<TaskParked>{
+  if((operation.input.executorSessionId||operation.input.runtimeActionIdentity)&&!await operations.transaction(db=>lockVerifiedActionInTransaction(db,operation)))return new TaskParked();
   const operationId=operation.operationId;
   const checkpoint=operation.checkpoint;
   const stepId=typeof checkpoint?.stepId==="string"?checkpoint.stepId:undefined;
@@ -95,7 +97,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       }
     }
     await operations.finishInTransaction(db,operationId,status,result?{result}:undefined,async(tx,final)=>{
-      if(final.activeRunId&&!(await project?.(tx,final.activeRunId,status,result)))throw Error("原发现答复未能归档。");
+      if(final.activeRunId&&!(await project?.(tx,final.activeRunId,status,result,operationId)))throw Error("原发现答复未能归档。");
     });
   });
   let deadline=Date.now()+waitMs;

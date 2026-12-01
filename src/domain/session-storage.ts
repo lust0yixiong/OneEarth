@@ -4,8 +4,10 @@ import {workspaceReceiptAdvances} from "./published-raster-observation";
 import type { Message,RunTrace,WebHit } from "./types";
 import type { WorkspaceSnapshot } from "./store";
 import {readResearchRangeScope,type ResearchRange} from "./research-range";
+import {mergeWorkspaceActionEffects} from "./workspace-action-effect";
 import {mergeCataloguePresentation} from "./catalogue-presentation";
 import {validWorkspaceDiscoveryKey} from "./workspace-discovery";
+import {workspaceIdPattern} from "./workspace-research-state";
 
 const databaseName = "oneearth.sessions.v1";
 export const legacySession = "legacy-workspace-v1";
@@ -75,6 +77,11 @@ function mergeInterrupt(previous:Message,incoming:Message):Message["nativeInterr
     || !next || next.id!==previous.id)return current;
   if(!current || (current.status==="pending" && next.status!=="pending") ||
     (current.status==="unavailable" && next.status==="cancelled"))return next;
+  // A repaired server projection may add the durable v2 origin marker to an
+  // already cached card without changing its claim or terminal identity.
+  if(next.runtimeAction&&!current.runtimeAction&&current.status===next.status&&current.resumedBy===next.resumedBy&&
+    current.operation?.operationId===next.operation?.operationId&&current.operation?.stepId===next.operation?.stepId)
+    return {...current,runtimeAction:true};
   return current;
 }
 
@@ -98,19 +105,20 @@ export function mergeMessages(existing: Message[], incoming: Message[]) {
     const receipt=matchingWorkspaceReceipt(message);
     const prior=previous && matchingWorkspaceReceipt(previous);
     const cataloguePresentation=mergeCataloguePresentation(previous?.cataloguePresentation,message.cataloguePresentation);
+    const workspaceEffects=mergeWorkspaceActionEffects(previous?.workspaceEffects,message.workspaceEffects);
     if (!previous || (previous.failed && !message.failed) ||
       (previous.failed && previous.retry && message.failed && !message.retry && previous.replyTo===message.replyTo) ||
       (receipt && previous.replyTo===message.replyTo && (!prior || workspaceReceiptAdvances(prior,receipt)))) {
       const merged=withArchivedTrace(message,previous);
-      messages.set(message.id,cataloguePresentation===merged.cataloguePresentation?merged:{...merged,cataloguePresentation});
+      messages.set(message.id,cataloguePresentation===merged.cataloguePresentation&&workspaceEffects===merged.workspaceEffects?merged:{...merged,cataloguePresentation,workspaceEffects});
       changed = true;
     }else if(previous){
       const taskLifecycle=mergeCancelledLifecycle(previous,message);
       const nativeInterrupt=mergeInterrupt(previous,message);
       const enriched=withArchivedTrace(previous,message);
       if(enriched!==previous || (taskLifecycle && taskLifecycle!==previous.taskLifecycle) || nativeInterrupt!==previous.nativeInterrupt||
-        cataloguePresentation!==previous.cataloguePresentation){
-        messages.set(message.id,{...enriched,taskLifecycle:taskLifecycle??previous.taskLifecycle,cataloguePresentation,
+        cataloguePresentation!==previous.cataloguePresentation||workspaceEffects!==previous.workspaceEffects){
+        messages.set(message.id,{...enriched,taskLifecycle:taskLifecycle??previous.taskLifecycle,cataloguePresentation,workspaceEffects,
           nativeInterrupt,clarificationPrompt:nativeInterrupt?.kind==="question-check" ? previous.clarificationPrompt : nativeInterrupt?.prompt??previous.clarificationPrompt});
         changed=true;
       }
@@ -167,7 +175,7 @@ export async function writeSession(
     for (const message of messages) {
       const records=tx.objectStore("messages");
       const row={session:id,id:message.id,message};
-      if(!message.nativeInterrupt && !message.workspaceEffect &&
+      if(!message.nativeInterrupt && !message.workspaceEffect && !message.workspaceEffects &&
         message.taskLifecycle?.runtimePhase?.phase!=="cancelled" && message.taskLifecycle?.runtimePhase?.phase!=="complete"){
         records.put(row);
         continue;
@@ -188,7 +196,7 @@ export async function writeSession(
         }
         const prior=previous&&matchingWorkspaceReceipt(previous),next=matchingWorkspaceReceipt(message);
         if(prior && (!next || !workspaceReceiptAdvances(prior,next)))return;
-        records.put({...row,message:withArchivedTrace(message,previous)});
+        records.put({...row,message:{...withArchivedTrace(message,previous),workspaceEffects:mergeWorkspaceActionEffects(previous?.workspaceEffects,message.workspaceEffects)}});
       };
     }
     if (migrate) for (const key of workspace?.saved || []) tx.objectStore("favorites").put(true, key);
@@ -239,14 +247,70 @@ export interface ChatDelivery {
 }
 
 const operationArchiveKey=(runId:string)=>["discovery-archive-access",runId];
+const operationRunKey=(runId:string)=>["discovery-run",runId];
+const operationRunIndex=(session:string)=>["discovery-runs",session];
+export const chatOperationRunsChanged="oneearth-chat-operation-runs-changed";
+export type ChatOperationRun={runId:string;conversationId:string;turnId:string;query:string;created:number;accessVerified?:true};
+export type ChatOperationRunHandle=ChatOperationRun&{accessKey:string};
+
+function operationRun(value:unknown):ChatOperationRun|undefined{
+  if(!value||typeof value!=="object")return;
+  const row=value as ChatOperationRun;
+  if(![row.runId,row.conversationId,row.turnId].every(id=>typeof id==="string"&&workspaceIdPattern.test(id))||
+    typeof row.query!=="string"||!Number.isFinite(row.created))return;
+  return {runId:row.runId,conversationId:row.conversationId,turnId:row.turnId,query:row.query,created:row.created,
+    ...(row.accessVerified===true?{accessVerified:true as const}:{})};
+}
 
 export async function saveChatDelivery(session:string,delivery:ChatDelivery,accessKey=delivery.discoveryAccessKey) {
-  if(accessKey!==undefined && !validWorkspaceDiscoveryKey(accessKey))throw Error("资料查找凭据无效。");
+  if(accessKey!==undefined && !validWorkspaceDiscoveryKey(accessKey))throw Error("本轮访问凭据无效。");
   const db=await database(),tx=db.transaction("workspaces","readwrite"),store=tx.objectStore("workspaces");
   // Keep archive access when the delivery is cleared, outside the saved transcript.
   if(accessKey)store.put(accessKey,operationArchiveKey(delivery.id));
+  const metadata:ChatOperationRun={runId:delivery.id,conversationId:session,turnId:delivery.attempt.userMessageId,
+    query:delivery.attempt.query.slice(0,800),created:Date.now()};
+  const old=store.get(operationRunKey(delivery.id));
+  old.onsuccess=()=>store.put(operationRun(old.result)??metadata,operationRunKey(delivery.id));
+  const index=store.get(operationRunIndex(session));
+  index.onsuccess=()=>{
+    const ids=Array.isArray(index.result)?index.result.filter((id:unknown)=>typeof id==="string"&&workspaceIdPattern.test(id)):[];
+    if(!ids.includes(delivery.id))ids.push(delivery.id);
+    store.put(ids,operationRunIndex(session));
+  };
   store.put({id:delivery.id,attempt:delivery.attempt},[session,delivery.id]);
   await completed(tx);
+  if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(chatOperationRunsChanged,{detail:{conversationId:session}}));
+}
+
+export async function readChatOperationRun(runId:string):Promise<ChatOperationRun|undefined>{
+  try{
+    const db=await database();
+    return operationRun(await result(db.transaction("workspaces").objectStore("workspaces").get(operationRunKey(runId))));
+  }catch{return;}
+}
+
+export async function confirmChatOperationRunAccess(runId:string){
+  const db=await database(),tx=db.transaction("workspaces","readwrite"),store=tx.objectStore("workspaces");
+  const request=store.get(operationRunKey(runId));
+  request.onsuccess=()=>{
+    const row=operationRun(request.result);
+    if(row&&!row.accessVerified)store.put({...row,accessVerified:true},operationRunKey(runId));
+  };
+  await completed(tx);
+}
+
+/** Navigation handles only: callers must still authorize each GET with the saved run key. */
+export async function savedChatOperationRuns(session:string,knownRuns:string[]=[]):Promise<ChatOperationRunHandle[]>{
+  const db=await database();
+  const saved=await result<unknown>(db.transaction("workspaces").objectStore("workspaces").get(operationRunIndex(session)));
+  const ids=[...new Set([...(Array.isArray(saved)?saved:[]),...knownRuns])]
+    .filter((id):id is string=>typeof id==="string"&&workspaceIdPattern.test(id));
+  const handles=await Promise.all(ids.map(async runId=>{
+    const [row,accessKey]=await Promise.all([readChatOperationRun(runId),readChatArchiveAccessKey(runId)]);
+    if(!row||row.conversationId!==session||!accessKey)return;
+    return {...row,accessKey};
+  }));
+  return handles.filter((row):row is ChatOperationRunHandle=>!!row).sort((a,b)=>b.created-a.created);
 }
 
 export async function readChatArchiveAccessKey(runId:string):Promise<string|undefined> {
@@ -286,4 +350,29 @@ export async function claimWorkspaceEffect(session:string,id:string) {
   if(claimed)store.put(true,key);
   await done;
   return claimed;
+}
+
+/** Durable request navigation, written before the single POST. The in-memory page
+ * token is intentionally excluded: reopening a page reads facts, never inherits
+ * permission to execute an unconfirmed browser effect. */
+export const workspaceActionsChanged="oneearth-workspace-actions-changed";
+export type WorkspaceActionHandle={conversationId:string;actionId:string;accessKey:string;capability:string;request:unknown;created:number;
+  status:"submitted"|"accepted"|"applied"|"rejected";operationId?:string;stepId?:string};
+export async function saveWorkspaceActionHandle(handle:WorkspaceActionHandle){
+  if(!workspaceIdPattern.test(handle.conversationId)||!workspaceIdPattern.test(handle.actionId)||!validWorkspaceDiscoveryKey(handle.accessKey))
+    throw Error("工作台操作身份无效。");
+  const db=await database(),tx=db.transaction("workspaces","readwrite"),store=tx.objectStore("workspaces");
+  const key=["workspace-action",handle.conversationId,handle.actionId],existing=store.get(key);
+  existing.onsuccess=()=>{
+    const prior=existing.result as WorkspaceActionHandle|undefined;
+    if(prior&&(prior.accessKey!==handle.accessKey||JSON.stringify(prior.request)!==JSON.stringify(handle.request))){tx.abort();return;}
+    store.put({...prior,...handle},key);
+  };
+  await completed(tx);
+  if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(workspaceActionsChanged,{detail:{conversationId:handle.conversationId}}));
+}
+export async function savedWorkspaceActionHandles(conversationId:string):Promise<WorkspaceActionHandle[]>{
+  const db=await database();
+  return result(db.transaction("workspaces").objectStore("workspaces").getAll(
+    IDBKeyRange.bound(["workspace-action",conversationId],["workspace-action",conversationId,[]])));
 }

@@ -1,0 +1,103 @@
+import express from "express";
+import {once} from "node:events";
+import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
+import {runtimeActionInventoryRoutes} from "./runtime-action-inventory";
+import {runtimeActionInventory} from "./runtime-action-inventory";
+import assert from "node:assert/strict";
+import test from "node:test";
+import {randomUUID} from "node:crypto";
+import {Pool} from "pg";
+import {postgresTaskStore} from "./postgres-task-store";
+import {runtimeActionAdmission,runtimeActionSchema,lockVerifiedActionInTransaction} from "./runtime-action-admission";
+import {workspaceRangeActionDomain,runWorkspaceResearchOperation} from "./workspace-research-operation";
+import {workspaceResearchStateStore} from "./workspace-research-state";
+import {runtimeTaskLease} from "./runtime-task-lease";
+import {bindRuntimeActionResume} from "./runtime-action-session";
+import {bindAgUiResume,type AgUiResume} from "./ag-ui-interrupt";
+import {executorAccessHash} from "./executor-run-authority";
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
+import type {ExecutorBinding,RuntimeActionContext} from "./runtime-action-domain";
+import {emptyFilters} from "../src/domain/spatial";
+const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
+test("human confirmation keeps immutable executor origin, claims once and grants only exact approve",{skip:!fixture,timeout:30000},async t=>{
+ assert.ok(fixture);assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ const before=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
+ const tasks=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture}),research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
+ await tasks.operations.transaction(tx=>tx.query(runtimeActionSchema));await tasks.chat.acquire();
+ t.after(async()=>{await Promise.all([tasks.close(),db.end(),research.close()]);if(before===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=before;});
+ const domain=workspaceRangeActionDomain(tasks.operations),admission=runtimeActionAdmission(tasks.operations,[domain]);
+ const inventory=runtimeActionInventory(tasks.operations,admission);
+ const app=express();runtimeActionInventoryRoutes(app,inventory);const api=app.listen(0,"127.0.0.1");await once(api,"listening");const address=api.address();assert.ok(address&&typeof address!=="string");
+ t.after(async()=>{api.closeAllConnections();await new Promise<void>(done=>api.close(()=>done()));});
+ const request=(runId:string,opId?:string,key?:string,method="GET")=>fetch("http://127.0.0.1:"+address.port+"/api/tasks/"+runId+"/operations"+(opId?"/"+opId:""),{method,headers:key?{[workspaceDiscoveryAccessHeader]:key}:{}});
+ for(const choice of ["approve","decline","text","approve-text","decline-text","cancel"]){
+  const id=randomUUID(),conversationId=randomUUID(),turnId=randomUUID(),key="a".repeat(64),body:RuntimeTurnInput={query:"考虑调整研究范围",conversationId,turnId,history:[],config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:{filters:emptyFilters(),selection:null,caseId:null,citation:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"window-only"}},serverExecutorInput:{researchRevision:0,materials:[],materialContexts:[]}};
+  const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:turnId,sessionId:id,conversationId,adapter:{kind:"codex",revision:"flash-structured.v2"},config:body.config,budgetOwnerId:id,capabilities:["clear_research_range"]};
+  const context:RuntimeActionContext={operationId:id,stepId:id,actionId:"session",conversationId,accessHash:executorAccessHash(key),confirmed:false,body:JSON.parse(JSON.stringify(body)),executorBinding:binding,frozen:{researchRevision:0},rangeTargets:{"range:original":{capability:"clear_research_range",expectedRevision:0,explicitlyAuthorized:false}}};
+  body.serverRuntimeAction={binding,context,phase:0};
+  await tasks.chat.admit(id,body,20,{threadId:conversationId,turnId,fingerprint:id},undefined,undefined,{accessHash:executorAccessHash(key),sources:[]});
+  const action={capability:"clear_research_range" as const,targetRef:"range:original",expectedRevision:0},opContext={...context,operationId:randomUUID(),stepId:randomUUID(),actionId:randomUUID(),request:{capability:"clear_research_range",targetRef:"range:original"},originRunId:id,turnId};
+  const op=await tasks.operations.transaction(async tx=>{
+   const persistedDecision={kind:"operations",operations:[{action:{capability:"clear_research_range",targetRef:"range:original"}},{action:{capability:"clear_research_range",targetRef:"range:original"}}]};
+   await tx.query("INSERT INTO runtime_action_calls(session_id,phase,input,state,decision,ready) VALUES($1,0,$2,'complete',$3,true)",[id,{},persistedDecision]);
+   const op=await admission.admit(tx,"executor:"+id+":0:flash.0.0",opContext,action,{executorSessionId:id,executorCycle:0,executorCallOrder:0});
+   const siblingContext={...opContext,operationId:randomUUID(),stepId:randomUUID(),actionId:randomUUID()};
+   await admission.admit(tx,"executor:"+id+":0:flash.0.1",siblingContext,action,{executorSessionId:id,executorCycle:0,executorCallOrder:1});
+   await tasks.chat.handoffRuntimeActionInTransaction(tx,id,{kind:"runtime-action-loop.v2",phase:0},Date.now());return op;
+  });
+  const listed=await inventory.list(id,key);assert.equal(listed?.runtimeOperations.length,2);assert.equal(listed?.runtimeOperations[0].capability,"clear_research_range");
+  assert.equal(await inventory.list(id,"c".repeat(64)),undefined);assert.equal(await inventory.list(id,undefined),undefined);assert.equal(await inventory.read(id,randomUUID(),key),undefined);
+  assert.equal((await request(id,undefined,"c".repeat(64))).status,404);const normalIndex=await request(id,undefined,key);assert.equal(normalIndex.status,200);assert.equal((await normalIndex.json()).runtimeOperations.length,2);
+  assert.doesNotMatch(JSON.stringify(listed),/accessHash|accessKey|pageHash|budgetOwnerId|adapter|"config"/u);
+  const step=await tasks.operations.readStep(op.operationId,op.currentStepId!);assert.equal(step?.kind,"human");
+  const original=await tasks.claim();assert.equal(original?.id,id);assert.ok(original?.lease);
+  await runtimeTaskLease.run(original!.lease,()=>tasks.finish(id,"complete",{result:{message:"确认范围变更",clarification:true,clarificationPrompt:step!.request.prompt},runtimeActionInterrupt:{operationId:op.operationId,stepId:step!.stepId}}));
+  const card=await tasks.chat.agUiInterrupt(id);assert.equal(card?.status,"pending");assert.equal(card?.runtimeAction,true);
+  assert.doesNotMatch(JSON.stringify(card),/binding|accessHash|budgetOwner/u);
+  const childId=randomUUID(),childKey="b".repeat(64),payload=choice==="text"?{text:"不要，改为另一范围"}:choice.endsWith("-text")?{optionId:choice.split("-")[0],text:"先不要执行，保留页面，只查公开资料"}:{optionId:choice};
+  const resume:AgUiResume={interruptId:id,status:choice==="cancel"?"cancelled":"resolved",operation:{operationId:op.operationId,stepId:step!.stepId},...(choice!=="cancel"?{payload}:{})};
+  const child:RuntimeTurnInput={...body,turnId:randomUUID(),previousTaskId:id,query:choice.endsWith("-text")?(choice.startsWith("approve")?"确认执行":"不执行")+"\n先不要执行，保留页面，只查公开资料":choice==="approve"?"确认执行":choice==="decline"?"不执行":"不要，改为另一范围"};delete child.serverRuntimeAction;
+  const pending=await inventory.read(id,op.operationId,key);assert.equal(pending?.steps[0].interruptId,id);assert.equal(pending?.steps[0].interruptStatus,"pending");
+  await assert.rejects(bindAgUiResume(tasks,{...child,conversationId:randomUUID()},resume),/会话|一致|找不到/u);
+  await assert.rejects(bindAgUiResume(tasks,child,{...resume,operation:{operationId:op.operationId,stepId:randomUUID()}}),/步骤|一致|找不到/u);
+  if(choice!=="cancel"){
+   await db.query("UPDATE runtime_operation_steps SET wait=jsonb_set(wait,'{expiresAt}',$3::jsonb) WHERE operation_id=$1 AND step_id=$2",[op.operationId,step!.stepId,JSON.stringify(Date.now()-1)]);
+   assert.equal((await inventory.read(id,op.operationId,key))?.steps[0].interruptStatus,"unavailable");
+   await assert.rejects(bindAgUiResume(tasks,child,resume),/过期|不可回答/u);
+   await db.query("UPDATE runtime_operation_steps SET wait=jsonb_set(wait,'{expiresAt}',$3::jsonb) WHERE operation_id=$1 AND step_id=$2",[op.operationId,step!.stepId,JSON.stringify(step!.expiresAt)]);
+  }
+  const resumed=await bindAgUiResume(tasks,child,resume);
+  await assert.rejects(tasks.operations.transaction(tx=>bindRuntimeActionResume(tx,resumed,resume,undefined)),/权限/u);
+  await assert.rejects(tasks.operations.transaction(tx=>bindRuntimeActionResume(tx,resumed,resume,"c".repeat(64))),/权限/u);
+  const bound=await tasks.operations.transaction(tx=>bindRuntimeActionResume(tx,resumed,resume,key));assert.ok(bound?.serverRuntimeAction);
+  assert.deepEqual(bound!.serverRuntimeAction!.binding,binding);
+  await tasks.chat.admit(childId,bound!,20,{threadId:conversationId,turnId:bound!.turnId,fingerprint:childId,resume},undefined,undefined,{accessHash:executorAccessHash(childKey),sources:[],parentRunId:id});
+  const childIndex=await inventory.list(childId,childKey);assert.equal(childIndex?.runtimeOperations[0].operationId,op.operationId);
+  assert.equal(await inventory.list(childId,key),undefined);
+  assert.equal((await request(childId,op.operationId,key)).status,404);assert.equal((await request(childId,op.operationId,childKey)).status,200);
+  const forgedId=randomUUID(),forgedBody={...bound!,turnId:randomUUID()};
+  await db.query("INSERT INTO runtime_chat_messages(id,body,fingerprint,status,created,updated) VALUES($1::uuid,$2,$1::text,'planning',$3,$3)",[forgedId,JSON.stringify(forgedBody),Date.now()]);
+  await db.query("INSERT INTO runtime_agui_runs(id,thread_id,turn_id,fingerprint) VALUES($1::uuid,$2,$3,$1::text)",[forgedId,conversationId,forgedBody.turnId]);
+  await db.query("INSERT INTO runtime_executor_run_authority(run_id,conversation_id,turn_id,access_hash,source_bindings) VALUES($1,$2,$3,$4,'[]')",[forgedId,conversationId,forgedBody.turnId,executorAccessHash(childKey)]);
+  await db.query("INSERT INTO runtime_model_budget_owners(execution_task_id,owner_id) VALUES($1,$2)",[forgedId,id]);
+  assert.equal(await inventory.list(forgedId,childKey),undefined,"a forged same-session child pointer without a real card claim grants no read");
+  assert.equal((await db.query("SELECT owner_id FROM runtime_model_budget_owners WHERE execution_task_id=$1",[childId])).rows[0].owner_id,id);
+  assert.equal((await db.query("SELECT active_run_id FROM runtime_action_sessions WHERE session_id=$1",[id])).rows[0].active_run_id,childId);
+  await assert.rejects(tasks.chat.admit(randomUUID(),{...bound!,turnId:randomUUID()},20,{threadId:conversationId,turnId:randomUUID(),fingerprint:randomUUID(),resume},undefined,undefined,{accessHash:executorAccessHash(childKey),sources:[]}),/已有|消费|过期|领取/u);
+  const current=await tasks.operations.read(op.operationId);
+  const sibling=(await tasks.operations.listForRun(childId)).find(value=>value.operationId!==op.operationId)!;
+  if(choice==="text"||choice.endsWith("-text")){
+   assert.equal(sibling.status,"failed");assert.equal((sibling.result?.humanResponse as any)?.reason,"superseded-by-human-review");
+   assert.deepEqual((sibling.result?.humanResponse as any)?.reviewOf,{interruptId:id,operationId:op.operationId,stepId:step!.stepId});
+   assert.deepEqual((sibling.result?.humanResponse as any)?.answer,payload);
+   assert.equal((await inventory.read(childId,sibling.operationId,childKey))?.steps.some(value=>value.interruptStatus==="pending"),false);
+  }else if(choice==="cancel")assert.equal(sibling.status,"cancelled");else assert.equal(sibling.status,"running","explicit decline leaves the other original unapproved card pending");
+  assert.equal((await db.query("SELECT jsonb_array_length(decision->'operations') AS count FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[id])).rows[0].count,2);
+  if(choice==="approve"){
+   assert.equal(current?.activeRunId,childId);const service=await tasks.claim();assert.equal(service?.id,op.operationId);assert.ok(service?.lease);
+   await runtimeTaskLease.run(service!.lease,()=>runWorkspaceResearchOperation(tasks.operations,current!,new AbortController().signal,lockVerifiedActionInTransaction));
+   assert.equal((await research.read(conversationId)).revision,1);assert.equal((await tasks.operations.read(op.operationId))?.status,"complete");const lateResponse=await request(childId,op.operationId,childKey,"DELETE");assert.equal(lateResponse.status,200);const lateCancel=(await lateResponse.json()).operation;assert.equal(lateCancel?.status,"complete");assert.equal((await research.read(conversationId)).revision,1);
+  }else{assert.equal((await research.read(conversationId)).revision,0);assert.equal(current?.status,choice==="cancel"?"cancelled":"failed");if(choice!=="cancel")assert.deepEqual((current?.result?.humanResponse as any)?.answer,payload);}
+  await tasks.finish(childId,"cancelled",{error:"test done",code:"cancelled"});
+ }
+});

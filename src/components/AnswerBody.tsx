@@ -1,4 +1,5 @@
 import {literatureDisplay} from "../domain/literature-label";
+import {answerLimitations} from "../domain/answer-limitations";
 import {useCatalogRevision} from "./use-catalog-revision";
 import {answerEvidence,answerMapBatch} from "../domain/answer-map";
 import {productKey} from "../domain/product-distribution";
@@ -14,7 +15,7 @@ import {readLayerObservation} from "../domain/layer-observations";
 import {RunDetails} from "./RunDetails";
 import {SourceDrawer} from "./SourceDrawer";
 import {AnswerFooter} from "./AnswerFooter";
-import {sourcesFor,citationDetails} from "../domain/answer-sources";
+import {sourcesFor,sourceRows,savedDatasetDocument,savedDatasetForReference,messageCitationDetails,type SourceRow} from "../domain/answer-sources";
 import {savedWebDocument} from "../domain/web-preview";
 import {loadRemoteAssetIds} from "../domain/datasets";
 import type {ReactNode} from "react";
@@ -132,7 +133,8 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
   const [ready,setReady]=useState(true);
   const finish=useCallback(()=>{setReady(true);onReady?.(m.id);},[m.id,onReady]);
   const notes=m.answerNotes;
-  const [drawer,setDrawer]=useState<{refs:AnswerReference[];title:string}|null>(null);
+  const limitation=answerLimitations(notes?.limitation);
+  const [drawer,setDrawer]=useState<{rows:SourceRow[];title:string}|null>(null);
   const batch=m.candidates;
   const [expanded,setExpanded]=useState(false);
   const [limit,setLimit]=useState(20);
@@ -145,9 +147,11 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     const a=assetById.get(id),key=a && productKey(a);return showLiveMembership && !!key && membership.members?.has(key);
   }));
   const hover=(id:string|null)=>focusAnswerEvidence(m,id);
-  const inspect=async(id:string)=>{
+  const inspect=async(id:string,number?:number)=>{
+    const dataset=savedDatasetForReference(message,id,number);
+    if(dataset){patch({evidence:savedDatasetDocument(dataset),previewKind:"table",inspector:null});return;}
     const observation=notes?.references?.find(ref=>ref.kind==="asset"&&ref.id===id&&ref.evidenceLevel==="observation-file");
-    if(observation){setDrawer({refs:[observation],title:"本轮观测文件依据"});return;}
+    if(observation){setDrawer({rows:sourceRows(m,[observation]),title:"本轮观测文件依据"});return;}
     if(!assetById.has(id))await loadRemoteAssetIds([id]).catch(()=>undefined);
     if(!assetById.has(id)){patch({error:"当前未能载入这条资料，请重试。"});return;}
     if(active)focusAnswerEvidence(m,id,true);
@@ -155,14 +159,14 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     inspectAsset(id,batch?.filters || emptyFilters(),batch?.selection || null,batch);
   };
   const {inline:inlineRefs,refs:references}=useMemo(()=>sourcesFor(m),[m,revision]);
-  const referenceDetails=useMemo(()=>inlineRefs.map(ref=>citationDetails(ref,notes)),[inlineRefs,notes,revision]);
+  const referenceDetails=useMemo(()=>inlineRefs.map((ref,index)=>messageCitationDetails(ref,m,index+1)),[inlineRefs,m,revision]);
   const savedActions=useMemo(()=>{
-    const actions=new Map<string,()=>void>();
-    for (const ref of inlineRefs) {
-      if (ref.kind!=="web") continue;
-      const evidence=savedWebDocument(ref,message);
-      if (evidence) actions.set(ref.url,()=>patch({evidence,previewKind:"text",inspector:null}));
-    }
+    const actions=new Map<number,()=>void>();
+    inlineRefs.forEach((ref,index)=>{
+      if(ref.kind!=="web")return;
+      const number=index+1,evidence=savedWebDocument(ref,message,number);
+      if(evidence)actions.set(number,()=>patch({evidence,previewKind:"text",inspector:null}));
+    });
     return actions;
   },[inlineRefs,message,patch]);
   const shown=new Set([
@@ -179,18 +183,19 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
   </div>;
   return <>
     <RunDetails initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} runs={notes?.searches} stage={notes?.paperTrace || notes?.basis} failed={m.failed} openFinding={inspect}/>
-    <AnswerContent text={m.text} quote={onQuote} selectedReferences={s.draftScope?.flatMap(i=>i.kind==="reference"?[i.reference]:[]) || []} references={inlineRefs} details={referenceDetails} inspect={inspect} hover={hover} inCell={active?inCell:undefined} focused={active?s.mapFocus?.assetId:undefined}
-      limitation={m.answerDelivery?undefined:notes?.limitation} onComplete={finish} animate={animate && !m.failed} open={refs=>setDrawer({refs,title:"本段来源与依据"})}
+    <AnswerContent text={m.text} quote={onQuote?(ref,number)=>onQuote(message.answerNotes?.references?.[number-1]??ref,number):undefined} selectedReferenceNumbers={new Set(s.draftScope?.flatMap(i=>i.kind==="reference"&&i.messageId===m.id?[i.number]:[]))} references={inlineRefs} details={referenceDetails} inspect={inspect} hover={hover} inCell={active?inCell:undefined} focused={active?s.mapFocus?.assetId:undefined}
+      limitation={m.answerDelivery?undefined:limitation} onComplete={finish} animate={animate && !m.failed} open={refs=>setDrawer({rows:sourceRows(m,refs),title:"本段来源与依据"})}
       savedActions={savedActions}/>
     <RetainedResearch message={m} open={ref=>{
       if(ref.kind==="asset"){void inspect(ref.id);return;}
-      const evidence=savedWebDocument(ref,m);
+      const index=inlineRefs.indexOf(ref);
+      const evidence=savedWebDocument(ref,m,index<0?undefined:index+1);
       if(evidence)patch({evidence,previewKind:"text",inspector:null});
-      else setDrawer({refs:[ref],title:"本轮保留的依据"});
+      else setDrawer({rows:sourceRows(m,[ref]),title:"本轮保留的依据"});
     }}/>
-    {m.answerDelivery && notes?.limitation && <details className="oe-retained-limitations">
+    {m.answerDelivery && limitation && <details className="oe-retained-limitations">
       <summary>适用范围与限制</summary>
-      <p>{notes.limitation}</p>
+      <p>{limitation}</p>
     </details>}
     {ready && <><CaseObservationEvidence value={m.caseObservation}/><LayerObservationEvidence value={m.layerObservation}/>
     <AnswerMapContext message={m} locations={locations} cellCount={inCell.size} loading={!membership.members} error={membership.error} showCellRelation={showLiveMembership}/>
@@ -206,7 +211,7 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     </details>}
     {children}
     {m.activity && <button className="activity-link" onClick={()=>patch({evidence:m.activity!,previewKind:"trace"})}>查看完整执行记录 <ArrowUpRight size={12}/></button>}
-    {!m.failed && <AnswerFooter message={m} question={question} refs={references} open={()=>setDrawer({refs:references,title:"本条回答的来源与依据"})}/>}
+    {!m.failed && <AnswerFooter message={m} question={question} refs={references} open={()=>setDrawer({rows:sourceRows(m,references),title:"本条回答的来源与依据"})}/>}
     </>}
     {drawer && <SourceDrawer {...drawer} message={message} archived={archived} question={question} close={()=>setDrawer(null)}/>}
   </>;

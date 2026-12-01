@@ -42,3 +42,14 @@ test("only rows in the actual grid and selected time are local evidence; an unda
   const samples=pickedSamples(tabs,scopedQuestionContext([g,...timeScope({...emptyFilters(),period:[2023,2023]})],null));
   assert.deepEqual(samples?.[0].rows,[["107","30","2023-05-10","8"]]);
 });
+
+
+test("one URL can be quoted from two distinct numbered answer snapshots",()=>{
+ const reference={kind:"web",title:"原出处",url:"https://example.org/quotable"} as const;
+ const first={kind:"reference",messageId:"older",reference,number:1} as const;
+ const second={...first,messageId:"recent"};
+ const merged=mergeScope([first],[second,first]);
+ assert.equal(merged.length,2);
+ assert.ok(validContext(scopedQuestionContext(merged,null)));
+ assert.notEqual(scopeKey(first),scopeKey(second));
+});

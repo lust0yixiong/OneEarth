@@ -1,7 +1,7 @@
 import {randomId} from "./id";
 import {workspaceIdPattern,workspaceResearchPath} from "./workspace-research-state";
-import {readWorkspaceDiscoveryAccepted,readWorkspaceDiscoveryView,validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader,
-  type WorkspaceDiscoveryView} from "./workspace-discovery";
+import {readWorkspaceDiscoveryAccepted,readWorkspaceDiscoveryView,readWorkspaceDiscoveryRunInventory,validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader,
+  type WorkspaceDiscoveryView,type WorkspaceDiscoveryRunInventory} from "./workspace-discovery";
 
 export type WorkspaceDiscoveryAdmission={actionId:string;expectedRevision:number;accessKey:string};
 export type WorkspaceDiscoveryHandle=Pick<WorkspaceDiscoveryAdmission,"actionId"|"accessKey"> & {operationId?:string};
@@ -9,10 +9,13 @@ export type WorkspaceDiscoveryHandle=Pick<WorkspaceDiscoveryAdmission,"actionId"
 const storageKey=(conversationId:string)=>`oneearth.workspace-discovery.v1.${conversationId}`;
 const maxSavedOperations=8;
 
-export function newWorkspaceDiscoveryHandle():WorkspaceDiscoveryHandle {
+export function newWorkspaceOperationAccessKey():string {
   const bytes=crypto.getRandomValues(new Uint8Array(32));
-  const accessKey=Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
-  return {actionId:randomId(),accessKey};
+  return Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+
+export function newWorkspaceDiscoveryHandle():WorkspaceDiscoveryHandle {
+  return {actionId:randomId(),accessKey:newWorkspaceOperationAccessKey()};
 }
 
 function isHandle(value:unknown):value is WorkspaceDiscoveryHandle {
@@ -100,4 +103,15 @@ export async function loadWorkspaceDiscovery(conversationId:string,handle:Worksp
 export async function cancelWorkspaceDiscovery(conversationId:string,handle:WorkspaceDiscoveryHandle & {operationId:string}) {
   const response=await fetchOperation(operationUrl(conversationId,handle.operationId),handle.accessKey,{method:"DELETE"});
   if(!response.ok && response.status!==409)throw Error("暂时无法确认取消，请查看原操作状态。");
+}
+
+/** Read the operation identities already admitted for this run; never replay its submission. */
+export async function loadChatOperationInventory(conversationId:string,runId:string,accessKey:string,signal:AbortSignal):Promise<WorkspaceDiscoveryRunInventory|undefined>{
+  if(!workspaceIdPattern.test(conversationId)||!workspaceIdPattern.test(runId)||!validWorkspaceDiscoveryKey(accessKey))
+    throw Error("资料记录凭据无效。");
+  const response=await fetchOperation(`/api/tasks/${encodeURIComponent(runId)}/operations`,accessKey,{signal});
+  if(response.status===404)return;
+  const inventory=response.ok&&readWorkspaceDiscoveryRunInventory(await response.json());
+  if(!inventory||inventory.runId!==runId||inventory.conversationId!==conversationId)throw Error("暂时无法读取本轮资料记录。");
+  return inventory;
 }

@@ -11,10 +11,19 @@ export function matchesTaskIdentity(value:unknown, expected:TaskIdentity):boolea
 }
 
 const phases=new Set<RuntimePhase["phase"]>([
-  "queued","executing","waiting-discovery","waiting-workspace","resuming","cancel-pending","complete","failed","cancelled",
+  "queued","executing","waiting-discovery","waiting-workspace","waiting-executor","resuming","cancel-pending","complete","failed","cancelled",
 ]);
 const terminal=new Set<RuntimePhase["phase"]>(["complete","failed","cancelled"]);
 const stopOrder={pending:0,unconfirmed:1,confirmed:2} as const;
+
+export function describeRemoteStops(stops:readonly RemoteStop[]=[]){
+  if(!stops.length)return;
+  const confirmed=stops.filter(stop=>stop.state==="confirmed");
+  if(stops.some(stop=>stop.state==="pending"))return {state:"pending",label:"等待远端停止确认",confirmed:confirmed.length};
+  if(confirmed.length<stops.length)return {state:"unconfirmed",label:"远端停止未获确认",confirmed:confirmed.length};
+  const label=stops.every(stop=>stop.remoteState==="TASK_STATE_CANCELED")?"远端已确认取消":"远端终态已核实";
+  return {state:"confirmed",label,confirmed:confirmed.length};
+}
 
 function readPhase(value:unknown):RuntimePhase|undefined {
   if(!value || typeof value!=="object")return;

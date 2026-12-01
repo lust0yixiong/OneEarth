@@ -1,0 +1,52 @@
+import {validObservationEvidence} from "./observation-check-contract";
+import {modelObservationEvidence} from "./observation-research-contract";
+import {publicObservationTargets} from "./workspace-observation-action";
+import {modelSafeValue,assertModelContextSafe} from "./model-context-safety";
+import {runtimeActionModelReceipt,runtimeActionPhaseLimits} from "./runtime-action-executor";
+import type {RuntimeActionCapability,RuntimeActionReceipt} from "../src/domain/runtime-action";
+import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
+
+/** Remove authorization handles, while retaining source identities and revisions.
+ * The original receipt remains durable for authorization and exact readback. */
+function publicValue(value:unknown,key=""):unknown{
+ if(key==="observationEvidence"&&validObservationEvidence(value))return modelObservationEvidence(value);
+ if(Array.isArray(value))return value.map(item=>publicValue(item));
+ if(!value||typeof value!=="object")return value;
+ return Object.fromEntries(Object.entries(value).filter(([name])=>!["accessHash","accessKey","pageHash","claimParentHash","scopeId","coverageScopeId"].includes(name)&&!(key==="coverageScope"&&name==="id"))
+  .map(([name,item])=>[name,publicValue(item,name)]));
+}
+export function publicRuntimeActionReceipt(receipt:RuntimeActionReceipt):RuntimeActionReceipt{
+ const projected=receipt.capability==="read_observation"&&receipt.result?.evidence?{...receipt,result:{evidence:modelObservationEvidence(receipt.result.evidence)}}:runtimeActionModelReceipt(receipt);
+ return modelSafeValue(publicValue(projected)) as RuntimeActionReceipt;
+}
+export function runtimeReceiptSummary(receipt:RuntimeActionReceipt){
+ const r=publicRuntimeActionReceipt(receipt),result=r.result as Record<string,unknown>|undefined;
+ return {operationId:r.operationId,stepId:r.stepId,capability:r.capability,status:r.status,
+  ...(r.humanResponse?{humanResponse:r.humanResponse}:{}),
+  ...(result?{facts:Object.fromEntries(Object.entries(result).filter(([k])=>["revision","status","source","sourceRunId","sourceTurnId","sourceBatchId","coverageRevision","publishedRevision"].includes(k))),
+   originalReference:{operationId:r.operationId,stepId:r.stepId}}:{})};
+}
+export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:string;sessionId:string;conversationId:string;query?:string;adapter:{id:string;revision:string};model:string};query?:string;
+ authorized?:(Omit<import("./executor-run-authority").ExecutorAuthorizedContext,"scope">&{researchState:{revision:number;scope?:unknown}});phase:number;capabilities:RuntimeActionCapability[];limits:typeof runtimeActionPhaseLimits;
+ citationReferences?:import("./runtime-action-domain").RuntimeActionContext["citationReferences"];
+ citationInstruction?:string;
+ targets:{webResearch?:import("./workspace-web-research").RuntimeWebTargets;catalogueQueries:Record<string,unknown>;ranges:Record<string,unknown>;catalogues:Record<string,unknown>;navigation?:Record<string,unknown>;observations?:ReturnType<typeof publicObservationTargets>;collections?:{kinds:string[];candidates:{id:string;label:string}[]};mapControls?:import("../src/domain/workspace-view-context").WorkspaceViewContext["activeLayer"]};
+ prior:Array<{phase:number;decisionSummary:unknown;receiptSummaries:ReturnType<typeof runtimeReceiptSummary>[];humanAnswer?:unknown}>;
+ receipts:RuntimeActionReceipt[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown};
+export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):RuntimeActionPublicInput{
+ const {binding,context}=input,authorized=context.body?.serverExecutorInput;
+ const workspace=context.body?.context,collection=workspace?.workspaceCollection;
+ const projected=modelSafeValue(publicValue({session:{originRunId:binding.originRunId,originTurnId:binding.originTurnId,sessionId:binding.sessionId,conversationId:binding.conversationId,query:context.body?.query,
+  adapter:{id:binding.adapter.id??"flash-structured",revision:binding.adapter.revision},model:binding.config.model},query:context.body?.query,
+  authorized:authorized?{...authorized,scope:undefined,researchState:{revision:context.frozen.researchRevision,...(context.frozen.scope?{scope:context.frozen.scope}:{})}}:undefined,phase:input.phase,capabilities:binding.capabilities,limits:runtimeActionPhaseLimits,
+  ...(context.citationReferences?{citationReferences:context.citationReferences,citationInstruction:"使用 citationReferences 的本轮 number 写出处标记〔编号〕。answerReferences 的 number 属于被引用的原答复，citationNumber 才是该出处在本轮的编号。已保存节选是原材料记录，不代表本轮重新读取。"}:{}),
+  targets:{...(context.webTargets?{webResearch:context.webTargets}:{}),...(binding.capabilities.includes("workspace_collection")&&collection&&context.pageHash?{collections:{kinds:collection.targets.map(target=>target.kind),candidates:workspace?.workspaceView?.candidateItems??[]}}:{}),...(binding.capabilities.includes("set_map_control")&&context.body?.context.workspaceView?.surface==="earth"&&context.body.context.workspaceView.activeLayer?{mapControls:context.body.context.workspaceView.activeLayer}:{}),...(context.observationTargets?{observations:publicObservationTargets(context.observationTargets)}:{}),...(context.navigationTargets?{navigation:context.navigationTargets}:{}),catalogueQueries:context.catalogueQueryTargets??{},ranges:context.rangeTargets??{},catalogues:Object.fromEntries(Object.entries(context.catalogueTargets??{}).map(([ref,t])=>[ref,{sourceRunId:t.sourceRunId,sourceTurnId:t.sourceTurnId,sourceBatchId:t.sourceBatchId}]))},
+  prior:input.prior.map(row=>{const old=row.input as {receipts?:RuntimeActionReceipt[];humanAnswer?:unknown};return {phase:row.phase,
+   decisionSummary:row.decision.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision,
+   receiptSummaries:(old.receipts??[]).map(runtimeReceiptSummary),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
+  receipts:input.receipts.map(publicRuntimeActionReceipt),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(publicRuntimeActionReceipt)}:{}),
+  ...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));
+ const text=JSON.stringify(projected);
+ for(const value of [context.accessHash,context.pageHash])if(value&&value.length>=32&&text.includes(value))throw Error("Protected runtime identity cannot enter model context.");
+ assertModelContextSafe(text);return projected as RuntimeActionPublicInput;
+}

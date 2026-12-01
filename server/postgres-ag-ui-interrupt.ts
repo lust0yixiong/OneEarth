@@ -1,3 +1,7 @@
+import {isDeepStrictEqual} from "node:util";
+import {workspaceViewActionAllowed} from "../src/domain/workspace-view-context";
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
+import type {DiscoveryResponse} from "../src/domain/types";
 import {validAgUiQuestionCheck} from "./ag-ui-interrupt";
 import type {QuestionCheck} from "../src/domain/types";
 import type {Pool,PoolClient} from "pg";
@@ -32,15 +36,16 @@ export async function saveAgUiQuestionCheck(db:PoolClient,id:string,threadId:str
   [id,threadId,{originalQuestion:check.originalQuestion,proposedQuestion:check.proposedQuestion},operation?.operationId??null,operation?.stepId??null]);
 }
 export async function readAgUiInterrupt(db:Pick<Pool,"query">,id:string):Promise<AgUiInterruptRecord|undefined>{
- const {rows:[row]}=await db.query<{id:string;thread_id:string;kind:"clarification"|"question-check";question_check:QuestionCheck|null;prompt:ClarificationPrompt|null;consumed_by:string|null;resolution:"resolved"|"cancelled"|null;current:boolean;complete:boolean;operation_id:string|null;operation_step_id:string|null}>(
+ const {rows:[row]}=await db.query<{id:string;thread_id:string;kind:"clarification"|"question-check";question_check:QuestionCheck|null;prompt:ClarificationPrompt|null;consumed_by:string|null;resolution:"resolved"|"cancelled"|null;current:boolean;complete:boolean;operation_id:string|null;operation_step_id:string|null;runtime_action:unknown}>(
  `SELECT i.*,CASE WHEN i.operation_id IS NULL THEN i.ordinal=(
   SELECT max(ordinal) FROM runtime_agui_interrupts WHERE thread_id=i.thread_id AND operation_id IS NULL
  ) ELSE EXISTS(
   SELECT 1 FROM runtime_operations o
   JOIN runtime_operation_steps s ON s.operation_id=o.operation_id AND s.step_id=o.current_step_id
   WHERE o.operation_id=i.operation_id AND s.step_id=i.operation_step_id AND s.state='waiting'
+   AND (s.wait->>'expiresAt' IS NULL OR (s.wait->>'expiresAt')::bigint>(extract(epoch FROM clock_timestamp())*1000)::bigint)
  ) END AS current,
-  coalesce(t.status,m.status)='complete' AS complete FROM runtime_agui_interrupts i JOIN runtime_chat_messages m ON m.id=i.id LEFT JOIN runtime_tasks t ON t.id=i.id WHERE i.id=$1`,[id]);
+  coalesce(t.status,m.status)='complete' AS complete,m.body::jsonb->'serverRuntimeAction' AS runtime_action FROM runtime_agui_interrupts i JOIN runtime_chat_messages m ON m.id=i.id LEFT JOIN runtime_tasks t ON t.id=i.id WHERE i.id=$1`,[id]);
  if(!row||(row.kind==="question-check"?!validAgUiQuestionCheck(row.question_check):!validClarificationPrompt(row.prompt)))return;
  let available=row.current&&row.complete;
  if(available&&!row.operation_id&&!row.consumed_by&&row.kind!=="question-check"&&row.prompt?.kind==="confirmation"){
@@ -50,7 +55,28 @@ export async function readAgUiInterrupt(db:Pick<Pool,"query">,id:string):Promise
    ) c ORDER BY created DESC,id DESC LIMIT 1`,[row.thread_id]);available=latest?.id===id;
  }
  const operation=row.operation_id&&row.operation_step_id?{operationId:row.operation_id,stepId:row.operation_step_id}:undefined;
- const identity={id:row.id,...(operation?{operation}:{}),status:row.consumed_by?row.resolution??"resolved":available?"pending" as const:"unavailable" as const,...(row.consumed_by?{resumedBy:row.consumed_by}:{})};
+ // A public source flag survives cold reads and resolved-card replay. It is
+ // derived from original server facts, never a request/client-supplied marker.
+ let runtimeAction=false;
+ if(row.runtime_action&&(await db.query("SELECT to_regclass('runtime_action_sessions') AS relation")).rows[0]?.relation){
+  runtimeAction=!!(await db.query(`SELECT 1 FROM runtime_agui_interrupts i
+   JOIN runtime_chat_messages m ON m.id=i.id
+   JOIN runtime_action_sessions s ON s.session_id::text=m.body::jsonb#>>'{serverRuntimeAction,binding,sessionId}'
+   JOIN runtime_action_calls c ON c.session_id=s.session_id
+   WHERE i.id=$1 AND s.binding=m.body::jsonb#>'{serverRuntimeAction,binding}'
+    AND s.context=m.body::jsonb#>'{serverRuntimeAction,context}'
+    AND s.binding->>'conversationId'=i.thread_id::text AND c.state='complete'
+    AND ((i.operation_id IS NULL AND c.decision->>'kind'='clarify' AND c.decision->'prompt'=i.prompt)
+      OR (i.operation_id IS NOT NULL AND c.ready AND c.decision->>'kind'='operations' AND EXISTS(
+       SELECT 1 FROM runtime_action_admissions a JOIN runtime_operations o ON o.operation_id=a.operation_id
+       JOIN runtime_operation_steps step ON step.operation_id=o.operation_id AND step.step_id=i.operation_step_id
+       WHERE a.operation_id=i.operation_id AND a.conversation_id=i.thread_id
+        AND a.context->'executorBinding'=s.binding AND a.context->>'accessHash'=o.body#>>'{input,accessHash}'
+        AND o.body#>'{input,runtimeAction}'=a.action AND o.body#>>'{input,runtimeActionDigest}'=a.digest
+        AND o.body#>>'{input,executorCycle}'=c.phase::text AND step.wait->>'kind'='human' AND step.wait#>'{request,target}'=a.action AND step.wait#>'{request,prompt}'=i.prompt
+      )))`,[id])).rowCount;
+ }
+ const identity={id:row.id,...(runtimeAction?{runtimeAction:true as const}:{}),...(operation?{operation}:{}),status:row.consumed_by?row.resolution??"resolved":available?"pending" as const:"unavailable" as const,...(row.consumed_by?{resumedBy:row.consumed_by}:{})};
  return row.kind==="question-check"?{...identity,kind:"question-check",questionCheck:{originalQuestion:row.question_check!.originalQuestion,proposedQuestion:row.question_check!.proposedQuestion}}:{...identity,prompt:row.prompt!};
 }
 export async function pendingAgUiInterrupt(db:Pick<Pool,"query">,threadId:string){
@@ -65,12 +91,30 @@ export async function readAgUiOperationInterrupt(db:Pick<Pool,"query">,threadId:
 }
 /** Checked again in the original message admission transaction; an earlier
  * read or model decision never claims a parent on its own. */
-export async function claimAgUiResume(db:PoolClient,id:string,threadId:string,resume?:AgUiResume){
+export async function claimAgUiResume(db:PoolClient,id:string,threadId:string,resume?:AgUiResume,body?:RuntimeTurnInput){
  await lockAgUiThread(db,threadId);
  const pending=resume?.operation?await readAgUiOperationInterrupt(db,threadId,resume.operation):await pendingAgUiInterrupt(db,threadId);
  if(!resume){if(pending)throw new TaskConflict("当前会话有未消费的原问题。");return;}
  if(!pending||pending.id!==resume.interruptId||pending.resumedBy||
     (resume.status==="resolved"&&pending.status!=="pending"))throw new TaskConflict("原问题已过期或已有一份答复。");
+ // Recheck the original domain confirmation immediately before the atomic
+ // claim. The posted view cannot choose a new target or publication revision.
+ if(resume.status==="resolved"&&pending.kind!=="question-check"&&pending.prompt.kind==="confirmation"){
+  const row=(await db.query<{body:string;terminal:{result?:DiscoveryResponse}}>("SELECT body,terminal FROM runtime_chat_messages WHERE id=$1 FOR SHARE",[pending.id])).rows[0];
+  const original=row?JSON.parse(row.body) as RuntimeTurnInput:undefined;
+  const proposal=row?.terminal?.result?.workspacePending;
+  const action=proposal?.proposedAction,origin=proposal?.proposalOrigin;
+  const oldView=original?.context.workspaceView,newView=body?.context.workspaceView;
+  const oldControl=oldView?.activeLayer?.controls.find(control=>control.id===origin?.controlId);
+  const newControl=newView?.activeLayer?.controls.find(control=>control.id===origin?.controlId);
+  if(original?.serverRuntimeAction){
+   if(body?.conversationId!==threadId)throw new TaskConflict("原确认会话不一致。");
+  }else if(!body||body.conversationId!==threadId||!action||!origin||oldView?.activeLayer?.id!==origin.layerId||newView?.activeLayer?.id!==origin.layerId||
+   oldControl?.current.id!==origin.valueId||newControl?.current.id!==origin.valueId||
+   !isDeepStrictEqual(oldControl?.publication,newControl?.publication)||
+   !workspaceViewActionAllowed(newView,action,(publication,valueId)=>publication.revision===action.publicationRevision&&valueId===action.valueId))
+   throw new TaskConflict("原确认对象、控件或发布修订已经改变。");
+ }
  const {rows}=await db.query(`INSERT INTO runtime_clarification_answers(parent_task_id,answer_id) VALUES($1,$2)
   ON CONFLICT(parent_task_id) DO UPDATE SET answer_id=runtime_clarification_answers.answer_id WHERE runtime_clarification_answers.answer_id=EXCLUDED.answer_id RETURNING answer_id`,[resume.interruptId,id]);
  if(!rows.length)throw new TaskConflict("原问题已有一份提交。");

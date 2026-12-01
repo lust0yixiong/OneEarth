@@ -1,3 +1,5 @@
+import {workspaceCollectionSnapshotPath} from "./workspace-collection-action";
+import {fitNativeChatWorkspaceContext} from "./native-chat-request-size";
 import {HttpAgent, type AgentSubscriber} from "@ag-ui/client";
 import type {Message as AgUiMessage,ResumeEntry,ToolCall} from "@ag-ui/core";
 import {ChatResponseError,type ChatPhase} from "./chat-response";
@@ -23,8 +25,10 @@ function boundWorkspaceActionEffect(value:unknown,run:ChatRun) {
   return effect?.conversationId===run.threadId && effect.turnId===run.turnId ? effect : undefined;
 }
 
-function effectFromSnapshot(snapshot:unknown,run:ChatRun) {
-  return boundWorkspaceActionEffect((snapshot as {oneearth?:{workspaceEffect?:unknown}}|undefined)?.oneearth?.workspaceEffect,run);
+function effectsFromSnapshot(snapshot:unknown,run:ChatRun) {
+  const oneearth=(snapshot as {oneearth?:{workspaceEffect?:unknown;workspaceEffects?:unknown[]}}|undefined)?.oneearth;
+  const values=oneearth?.workspaceEffects??(oneearth?.workspaceEffect?[oneearth.workspaceEffect]:[]);
+  return values.flatMap(value=>{const effect=boundWorkspaceActionEffect(value,run);return effect?[effect]:[];});
 }
 
 
@@ -40,6 +44,7 @@ const publicStepProgress:Record<NativeAgUiStep,PublicStepProgress> = {
   "discovery-wait":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"discover"}},
   "source-read-wait":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"read"}},
   "research-resuming":{phase:"research",runtimePhase:{phase:"resuming"}},
+  "executor-wait":{phase:"foreground",runtimePhase:{phase:"waiting-executor"}},
   "workspace-wait":{phase:"research",runtimePhase:{phase:"waiting-workspace"}},
 };
 type ChatProgress = {
@@ -54,17 +59,29 @@ type ChatProgress = {
 
 const refusedStatuses = new Set([400, 401, 403, 404, 413, 415, 422, 429]);
 const taskStates = new Set(["queued", "running", "complete", "failed", "cancelled"]);
-const discoveryRefusals:Readonly<Record<string,string>>={
+const sourceRefusals:Readonly<Record<string,string>>={
+  EXECUTOR_OBSERVATION_REATTACH_REQUIRED:"当前浏览器不能核验原观测读据的读取权限。原档仍可查看。请重新附加原观测文件和版本后提问。",
+  WORKSPACE_COLLECTION_SNAPSHOT_NOT_FOUND:"无法核对本轮原资料集合，请回到原页面重新提交。",
+  EXECUTOR_SOURCE_NOT_AUTHORIZED:"无法核对所选原轮的读取权限，请从同一会话的原档重新引用。",
+  EXECUTOR_ANSWER_REFERENCE_NOT_FOUND:"无法核对所选原出处，请从同一会话的原答复重新引用。",
+  EXECUTOR_ANSWER_REFERENCE_CHANGED:"所选序号或出处与原答复不一致，请重新引用。",
+  EXECUTOR_DATASET_NOT_FOUND:"无法核对所选数据集的已发布身份，请重新打开原资料后引用。",
+  EXECUTOR_DATASET_CHANGED:"所选数据集的身份或版次已变化，请重新打开资料后引用。",
+  EXECUTOR_DATASET_UNAVAILABLE:"暂时无法核对数据集的发布记录，请稍后重试。",
+  EXECUTOR_DATASET_BATCH_VERSION_UNCONFIRMED:"原批次没有保存版次，请从发布目录重新引用。",
+  EXECUTOR_DATASET_VERSION_UNCONFIRMED:"无法核对所选资料的版次，请重新打开资料后引用。",
   DISCOVERY_OPERATION_NOT_FOUND:"无法核对所选资料批次，请从原查找记录重新引用。",
   DISCOVERY_USE_ORIGINAL_OPERATION:"资料查找已受理，请查看原操作。",
   WORKSPACE_ACTION_ID_CONFLICT:"查找编号已对应另一份输入，请核对后重新提交。",
   WORKSPACE_DISCOVERY_UNAVAILABLE:"资料查找暂时不可用。",
+  EXECUTOR_CAPABILITY_UNSUPPORTED:"当前对话暂不支持使用所选资料，请保留原资料记录并稍后继续。",
   RUN_ID_CONFLICT:"本轮编号已对应另一份请求，请重新提交。",
 };
 
 export async function submitNativeChat<T extends object>(
   {threadId, runId, turnId}: ChatRun, question: string, submission: T,
-  abortController: AbortController, progress: ChatProgress, resume?: ResumeEntry, toolMessages:AgUiMessage[]=[], workspacePageToken?:string,
+  abortController: AbortController, progress: ChatProgress, accessKey:string, resume?: ResumeEntry,
+  toolMessages:AgUiMessage[]=[], workspacePageToken?:string,
 ): Promise<CompletedChat | ResumeConflict | WorkspaceConflict | undefined> {
   const forwardedProps: OneEarthAgUiForwardedProps<T> = {oneearth: {version: oneEarthAgUiVersion,
     submission:workspacePageToken ? {...submission,workspacePage:{token:workspacePageToken}} : submission}};
@@ -74,8 +91,10 @@ export async function submitNativeChat<T extends object>(
   let conflictLocation: string | undefined;
   let workspaceConflict: WorkspaceConflict | undefined;
   let researchConflict: ChatResponseError | undefined;
-  let discoveryRefusal: ChatResponseError | undefined;
-  const discovery=Object.hasOwn(submission,"discoveryAction") || Object.hasOwn(submission,"discoveryReference");
+  let sourceRefusal: ChatResponseError | undefined;
+  const sourceRequested=Object.hasOwn(submission,"discoveryAction") || Object.hasOwn(submission,"discoveryReference") ||
+    Object.hasOwn(submission,"discoveryRunReference") || Object.hasOwn(submission,"answerReferenceSources") ||
+    (submission as {context?:{attachedScope?:{kind:string}[]}}).context?.attachedScope?.some(item=>item.kind==="dataset");
   let startSeen = false;
   let started = false;
   let sealed = false;
@@ -93,12 +112,33 @@ export async function submitNativeChat<T extends object>(
       if (posted || target !== url || options?.method !== "POST")
         throw Error("本轮只允许一次原生 Chat 提交。");
       posted = true;
-      const response = await fetch(target, {...options, redirect: "error", cache: "no-store"});
+      const headers = new Headers(options.headers);
+      headers.set(workspaceDiscoveryAccessHeader,accessKey);
+      let body=options.body;
+      if(typeof body==="string"){
+        try{
+          const {largeCollection,body:prepared}=fitNativeChatWorkspaceContext(body);
+          body=prepared;
+          if(largeCollection){
+            if(!workspacePageToken)throw new ChatResponseError("原资料集合缺少原页面身份，尚未执行。","workspace_collection_page_missing");
+            const response=await fetch(workspaceCollectionSnapshotPath(threadId,runId),{
+              method:"POST",headers:{"Content-Type":"application/json",[workspaceDiscoveryAccessHeader]:accessKey,[workspacePageHeader]:workspacePageToken},
+              body:JSON.stringify({turnId,snapshot:largeCollection}),mode:"same-origin",redirect:"error",cache:"no-store",
+              signal:AbortSignal.any([abortController.signal,AbortSignal.timeout(10000)]),
+            });
+            const bound=response.ok&&await response.json().catch(()=>undefined);
+            if(!bound||bound.runId!==runId||bound.conversationId!==threadId||bound.turnId!==turnId||bound.revision!==largeCollection.revision)
+              throw new ChatResponseError("无法登记本轮原资料集合，尚未执行。","workspace_collection_snapshot_unconfirmed");
+          }
+        }
+        catch(error){if(error instanceof ChatResponseError)sourceRefusal=error;throw error;}
+      }
+      const response = await fetch(target, {...options,body, headers, mode: "same-origin", redirect: "error", cache: "no-store"});
       httpStatus = response.status;
-      if(httpStatus===409 || httpStatus===503 || (discovery && httpStatus===404)){
+      if(httpStatus===409 || httpStatus===503 || httpStatus===422 || httpStatus===404){
         const detail=await response.clone().json().catch(()=>undefined);
-        if(discovery && typeof detail?.code==="string" && Object.hasOwn(discoveryRefusals,detail.code)){
-          discoveryRefusal=new ChatResponseError(discoveryRefusals[detail.code],detail.code);
+        if((sourceRequested||detail?.code==="EXECUTOR_OBSERVATION_REATTACH_REQUIRED"||detail?.code==="WORKSPACE_COLLECTION_SNAPSHOT_NOT_FOUND") && typeof detail?.code==="string" && Object.hasOwn(sourceRefusals,detail.code)){
+          sourceRefusal=new ChatResponseError(sourceRefusals[detail.code],detail.code);
         }else if(detail?.code==="WORKSPACE_TOOL_RESULTS_REQUIRED"){
           const pendingRuns=(Array.isArray(detail.pendingToolCallIds) ? detail.pendingToolCallIds.slice(0,64) : [])
             .flatMap((id:unknown)=>{
@@ -148,8 +188,7 @@ export async function submitNativeChat<T extends object>(
         ("subagentRunId" in event && event.subagentRunId!==undefined))return;
       const activity=readResearchProgressState(event.snapshot,runId);
       if(activity)progress.onResearchProgress(activity);
-      const effect=effectFromSnapshot(event.snapshot,{threadId,runId,turnId});
-      if(effect)progress.onWorkspaceEffect?.(effect);
+      for(const effect of effectsFromSnapshot(event.snapshot,{threadId,runId,turnId}))progress.onWorkspaceEffect?.(effect);
     },
     onStepStartedEvent: ({event}) => {
       if(!started || sealed || openStep)return;
@@ -213,7 +252,8 @@ export async function submitNativeChat<T extends object>(
         const response=readOneEarthAgUiResult(terminal.event.result,runId);
         if(!response || !item || terminal.interrupts.length!==1)return;
         const operation=(item as {metadata?:{oneearth?:{operation?:unknown}}}).metadata?.oneearth?.operation;
-        const identity={id:item.id,status:"pending",...(operation===undefined ? {} : {operation})};
+        const runtimeAction=(item as {metadata?:{oneearth?:{runtimeAction?:unknown}}}).metadata?.oneearth?.runtimeAction;
+        const identity={id:item.id,status:"pending",...(operation===undefined ? {} : {operation}),...(runtimeAction===true?{runtimeAction:true}:{})};
         if(item.reason==="oneearth.question-check" && item.message===response.message && !response.clarificationPrompt){
           const interrupt=readOneEarthAgUiInterruptRecord({...identity,kind:"question-check",questionCheck:response.questionCheck},runId);
           if(interrupt?.kind==="question-check" && interrupt.questionCheck.originalQuestion===question)
@@ -242,7 +282,8 @@ export async function submitNativeChat<T extends object>(
       // An attributed late error invalidates the provisional result before it reaches the store.
       sealed=true;
       result=undefined;
-      failure=new ChatResponseError(event.message,event.code);
+      failure=new ChatResponseError(event.code==="WORKSPACE_REVISION_CONFLICT"
+        ? "会话研究范围已变化，本轮未受理新资料操作，请确认范围后继续。" : event.message,event.code);
     },
   };
   try {
@@ -256,7 +297,7 @@ export async function submitNativeChat<T extends object>(
   if (result) return result;
   if (workspaceConflict) return workspaceConflict;
   if (researchConflict) throw researchConflict;
-  if (discoveryRefusal) throw discoveryRefusal;
+  if (sourceRefusal) throw sourceRefusal;
   if (resume && httpStatus===409) return {conflict:true,locationId:conflictLocation};
   if (httpStatus !== undefined && refusedStatuses.has(httpStatus))
     throw new ChatResponseError("运行时未受理本轮请求。", "submission_rejected");
@@ -351,7 +392,7 @@ export async function readClaimedNativeTurn(parent:ChatRun,claim:OneEarthAgUiInt
   attempted?:ChatRun,locationId?:string):Promise<ChatRun|undefined> {
   const runId=claim.resumedBy;
   if(!runId || (locationId && locationId!==runId) ||
-    (claim.status!=="resolved" && !(claim.kind==="question-check" && claim.status==="cancelled")))return;
+    (claim.status!=="resolved" && claim.status!=="cancelled"))return;
   const task=await readNativeTask(runId,signal);
   const turnId=task?.turnId;
   const child={runId,threadId:parent.threadId,turnId};
@@ -374,8 +415,7 @@ export async function recoverNativeChat(
     const task=await readNativeTask(run.runId,signal,workspacePageToken);
     if(matchesTaskIdentity(task,identity) && taskStates.has(task.status)){
       if(task.status==="queued" || task.status==="running"){
-        const effect=boundWorkspaceActionEffect(task.workspaceEffect,run);
-        if(effect)progress.onWorkspaceEffect?.(effect);
+        for(const effect of effectsFromSnapshot({oneearth:task},run))progress.onWorkspaceEffect?.(effect);
       }
       // Only missing or inconsistent results time out. A confirmed active
       // research run can outlast the recovery window after a page reload.

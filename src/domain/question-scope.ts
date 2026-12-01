@@ -1,4 +1,4 @@
-import type {Asset} from "./datasets";
+import {activeHainaRecordVersion,type Asset} from "./datasets";
 import type {AnswerReference,DiscoveryContext,Filters,Selection} from "./types";
 import {emptyFilters} from "./spatial";
 import {windowFilters,windowLabel} from "./time-window";
@@ -22,9 +22,9 @@ export function gridScope({grid,id,point}:Selection,place:string,coverageScope?:
     ...(coverageScope ? {coverageScope:structuredClone(coverageScope)} : {})};
 }
 export function datasetScope(a:Asset):ScopeItem {
-  return {kind:"dataset",id:a.id,title:a.title,source:a.source,version:a.version || null};
+  return {kind:"dataset",id:a.id,title:a.title,source:a.source,version:a.origins.includes("haina")?activeHainaRecordVersion(a)??null:a.version || null};
 }
-export const scopeKey=(item:ScopeItem)=>item.kind==="observation"?"observation:"+JSON.stringify([item.artifactId,item.version]):item.kind==="reference"?"reference:"+(item.reference.kind==="asset"?item.reference.id:item.reference.url):item.kind==="dataset"?"dataset:"+item.id:item.kind;
+export const scopeKey=(item:ScopeItem)=>item.kind==="observation"?"observation:"+JSON.stringify([item.artifactId,item.version]):item.kind==="reference"?"reference:"+JSON.stringify([item.messageId,item.number]):item.kind==="dataset"?"dataset:"+item.id:item.kind;
 export function mergeScope(previous:ScopeItem[],added:ScopeItem[]) {
   const items=[...new Map([...previous,...added].map(item=>[scopeKey(item),item])).values()];
   return items.some(item=>item.kind==="grid" && item.coverageScope?.summary)

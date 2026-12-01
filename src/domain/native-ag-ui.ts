@@ -1,7 +1,9 @@
 import {PROTOCOL_VERSION} from "@ag-ui/core";
 import {validClarificationPrompt,type ClarificationAnswer,type ClarificationPrompt} from "./clarification";
 import type {DiscoveryResponse,QuestionCheck} from "./types";
+export type {WorkspaceDiscoveryRunReference} from "./workspace-discovery";
 
+export const nativeAgUiMaxBodyBytes=256*1024;
 export const nativeAgUiPath = "/api/ag-ui";
 export const nativeAgUiProtocolVersion = PROTOCOL_VERSION;
 export const oneEarthAgUiVersion = 1;
@@ -35,6 +37,7 @@ type InterruptIdentity = {
   status: "pending" | "resolved" | "cancelled" | "unavailable";
   resumedBy?: string;
   operation?: OneEarthOperationReply;
+  runtimeAction?:true;
 };
 export type OneEarthAgUiInterruptRecord = InterruptIdentity & (
   | {kind?:"clarification";prompt:ClarificationPrompt}
@@ -77,8 +80,8 @@ export function readOneEarthAgUiInterruptRecord(value: unknown, runId: string): 
   if ((status === "pending" || status === "unavailable") && resumedBy !== undefined) return;
   if (status === "resolved" && resumedBy === undefined) return;
   const operation=readOneEarthOperationReply(value.operation);
-  if(value.operation!==undefined&&!operation)return;
-  const identity:InterruptIdentity={id:runId,status,...(resumedBy ? {resumedBy} : {}),...(operation?{operation}:{})};
+  if(value.operation!==undefined&&!operation||value.runtimeAction!==undefined&&value.runtimeAction!==true)return;
+  const identity:InterruptIdentity={id:runId,status,...(resumedBy ? {resumedBy} : {}),...(operation?{operation}:{}),...(value.runtimeAction===true?{runtimeAction:true as const}:{})};
   if (value.kind==="question-check") {
     const check=value.questionCheck;
     if (!isRecord(check) || !isQuestion(check.originalQuestion) || !isQuestion(check.proposedQuestion)) return;

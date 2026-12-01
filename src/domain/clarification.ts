@@ -54,12 +54,12 @@ export function validClarificationAnswer(value:unknown):value is ClarificationAn
     (note===undefined || text(note,4000));
 }
 
-export function clarificationAnswerText(prompt:ClarificationPrompt, answer:ClarificationAnswer):string|undefined {
+export function clarificationAnswerText(prompt:ClarificationPrompt, answer:ClarificationAnswer,options:{allowConfirmationNote?:boolean}={}):string|undefined {
   if(!validClarificationPrompt(prompt)||!validClarificationAnswer(answer))return;
   const choice=answer.optionId===undefined?undefined:prompt.options?.find(option=>option.id===answer.optionId);
   if(answer.optionId!==undefined&&!choice)return;
   const note=answer.text?.trim();
-  if(prompt.kind==="confirmation" && choice && note)return;
+  if(prompt.kind==="confirmation" && choice && note&&!options.allowConfirmationNote)return;
   const response=choice && note?choice.label+"\n"+note:choice?.label??note;
   return text(response,4000)?response:undefined;
 }

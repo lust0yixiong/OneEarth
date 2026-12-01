@@ -1,0 +1,17 @@
+import type {WorkspaceDiscoveryResult} from "../domain/workspace-discovery";
+import {useWebPreview} from "./use-web-preview";
+
+/** The same saved source entries are used in live operations and delivered answers. */
+export function WorkspaceDiscoveryMaterials({result}:{result:WorkspaceDiscoveryResult}){
+  const hits=result.items.flatMap(item=>item.url?[{url:item.url,title:item.title,snippet:item.excerpt??""}]:[]);
+  const preview=useWebPreview(hits);
+  return <div onClick={preview} data-batch-id={result.batchId}>
+    {result.limitation&&<p>{result.limitation}</p>}
+    {!result.items.length&&<p>没有返回资料条目。</p>}
+    {!!result.items.length&&<ul>{result.items.map(item=><li key={item.kind+":"+item.id}>
+      {item.url?<a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>:<strong>{item.title}</strong>}
+      <small>{item.kind==="paper"?"论文":"数据集"} · {item.source}</small>
+      {item.excerpt&&<p>{item.excerpt}</p>}
+    </li>)}</ul>}
+  </div>;
+}

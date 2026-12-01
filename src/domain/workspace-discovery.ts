@@ -1,4 +1,5 @@
 import {workspaceIdPattern} from "./workspace-research-state";
+import type {RemoteStop} from "./runtime-status";
 
 export const workspaceDiscoveryAccessHeader="X-OneEarth-Operation-Key";
 export const workspaceDiscoveryKeyPattern=/^[a-f0-9]{64}$/u;
@@ -10,16 +11,20 @@ export type WorkspaceDiscoveryAction={
   query:string;
 };
 export type WorkspaceDiscoveryReference={operationId:string;batchId:string;accessKey:string};
+export type WorkspaceDiscoveryRunReference={runId:string;accessKey:string};
 export type WorkspaceDiscoveryAccepted={operationId:string;actionId:string;conversationId:string;status:"queued"};
 export type WorkspaceDiscoveryItem={kind:"paper"|"dataset";id:string;title:string;source:string;url?:string;excerpt?:string};
 export type WorkspaceDiscoveryResult={batchId:string;query:string;items:WorkspaceDiscoveryItem[];complete:boolean;limitation?:string};
+export type WorkspaceDiscoveryBatch=WorkspaceDiscoveryResult&{operationId:string};
 export type WorkspaceDiscoveryView=Omit<WorkspaceDiscoveryAccepted,"status">&{
   version:1;
   status:"queued"|"running"|"waiting-input"|"complete"|"failed"|"cancelled";
   query:string;
   revision:number;
   result?:WorkspaceDiscoveryResult;
+  remoteStops?:RemoteStop[];
 };
+export type WorkspaceDiscoveryRunInventory={version:1;runId:string;conversationId:string;operations:WorkspaceDiscoveryView[]};
 
 const object=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==="object"&&!Array.isArray(value);
 const id=(value:unknown):value is string=>typeof value==="string"&&workspaceIdPattern.test(value);
@@ -49,6 +54,10 @@ export function readWorkspaceDiscoveryAction(value:unknown):WorkspaceDiscoveryAc
 export function readWorkspaceDiscoveryReference(value:unknown):WorkspaceDiscoveryReference|undefined{
   if(!object(value)||Object.keys(value).length!==3||!id(value.operationId)||!id(value.batchId)||!validWorkspaceDiscoveryKey(value.accessKey))return;
   return {operationId:value.operationId,batchId:value.batchId,accessKey:value.accessKey};
+}
+export function readWorkspaceDiscoveryRunReference(value:unknown):WorkspaceDiscoveryRunReference|undefined{
+  if(!object(value)||Object.keys(value).length!==2||!id(value.runId)||!validWorkspaceDiscoveryKey(value.accessKey))return;
+  return {runId:value.runId,accessKey:value.accessKey};
 }
 export function readWorkspaceDiscoveryAccepted(value:unknown):WorkspaceDiscoveryAccepted|undefined{
   if(!object(value)||!id(value.operationId)||!id(value.actionId)||!id(value.conversationId)||value.status!=="queued")return;
@@ -83,6 +92,41 @@ export function readWorkspaceDiscoveryView(value:unknown):WorkspaceDiscoveryView
   if(status!=="queued"&&status!=="running"&&status!=="waiting-input"&&status!=="complete"&&status!=="failed"&&status!=="cancelled")return;
   const result=readWorkspaceDiscoveryResult(value.result);
   if(value.result!==undefined&&!result||result&&result.query!==value.query)return;
+  const remoteStops=status==="cancelled"&&Array.isArray(value.remoteStops)?value.remoteStops.flatMap((stop:unknown):RemoteStop[]=>{
+    if(!object(stop)||typeof stop.discoveryTaskId!=="string"||!stop.discoveryTaskId||
+      (stop.state!=="pending"&&stop.state!=="confirmed"&&stop.state!=="unconfirmed"))return [];
+    return [{discoveryTaskId:stop.discoveryTaskId,state:stop.state,
+      ...(typeof stop.remoteState==="string"?{remoteState:stop.remoteState}:{})}];
+  }):[];
   return {version:1,operationId:value.operationId,actionId:value.actionId,conversationId:value.conversationId,
-    status,query:value.query,revision:value.revision,...(result?{result}:{})};
+    status,query:value.query,revision:value.revision,...(result?{result}:{}),...(remoteStops.length?{remoteStops}:{})};
+}
+
+/** A delivered answer owns a frozen source snapshot. Operation and saved batch identities
+ * are independent; neither the snapshot nor either ID confers an operation credential. */
+export function readWorkspaceDiscoveryBatches(value:unknown):WorkspaceDiscoveryBatch[]{
+  if(!object(value))return [];
+  const raw=value.workspaceDiscoveries===undefined
+    ? value.workspaceDiscovery===undefined?[]:[value.workspaceDiscovery]
+    : value.workspaceDiscoveries;
+  if(!Array.isArray(raw))return [];
+  const batches:WorkspaceDiscoveryBatch[]=[],seen=new Set<string>();
+  for(const entry of raw){
+    if(!object(entry)||!id(entry.operationId)||seen.has(entry.operationId))return [];
+    const result=readWorkspaceDiscoveryResult(entry);
+    if(!result)return [];
+    seen.add(entry.operationId);batches.push({...result,operationId:entry.operationId});
+  }
+  return batches;
+}
+
+export function readWorkspaceDiscoveryRunInventory(value:unknown):WorkspaceDiscoveryRunInventory|undefined{
+  if(!object(value)||value.version!==1||!id(value.runId)||!id(value.conversationId)||!Array.isArray(value.operations))return;
+  const operations:WorkspaceDiscoveryView[]=[],seen=new Set<string>();
+  for(const entry of value.operations){
+    const view=readWorkspaceDiscoveryView(entry);
+    if(!view||view.conversationId!==value.conversationId||seen.has(view.operationId))return;
+    seen.add(view.operationId);operations.push(view);
+  }
+  return {version:1,runId:value.runId,conversationId:value.conversationId,operations};
 }

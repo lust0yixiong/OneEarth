@@ -44,13 +44,19 @@ function savedTab(
   };
 }
 
-export function savedWebDocument(reference: AnswerReference, message: Message): EvidenceDocument | undefined {
+export function numberedAnswerReference(message:Message,number?:number){
+  if(number===undefined)return;
+  return message.answerReferenceFacts?.find(fact=>fact.citationNumber===number);
+}
+export function savedWebDocument(reference: AnswerReference, message: Message, number?:number): EvidenceDocument | undefined {
   if (reference.kind !== "web") return;
   const url=webUrl(reference.url);
   if (!url) return;
   const {href}=url;
-  const hit=message.answerNotes?.webSources?.find(item=>webUrl(item.url)?.href===href && hasReadWebExcerpt(item));
-  if (!hasReadWebExcerpt(hit)) return;
+  const numbered=message.answerReferenceFacts?.length;
+  const hit=numbered?numberedAnswerReference(message,number)?.savedSource:
+    message.answerNotes?.webSources?.find(item=>webUrl(item.url)?.href===href && hasReadWebExcerpt(item));
+  if(!hasReadWebExcerpt(hit)||webUrl(hit.url)?.href!==href)return;
   const excerpt=hit.pageExcerpt;
   const landing=webUrl(hit.landingUrl);
   const publisherUrl=landing && landing.href!==href ? landing.href : undefined;
@@ -70,9 +76,11 @@ export function savedWebDocument(reference: AnswerReference, message: Message): 
         {stage:row.stage,readAt:row.readAt,truncated:row.excerptTruncated,publisherUrl}));
     }
   }
-  addSavedMaterials(hit.priorEvidence,"此前记录");
-  addSavedMaterials(message.conversationEvidence,"另存材料");
+  if(!numbered){
+    addSavedMaterials(hit.priorEvidence,"此前记录");
+    addSavedMaterials(message.conversationEvidence,"另存材料");
+  }
   const material=webMaterial(href)?.label;
-  return {id:"saved-web:"+message.id+":"+href,title:reference.title || url.hostname,
+  return {id:"saved-web:"+message.id+":"+(numbered?number+":":"")+href,title:reference.title || url.hostname,
     scope:material?"已保存依据 · "+material:"已保存依据",source:url.hostname,url:href,tabs};
 }

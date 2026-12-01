@@ -97,3 +97,22 @@ export function readWorkspaceResearchState(value:unknown,conversationId:string):
   if(range)return {conversationId,revision:value.revision,actionId:value.actionId,
     range:{scope:{...range.scope,conditionRevision:value.revision}}};
 }
+
+export type WorkspaceResearchOperationView={conversationId:string;actionId:string;operationId:string;stepId:string} & (
+  | {status:"accepted"}
+  | {status:"applied";state:WorkspaceResearchState}
+  | {status:"rejected";error:string;code:string;state?:WorkspaceResearchState}
+);
+export function readWorkspaceResearchOperationView(value:unknown,conversationId:string,actionId:string):WorkspaceResearchOperationView|undefined{
+  if(!object(value)||value.conversationId!==conversationId||value.actionId!==actionId||!id(value.operationId)||!id(value.stepId))return;
+  const identity={conversationId,actionId,operationId:value.operationId,stepId:value.stepId};
+  if(value.status==="accepted")return {...identity,status:"accepted"};
+  if(value.status==="applied"){
+    const state=readWorkspaceResearchState(value.state,conversationId);
+    if(state&&state.actionId===actionId)return {...identity,status:"applied",state};
+  }
+  if(value.status==="rejected"&&typeof value.error==="string"&&typeof value.code==="string"){
+    const state=value.state===undefined?undefined:readWorkspaceResearchState(value.state,conversationId);
+    if(value.state===undefined||state)return {...identity,status:"rejected",error:value.error,code:value.code,...(state?{state}:{})};
+  }
+}

@@ -1,10 +1,15 @@
+import {runtimeActionRegistrySchema} from "./runtime-action-registry";
+import {nativeRuntimeActionSchema} from "./native-executors/checkpoint";
+import {workspaceCollectionSnapshotsSchema} from "./workspace-collection-snapshots";
+import {runtimeActionSchema} from "./runtime-action-admission";
+import {cancelledWorkspaceDiscoveryResult} from "./workspace-discovery-cancellation";
 import {finishAgUi,projectAgUiProgress,projectAgUiResearchProgress,projectAgUiSummary,readAgUiResearchProgress} from "./ag-ui-persistence";
 import type {RuntimePhase,RemoteStop} from "../src/domain/runtime-status";
 import {randomUUID} from "node:crypto";
 import {runtimeTaskLease,runtimeTaskLeaseMs,runtimeStepConcurrency,type RuntimeTaskLease} from "./runtime-task-lease";
 import type { PoolClient } from "pg";
 import { productDatabase } from "./product-database";
-import { cancellationReceipt,TaskConflict,type ResearchExecutionReceipt,type TaskStore,type Task,type Payload,type TaskStatus } from "./task-store";
+import { cancellationReceipt,TaskConflict,type CancelledStepQuery,type ResearchExecutionReceipt,type TaskStore,type Task,type Payload,type TaskStatus } from "./task-store";
 import {conversationHistorySchema, postgresConversationHistory} from "./postgres-conversation-history";
 import {chatSchema, claimClarificationAnswer, lockRuntimeSubmission, postgresChatMessages, submissionFingerprint, type PostgresChatMessages} from "./postgres-chat-messages";
 import {cataloguePresentationSchema,postgresCataloguePresentation,type CataloguePresentationStore} from "./postgres-catalogue-presentation";
@@ -74,6 +79,10 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         await db.query(workspaceEffectsSchema);
         await db.query(conversationHistorySchema);
         await db.query(runtimeOperationsSchema);
+        await db.query(runtimeActionSchema);
+        await db.query(workspaceCollectionSnapshotsSchema);
+        await db.query(runtimeActionRegistrySchema);
+        await db.query(nativeRuntimeActionSchema);
       }else{
         await db.query(`
           CREATE TABLE IF NOT EXISTS discovery_findings (
@@ -171,7 +180,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         if(retained)payload={...payload,result:retained};
       }
       if(namespace==="runtime"){
-        if(status==="cancelled")await cancelWorkspaceEffect(db,id);
+        if(status==="cancelled"){await cancelWorkspaceEffect(db,id);await runtimeOperationTransactions.cancelForRunInTransaction(db,id,operation=>{const result=cancelledWorkspaceDiscoveryResult(operation);return result?{result}:undefined;});}
         await finishAgUi(db,id,status,payload);
       }
       await write(db,id,{...payload,...(namespace==="runtime"?{runtimePhase:{phase:status}}:{})},now);
@@ -285,7 +294,11 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     ...(namespace==="runtime"?{
       researchProgress:(id:string)=>readAgUiResearchProgress(pool,id),
       async runtimeStatus(id:string){
-        const {rows:[latest]}=await pool.query<{phase:RuntimePhase}>("SELECT payload->'runtimePhase' AS phase FROM runtime_events WHERE id=$1 AND payload ? 'runtimePhase' ORDER BY seq DESC LIMIT 1",[id]);
+        const {rows:[latest]}=await pool.query<{phase:RuntimePhase}>(`SELECT payload->'runtimePhase' AS phase FROM (
+          SELECT seq,payload FROM runtime_events WHERE id=$1
+          UNION ALL SELECT e.seq,e.payload FROM runtime_chat_events e
+          JOIN runtime_chat_messages m ON m.id=e.id WHERE e.id=$1 AND m.status='planning'
+        ) events WHERE payload ? 'runtimePhase' ORDER BY seq DESC LIMIT 1`,[id]);
         const {rows}=await pool.query<{discoveryTaskId:string;state:RemoteStop["state"];remoteState?:string}>(`SELECT discovery_id AS "discoveryTaskId",state,remote_state AS "remoteState" FROM runtime_remote_stops WHERE task_id=$1 ORDER BY CASE state WHEN 'pending' THEN 0 WHEN 'unconfirmed' THEN 1 ELSE 2 END,updated DESC`,[id]);
         const receipts=rows.map(({remoteState,...receipt})=>({...receipt,...(remoteState?{remoteState}:{})}));
         const phase=latest?.phase??((await get(id))?.status);
@@ -294,16 +307,24 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
       async recordRemoteStop(id:string,receipt:RemoteStop){return transaction(async db=>{
         const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">>("SELECT task_type FROM runtime_tasks WHERE id=$1 AND status='cancelled' FOR UPDATE",[id]);
         if(!task)return false;
+        const checkedAt=Date.now();
         const changed=await db.query(`INSERT INTO runtime_remote_stops VALUES($1,$2,$3,$4,$5) ON CONFLICT(task_id,discovery_id) DO UPDATE SET state=EXCLUDED.state,remote_state=EXCLUDED.remote_state,updated=EXCLUDED.updated
-          WHERE runtime_remote_stops.state<>'confirmed' AND (runtime_remote_stops.state,runtime_remote_stops.remote_state) IS DISTINCT FROM (EXCLUDED.state,EXCLUDED.remote_state)`,[id,receipt.discoveryTaskId,receipt.state,receipt.remoteState??null,Date.now()]);
-        if(!changed.rowCount)return false;
+          WHERE runtime_remote_stops.state<>'confirmed' AND (runtime_remote_stops.state,runtime_remote_stops.remote_state) IS DISTINCT FROM (EXCLUDED.state,EXCLUDED.remote_state)`,[id,receipt.discoveryTaskId,receipt.state,receipt.remoteState??null,checkedAt]);
+        if(!changed.rowCount){
+          if(receipt.state==="unconfirmed")await db.query("UPDATE runtime_remote_stops SET updated=$3 WHERE task_id=$1 AND discovery_id=$2 AND state='unconfirmed'",[id,receipt.discoveryTaskId,checkedAt]);
+          return false;
+        }
         if(task.task_type!=="operation"){
           const pending=(await db.query("SELECT 1 FROM runtime_remote_stops WHERE task_id=$1 AND state='pending' LIMIT 1",[id])).rowCount;
           await write(db,id,{remoteStop:receipt,runtimePhase:{phase:pending?"cancel-pending":"cancelled"}});
         }
         return true;
       });},
-      async pendingRemoteStops(){return (await pool.query<{id:string;discoveryTaskId:string}>(`SELECT task_id AS id,discovery_id AS "discoveryTaskId" FROM runtime_remote_stops WHERE state='pending' ORDER BY updated LIMIT 16`)).rows;},
+      async dueRemoteStops(retryBefore:number,id?:string){
+        return (await pool.query<{id:string;discoveryTaskId:string}>(`SELECT task_id AS id,discovery_id AS "discoveryTaskId" FROM runtime_remote_stops
+          WHERE (state='pending' OR (state='unconfirmed' AND updated<=$1)) AND ($2::uuid IS NULL OR task_id=$2)
+          ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END,updated,task_id,discovery_id LIMIT 16`,[retryBefore,id??null])).rows;
+      },
       async renewLease(lease:RuntimeTaskLease){return !!(await pool.query("UPDATE runtime_tasks SET lease_until=$4 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND status='running' AND lease_until>$5",[lease.id,lease.owner,lease.fence,Date.now()+runtimeTaskLeaseMs,Date.now()])).rowCount;},
       async releaseLease(lease:RuntimeTaskLease){owned.delete(lease.id);await pool.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]);},
       async step(id:string){return (await pool.query<{checkpoint:Payload}>("SELECT checkpoint FROM runtime_steps WHERE id=$1",[id])).rows[0]?.checkpoint;},
@@ -332,9 +353,13 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         await db.query("INSERT INTO runtime_steps VALUES($1,$2::jsonb,$3) ON CONFLICT(id) DO UPDATE SET checkpoint=EXCLUDED.checkpoint,wake_at=EXCLUDED.wake_at",[id,JSON.stringify(checkpoint),wakeAt]);
         const now=Date.now();await db.query("UPDATE runtime_tasks SET updated=$2,lease_owner=NULL,lease_until=NULL WHERE id=$1",[id,now]);if(event)await write(db,id,event,now);return true;
       });},
-      async cancelledSteps(){const {rows}=await pool.query<{id:string;body:string;checkpoint:Payload}>(`SELECT t.id,t.body,s.checkpoint FROM runtime_steps s JOIN runtime_tasks t ON t.id=s.id
+      async cancelledSteps(query?:CancelledStepQuery){const {rows}=await pool.query<{id:string;body:string;checkpoint:Payload}>(`SELECT t.id,t.body,s.checkpoint FROM runtime_steps s JOIN runtime_tasks t ON t.id=s.id
         WHERE t.status='cancelled' AND (t.task_type='run' OR s.checkpoint->>'kind'=$1)
-          AND (s.checkpoint->'cancellation'->>'reconciled') IS DISTINCT FROM 'true' ORDER BY t.updated LIMIT 20`,[workspaceDiscoveryStepKind]);
+          AND (s.checkpoint->'cancellation'->>'reconciled') IS DISTINCT FROM 'true'
+          AND ($2::text[] IS NULL OR s.checkpoint->>'kind'=ANY($2))
+          AND ($3::bigint IS NULL OR (CASE WHEN jsonb_typeof(s.checkpoint#>'{cancellation,nextCheckAt}')='number'
+            THEN (s.checkpoint#>>'{cancellation,nextCheckAt}')::numeric ELSE 0 END)<=$3)
+        ORDER BY t.updated,t.id LIMIT 20`,[workspaceDiscoveryStepKind,query?.kinds??null,query?.checkAt??null]);
         return rows.map(row=>({id:row.id,body:JSON.parse(row.body),checkpoint:row.checkpoint}));},
     }:{}),
     async recoverInterrupted(){

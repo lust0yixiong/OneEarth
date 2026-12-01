@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {mergeTaskLifecycle,readTaskLifecycle} from "./task-lifecycle-client";
+import {describeRemoteStops,mergeTaskLifecycle,readTaskLifecycle} from "./task-lifecycle-client";
 import {mergeMessages} from "./session-storage";
 import type {Message} from "./types";
 
@@ -25,3 +25,17 @@ test("the read-side parser prefers a complete remote stop list to its summary an
     remoteStops:[{discoveryTaskId:"a",state:"confirmed"},{discoveryTaskId:"b",state:"pending"}],
   }),{runtimePhase:{phase:"waiting-discovery"},remoteStops:[{discoveryTaskId:"a",state:"confirmed"},{discoveryTaskId:"b",state:"pending"}]});
 });
+
+test("the cancellation label reflects the observed remote outcome",()=>{
+  const remote=(remoteState:string)=>({discoveryTaskId:"original",state:"confirmed" as const,remoteState});
+  assert.equal(describeRemoteStops([remote("TASK_STATE_COMPLETED")])?.label,"远端终态已核实");
+  assert.equal(describeRemoteStops([remote("TASK_STATE_CANCELED")])?.label,"远端已确认取消");
+  assert.equal(describeRemoteStops([remote("TASK_STATE_CANCELED"),{discoveryTaskId:"other",state:"unconfirmed"}])?.state,"unconfirmed");
+  assert.equal(describeRemoteStops(),undefined);
+});
+
+ test("an unknown dispatched model result is a recoverable lifecycle fact, not a terminal",()=>{
+  const waiting=readTaskLifecycle({runtimePhase:{phase:"waiting-executor"}});
+  assert.deepEqual(waiting,{runtimePhase:{phase:"waiting-executor"}});
+  assert.deepEqual(mergeTaskLifecycle(waiting,{runtimePhase:{phase:"cancelled"}}),{runtimePhase:{phase:"cancelled"}});
+ });

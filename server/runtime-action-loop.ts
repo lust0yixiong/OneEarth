@@ -1,0 +1,423 @@
+import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
+import {buildRuntimeWebTargets} from "./workspace-web-research";
+import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
+import {hasMapControlGrant} from "./workspace-control-action";
+import {RuntimeActionExecutionStopped} from "./runtime-action-adapter-contract";
+import {AgUiInputError} from "./ag-ui-input";
+import {readOriginalRuntimeReceipts} from "./runtime-action-receipt-read";
+import {discoveryActionDomain} from "./workspace-discovery-action-domain";
+import {readWorkspaceResearchObservation} from "../src/domain/workspace-research-state";
+import {modelObservationEvidence} from "./observation-research-contract";
+import {ModelRequestNotSent} from "./model-request-delivery";
+import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
+import {lockWorkspaceResearchState,WorkspaceResearchConflict} from "./workspace-research-state";
+import {randomUUID} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
+import type {RuntimeAction,RuntimeActionReceipt} from "../src/domain/runtime-action";
+import {validWorkspaceDiscoveryKey,readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+import {createRuntimeActionRegistry,flashRuntimeActionAdapters,type RuntimeActionRegistry} from "./runtime-action-registry";
+import type {RuntimeActionAdapterInput,RuntimeActionAdapterResult,RuntimeActionPriorCall} from "./runtime-action-adapter-contract";
+import {verifyRuntimeExecutorSelectedContext,validateRuntimeExecutorInputs} from "./runtime-executor-input";
+import {spatialCoverageClient} from "./spatial-coverage-client";
+import {bindRuntimeDatasets,datasetFactReference} from "./runtime-dataset-input";
+import {buildObservationTargets,workspaceObservationReference,assertObservationContextGranted,ObservationAuthorizationChanged,bindObservationHistory,workspaceObservationHistoryReference} from "./workspace-observation-action";
+import {bindAnswerReferences} from "./executor-answer-references";
+import {hasReadWebExcerpt} from "../src/domain/web-preview";
+import type {AnswerNotes,AnswerReference,AnswerReferenceFact,DiscoveryResponse} from "../src/domain/types";
+import type {CaseObservationBinding} from "./runtime-case-observation";
+import type {LayerObservationBinding} from "./runtime-layer-observation";
+import type {RuntimeActionContext,RuntimeActionDomains,ExecutorBinding} from "./runtime-action-domain";
+import {runtimeActionAdmission,resolveRuntimeAction,lockActionRun,runtimeActionDigest} from "./runtime-action-admission";
+import {runtimeActionAdapterRevision,RuntimeActionDecisionInvalid,RuntimeActionPhaseUnsupported,assertRuntimeActionPhase,type RuntimeActionDecision} from "./runtime-action-executor";
+import {runtimeActionCheckpointKind,actionSessionForRun} from "./runtime-action-session";
+import {executorAuthorizedSources,executorAccessHash,readExecutorAuthority,type ExecutorSourceRequest} from "./executor-run-authority";
+import {modelExecutionContext} from "./model-execution-context";
+import type {PostgresChatMessages} from "./postgres-chat-messages";
+import type {RuntimeOperationsStore,RuntimeOperation} from "./runtime-operations";
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
+import type {WorkspaceResearchStateStore} from "./workspace-research-state";
+import {TaskParked,TaskConflict,type TaskStore,type Payload} from "./task-store";
+import {validateTurnStructure} from "./runtime-input";
+import type {ChatPreparation} from "./runtime-chat-channel";
+import {workspaceDiscoveryReply} from "./ag-ui-persistence";
+import {assertPublicAnswerSafe} from "./public-answer-stream";
+import {ModelCapacityUnavailable} from "./runtime-model-capacity";
+
+type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
+type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
+export {discoveryActionDomain} from "./workspace-discovery-action-domain";
+export type ActionTargetBuilder=(db:import("pg").PoolClient,body:RuntimeTurnInput,accessHash:string)=>Promise<Partial<Pick<RuntimeActionContext,"rangeTargets"|"catalogueTargets"|"catalogueQueryTargets">>>;
+export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains,targetBuilder:ActionTargetBuilder,phaseContext?:(context:RuntimeActionContext,all:RuntimeOperation[],phase:number)=>Promise<RuntimeActionContext>,transport?:typeof import("node:https").request,registry:RuntimeActionRegistry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport))){
+ const operations=tasks.operations,admission=runtimeActionAdmission(operations,[discoveryActionDomain,...domains]);
+ const inFlight=new Map<string,ExecutorBinding>();
+ // postgresTaskStore completes runtime migrations under the shared startup lock.
+ // Loop assembly must not reacquire schema locks after that transaction commits.
+ const enabled=(body:RuntimeTurnInput)=>!!body.serverRuntimeAction||process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED==="true"&&process.env.ONEEARTH_ACTION_ADMISSION_ENABLED!=="false"&&!body.serverProductClarification;
+ const readCall=(session:string,phase:number)=>operations.transaction(async db=>(await db.query<Call>("SELECT input,decision,ready,error,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=$2",[session,phase])).rows[0]);
+ async function sessionOps(session:string){
+  return operations.transaction(async db=>{
+   const rows=await db.query<{operation_id:string}>("SELECT operation_id FROM runtime_action_admissions WHERE context#>>'{executorBinding,sessionId}'=$1 ORDER BY context->>'actionId'",[session]);
+   const all:RuntimeOperation[]=[];for(const row of rows.rows){const op=await operations.readInTransaction(db,row.operation_id);if(op)all.push(op);}
+   return all.sort((a,b)=>Number(a.input.executorCycle)-Number(b.input.executorCycle)||Number(a.input.executorCallOrder)-Number(b.input.executorCallOrder));
+  });
+ }
+ function finalPayload(context:RuntimeActionContext,all:RuntimeOperation[],message:string,extra:Payload={}):Payload{
+  assertPublicAnswerSafe(message);
+  const materials=[...(context.body?.serverExecutorInput?.materials??[]).map((r,i)=>workspaceDiscoveryReply(context.body!.serverExecutorInput!.materialContexts?.[i]?.operationId??r.batchId,r)),...all.filter(op=>op.kind==="discover-materials").flatMap(op=>{
+   const result=readWorkspaceDiscoveryResult(op.result?.result);return result?[workspaceDiscoveryReply(op.operationId,result)]:[];
+  })].filter((m,i,list)=>list.findIndex(v=>v.workspaceDiscovery.operationId===m.workspaceDiscovery.operationId)===i),latest=materials.at(-1);
+  const catalogueResults=all.flatMap(op=>{const receipt=admission.receipt(op);return receipt?.capability==="query_catalogue"&&receipt.result?.catalogue?[{source:{operationId:op.operationId,accessRunId:op.runId??op.operationId},result:receipt.result.catalogue}]:[];});
+  const catalogueSource=all.filter(op=>admission.receipt(op)?.capability==="query_catalogue"&&(admission.receipt(op) as Extract<RuntimeActionReceipt,{capability:"query_catalogue"}>).result?.catalogue).at(-1);
+  const catalogue=catalogueSource?(admission.receipt(catalogueSource) as Extract<RuntimeActionReceipt,{capability:"query_catalogue"}>).result?.catalogue:undefined;
+  const quoted=context.body?.serverExecutorInput?.selectedContext?.answerReferences??[];
+  const datasets=context.body?.serverExecutorInput?.selectedContext?.datasets??[];
+  const catalogueNotes=catalogue?.answerNotes;
+  const observations=[...all.flatMap(op=>{const ref=workspaceObservationReference(op);return ref?[ref]:[];}),...(context.observationHistory??[]).map(workspaceObservationHistoryReference)].filter((ref,index,all)=>all.findIndex(other=>other.id===ref.id)===index);
+  let answerNotes:AnswerNotes|undefined=latest?{...latest.answerNotes,
+   references:[...(catalogueNotes?.references??[]),...materials.flatMap(m=>m.answerNotes.references)],
+   webSources:[...(catalogueNotes?.webSources??[]),...materials.flatMap(m=>m.answerNotes.webSources)]}:catalogueNotes;
+  if(observations.length){
+   const base=answerNotes??{sources:[],limitation:"观测依据来自已核原文件读据。",followUp:"",reviewed:observations.length,elapsedMs:0,executor:"运行时受权执行器"};
+   answerNotes={...base,references:[...(base.references??[]),...observations]};
+  }
+  if(quoted.length||datasets.length){
+   const identity=(ref:AnswerReference)=>ref.kind==="web"?ref.url:ref.id;
+   const archiveNotes:AnswerNotes={sources:[],limitation:datasets.length?"出处来自本轮核对的目录元数据或本会话原答复；未读取原文件。":"出处来自本会话原答复的已保存记录。",followUp:"",reviewed:quoted.length+datasets.length,elapsedMs:0,executor:"原出处记录"};
+   const base=answerNotes??archiveNotes;
+   const originalReferences=quoted.map(item=>item.reference);
+   const datasetReferences=datasets.filter(fact=>!quoted.some(item=>item.datasetMetadata?.id===fact.id&&
+    item.datasetMetadata.contentDigest===fact.contentDigest)).map(datasetFactReference);
+   const references=[...originalReferences,...datasetReferences];
+   const savedWeb=quoted.flatMap(item=>item.savedSource?[item.savedSource]:[]);
+   const deliveryReferences=context.citationReferences?.map(item=>item.reference)??
+    [...references,...(base.references??[]).filter(ref=>!references.some(selected=>identity(selected)===identity(ref)))];
+   answerNotes={...base,
+    references:deliveryReferences,
+    webSources:[...savedWeb,...(base.webSources??[]).filter(hit=>!savedWeb.some(saved=>saved.url===hit.url))]};
+  }
+  const freshWeb=context.citationReferences?context.webCitationFacts??[]:workspaceWebCitations(context,all,answerNotes?.references?.length??0);
+  if(freshWeb.length){
+   const base=answerNotes??{sources:[],limitation:"网页出处按原回执标明读取程度。",followUp:"",reviewed:freshWeb.length,elapsedMs:0,executor:"运行时受权执行器"};
+   const references=context.citationReferences?.map(item=>item.reference)??[...(base.references??[]),...freshWeb.map(fact=>fact.reference)];
+   answerNotes={...base,references,webSources:[...(base.webSources??[]),...freshWeb.flatMap(fact=>fact.savedSource?[fact.savedSource]:[])]};
+  }
+  const answerReferenceFacts=[...quoted,...freshWeb];
+  return {runtimeActionSession:true,result:{...catalogue,...latest,message,...(catalogueResults.length?{catalogueResults}:{}),...(catalogueSource?{catalogueSource:{operationId:catalogueSource.operationId,accessRunId:catalogueSource.runId??catalogueSource.operationId}}:{}),workspaceDiscoveries:materials.map(m=>m.workspaceDiscovery),runtimeActionReceipts:all.flatMap(op=>{const r=admission.receipt(op);return r?[r]:[];}),
+   ...(answerNotes?{answerNotes}:{}),...(answerReferenceFacts.length?{answerReferenceFacts}:{}),...(datasets.length?{datasetMetadata:datasets}:{}),...extra}};
+ }
+ function workspaceWebCitations(context:RuntimeActionContext,all:RuntimeOperation[],offset:number):AnswerReferenceFact[]{
+  const binding=context.executorBinding;
+  if(!binding)return [];
+  const acquired=all.flatMap(op=>{
+   const receipt=admission.receipt(op);
+   return receipt?.capability==="research_web"?receipt.result?.searches.flatMap(run=>run.hits.map(hit=>({
+    hit,workspaceWebReceipt:{operationId:receipt.operationId,stepId:receipt.stepId},
+   })))??[]:[];
+  });
+  const alreadyRead=new Set(acquired.filter(({hit})=>hasReadWebExcerpt(hit)).map(({hit})=>hit.url));
+  const distinct=new Map(acquired.filter(({hit})=>hasReadWebExcerpt(hit)||!alreadyRead.has(hit.url)).map(entry=>{
+   const {hit}=entry;
+   return [JSON.stringify([hit.url,hit.stage,hit.pageExcerpt,hit.locatorResults]),entry];
+  }));
+  return [...distinct.values()].slice(0,24).map(({hit,workspaceWebReceipt},index)=>{
+   const number=offset+index+1,reference:AnswerReference={kind:"web",url:hit.url,title:hit.title,sourceChannel:"web",referenceType:hit.referenceType??"web"};
+   return {sourceRunId:binding.originRunId,sourceTurnId:binding.originTurnId,number,citationNumber:number,reference,workspaceWebReceipt,
+    ...(hasReadWebExcerpt(hit)?{savedSource:hit}:{})};
+  });
+ }
+ function observationRefusal(all:RuntimeOperation[],error:ObservationAuthorizationChanged):Payload{
+  return {runtimeActionSession:true,error:error.message,code:error.code,result:{message:"原观测模型权限已变化，本轮未再次发布受限内容。原操作记录已保留。",retainedOperationIds:all.map(op=>op.operationId)}};
+ }
+ async function deliver(context:RuntimeActionContext,all:RuntimeOperation[],message:string,extra:Payload={}):Promise<Payload>{
+  try{await assertObservationContextGranted(context);}catch(error){if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);throw error;}
+  return Object.hasOwn(extra,"error")?{...finalPayload(context,all,message),...extra}:finalPayload(context,all,message,extra);
+ }
+ function withCitationReferences(context:RuntimeActionContext,all:RuntimeOperation[],originalCall?:Call):RuntimeActionContext{
+  if(!context.body?.serverExecutorInput?.selectedContext?.answerReferences?.length&&!context.body?.serverExecutorInput?.selectedContext?.datasets?.length&&!context.observationHistory?.length&&!all.some(op=>workspaceObservationReference(op)||op.kind==="research-web"&&op.result?.webResearch))return context;
+  if(originalCall){
+   const saved=(originalCall.input as {context?:RuntimeActionContext}).context;
+   return saved?.citationReferences?{...context,citationReferences:saved.citationReferences,...(saved.webCitationFacts?{webCitationFacts:saved.webCitationFacts}:{})}:context;
+  }
+  const result=finalPayload(context,all,"原出处。").result as DiscoveryResponse;
+  const citationReferences=(result.answerNotes?.references??[]).map((reference,index)=>{
+   const number=index+1,quoted=result.answerReferenceFacts?.find(item=>item.citationNumber===number);
+   const metadata=quoted?quoted.datasetMetadata:reference.kind==="asset"?result.datasetMetadata?.find(item=>item.id===reference.id):undefined;
+   return {number,reference,...(metadata?{dataset:{publishedVersion:metadata.publishedVersion,contentDigest:metadata.contentDigest}}:{}),
+    ...(quoted?.workspaceWebReceipt||quoted?.savedSource?{webEvidence:{stage:quoted.savedSource?.stage,...quoted.workspaceWebReceipt}}:{})};
+  });
+  const webCitationFacts=result.answerReferenceFacts?.filter(fact=>fact.workspaceWebReceipt&&!fact.origin&&fact.sourceRunId===context.executorBinding?.originRunId&&fact.sourceTurnId===context.executorBinding?.originTurnId)??[];
+  return {...context,citationReferences,...(webCitationFacts.length?{webCitationFacts}:{})};
+ }
+ async function queue(db:import("pg").PoolClient,id:string,phase:number){return tasks.chat.handoffRuntimeActionInTransaction(db,id,{kind:runtimeActionCheckpointKind,phase},Date.now());}
+ async function settle(id:string,body:RuntimeTurnInput,phase:number,context:RuntimeActionContext,decision:RuntimeActionDecision,recovering=false){
+  const binding=body.serverRuntimeAction!.binding;
+  if(decision.kind!=="operations")return;
+  assertRuntimeActionPhase(decision);
+  const adapter=registry.resolve(binding);if(!adapter)throw new TaskConflict("原执行器版本不可用。");
+  if(decision.operations.length>adapter.capabilities.maxOperationsPerPhase||decision.operations.filter(op=>op.action.capability==="present_catalogue").length>adapter.capabilities.maxPresentCataloguePerPhase||decision.operations.some(op=>!binding.capabilities.includes(op.action.capability)||!adapter.capabilities.actions.includes(op.action.capability)))throw new TaskConflict("所选执行器未授权这份动作决策的能力。");
+  const savedCall=await readCall(binding.sessionId,phase);
+  for(let index=0;index<decision.operations.length;index++){
+   const spec=decision.operations[index],callId=(binding.adapter.revision===runtimeActionAdapterRevision?"flash":"phase")+"."+phase+"."+index;
+   if(!binding.capabilities.includes(spec.action.capability))throw new TaskConflict("原执行器能力快照未授权此动作。");
+   const action=resolveRuntimeAction(spec.action,context),target=spec.action.capability==="find_materials"||spec.action.capability==="set_map_control"||spec.action.capability==="workspace_collection"||spec.action.capability==="research_web"?undefined:spec.action.capability==="navigate_map"?context.navigationTargets?.[spec.action.targetRef]:context.rangeTargets?.[(spec.action as {targetRef:string}).targetRef];
+   const hash=runtimeActionDigest({sessionId:binding.sessionId,phase,callId});
+   const actionId=hash.slice(0,8)+"-"+hash.slice(8,12)+"-5"+hash.slice(13,16)+"-a"+hash.slice(17,20)+"-"+hash.slice(20,32);
+   const opContext={...context,operationId:randomUUID(),stepId:randomUUID(),actionId,request:spec.action,
+    confirmed:spec.action.capability==="find_materials"||spec.action.capability==="query_catalogue"||spec.action.capability==="read_observation"||spec.action.capability==="research_web"||spec.action.capability==="set_map_control"&&hasMapControlGrant(body.query,spec.action.action,context.body?.context.workspaceView)||action.capability==="workspace_collection"&&hasWorkspaceCollectionGrant(body.query,action.target,context.body?.context.workspaceCollection?.batch?.visibleIds)||target?.explicitlyAuthorized===true,originRunId:binding.originRunId,turnId:binding.originTurnId};
+   const identity="executor:"+binding.sessionId+":"+phase+":"+callId;
+   const old=await operations.transaction(db=>admission.lookup(db,identity,opContext,action));
+   if(old)continue;
+   await domains.find(d=>d.capabilities.includes(action.capability))?.preflight?.(opContext,action);
+   await operations.transaction(async db=>{
+    await lockActionRun(db,id,body.conversationId,body.turnId,recovering);
+    const active=await actionSessionForRun(db,id);
+    if(phase===0&&!(await db.query("SELECT 1 FROM runtime_action_admissions WHERE context#>>'{executorBinding,sessionId}'=$1 LIMIT 1",[binding.sessionId])).rowCount){
+     const current=await lockWorkspaceResearchState(db,body.conversationId);
+     if(current.revision!==context.frozen.researchRevision||context.frozen.scope!==undefined&&!isDeepStrictEqual(current.range?.scope,context.frozen.scope))throw new WorkspaceResearchConflict(current);
+    }
+    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
+    const op=await admission.admit(db,identity,opContext,action,{executorCycle:phase,executorCallOrder:index,executorCallId:callId,executorCompletion:spec.completion,executorCancelScope:spec.cancelScope,
+     executorSessionId:binding.sessionId,runtimeActionStepId:opContext.stepId,...(savedCall?.metadata?.native?{nativeExecutorCall:savedCall.metadata.native.toolCalls.find(call=>call.operationIndex===index),nativeSessionId:savedCall.metadata.native.sessionId,nativeTurnId:savedCall.metadata.native.turnId}:{})});
+    if(id!==binding.originRunId)await operations.linkRunInTransaction(db,op.operationId,{runId:id,conversationId:body.conversationId,turnId:body.turnId});
+    await queue(db,id,phase);
+   });
+  }
+  await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,recovering);await db.query("UPDATE runtime_action_calls SET ready=true WHERE session_id=$1 AND phase=$2",[binding.sessionId,phase]);await queue(db,id,phase);});
+ }
+ const phaseContextFor=(context:RuntimeActionContext,all:RuntimeOperation[],phase:number)=>phaseContext?phaseContext(context,all,phase):Promise.resolve(context);
+ const callInput=(binding:ExecutorBinding,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],humanAnswer:unknown,requestedReceipts?:RuntimeActionReceipt[])=>JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...(requestedReceipts?{requestedReceipts}:{})}));
+ async function priorCalls(sessionId:string,phase:number){return operations.transaction(async db=>(await db.query<RuntimeActionPriorCall>("SELECT phase,input,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase<$2 ORDER BY phase",[sessionId,phase])).rows);}
+
+ async function requestedReceipts(binding:ExecutorBinding,phase:number,prior?:RuntimeActionPriorCall[]){
+  const rows=prior??await priorCalls(binding.sessionId,phase),last=rows.at(-1);
+  return last?.decision?.kind==="read_receipts"?readOriginalRuntimeReceipts(binding,rows,last.decision.references,phase):undefined;
+ }
+ async function advanceRead(id:string,body:RuntimeTurnInput,phase:number,decision:Extract<RuntimeActionDecision,{kind:"read_receipts"}>,recovering=false){
+  const binding=body.serverRuntimeAction!.binding,prior=await priorCalls(binding.sessionId,phase);
+  if(binding.adapter.revision===runtimeActionAdapterRevision)throw new TaskConflict("原执行器版本未注册内部回执读取。");
+  readOriginalRuntimeReceipts(binding,prior,decision.references,phase);
+  await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,recovering);await db.query("UPDATE runtime_action_calls SET ready=true WHERE session_id=$1 AND phase=$2",[binding.sessionId,phase]);await queue(db,id,phase+1);});
+ }
+ function phaseReceipts(all:RuntimeOperation[],phase:number){
+  const receipts:RuntimeActionReceipt[]=[];
+  const previous=Math.max(-1,...all.filter(op=>Number(op.input.executorCycle)<phase).map(op=>Number(op.input.executorCycle)));
+  for(const op of all.filter(op=>op.input.executorCycle===previous&&op.input.executorCompletion!=="independent")){const r=admission.receipt(op);if(!r)return;receipts.push(r);}
+  return receipts;
+ }
+ async function decide(id:string,body:RuntimeTurnInput,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],signal:AbortSignal,allowDispatch:boolean){
+  const binding=body.serverRuntimeAction!.binding,prior=await priorCalls(binding.sessionId,phase);
+  const requested=await requestedReceipts(binding,phase,prior),input=callInput(binding,phase,context,receipts,body.serverRuntimeAction?.humanAnswer,requested);
+  const adapter=registry.resolve(binding);if(!adapter)throw new TaskConflict("原执行器版本不可用。");
+  await assertObservationContextGranted(context);
+  const adapterInput:RuntimeActionAdapterInput={binding,context,phase,callId:"phase."+phase,receipts,prior,...(requested?{requestedReceipts:requested}:{}),...(body.serverRuntimeAction?.humanAnswer!==undefined?{humanAnswer:body.serverRuntimeAction.humanAnswer}:{})};
+  // Only the runtime's typed capability refusal is a known phase outcome.
+  // Keep the exact original input and native facts; an ordinary adapter error
+  // still leaves an unconfirmed call and must never trigger another dispatch.
+  const savePhaseRefusal=async(error:RuntimeActionPhaseUnsupported)=>operations.transaction(async db=>{
+   await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);
+   const active=await actionSessionForRun(db,id);
+   if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
+   await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND decision IS NULL AND error IS NULL AND input=$4::jsonb",[binding.sessionId,phase,{error:error.message,code:error.code},input]);
+  });
+  const protectedHashes=await operations.transaction(async db=>{
+   const origin=await readExecutorAuthority(db,binding.originRunId),active=await readExecutorAuthority(db,id);
+   return [context.accessHash,origin?.access_hash,active?.access_hash,...(origin?.source_bindings??[]).map(source=>source.accessHash)].filter((v):v is string=>typeof v==="string");
+  });
+  assertRuntimeActionPrivateInput(input,protectedHashes);
+  assertRuntimeActionPrivateInput(adapterInput,protectedHashes);
+  const existing=await readCall(binding.sessionId,phase);
+  if(existing){
+   if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision)return existing.decision;
+   let recovered:RuntimeActionAdapterResult|undefined;
+   try{recovered=await adapter.recover?.(adapterInput);}catch(error){
+    if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
+    if(error instanceof RuntimeActionExecutionStopped)await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);await db.query("UPDATE runtime_action_calls SET state='stopped',error=$3,metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('executionStop',$4::jsonb) WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,{error:error.message,code:error.code,executionStop:error.facts},JSON.stringify(error.facts)]);});
+    throw error;
+   }
+   if(!recovered)return;
+   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,recovered.decision,{native:recovered.native,usage:recovered.usage}]);});return recovered.decision;
+  }
+  if(!allowDispatch)return;
+  const reserved=await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);const session=await actionSessionForRun(db,id);if(session?.session_id!==binding.sessionId)throw new TaskConflict("原模型会话已被领取。");return !!(await db.query("INSERT INTO runtime_action_calls(session_id,phase,input) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[binding.sessionId,phase,input])).rowCount;});
+  if(!reserved)return;
+  try{
+   inFlight.set(binding.sessionId,binding);
+   const result=await adapter.decide(adapterInput,signal);signal.throwIfAborted();
+   const decision=result.decision;
+   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,{native:result.native,usage:result.usage}]);});
+   await assertObservationContextGranted(context);
+   return decision;
+  }catch(error){
+   if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
+   if(error instanceof RuntimeActionExecutionStopped)await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='stopped',error=$3,metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('executionStop',$4::jsonb) WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,{error:error.message,code:error.code,executionStop:error.facts},JSON.stringify(error.facts)]);});
+   if(error instanceof RuntimeActionDecisionInvalid||error instanceof ModelRequestNotSent)await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,{error:error.message,code:error instanceof ModelRequestNotSent?error.code:"EXECUTOR_DECISION_INVALID",...(error instanceof ModelRequestNotSent?{modelDelivery:{state:"not-sent",reason:error.reason,stage:error.stage}}:{})}]);});
+   if(error instanceof ModelCapacityUnavailable)await operations.transaction(db=>db.query("DELETE FROM runtime_action_calls WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase]));
+   throw error;
+  }finally{inFlight.delete(binding.sessionId);}
+ }
+ async function run(id:string,body:RuntimeTurnInput,phase:number,signal:AbortSignal,allowDispatch=true):Promise<Payload|TaskParked>{
+  const data=body.serverRuntimeAction!;if(!data||!registry.resolve(data.binding))return {error:"原执行器版本不可用。",code:"EXECUTOR_RESUME_ADAPTER_UNAVAILABLE"};
+  const session=await operations.transaction(db=>actionSessionForRun(db,id));if(!session||!isDeepStrictEqual(session.binding,data.binding))return {error:"原执行器会话无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"};
+  const all=await sessionOps(data.binding.sessionId),baseContext=await phaseContextFor(session.context,all,phase);
+  const durable=await readCall(data.binding.sessionId,phase),context=withCitationReferences(baseContext,all,durable);
+  const park=async()=>{const retained=finalPayload(context,all,"本轮已停止，保留已经取得的原操作资料。").result;await tasks.park?.(id,{kind:runtimeActionCheckpointKind,phase,cancelledResult:retained,failedResult:retained},Date.now()+200);return new TaskParked();};
+  const receipts=phaseReceipts(all,phase);if(!receipts)return park();
+  if(durable?.error)return deliver(context,all,"原操作结果已保留。",durable.error);
+  let decision:RuntimeActionDecision|undefined;
+  try{decision=await decide(id,body,phase,context,receipts,signal,allowDispatch);}
+  catch(error){if(error instanceof ModelCapacityUnavailable)return park();const saved=await readCall(data.binding.sessionId,phase);if(saved?.error)return deliver(context,all,"原操作结果已保留。",saved.error);if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);if(error instanceof TaskConflict)return deliver(context,all,"原操作结果已保留。",{error:error.message,code:"EXECUTOR_RESUME_BINDING_INVALID"});if(saved&&!saved.decision)return park();throw error;}
+  if(!decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"},executorRecovery:{state:"unconfirmed",code:"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"}});return park();}
+  if(decision.kind==="read_receipts"){
+   try{await advanceRead(id,body,phase,decision,!allowDispatch);}catch(error){if(error instanceof TaskConflict)return deliver(context,all,"原操作结果已保留。",{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"});throw error;}
+   if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();
+   return run(id,body,phase+1,signal,true);
+  }
+  if(decision.kind!=="operations")return deliver(context,all,decision.message,decision.kind==="clarify"?{clarification:true,clarificationPrompt:decision.prompt}:{});
+  try{await settle(id,body,phase,context,decision,!allowDispatch);}
+  catch(error){
+   if(error instanceof TaskConflict||error instanceof WorkspaceResearchConflict){
+    const refused={error:error.message,code:error instanceof WorkspaceResearchConflict||error instanceof RuntimeActionPhaseUnsupported?error.code:"EXECUTOR_ADMISSION_REJECTED"};
+    await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);await db.query("UPDATE runtime_action_calls SET error=$3 WHERE session_id=$1 AND phase=$2",[data.binding.sessionId,phase,refused]);});
+    return deliver(context,await sessionOps(data.binding.sessionId),"已保留原操作结果。",refused);
+   }
+   return park();
+  }
+  const accepted=await sessionOps(data.binding.sessionId),current=accepted.filter(op=>op.input.executorCycle===phase),saved=await readCall(data.binding.sessionId,phase);
+  if(!saved?.ready||current.length!==decision.operations.length)return park();
+  // A complete phase is sealed before the first human card can be delivered.
+  for(const op of current){
+   if(!op.currentStepId)continue;
+   const step=await operations.readStep(op.operationId,op.currentStepId);
+   if(step?.kind==="human"&&step.state==="waiting"){
+    const payload=await deliver(context,accepted,(step.request.prompt as {question:string}).question,{clarification:true,clarificationPrompt:step.request.prompt});
+    return payload.error?payload:{...payload,runtimeActionInterrupt:{operationId:op.operationId,stepId:step.stepId}};
+   }
+  }
+  const dependent=current.filter(op=>op.input.executorCompletion!=="independent");
+  if(!dependent.length)return deliver(context,accepted,"已受理"+current.length+"项独立资料查找，可在本会话资料记录查看进展和结果。");
+  if(dependent.some(op=>!["complete","failed","cancelled"].includes(op.status)))return park();
+  if(dependent.some(op=>op.status==="cancelled"))return deliver(context,accepted,"操作已取消，保留已经取得的资料。",{error:"本轮依赖的操作已取消。",code:"EXECUTOR_DEPENDENCY_CANCELLED"});
+  // Save the next phase before dispatch. Restart reads the original ledger.
+  if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();
+  return run(id,body,phase+1,signal,true);
+ }
+ return {enabled,admission,profiles:()=>registry.profiles().map(profile=>process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED==="true"&&process.env.ONEEARTH_ACTION_ADMISSION_ENABLED!=="false"?profile:{...profile,availability:{state:"unavailable" as const,reason:"当前运行时暂停新执行器轮受理；已受理原轮继续使用原版本。"}}),
+ async stopRun(id:string,reason:"cancelled"|"lease-lost"|"shutdown"){
+  const task=await tasks.get(id),body=task?JSON.parse(task.body) as RuntimeTurnInput:undefined,binding=body?.serverRuntimeAction?.binding;if(!binding)return;
+  const adapter=registry.resolve(binding);if(!adapter?.stop)return;
+  let fact;try{fact=await adapter.stop(binding,reason);}catch{fact={state:"unconfirmed",mode:adapter.capabilities.stop,supplierCancellation:"unconfirmed"};}
+  await operations.transaction(db=>db.query("UPDATE runtime_action_calls SET metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('localStop',$2::jsonb) WHERE session_id=$1",[binding.sessionId,JSON.stringify({...fact,reason})]));return fact;
+ },async stopActive(){for(const binding of inFlight.values()){
+  const adapter=registry.resolve(binding);if(!adapter?.stop)continue;
+  let fact;try{fact=await adapter.stop(binding,"shutdown");}catch{fact={state:"unconfirmed",mode:adapter.capabilities.stop,supplierCancellation:"unconfirmed"};}
+  try{await operations.transaction(db=>db.query("UPDATE runtime_action_calls SET metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('localStop',$2::jsonb) WHERE session_id=$1",[binding.sessionId,JSON.stringify({...fact,reason:"shutdown"})]));}catch{console.error("OneEarth could not persist native local shutdown confirmation");}
+ }},
+ async prepare(id:string,body:RuntimeTurnInput,key:unknown,research:Pick<WorkspaceResearchStateStore,"read">,sources?:ExecutorSourceRequest,pageHash?:string,selected?:{caseObservation?:CaseObservationBinding;layerObservation?:LayerObservationBinding}):Promise<ChatPreparation>{
+  const issue=await validateTurnStructure(tasks,body);if(issue)return {error:issue};
+  if(!validWorkspaceDiscoveryKey(key))return {error:"本轮需要原工作台操作凭据。"};
+  if(body.serverRuntimeAction){
+   assertRuntimeActionPrivateInput({query:body.query,humanAnswer:body.serverRuntimeAction.humanAnswer},[body.serverRuntimeAction.context.accessHash], [key]);
+   const original=body.serverRuntimeAction;
+   return {kind:"foreground",executorAuthority:{accessHash:executorAccessHash(key),sources:[],parentRunId:body.previousTaskId},async run(){await tasks.chat.promote(id,{kind:runtimeActionCheckpointKind},{kind:runtimeActionCheckpointKind,phase:original.phase});return {kind:"handed-off"};}};
+  }
+  if(Object.hasOwn(body,"observationCheck")||body.questionDecision!==undefined||body.clarificationReply!==undefined||body.clarificationAnswer!==undefined)throw new AgUiInputError("此补答没有可核对的原执行器会话。",422,"EXECUTOR_CONTINUATION_CAPABILITY_UNSUPPORTED");
+  const adapter=registry.select(body.config);
+  const state=await research.read(body.conversationId);
+  const actionObservation=readWorkspaceResearchObservation(body.serverWorkspaceResearchAction);
+  if(state.range&&!body.serverWorkspaceResearch&&(!actionObservation||actionObservation.expectedRevision!==state.revision))return {error:"请按原动作与修订明确采用会话研究范围。"};
+  const quotes=(body.context.attachedScope??[]).filter(item=>item.kind==="reference");
+  const answerReferences=quotes.length||sources?.answerReferenceSources
+   ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
+  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt);
+  const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference});
+  body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),
+   ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{})};
+  if(authorized.protectedObservationParent&&sources?.discoveryRunReference&&!adapter.capabilities.actions.includes("read_observation"))throw new AgUiInputError("当前执行器版本未注册受保护观测读据复用能力。",422,"EXECUTOR_OBSERVATION_HISTORY_UNSUPPORTED");
+  const observationTargets=adapter.capabilities.actions.includes("read_observation")?await buildObservationTargets(body):{};
+  const observationAuthorized=Object.keys(observationTargets).length>0;
+  const requestsOriginalObservation=/此前|先前|之前|上次|刚才|原来|原观测|原文件|沿用|继续依据|\b(?:previous|prior|earlier|original)\b/iu.test(body.query)&&
+   /观测|读据|原件|文件|NetCDF|\b(?:observation|measurement|evidence|artifact)\b/iu.test(body.query);
+  if(authorized.protectedObservationParent&&!sources?.discoveryRunReference&&!observationAuthorized&&requestsOriginalObservation)
+   throw new AgUiInputError("此浏览器无法核验原观测轮的模型读取授权。原档仍可查看，请重新附加原观测文件和版本后提问。",422,"EXECUTOR_OBSERVATION_REATTACH_REQUIRED");
+  const observationHistory=adapter.capabilities.actions.includes("read_observation")?await bindObservationHistory(operations,tasks,body,sources?.discoveryRunReference):[];
+  body.serverExecutorInput.selectedContext=await verifyRuntimeExecutorSelectedContext(body,{...selected,observationAuthorized,datasets,answerReferences:answerReferences.map(binding=>binding.fact),researchRevision:state.revision,frozenScope:body.serverWorkspaceResearch?state.range?.scope:undefined,coverage:spatialCoverageClient()});
+  if(observationHistory.length)body.serverExecutorInput.selectedContext.observationHistory=observationHistory.map(({sourceRunId,sourceTurnId,operationId,stepId,evidence})=>({sourceRunId,sourceTurnId,...(operationId?{operationId}:{}),...(stepId?{stepId}:{}),evidence:modelObservationEvidence(evidence)}));
+  validateRuntimeExecutorInputs(body,adapter.capabilities);
+  const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
+  const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&
+   !explicitDiscoverySourcePolicy(body.query)&&!releasesDiscoverySourcePolicy(body.query);
+  const offeredWeb=binding.capabilities.includes("research_web")?buildRuntimeWebTargets(body):undefined;
+  const webTargets=offeredWeb&&inheritedRestriction?{...offeredWeb,search:false}:offeredWeb;
+  const targets=await operations.transaction(db=>targetBuilder(db,body,sources?.discoveryRunReference?executorAccessHash(sources.discoveryRunReference.accessKey):executorAccessHash(key))),context:RuntimeActionContext={operationId:id,stepId:id,actionId:"session",conversationId:body.conversationId,accessHash:executorAccessHash(key),confirmed:false,body:JSON.parse(JSON.stringify(body)),pageHash,executorBinding:binding,
+   frozen:{researchRevision:state.revision,...(body.serverExecutorInput.scope?{scope:body.serverExecutorInput.scope}:{})},...targets,...(inheritedRestriction?{independentDiscoveryBlocked:true as const}:{}),...(webTargets?{webTargets}:{}),...(observationAuthorized?{observationTargets}:{}),...(observationHistory.length?{observationHistory}:{})};
+  const keys=[key,sources?.discoveryReference?.accessKey,sources?.discoveryRunReference?.accessKey,...(sources?.answerReferenceSources??[]).map(source=>source.accessKey)].filter((v):v is string=>typeof v==="string");
+  assertRuntimeActionPrivateInput({query:body.query,authorized:body.serverExecutorInput,targets},keys.map(executorAccessHash),keys);
+  body.serverRuntimeAction={binding,context,phase:0};
+  return {kind:"foreground",executorAuthority:{accessHash:executorAccessHash(key),sources:authorized.sources,...(answerReferences.length?{answerReferences}:{}),...(authorized.parentRunId?{parentRunId:authorized.parentRunId}:{})},async run(_id,signal){
+   const executionContext=withCitationReferences(context,[]);
+   let decision:RuntimeActionDecision|undefined;
+   try{decision=await decide(id,body,0,executionContext,[],signal,true);}catch(error){if(error instanceof ObservationAuthorizationChanged)return {kind:"reply",payload:observationRefusal(await sessionOps(binding.sessionId),error)};const failed=await readCall(binding.sessionId,0);if(failed?.error)return {kind:"reply",payload:await deliver(executionContext,await sessionOps(binding.sessionId),"原操作结果已保留。",failed.error)};if(failed&&!failed.decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"}});return {kind:"handed-off"};}throw error;}
+   if(!decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"}});return {kind:"handed-off"};}
+   if(decision.kind==="read_receipts"){await advanceRead(id,body,0,decision);return {kind:"handed-off"};}
+   if(decision.kind==="operations"){try{await settle(id,body,0,executionContext,decision);}catch(error){
+    if(error instanceof TaskConflict||error instanceof WorkspaceResearchConflict){
+     const refused={error:error.message,code:error instanceof WorkspaceResearchConflict||error instanceof RuntimeActionPhaseUnsupported?error.code:"EXECUTOR_ADMISSION_REJECTED"};
+     await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET error=$2 WHERE session_id=$1 AND phase=0",[binding.sessionId,refused]);});
+     return {kind:"reply",payload:await deliver(executionContext,await sessionOps(binding.sessionId),"原操作结果已保留。",refused)};
+    }
+    if(!(await sessionOps(binding.sessionId)).length)throw error;
+   }return {kind:"handed-off"};}
+   return {kind:"reply",payload:await deliver(executionContext,[],decision.message,decision.kind==="clarify"?{clarification:true,clarificationPrompt:decision.prompt}:{})};
+  }};
+ },run,
+ async recoverPlanning(id:string,body:RuntimeTurnInput){
+  if(!body.serverRuntimeAction)return false;
+  if(!tasks.chat.ownsPlanningRecovery(id))throw new TaskConflict("原轮恢复不属于当前API。");
+  return modelExecutionContext.run({role:"foreground",taskId:id,tasks},async()=>{
+   const data=body.serverRuntimeAction!;let call=await readCall(data.binding.sessionId,data.phase);
+   const original=await operations.transaction(db=>actionSessionForRun(db,id));
+   if(!original||!isDeepStrictEqual(original.binding,data.binding)||!isDeepStrictEqual(original.context,data.context)||data.binding.config.model!==body.config.model){
+    await tasks.chat.finish(id,"failed",{error:"原执行器绑定或冻结上下文无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"});return true;
+   }
+   if(id!==data.binding.originRunId&&!call){await tasks.chat.promote(id,{kind:runtimeActionCheckpointKind},{kind:runtimeActionCheckpointKind,phase:data.phase});return true;}
+   const all=await sessionOps(data.binding.sessionId);
+   let context:RuntimeActionContext;
+   try{
+    context=withCitationReferences(await phaseContextFor(original.context,all,data.phase),all,call);
+    const receipts=phaseReceipts(all,data.phase);
+    if(!receipts||call&&!isDeepStrictEqual(call.input,callInput(data.binding,data.phase,context,receipts,data.humanAnswer,await requestedReceipts(data.binding,data.phase))))throw new TaskConflict("原持久决策调用输入无法核对。");
+   }catch{
+    await tasks.chat.finish(id,"failed",{...finalPayload(original.context,all,"原操作结果已保留。"),error:"原持久决策的阶段上下文或回执无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"});return true;
+   }
+   if(call&&!call.decision&&!call.error){
+    try{await decide(id,body,data.phase,context,phaseReceipts(all,data.phase)!,AbortSignal.timeout(5000),false);}catch(error){
+     const saved=await readCall(data.binding.sessionId,data.phase);
+     if(!saved?.error){
+      if(error instanceof TaskConflict){await tasks.chat.finish(id,"failed",error instanceof ObservationAuthorizationChanged?observationRefusal(all,error):{...finalPayload(context,all,"原操作结果已保留。"),error:error.message,code:"EXECUTOR_RESUME_BINDING_INVALID"});return true;}
+      if(!(error instanceof RuntimeActionExecutionStopped))throw error;
+     }
+    }
+    call=await readCall(data.binding.sessionId,data.phase);
+   }
+   if(!call?.decision&&!call?.error){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"},executorRecovery:{state:"unconfirmed",code:"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"}});return true;}
+   if(call!.error){await tasks.chat.finish(id,"failed",await deliver(context,all,"原操作结果已保留。",call!.error));return true;}
+   if(!call?.decision)return true;
+   if(call.decision.kind==="read_receipts"){
+    try{await advanceRead(id,body,data.phase,call.decision,true);}catch(error){if(error instanceof TaskConflict)await tasks.chat.finish(id,"failed",{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"});else throw error;}return true;
+   }
+   if(call.decision.kind==="operations"){
+    try{await settle(id,body,data.phase,context,call.decision,true);}catch(error){
+     if(error instanceof TaskConflict||error instanceof WorkspaceResearchConflict)await tasks.chat.finish(id,"failed",{error:error.message,code:error instanceof WorkspaceResearchConflict||error instanceof RuntimeActionPhaseUnsupported?error.code:"EXECUTOR_ADMISSION_REJECTED"});
+     else await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"}});
+    }
+   }
+   else {
+    const payload=await deliver(context,await sessionOps(data.binding.sessionId),call.decision.message,call.decision.kind==="clarify"?{clarification:true,clarificationPrompt:call.decision.prompt}:{});
+    await tasks.chat.finish(id,payload.error?"failed":"complete",payload);
+   }
+   return true;
+  });
+ },
+ };
+}
+export type RuntimeActionLoop=Awaited<ReturnType<typeof runtimeActionLoop>>;

@@ -6,7 +6,7 @@ import {
 const receiptPath=(runId:string)=>"/api/tasks/"+encodeURIComponent(runId)+"/catalogue-presentation";
 
 async function save(target:CataloguePresentationTarget,items:CataloguePresentationItem[]){
-  const {runId,items:_expected,...owner}=target;
+  const {runId,items:_expected,sourceRunId:_sourceRun,sourceTurnId:_sourceTurn,...owner}=target;
   const body=JSON.stringify({...owner,items});
   for(let attempt=0;attempt<3;attempt++){
     try{

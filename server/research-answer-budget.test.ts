@@ -131,3 +131,22 @@ test("a repair whose instructions cannot fit the remaining budget never reaches 
  assert.equal(result.answerDelivery?.reason,"incomplete");
  assert.equal(JSON.parse(failure.output!).modelCalls,1);
 });
+
+test("retrieval problems stay in the execution data and out of the answer's scope",async()=>{
+ const failed:SearchRun={engine:"DeepSeek Fetch",query:"https://example.test/failing.pdf",status:"failed",hits:[],error:"请求超时"};
+ const data=retrieval();
+ data.searches.push(failed);
+ data.issues.push("网络检索：DeepSeek Fetch 请求超时",failed.query+"：原站回退仅支持公开 HTML 或纯文本正文。");
+ const scope="可用材料的观测时段仅到 2022 年。";
+ const result=await call(fake(async prompt=>{
+  assert.doesNotMatch(prompt,/DeepSeek Fetch 请求超时|原站回退仅支持/);
+  const {searchStatus,webResults}=JSON.parse(prompt.slice(prompt.lastIndexOf("\n{")+1));
+  assert.ok(searchStatus.web.some((run:{status:string})=>run.status==="failed"));
+  return JSON.stringify({...JSON.parse(output("资料仅提供名义年元数据。["+webResults[0].ref+"]")),
+    limitation:[scope,...data.issues].join("\n")});
+ }),[],data);
+ assert.equal(result.answerNotes?.limitation,scope);
+ assert.deepEqual(result.answerNotes?.searches?.at(-1),failed);
+ assert.equal(result.answerNotes?.references?.length,1);
+ assert.equal(publicAgUiResponse(result).answerNotes?.limitation,scope);
+});

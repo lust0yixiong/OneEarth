@@ -10,8 +10,9 @@ const supportedKeys=new Set(["model","stream","input","tools","tool_choice","par
   "store","include","prompt_cache_key","client_metadata","max_output_tokens","temperature","top_p","text"]);
 const hostPath=/(?:file:\/\/|(?:^|[\s"'=:])\/(?:Users|home|private\/var|var\/folders|tmp\/oneearth-chat|Volumes)\/|https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+)(?=[:/]|$))/i;
 
+export class ProviderRequestRejected extends Error {constructor(){super("The model CLI request did not match the isolated provider contract.");}}
 function reject():never {
-  throw Error("The model CLI request did not match the isolated provider contract.");
+  throw new ProviderRequestRejected();
 }
 
 function record(value:unknown):Record<string,unknown> {

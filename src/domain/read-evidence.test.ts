@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import {accessGate,rememberReadEvidence,validReadEvidence,withPreviousReadings} from "./read-evidence";
 import {validHistory} from "../../server/chat-executor";
 import {usefulPageText} from "../../server/fetch-pages";
-import {citationDetails} from "./answer-sources";
-import type {ReadEvidence,SearchRun} from "./types";
+import {citationDetails,messageCitationDetails} from "./answer-sources";
+import {savedWebDocument} from "./web-preview";
+import type {AnswerReferenceFact,Message,ReadEvidence,SearchRun} from "./types";
 const read:ReadEvidence={url:"https://example.org/seismic-study",title:"Western Sichuan seismic study",excerpt:"Abstract: earthquake catalogues from 1970–2023 were collected.",readAt:"2026-11-14T03:00:00.000Z"};
 const run=(body:string,status:SearchRun["status"]="done"):SearchRun=>({engine:"DeepSeek Fetch",query:read.url,status,startedAt:read.readAt,elapsedMs:100,
   hits:status==="done"?[{url:read.url,title:read.title,snippet:"",pageExcerpt:body}]:[]});
@@ -97,4 +98,26 @@ test('manifest names and total memory are independently bounded, downgrading com
  assert.ok(memory.some(r=>r.manifestIndex?.namesComplete===false));assert.ok(memory.every(r=>!r.manifestIndex?.namesComplete||r.manifestIndex.names.length===r.manifestIndex.sourceTotal));
  const legacy=withPreviousReadings([],[read])[0];assert.match(legacy.evidenceNotice!,/旧记录未保存/);assert.equal(legacy.manifestIndex,undefined);
  assert.equal(validReadEvidence([{...read,manifestIndex:{names:['one'],sourceTotal:72,namesComplete:true,contentsRead:false}}]),false);
+});
+
+
+test("numbered historical excerpts remain distinct for the same URL after serialization",()=>{
+ const reference={kind:"web",url:read.url,title:read.title} as const;
+ const older={...reference,snippet:"",pageExcerpt:"较早的地震记录片段",readAt:"2025-01-01T00:00:00Z",stage:"page-excerpt"} as const;
+ const recent={...reference,snippet:"",pageExcerpt:"另一年的地震记录片段",readAt:"2026-01-01T00:00:00Z",stage:"pdf-excerpt"} as const;
+ const facts:AnswerReferenceFact[]=[
+  {sourceRunId:"old",sourceTurnId:"old-turn",number:1,citationNumber:1,reference,savedSource:older},
+  {sourceRunId:"recent",sourceTurnId:"recent-turn",number:1,citationNumber:2,reference,savedSource:recent},
+  {sourceRunId:"link",sourceTurnId:"link-turn",number:1,citationNumber:3,reference},
+ ];
+ const source:Message={id:"quoted",role:"assistant",text:"〔1〕〔2〕〔3〕",time:1,answerReferenceFacts:facts};
+ const message=JSON.parse(JSON.stringify(source)) as Message;
+ const first=savedWebDocument(reference,message,1),second=savedWebDocument(reference,message,2);
+ assert.equal(first?.tabs[0].quote,older.pageExcerpt);
+ assert.equal(second?.tabs[0].quote,recent.pageExcerpt);
+ assert.match(second?.tabs[0].before??"",/PDF 摘录.*2026-01-01/);
+ assert.notEqual(first?.id,second?.id);
+ assert.equal(savedWebDocument(reference,message,3),undefined);
+ assert.equal(savedWebDocument(reference,message),undefined);
+ assert.equal(messageCitationDetails(reference,message,3).evidence,"标题与来源链接");
 });

@@ -7,6 +7,7 @@ import { isValidCell, getResolution } from "h3-js";
 import type { DiscoveryContext } from "./types";
 import { caseById } from "./catalog";
 import {validObservationAttachment} from "./observation-material";
+import {readWorkspaceCollectionReferenceHandle,readWorkspaceCollectionSnapshot} from "./workspace-collection-action";
 import {validWorkspaceViewContext} from "./workspace-view-context";
 import {caseObservationCase, readCaseObservationRef} from "./case-observations";
 import {layerObservationMatchesView, readLayerObservationRef} from "./layer-observations";
@@ -31,6 +32,12 @@ function grid(v: any) {
 }
 export function validContext(v: any): v is DiscoveryContext {
   if(v?.workspaceView!==undefined&&!validWorkspaceViewContext(v.workspaceView))return false;
+  if(v?.workspaceCollectionReference!==undefined&&(!v.workspaceView||!readWorkspaceCollectionReferenceHandle(v.workspaceCollectionReference)))return false;
+  if(v?.workspaceCollection!==undefined){
+    const snapshot=readWorkspaceCollectionSnapshot(v.workspaceCollection);
+    const visible=v.workspaceView?.candidateItems?.map((item:{id:string})=>item.id)??[];
+    if(!snapshot||!v.workspaceView||snapshot.batch&&JSON.stringify(snapshot.batch.visibleIds)!==JSON.stringify(visible))return false;
+  }
   if(v?.caseObservationRef!==undefined){
     const observation=readCaseObservationRef(v.caseObservationRef);
     if(!observation || v.workspaceView?.surface!=="cases" ||

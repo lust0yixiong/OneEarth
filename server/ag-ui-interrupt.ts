@@ -1,3 +1,4 @@
+import {assertAgUiConfirmationPublication} from "./ag-ui-confirmation-publication";
 import {makeQuestionDecision} from "../src/domain/question-confirmation";
 import type {QuestionCheck} from "../src/domain/types";
 import type {OneEarthAgUiInterruptRecord,OneEarthOperationReply} from "../src/domain/native-ag-ui";
@@ -23,8 +24,8 @@ export function agUiQuestionCheckDefinition(id:string,message:string,operation?:
   {type:"object",additionalProperties:false,properties:{choice:{const:"edited"},dataQuestion:{type:"string",minLength:1,maxLength:4000}},required:["choice","dataQuestion"]},
  ]},metadata:{oneearth:{version:1,kind:"question-check",...(operation?{operation}:{})}}};
 }
-export function agUiInterruptDefinition(id:string,prompt:ClarificationPrompt,operation?:OneEarthOperationReply){
- const optionIds=prompt.options?.map(option=>option.id),exclusive=prompt.kind==="confirmation";
+export function agUiInterruptDefinition(id:string,prompt:ClarificationPrompt,operation?:OneEarthOperationReply,allowConfirmationNote=false){
+ const optionIds=prompt.options?.map(option=>option.id),exclusive=prompt.kind==="confirmation"&&!allowConfirmationNote;
  return {id,reason:"oneearth.clarification",message:prompt.question,responseSchema:{
   type:"object",additionalProperties:false,properties:{...(optionIds?.length?{optionId:{type:"string",enum:optionIds}}:{}),text:{type:"string",minLength:1,maxLength:4000}},
   anyOf:[...(optionIds?.length?[{required:["optionId"],...(exclusive?{not:{required:["text"]}}:{})}]:[]),{required:["text"],...(exclusive?{not:{required:["optionId"]}}:{})}],
@@ -68,6 +69,7 @@ export async function bindAgUiResume(tasks:AgUiResumeStore,body:RuntimeTurnInput
  if(stored.kind==="question-check"?!validAgUiQuestionCheck(stored.questionCheck):!validClarificationPrompt(stored.prompt))throw new AgUiInputError("原问题记录不可用。",409);
  if(resume.status==="cancelled"){if(resume.payload!==undefined)throw new AgUiInputError("放弃追问不能同时提交答案。");return body;}
  if(stored.status!=="pending")throw new AgUiInputError("原问题已不可回答，请明确放弃后重新提出。",409);
+
  const payload=resume.payload;
  if(stored.kind==="question-check"){
   const value=payload as {choice?:unknown;dataQuestion?:unknown}|undefined;
@@ -89,8 +91,10 @@ export async function bindAgUiResume(tasks:AgUiResumeStore,body:RuntimeTurnInput
  if(!payload||typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).some(key=>!["optionId","text"].includes(key)))throw new AgUiInputError("追问答案格式无效。");
  const answer={...payload,parentTaskId:stored.id};
  if(!validClarificationAnswer(answer))throw new AgUiInputError("追问答案缺少有效选项或补充文字。");
- const query=clarificationAnswerText(stored.prompt,answer);
+ const query=clarificationAnswerText(stored.prompt,answer,{allowConfirmationNote:!!original.serverRuntimeAction});
  if(query===undefined||query!==body.query)throw new AgUiInputError("用户消息与原问题的实际答复不一致。",409);
+ if(stored.prompt.kind==="confirmation"&&!original.serverRuntimeAction&&!(answer.optionId==="decline"&&answer.text===undefined))
+  await assertAgUiConfirmationPublication(original,(await tasks.terminal(stored.id))?.result as import("../src/domain/types").DiscoveryResponse|undefined,AbortSignal.timeout(5000));
  const checked={...body,query,clarificationAnswer:answer};
  if(stored.prompt.kind==="research"){
   const {previousTaskId:_parent,...rest}=checked,result={...rest,clarificationReply:{parentTaskId:stored.id}};

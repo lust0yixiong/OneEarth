@@ -104,7 +104,7 @@ test("independent workspace and native Chat discovery share admission, durable e
       res.json({revision:publication,ready:req.body.cells,scope:coverageScope.summary,cells:[[selection.id,0]],members:[[selection.id,[]]]});
     });
     upstream.post("/api/coverage/scopes",(_req,res)=>{res.sendStatus(409);});
-    const provider=upstream.listen(0,"127.0.0.1");await once(provider,"listening");
+    const provider=upstream.listen(Number(process.env.ONEEARTH_TEST_UPSTREAM_PORT??0),"127.0.0.1");await once(provider,"listening");
     const providerAddress=provider.address();assert.ok(providerAddress&&typeof providerAddress!=="string");
     set("ONEEARTH_DISCOVERY_URL","http://127.0.0.1:"+providerAddress.port);
     set("ONEEARTH_SPATIAL_URL","http://127.0.0.1:"+providerAddress.port);
@@ -113,7 +113,7 @@ test("independent workspace and native Chat discovery share admission, durable e
     const app=express();app.use(built.business);
     const browserProof=process.env.ONEEARTH_WORKSPACE_DISCOVERY_BROWSER_TEST==="1";
     if(browserProof)app.use(express.static(join(process.cwd(),"dist")));
-    const http=app.listen(0,"127.0.0.1");await once(http,"listening");
+    const http=app.listen(Number(process.env.ONEEARTH_TEST_API_PORT??0),"127.0.0.1");await once(http,"listening");
     const addr=http.address();assert.ok(addr&&typeof addr!=="string");
     const base="http://127.0.0.1:"+addr.port;
     t.after(async()=>{http.closeAllConnections();await new Promise<void>(r=>http.close(()=>r()));await built.close();});
@@ -134,17 +134,25 @@ test("independent workspace and native Chat discovery share admission, durable e
       throw Error(label+"; "+errors);
     }
 
-    const thread=randomUUID(),otherThread=randomUUID(),watch=randomBytes(32).toString("hex"),chatKey=randomBytes(32).toString("hex");
+    const thread=randomUUID(),otherThread=randomUUID(),watch=randomBytes(32).toString("hex"),chatKey=randomBytes(32).toString("hex"),rangeKey=randomBytes(32).toString("hex");
     const actions=(c=thread)=>"/api/workspaces/"+c+"/actions";
     const opPath=(id:string,c=thread)=>"/api/workspaces/"+c+"/operations/"+id;
     const execute=(path:string,method="GET",body?:unknown,key?:string)=>fetch(base+path,{method,
       headers:{...(body?{"Content-Type":"application/json"}:{}),...(key?{[workspaceDiscoveryAccessHeader]:key}:{})},
       ...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(45_000)});
-    const advance=(expectedRevision:number)=>execute(actions(),"POST",{kind:"clear-research-range",actionId:randomUUID(),expectedRevision});
+    async function rangeAction(action:Record<string,unknown>,expected:"applied"|"rejected"="applied",conversationId=thread){
+      const response=await execute(actions(conversationId),"POST",action,rangeKey),initial=await response.json();
+      if(response.status===409){assert.equal(expected,"rejected");return {status:"rejected",...initial};}
+      assert.ok(response.status===200||response.status===202);
+      return until(async()=>{const read=await execute(actions(conversationId)+"/"+action.actionId,"GET",undefined,rangeKey);assert.equal(read.status,200);const view=await read.json();
+        if(view.status==="accepted")return;assert.equal(view.status,expected);return view;},"original range action did not reach its true business result");
+    }
+    const advance=(expectedRevision:number)=>rangeAction({kind:"clear-research-range",actionId:randomUUID(),expectedRevision});
+    const firstWorker=startWorker();
     const adoption={kind:"adopt-research-range",actionId:randomUUID(),expectedRevision:0,
       range:{scope:{kind:"grid",place:"隔离网格",selection,coverageScope}}};
-    const adopted=await execute(actions(),"POST",adoption);assert.equal(adopted.status,200);
-    const frozenScope=(await adopted.json()).range.scope;
+    const adopted=await rangeAction(adoption);assert.equal(adopted.status,"applied");
+    const frozenScope=adopted.state.range.scope;
     const action={kind:"discover-materials",actionId:randomUUID(),expectedRevision:1,query};
     const received=await Promise.all(Array.from({length:6},()=>execute(actions(),"POST",action,watch)));
     assert.ok(received.every(x=>x.status===202));
@@ -154,7 +162,7 @@ test("independent workspace and native Chat discovery share admission, durable e
     assert.deepEqual(await (await execute(actions()+"/"+action.actionId,"GET",undefined,watch)).json(),direct);
     assert.equal((await execute(actions(),"POST",{...action,query:query+"另问"},watch)).status,409);
     assert.equal((await execute(actions(),"POST",action,chatKey)).status,404);
-    assert.equal((await execute(actions(),"POST",{kind:"clear-research-range",actionId:action.actionId,expectedRevision:1})).status,409);
+    assert.equal((await rangeAction({kind:"clear-research-range",actionId:action.actionId,expectedRevision:1},"rejected")).code,"WORKSPACE_ACTION_ID_CONFLICT");
     assert.equal((await execute(opPath(direct.operationId),"GET")).status,404);
     assert.equal((await execute(opPath(direct.operationId,otherThread),"GET",undefined,watch)).status,404);
     assert.equal((await execute(opPath(direct.operationId,otherThread),"DELETE",undefined,watch)).status,404);
@@ -181,16 +189,19 @@ test("independent workspace and native Chat discovery share admission, durable e
     const initial=await pg.query("SELECT operation_id,body,admission_checkpoint FROM runtime_operations WHERE operation_id=ANY($1::uuid[])",
       [[direct.operationId,linked.operationId]]);
     assert.equal(initial.rowCount,2);
+    const common=await pg.query("SELECT a.identity,a.context,a.preparation,a.confirmation,o.admission_transaction FROM runtime_action_admissions a JOIN runtime_operations o ON o.operation_id=a.operation_id WHERE a.operation_id=ANY($1::uuid[])",[[direct.operationId,linked.operationId]]);
+    assert.equal(common.rowCount,2,"normal UI and explicit AGUI actions use the common admission ledger");
+    for(const row of common.rows){assert.match(row.identity,/^ui:/u);assert.equal(row.confirmation.kind,"explicit-ui");assert.equal(row.context.frozen.researchRevision,1);assert.deepEqual(row.context.frozen.scope,frozenScope);assert.equal(row.preparation.kind,"discover-materials");}
+
     const frozen=initial.rows.map(row=>({query:row.body.input.query,revision:row.body.input.researchRevision,scope:row.body.input.scope,
       phase:row.admission_checkpoint.phase}));
     assert.deepEqual(frozen,[{query,revision:1,scope:frozenScope,phase:"discover"},{query,revision:1,scope:frozenScope,phase:"discover"}]);
     assert.equal((await pg.query("SELECT count(*)::int n FROM runtime_operation_runs WHERE operation_id=$1",[direct.operationId])).rows[0].n,0);
     assert.equal((await pg.query("SELECT count(*)::int n FROM runtime_chat_messages WHERE runtime_history_json(body)->>'conversationId'=$1",[thread])).rows[0].n,1);
-    assert.equal((await advance(1)).status,200);
+    assert.equal((await advance(1)).status,"applied");
     assert.deepEqual(await (await execute(actions(),"POST",action,watch)).json(),direct);
     assert.equal((await execute(actions(),"POST",{...action,actionId:randomUUID()},watch)).status,409);
 
-    const firstWorker=startWorker();
     const firstMessage=await Promise.race([firstAccepted,sleep(10_000,undefined,{ref:false}).then(()=>{throw Error("worker never delegated");})]);
     const checkpoint=await pg.query("SELECT request_id,operation_id FROM runtime_operation_steps WHERE request_id=$1",[firstMessage]);
     assert.equal(checkpoint.rowCount,1);
@@ -289,11 +300,11 @@ test("independent workspace and native Chat discovery share admission, durable e
     assert.equal(cancels.filter(id=>id===started.id).length,1);
     assert.equal(cancels.filter(id=>id===nativeRemote.id).length,1);
 
+    assert.equal((await rangeAction({...adoption,actionId:randomUUID()},"applied",otherThread)).status,"applied");
     const count=posts.length;
     assert.ok(replacement.kill("SIGSTOP"));
     let stale:NonNullable<ReturnType<typeof readWorkspaceDiscoveryAccepted>>;
     try{
-      assert.equal((await execute(actions(otherThread),"POST",{...adoption,actionId:randomUUID()})).status,200);
       const accepted=readWorkspaceDiscoveryAccepted(await (await execute(actions(otherThread),"POST",
         {...action,actionId:randomUUID()},watch)).json());
       assert.ok(accepted);stale=accepted;publication="b".repeat(64);

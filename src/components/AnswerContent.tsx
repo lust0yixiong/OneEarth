@@ -14,14 +14,14 @@ function AnswerMath({tex,display,raw}:{tex:string;display?:boolean;raw:string}) 
 }
 interface Props {
   quote?:(reference:AnswerReference,number:number)=>void;
-  selectedReferences?:AnswerReference[];
-  text:string; references:AnswerReference[]; inspect:(id:string)=>void; hover?:(id:string|null)=>void;
+  selectedReferenceNumbers?:ReadonlySet<number>;
+  text:string; references:AnswerReference[]; inspect:(id:string,number?:number)=>void; hover?:(id:string|null)=>void;
   details?:CitationDetails[];
   inCell?:ReadonlySet<string>; focused?:string; limitation?:string; open?:(refs:AnswerReference[])=>void;
   animate?:boolean; onComplete?:()=>void;
-  savedActions?: ReadonlyMap<string,()=>void>;
+  savedActions?: ReadonlyMap<number,()=>void>;
 }
-export function AnswerContent({quote,selectedReferences,text,references,details,inspect,hover,inCell,focused,limitation,open,onComplete,savedActions}:Props) {
+export function AnswerContent({quote,selectedReferenceNumbers,text,references,details,inspect,hover,inCell,focused,limitation,open,onComplete,savedActions}:Props) {
   const blocks=useMemo(()=>answerBlocks(materialLinkDisplay(text)),[text]);
   // The server returns a fully validated answer, not model token deltas.
   // Display available text and its source actions in the same paint.
@@ -46,13 +46,13 @@ export function AnswerContent({quote,selectedReferences,text,references,details,
     return line.split(/(〔\d+〕|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g).map((part,i,parts)=>{
       const marker=/^〔(\d+)〕$/.exec(part);
       if(marker){
-        const ref=references[+marker[1]-1];if(!ref)return part;
+        const number=Number(marker[1]),ref=references[number-1];if(!ref)return part;
         const id=ref.kind==="asset"?ref.id:undefined;
         const observation=ref.kind==="asset"&&ref.evidenceLevel==="observation-file";
         const label=parts[i-1]?.trimEnd().endsWith(ref.title)?part:citationLabel(ref.title)+part;
-        return <CitationLink key={i} reference={ref} number={+marker[1]} label={label} details={details?.[+marker[1]-1] || citationDetails(ref)}
-          openSaved={ref.kind==="web"?savedActions?.get(ref.url):undefined}
-          quote={observation?undefined:quote} selected={selectedReferences?.some(r=>r.kind===ref.kind && (r.kind==="asset" && ref.kind==="asset"?r.id===ref.id:r.kind==="web" && ref.kind==="web" && r.url===ref.url))} inspect={inspect} hover={observation?undefined:hover} inCell={!!id&&inCell?.has(id)} focused={!!id&&focused===id}/>;
+        return <CitationLink key={i} reference={ref} number={number} label={label} details={details?.[number-1] || citationDetails(ref)}
+          openSaved={ref.kind==="web"?savedActions?.get(number):undefined}
+          quote={observation?undefined:quote} selected={selectedReferenceNumbers?.has(number)} inspect={id=>inspect(id,number)} hover={observation?undefined:hover} inCell={!!id&&inCell?.has(id)} focused={!!id&&focused===id}/>;
       }
       if(part.startsWith("**")&&part.endsWith("**"))return <strong key={i}>{inline(part.slice(2,-2))}</strong>;
       if(part.startsWith("`")&&part.endsWith("`"))return <code key={i}>{part.slice(1,-1)}</code>;

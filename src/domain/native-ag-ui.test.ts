@@ -62,3 +62,13 @@ test("the native AG-UI terminal response is bound to its assistant message", () 
   assert.equal(readOneEarthAgUiResult(event.result,"other-run"),undefined);
   assert.equal(readOneEarthAgUiResult({oneearth:{version:1,messageId:"run",response:{message:3}}},"run"),undefined);
 });
+
+
+test("durable v2 ordinary clarification keeps its server origin marker without an operation",()=>{
+ const runId="11111111-1111-4111-8111-111111111111";
+ const prompt={kind:"chat",question:"请补充原研究时段？"};
+ const record=readOneEarthAgUiInterruptRecord({id:runId,status:"pending",runtimeAction:true,prompt},runId);
+ assert.equal(record?.runtimeAction,true);
+ assert.equal(record?.operation,undefined);
+ assert.equal(readOneEarthAgUiInterruptRecord({id:runId,status:"pending",runtimeAction:false,prompt},runId),undefined);
+});

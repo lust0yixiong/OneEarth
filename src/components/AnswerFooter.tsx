@@ -4,23 +4,27 @@ import {ListChecks,Download} from "lucide-react";
 import {CopyButton} from "./RunDetails";
 import type {AnswerReference,Message} from "../domain/types";
 import {doiFor} from "../domain/answer-sources";
+import {answerLimitations} from "../domain/answer-limitations";
 export function AnswerFooter({message:m,question,refs,open}:{message:Message;question:string;refs:AnswerReference[];open:()=>void}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const completionLabel=m.taskLifecycle?.runtimePhase?.phase==="cancelled" ? "已取消" : m.answerDelivery ? "" : "完成";
   const name=(question || "OneEarth").slice(0,52).replace(/[\\/:*?"<>|]/g,"")+" · 研究记录.pdf";
   const notes=m.answerNotes;
+  const savedLimitation=notes?.limitation ?? "";
+  const limitation=answerLimitations(savedLimitation);
+  const pdfCacheId=limitation===savedLimitation ? m.id : m.id+"/scope";
   const referenceLines=refs.map(ref=>ref.title+" · "+(ref.kind==="web"?ref.url:doiFor(ref.id)||ref.source));
-  const record={question,answer:[m.text,notes?.followUp,...(m.research?.rows||[]).map(r=>r.name+"："+r.detail)].filter(Boolean).join("\n\n"),limitation:notes?.limitation||"",references:referenceLines,finished:m.time};
+  const record={question,answer:[m.text,notes?.followUp,...(m.research?.rows||[]).map(r=>r.name+"："+r.detail)].filter(Boolean).join("\n\n"),limitation,references:referenceLines,finished:m.time};
   async function download() {
     if(busy)return;
     setBusy(true);setError("");
     try {
-      let pdf=await readResearchPdf(m.id).catch(()=>undefined);
+      let pdf=await readResearchPdf(pdfCacheId).catch(()=>undefined);
       if(!pdf){
         const response=await fetch("/api/research-record",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(record)});
         if(!response.ok || !response.headers.get("content-type")?.includes("application/pdf"))throw Error();
         pdf=await response.blob();
-        await saveResearchPdf(m.id,pdf).catch(()=>{});
+        await saveResearchPdf(pdfCacheId,pdf).catch(()=>{});
       }
       const url=URL.createObjectURL(pdf),a=document.createElement("a");
       a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);

@@ -1,0 +1,94 @@
+import {RuntimeOperationRecord} from "./RuntimeOperationRecord";
+import {cancelRuntimeRunOperation,loadRuntimeRunOperationInventory,runtimeOperationActive,type RuntimeOperationView} from "../domain/runtime-operation-client";
+import {useEffect,useState} from "react";
+import {readChatArchiveAccessKey,chatOperationRunsChanged,savedChatOperationRuns,confirmChatOperationRunAccess,type ChatOperationRunHandle} from "../domain/session-storage";
+import {cancelWorkspaceDiscovery} from "../domain/workspace-discovery-client";
+import type {WorkspaceDiscoveryReference,WorkspaceDiscoveryView} from "../domain/workspace-discovery";
+import {describeRemoteStops} from "../domain/task-lifecycle-client";
+import {WorkspaceDiscoveryMaterials} from "./WorkspaceDiscoveryMaterials";
+
+const active=(view:WorkspaceDiscoveryView)=>["queued","running","waiting-input"].includes(view.status);
+const labels:Record<WorkspaceDiscoveryView["status"],string>={queued:"等待查找",running:"正在查找","waiting-input":"等待补充条件",complete:"查找完成",failed:"查找失败",cancelled:"查找已取消"};
+type Props={conversationId:string;runIds:string[];activeRunIds:string[];onReference:(reference:WorkspaceDiscoveryReference,query:string)=>void;onPresent?:(sourceRunId:string,batchId:string,accessRunId:string)=>void;onOpenInterrupt?:(interruptId:string)=>void};
+
+function RunOperations({handle,running,onReference,onPresent,onOpenInterrupt}:{handle:ChatOperationRunHandle;running:boolean;onReference:Props["onReference"];onPresent:Props["onPresent"];onOpenInterrupt:Props["onOpenInterrupt"]}){
+  const [runtimeViews,setRuntimeViews]=useState<RuntimeOperationView[]>([]),[sourceRuns,setSourceRuns]=useState<Record<string,string>>({});
+  const [views,setViews]=useState<WorkspaceDiscoveryView[]>([]),[notice,setNotice]=useState("");
+  const [version,refresh]=useState(0),[cancelling,setCancelling]=useState<string>();
+  useEffect(()=>{setViews([]);setRuntimeViews([]);setSourceRuns({});setNotice("");},[handle.runId,handle.conversationId,handle.accessKey]);
+  useEffect(()=>{
+    const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined,reads=0,failures=0;
+    setNotice("");
+    const poll=async()=>{
+      try{
+        const inventory=await loadRuntimeRunOperationInventory(handle.conversationId,handle.runId,handle.accessKey,controller.signal);
+        if(controller.signal.aborted)return;
+        if(!inventory){if(running&&++reads<20)timer=setTimeout(poll,1200);return;}
+        void confirmChatOperationRunAccess(handle.runId).catch(()=>{});
+        failures=0;setNotice("");setViews(inventory.operations);
+        setRuntimeViews(inventory.runtimeOperations.filter(op=>op.capability!=="find_materials"));
+        setSourceRuns(Object.fromEntries(inventory.runtimeOperations.map(op=>[op.operationId,op.accessRunId])));
+        if(running||inventory.runtimeOperations.some(runtimeOperationActive)||inventory.operations.some(active)||inventory.operations.some(view=>view.remoteStops?.some(stop=>stop.state!=="confirmed"))&&++reads<20)
+          timer=setTimeout(poll,1200);
+      }catch{
+        if(controller.signal.aborted)return;
+        if(++failures<3)timer=setTimeout(poll,1200);else setNotice("暂时无法读取原资料记录。");
+      }
+    };
+    void poll();return()=>{controller.abort();if(timer)clearTimeout(timer);};
+  },[handle.runId,handle.conversationId,handle.accessKey,running,version]);
+  if(!views.length&&!runtimeViews.length&&!notice)return <p data-run-id={handle.runId}>{running?"正在读取本轮操作记录…":"本轮没有可读的已受理操作记录。"}</p>;
+  return <details data-run-id={handle.runId}>
+    <summary>{handle.query||"本轮资料"} · {views.length+runtimeViews.length} 项操作</summary>
+    <button className="activity-link" onClick={()=>refresh(x=>x+1)}>刷新原操作状态</button>
+    {notice&&<p role="status">{notice} <button className="activity-link" onClick={()=>refresh(x=>x+1)}>重新读取</button></p>}
+    {runtimeViews.map(view=><RuntimeOperationRecord key={view.operationId} view={view} handle={handle} onRefresh={()=>refresh(x=>x+1)} onPresent={onPresent} onOpenInterrupt={onOpenInterrupt}/>)}
+    {views.map(view=>{
+      const stop=describeRemoteStops(view.remoteStops);
+      return <section key={view.operationId} data-operation-id={view.operationId}>
+        <p className="workspace-discovery-query">{view.query}</p>
+        <div className="workspace-discovery-controls"><span role="status">{view.status==="complete"&&view.result&&!view.result.complete?"查找部分完成":labels[view.status]}</span>
+          {active(view)&&<button className="activity-link" disabled={cancelling===view.operationId} onClick={async()=>{
+            setCancelling(view.operationId);
+            try{
+              if(sourceRuns[view.operationId])await cancelRuntimeRunOperation(handle.runId,view.operationId,handle.accessKey);
+              else await cancelWorkspaceDiscovery(handle.conversationId,{actionId:view.actionId,operationId:view.operationId,accessKey:handle.accessKey});
+            }
+            catch{setNotice("取消结果待确认，可重新读取原记录。");}
+            finally{setCancelling(undefined);refresh(x=>x+1);}
+          }}>取消查找</button>}
+        </div>
+        {stop&&<p role="status" data-remote-stop={stop.state}>{stop.label}</p>}
+        {view.result&&<><WorkspaceDiscoveryMaterials result={view.result}/>
+          {!!view.result.items.length&&!active(view)&&<button className="activity-link" onClick={async()=>{
+            const accessRunId=sourceRuns[view.operationId]??handle.runId;
+            const sourceKey=accessRunId===handle.runId?handle.accessKey:await readChatArchiveAccessKey(accessRunId);
+            if(!sourceKey){setNotice("当前浏览器没有原资料来源的访问能力，请从原会话恢复。");return;}
+            onReference({operationId:view.operationId,batchId:view.result!.batchId,accessKey:sourceKey},view.query);
+          }}>引用到 Chat</button>}
+        </>}
+      </section>;
+    })}
+  </details>;
+}
+
+export function ChatRunOperationsPanel({conversationId,runIds,activeRunIds,onReference,onPresent,onOpenInterrupt}:Props){
+  const [runs,setRuns]=useState<ChatOperationRunHandle[]>([]),[revision,refresh]=useState(0),[expanded,setExpanded]=useState(false);
+  const identities=JSON.stringify(runIds);
+  useEffect(()=>{
+    const changed=(event:Event)=>{if((event as CustomEvent).detail?.conversationId===conversationId)refresh(x=>x+1);};
+    window.addEventListener(chatOperationRunsChanged,changed);return()=>window.removeEventListener(chatOperationRunsChanged,changed);
+  },[conversationId]);
+  useEffect(()=>{
+    let disposed=false;
+    void savedChatOperationRuns(conversationId,JSON.parse(identities)).then(rows=>{if(!disposed)setRuns(rows);},()=>{if(!disposed)setRuns([]);});
+    return()=>{disposed=true;};
+  },[conversationId,identities,revision]);
+  if(!runs.length)return null;
+  return <section className="workspace-discovery" aria-label="本会话操作与资料记录">
+    <button className="activity-link" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?"收起本会话操作记录":"查看本会话操作记录"}</button>
+    <div className="workspace-discovery-record" hidden={!expanded}>
+      {runs.map(handle=><RunOperations key={handle.runId} handle={handle} running={activeRunIds.includes(handle.runId)} onReference={onReference} onPresent={onPresent} onOpenInterrupt={onOpenInterrupt}/>)}
+    </div>
+  </section>;
+}

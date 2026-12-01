@@ -1,6 +1,7 @@
+import type {PublishedRasterTarget} from "../domain/published-raster-observation";
 import {
   Cartesian2, Cartesian3, Cartographic, CesiumWidget, Color, ColorGeometryInstanceAttribute,
-  Credit, CreditDisplay, EllipsoidalOccluder, GeometryInstance, GroundPolylineGeometry,
+  Credit, CreditDisplay, EllipsoidalOccluder, GeometryInstance, GroundPolylineGeometry, HorizontalOrigin, VerticalOrigin,
   GroundPolylinePrimitive, Math as CesiumMath, PolygonHierarchy, PolylineColorAppearance,
   ScreenSpaceEventHandler, ScreenSpaceEventType,
 } from "cesium";
@@ -12,7 +13,7 @@ import type {GeometryCollection, Topology} from "topojson-specification";
 import atlas from "world-atlas/land-110m.json";
 import {resolution} from "../data/evidence/globe-navigation.mjs";
 import {answerEvidence} from "../domain/answer-map";
-import {catalogRevision} from "../domain/datasets";
+import {catalogRevision,activeHainaRecordVersion,assetById} from "../domain/datasets";
 import {catalogEvidenceGrid} from "../domain/results";
 import {cellAt, cellShape, gridSpec} from "../domain/spatial";
 import type {Camera, Coordinate, Selection} from "../domain/types";
@@ -66,11 +67,12 @@ export function createCesiumRenderer(
   onFrame: (frame: FrameInfo) => void,
   onError: (error: Error | null) => void,
   onManualNavigation: () => void,
-  onCatalogueFrame?: (observation: CatalogueFrameObservation) => void,
+  onCatalogueFrame?: (observation: CatalogueFrameObservation) => boolean|void,
 ): ProofRenderer & {
   canvas: HTMLCanvasElement;
   flyTo(c: Camera, settled?: (receipt: FlightMapReceipt) => void): void;
   retryViirs(): void;
+  requestRasterFrame(observe:(targets:PublishedRasterTarget[])=>void):void;
   observationOverlay(layers:HTMLCanvasElement[]):ReturnType<typeof createCesiumObservationOverlay>;
 } {
   (globalThis as typeof globalThis & {CESIUM_BASE_URL: string}).CESIUM_BASE_URL = "/cesium/";
@@ -263,6 +265,7 @@ export function createCesiumRenderer(
     const revision = catalogRevision();
     if (drawing && drawing.selection === state.selection && drawing.batch === state.mapResult &&
         drawing.focus === state.mapFocus && drawing.region === state.researchRegion && drawing.revision === revision) return;
+    if(drawing?.batch!==state.mapResult||drawing?.revision!==revision)lastCatalogueFrame=undefined;
     drawing = {selection: state.selection, batch: state.mapResult, focus: state.mapFocus, region: state.researchRegion, revision};
     widget.entities.suspendEvents();
     try {
@@ -271,6 +274,22 @@ export function createCesiumRenderer(
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
       if (region?.status === "located" && region.geometry) addGeometry(region.geometry, Color.TEAL, false);
       if (!state.mapResult?.answerId) return;
+      const batch=state.mapResult.resultBatch;
+      const authoritative=batch?.kind==="catalogue"&&state.mapResult.selection?.grid.system==="h3"&&
+        batch.channels.some(channel=>channel.source==="authoritative-grid-catalogue"&&(channel.status==="done"||channel.status==="partial"));
+      if(authoritative&&batch&&state.mapResult.selection){
+        // Install an actual Cesium point and label for each directory item. The
+        // shared grid is a membership anchor, not a claimed observation footprint.
+        const membershipAnchor=cellShape(state.mapResult.selection.id,state.mapResult.selection.grid).center as Coordinate;
+        canvas.dataset.catalogueAnchor=JSON.stringify({cellId:state.mapResult.selection.id,selectionPoint:state.mapResult.selection.point,membershipCenter:membershipAnchor,meaning:"authoritative directory membership region, not a data footprint"});
+        batch.itemIds.forEach((datasetId,index)=>{
+          if(!activeHainaRecordVersion(datasetId))return;
+          widget.entities.add({id:"catalogue:"+batch.batchId+":"+datasetId,properties:{catalogueVersion:activeHainaRecordVersion(datasetId),membershipOnly:true},position:cartesian(membershipAnchor),
+            point:{pixelSize:7,color:Color.DARKVIOLET,outlineColor:Color.WHITE,outlineWidth:1,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+            label:{text:"目录成员 "+String(index+1)+" · "+(assetById.get(datasetId)?.title??"目录条目").slice(0,24),font:"13px sans-serif",horizontalOrigin:HorizontalOrigin.RIGHT,verticalOrigin:VerticalOrigin.CENTER,fillColor:Color.DARKVIOLET,
+              showBackground:true,disableDepthTestDistance:Number.POSITIVE_INFINITY,backgroundColor:Color.WHITE.withAlpha(.88),pixelOffset:new Cartesian2(-12,-18-index*18)}});
+        });
+      }
       for (const [id, evidence] of answerEvidence(state.mapResult)) {
         const color = state.mapFocus?.assetId === id ? focusColor : Color.DARKVIOLET.withAlpha(.75);
         for (const geometry of [...evidence.geometries, ...(evidence.coverageGeometries ?? [])].slice(0, 12)) {
@@ -312,6 +331,7 @@ export function createCesiumRenderer(
     const state = getScene();
     const batch = state.mapResult;
     const result = batch?.resultBatch;
+    canvas.dataset.catalogueFrameSource=JSON.stringify({sourceRunId:result?.taskId,answerId:batch?.answerId,sourceBatchId:result?.batchId,installedBatch:drawing?.batch===batch,installedRevision:drawing?.revision,currentRevision:catalogRevision()});
     // A postRender can arrive after the workbench changes answers but before
     // draw installs geometry for that answer. Never attribute the old frame to it.
     if (!result || !batch.answerId || result.taskId !== batch.answerId || drawing?.batch !== batch
@@ -320,21 +340,33 @@ export function createCesiumRenderer(
       return;
     }
     const displayed = new Set<string>();
-    const authoritativeGrid = batch.selection?.grid.system === "h3" && result.kind === "catalogue" &&
-      result.channels.some(channel => channel.source === "authoritative-grid-catalogue" &&
-        (channel.status === "done" || channel.status === "partial"));
-    // A visible H3 anchor can present directory membership without presenting
-    // the dataset's footprint or an observation at the anchor coordinates.
-    answerPins(state, {datasetIds: displayed, allowGridAnchor: authoritativeGrid});
+    const directoryEntities:NonNullable<CatalogueFrameObservation["directoryEntities"]>=[];
+    for(const datasetId of result.itemIds){
+      const entity=widget.entities.getById("catalogue:"+result.batchId+":"+datasetId);
+      const position=entity?.position?.getValue(widget.clock.currentTime);
+      if(!entity?.isShowing||!entity.label||!entity.point||!position)continue;
+      const geographic=Cartographic.fromCartesian(position);
+      const projected=projectVisible([geographic.longitude*180/Math.PI,geographic.latitude*180/Math.PI]);
+      const offset=entity.label.pixelOffset?.getValue(widget.clock.currentTime) as Cartesian2|undefined;
+      if(!projected||projected[0]+(offset?.x??0)<0||projected[0]+(offset?.x??0)>=canvas.clientWidth||
+        projected[1]+(offset?.y??0)<0||projected[1]+(offset?.y??0)>=canvas.clientHeight)continue;
+      const installed=entity.properties?.getValue(widget.clock.currentTime) as {catalogueVersion?:string;membershipOnly?:boolean}|undefined;
+      if(!installed?.catalogueVersion||installed.membershipOnly!==true)continue;
+      displayed.add(datasetId);
+      directoryEntities.push({entityId:entity.id,datasetId,version:installed.catalogueVersion,x:projected[0]+(offset?.x??0)-2,y:projected[1]+(offset?.y??0),membershipOnly:true});
+    }
+    canvas.dataset.catalogueEntities=JSON.stringify(directoryEntities);
     const datasetIds = result.itemIds.filter(id => displayed.has(id));
     if (!datasetIds.length) {
       lastCatalogueFrame = undefined;
       return;
     }
-    const key = JSON.stringify([result.taskId, result.batchId, datasetIds]);
+    const key = JSON.stringify([result.taskId, result.batchId, directoryEntities.map(({datasetId,version,x,y})=>[datasetId,version,Math.round(x),Math.round(y)])]);
     if (lastCatalogueFrame === key) return;
-    lastCatalogueFrame = key;
-    onCatalogueFrame({runId: result.taskId, batchId: result.batchId, renderer: "cesium", datasetIds, observedAt: Date.now()});
+    const accepted=onCatalogueFrame({runId: result.taskId, batchId: result.batchId, renderer: "cesium", datasetIds, observedAt: Date.now(),
+      coverageRevision:result.conditions?.find(condition=>/^权威覆盖修订：[a-f0-9]{64}$/.test(condition))?.slice("权威覆盖修订：".length),
+      directoryEntities,recordVersions:Object.fromEntries(directoryEntities.map(entity=>[entity.datasetId,entity.version]))});
+    if(accepted!==false)lastCatalogueFrame=key;else scene.requestRender();
   }
 
   function renderScale() {
@@ -426,7 +458,9 @@ export function createCesiumRenderer(
     }
     if (widget.resolutionScale !== renderScale()) schedule();
   });
+  let pendingRasterObservation:((targets:PublishedRasterTarget[])=>void)|undefined;
   const removePost = scene.postRender.addEventListener(() => {
+    canvas.dataset.catalogueFrameGate=JSON.stringify({moving,flying,tilesLoaded:globe.tilesLoaded,visible:document.visibilityState});
     if (observationMode && (poseChanged(renderedPose) ||
         renderedWidth!==canvas.clientWidth || renderedHeight!==canvas.clientHeight)) {
       savePose(renderedPose);
@@ -440,8 +474,16 @@ export function createCesiumRenderer(
       if (!moving && !flying && canvas.isConnected && canvas.clientWidth && canvas.clientHeight &&
           document.visibilityState === "visible") observeCatalogueFrame();
     }
-    catalogue?.layers.postRender(getScene());
+    const state=getScene();
+    catalogue?.layers.postRender(state);
+    if(pendingRasterObservation&&canvas.isConnected&&canvas.clientWidth&&canvas.clientHeight&&document.visibilityState==="visible"){
+      const observe=pendingRasterObservation;
+      pendingRasterObservation=undefined;
+      observe(catalogue?.layers.frame(state).paintedRasters??[]);
+    }
   });
+  const visibleAgain=()=>{if(document.visibilityState==="visible")scene.requestRender();};
+  document.addEventListener("visibilitychange",visibleAgain);
   const resize = new ResizeObserver(schedule);
   resize.observe(host);
   const manual = () => {onManualNavigation(); stopFlight();};
@@ -466,6 +508,7 @@ export function createCesiumRenderer(
 
   return {
     canvas, render: schedule, currentCamera, projectVisible, flyTo, stopFlight,
+    requestRasterFrame(observe){pendingRasterObservation=observe;scene.requestRender();},
     clearHover() {},
     invalidateCoverage() {
       catalogue?.coverage.invalidate();
@@ -489,7 +532,7 @@ export function createCesiumRenderer(
       stopFlight();
       disposed = true;
       cancelAnimationFrame(requestedFrame);
-      resize.disconnect();
+      resize.disconnect();document.removeEventListener("visibilitychange",visibleAgain);
       removePost();
       removeUpdate();
       canvas.removeEventListener("pointerdown", manual);

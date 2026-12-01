@@ -1,3 +1,4 @@
+import {ModelRequestNotSent} from "./model-request-delivery";
 import {requestPerformance,type ExecutorTiming} from './request-performance';
 import {ExecutorFailure,executorDiagnostic} from "./executor-failure";
 import { configureService } from "./model-service";
@@ -10,7 +11,7 @@ import {assertModelContextSafe,modelSafeText} from "./model-context-safety";
 import https from "node:https";
 import {providerReasoningRelay,publicFlashResponses} from "./provider-reasoning-relay";
 import {isolateProviderCli} from "./provider-cli-isolation";
-import {runtimeModelCapacity,runtimeLeaseMs} from "./runtime-model-capacity";
+import {runtimeModelCapacity,runtimeLeaseMs,ModelCapacityUnavailable} from "./runtime-model-capacity";
 import {assertRuntimeModelRequestSize,type ReserveModelRequest} from "./runtime-model-budget";
 import {modelExecutionContext} from "./model-execution-context";
 import {authorizedFlashApi,runFlashApi} from "./flash-api";
@@ -20,6 +21,7 @@ import {CodexSummaryOutput} from "./codex-summary-output";
 export interface ExecutorOptions {
   publicText?:{onDelta:(delta:string)=>void};
   singleRequest?:boolean;
+  directFlash?:boolean;
   webSearch?: true;
   outputSchema?: Record<string, unknown>;
   providerReasoning?: ProviderReasoningSink;
@@ -27,8 +29,17 @@ export interface ExecutorOptions {
 
 export function createModelExecutor(configure = configureService,providerTransport?:typeof https.request) {
   const slots = {active:0};
-  return (config:ChatModel,prompt:string,signal:AbortSignal,options?:ExecutorOptions) =>
-    executeModel(config,prompt,signal,options,configure,slots,providerTransport??https.request);
+  return async(config:ChatModel,prompt:string,signal:AbortSignal,options?:ExecutorOptions)=>{
+    let transportEntered=false;
+    const actual=providerTransport??https.request;
+    const witnessed=((...args:Parameters<typeof https.request>)=>{transportEntered=true;return actual(...args);}) as typeof https.request;
+    try{return await executeModel(config,prompt,signal,options,configure,slots,witnessed);}
+    catch(error){
+      if(options?.directFlash&&authorizedFlashApi(config)&&!transportEntered&&!(error instanceof ModelCapacityUnavailable)&&!(error instanceof ModelRequestNotSent))
+        throw new ModelRequestNotSent("preparation","model-executor-before-transport");
+      throw error;
+    }
+  };
 }
 
 export const runExecutor = createModelExecutor();
@@ -66,11 +77,11 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
   let dir:string|undefined;
   let relay:Awaited<ReturnType<typeof providerReasoningRelay>>|undefined;
   try {
-    if(modelExecutionContext.getStore()?.role==="foreground"&&authorizedFlashApi(config)){
+    if((modelExecutionContext.getStore()?.role==="foreground"||options?.directFlash)&&authorizedFlashApi(config)){
       if(options?.webSearch)throw Error("前台模型未获准直接调用网络工具。");
       const args:string[]=[],env:NodeJS.ProcessEnv={};configure(config,args,env);
       const key=env.ONEEARTH_EXECUTOR_KEY||env.ANTHROPIC_API_KEY;
-      if(!key)throw Error("The authorized model service is unavailable.");
+      if(!key)throw new ModelRequestNotSent("configuration","model-executor-key");
       timing.transport="api";
       const value=await runFlashApi(prompt,key,signal,{transport:providerTransport,reasoning:options?.providerReasoning,schema:options?.outputSchema,onOutputDelta:options?.publicText?.onDelta,reserveRequest});
       timing.outputBytes=Buffer.byteLength(value);return value;

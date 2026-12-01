@@ -1,16 +1,25 @@
 import type {DiscoveryResponse} from "./types";
 
 export type CatalogueFrameObservation = {
-  runId:string;batchId:string;renderer:"cesium";datasetIds:string[];observedAt:number;
+  runId:string;batchId:string;renderer:"cesium";datasetIds:string[];observedAt:number;coverageRevision?:string;recordVersions?:Record<string,string>;directoryEntities?:{entityId:string;datasetId:string;version:string;x:number;y:number;membershipOnly:true}[];
 };
 type CatalogueOwner = {runId:string;conversationId:string;turnId:string};
 type CatalogueIdentity = {datasetId:string;version:string};
 type CatalogueBatchIdentity = Omit<CatalogueOwner,"runId"> & {batchId:string;coverageRevision:string};
-export type CataloguePresentationTarget = CatalogueOwner & CatalogueBatchIdentity & {items:CatalogueIdentity[]};
+export type CataloguePresentationTarget = CatalogueOwner & CatalogueBatchIdentity & {items:CatalogueIdentity[];sourceRunId?:string;sourceTurnId?:string};
+export function catalogueSourceOwner(target:CataloguePresentationTarget):CatalogueOwner {
+  return {runId:target.sourceRunId??target.runId,conversationId:target.conversationId,turnId:target.sourceTurnId??target.turnId};
+}
 export type CataloguePresentationState = "rendered" | "failed" | "superseded";
 export type CataloguePresentationItem = CatalogueIdentity & {state:CataloguePresentationState;observedAt:number};
 export type CataloguePresentationWrite = CatalogueBatchIdentity & {items:CataloguePresentationItem[]};
 export type CataloguePresentation = {runId:string} & CataloguePresentationWrite;
+export type CatalogueOperationState="rendered"|"failed"|"superseded"|"expired"|"cancelled";
+export type CatalogueOperationResult={status:CatalogueOperationState;
+ source:{sourceRunId:string;sourceTurnId:string;sourceBatchId:string;coverageRevision:string;items:CatalogueIdentity[]};
+ businessApplication:{state:"applied"|"not-applied"|"unconfirmed";batchId:string};
+ presentation?:CataloguePresentationWrite;rendering:{state:CatalogueOperationState;items:CataloguePresentationItem[]};
+};
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 const revision=/^[a-f0-9]{64}$/u;
@@ -57,11 +66,14 @@ export function readCataloguePresentationWrite(value:unknown):CataloguePresentat
 
 /** The persisted original ready coverage, catalogue batch and exact versioned
  * records together authorize a presentation receipt for that run. */
-export function cataloguePresentationTarget(response:DiscoveryResponse|undefined,owner:CatalogueOwner):CataloguePresentationTarget|undefined{
+export function cataloguePresentationTarget(response:DiscoveryResponse|undefined,owner:CatalogueOwner,source:CatalogueOwner=owner):CataloguePresentationTarget|undefined{
   const batch=response?.resultBatch,coverage=response?.gridCoverage,records=response?.hainaRecords;
   if(!batch||batch.kind!=="catalogue"||!(batch.status==="complete"||batch.status==="partial")||
-    batch.taskId!==owner.runId||batch.conversationId!==owner.conversationId||batch.turnId!==owner.turnId||!validText(batch.batchId,uuid)||
-    coverage?.status!=="ready"||!coverage.summary||!validText(coverage.revision,revision)||
+    batch.taskId!==source.runId||batch.conversationId!==source.conversationId||batch.turnId!==source.turnId||!validText(batch.batchId,uuid)||
+    coverage?.status!=="ready"||!coverage.summary?.selection||!validText(coverage.revision,revision)||
+    coverage.summary.selection.id!==coverage.cellId||coverage.summary.selection.grid.key!==coverage.gridKey||
+    !batch.conditions?.includes("权威覆盖修订："+coverage.revision)||
+    !batch.channels?.some(channel=>channel.source==="authoritative-grid-catalogue"&&(channel.status==="done"||channel.status==="partial"))||
     !Array.isArray(batch.itemIds)||!Array.isArray(coverage.sourceIds)||!Array.isArray(records))return;
   const covered=new Set(coverage.sourceIds);
   const items=[...new Set(batch.itemIds)].flatMap(datasetId=>{
@@ -70,7 +82,8 @@ export function cataloguePresentationTarget(response:DiscoveryResponse|undefined
     const version=matches[0]?.version;
     return validVersion(version)&&matches.every(record=>record.version===version)?[{datasetId,version}]:[];
   }).slice(0,20);
-  if(items.length)return {...owner,batchId:batch.batchId,coverageRevision:coverage.revision,items};
+  if(items.length)return {...owner,batchId:batch.batchId,coverageRevision:coverage.revision,items,
+    ...(source.runId!==owner.runId||source.turnId!==owner.turnId?{sourceRunId:source.runId,sourceTurnId:source.turnId}:{})};
 }
 
 export function readCataloguePresentation(value:unknown,target:CataloguePresentationTarget):CataloguePresentation|undefined{

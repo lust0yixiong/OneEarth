@@ -9,6 +9,7 @@ import {setTimeout as wait} from "node:timers/promises";
 import {parseEnv} from "node:util";
 import {Pool} from "pg";
 import {macosApplicationJobs} from "./macos-application-jobs.mjs";
+import {requireRuntimeReleaseCompatibility} from "./runtime-release-schema-guard.mjs";
 
 if(process.platform!=="darwin")throw Error("此命令用于 macOS。");
 const [action,releaseArg,dataArg]=process.argv.slice(2);
@@ -30,6 +31,7 @@ const applicationRoles = [
 ];
 const applicationJobs = macosApplicationJobs(agents,domain);
 const applicationLabels = applicationRoles.map(job=>job.label);
+const runtimeLabels = [...applicationRoles.filter(job=>job.role==="workbench" || job.role==="worker").map(job=>job.label),labels.app];
 const stopOrder = [...applicationLabels.slice().reverse(),labels.app];
 const rollbackRoot = path.join(root,"application-rollbacks");
 const deploymentConfig = path.join(storage,"deployment.env");
@@ -122,9 +124,31 @@ async function boot(label){
   }
 }
 const quiescent = () => portsMatch([...appPorts,retiredPort],false);
-async function requireIdleQueues() {
+function applicationDatabase(role, override = {}) {
   validPrivate(deploymentConfig);
-  const environment = {...parseEnv(readFileSync(deploymentConfig,"utf8")),...appEnvironment(labels.app)};
+  const environment = {...parseEnv(readFileSync(deploymentConfig,"utf8")),...appEnvironment(labels.app),
+    ...appEnvironment(role==="RUNTIME" ? applicationLabels[2] : applicationLabels[1]),...override};
+  const connectionString = environment["ONEEARTH_"+role+"_DATABASE_URL"];
+  const url = new URL(connectionString);
+  if (url.hostname!=="127.0.0.1" || url.port!=="55432") throw Error("OneEarth 队列不在预期主实例。");
+  return new Pool({connectionString,connectionTimeoutMillis:3000,statement_timeout:3000,max:1});
+}
+async function requireCompatibleRuntime(jobs) {
+  for (const runtime of jobs.filter(job=>runtimeLabels.includes(job.label) && job.content)) {
+    const plist=(key,format)=>execFileSync("/usr/bin/plutil",["-extract",key,format,"-o","-","-"],
+      {input:runtime.content,encoding:"utf8",stdio:["pipe","pipe","pipe"]}).trim();
+    const release=applicationPath(plist("WorkingDirectory","raw"));
+    const environment=JSON.parse(plist("EnvironmentVariables","json"));
+    const pool=applicationDatabase("RUNTIME",environment);
+    try { await requireRuntimeReleaseCompatibility(pool,release); }
+    finally { await pool.end(); }
+  }
+}
+async function beforeRestore(previous,{replacing}) {
+  await requireCompatibleRuntime(previous.filter(job=>job.registered));
+  if (replacing) await requireIdleQueues();
+}
+async function requireIdleQueues() {
   const checks = [
     ["RUNTIME",[
       ["runtime_tasks","status IN ('queued','running')"],
@@ -136,12 +160,7 @@ async function requireIdleQueues() {
     ["DISCOVERY",[["discovery_tasks","status IN ('queued','running')"]]],
   ];
   for (const [role,tables] of checks) {
-    const previousRole = appEnvironment(role==="RUNTIME" ? applicationLabels[2] : applicationLabels[1]);
-    const name = "ONEEARTH_"+role+"_DATABASE_URL";
-    const connectionString = previousRole[name] ?? environment[name];
-    const url = new URL(connectionString);
-    if (url.hostname!=="127.0.0.1" || url.port!=="55432") throw Error("OneEarth 队列不在预期主实例。");
-    const pool = new Pool({connectionString,connectionTimeoutMillis:3000,statement_timeout:3000,max:1});
+    const pool = applicationDatabase(role);
     try {
       for (const [table,pendingCondition] of tables) {
         const exists = (await pool.query("SELECT to_regclass($1) AS name",[table])).rows[0]?.name;
@@ -244,10 +263,11 @@ if(action==="install"){
     if (role==="worker") roleEnvironment.ONEEARTH_OBSERVATION_COORDINATOR = String(label===applicationLabels[3]);
     return {label,content:jobContent(label,release,[...app,role],roleEnvironment)};
   });
+  await requireCompatibleRuntime(jobs);
   await requireIdleQueues();
   const rollback = backupApplications();
   if (rollback) console.error("OneEarth 启动项回退目录 "+rollback);
-  await applicationJobs.install({jobs,stopOrder,quiescent,beforeBoot:requireIdleQueues,beforeRestore:requireIdleQueues,
+  await applicationJobs.install({jobs,stopOrder,quiescent,beforeBoot:async()=>{await requireCompatibleRuntime(jobs);await requireIdleQueues();},beforeRestore,
     verify:()=>applicationHealthy(applicationLabels),verifyRestored});
 }else if(action==="rollback"){
   const directory=applicationPath(releaseArg);
@@ -261,11 +281,13 @@ if(action==="install"){
   });
   const legacy=jobs.length===1&&jobs[0].label===labels.app;
   if (!legacy && jobs.map(job=>job.label).join(",")!==applicationLabels.join(",")) throw Error("OneEarth 回退配置缺失或混代。");
+  await requireCompatibleRuntime(jobs);
   await requireIdleQueues();
-  await applicationJobs.install({jobs,stopOrder,quiescent,beforeBoot:requireIdleQueues,beforeRestore:requireIdleQueues,
+  await applicationJobs.install({jobs,stopOrder,quiescent,beforeBoot:async()=>{await requireCompatibleRuntime(jobs);await requireIdleQueues();},beforeRestore,
     verify:()=>applicationHealthy(jobs.map(job=>job.label),legacy),verifyRestored});
 }else if(action==="restart"){
   if (applicationJobs.registered(labels.app) || existsSync(file(labels.app))) throw Error("现有旧启动项须经 install 切换。");
+  await requireCompatibleRuntime(applicationJobs.snapshot(runtimeLabels));
   await applicationJobs.stop(stopOrder);
   await quiescent();
   for (const label of applicationLabels) await applicationJobs.boot(label);
@@ -275,6 +297,7 @@ if(action==="install"){
   await quiescent();
 }else if(action==="start"){
   if (applicationJobs.registered(labels.app) || existsSync(file(labels.app))) throw Error("现有旧启动项须经 install 切换。");
+  await requireCompatibleRuntime(applicationJobs.snapshot(runtimeLabels));
   for (const label of applicationLabels) await applicationJobs.boot(label);
   await applicationHealthy(applicationLabels);
 }else if(action!=="status"){

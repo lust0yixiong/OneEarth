@@ -1,9 +1,14 @@
+import {CatalogueResultCard} from "./CatalogueResultCard";
+import {WorkspaceActionHistoryPanel} from "./WorkspaceActionHistoryPanel";
 import {answerDeliveryLabel} from "../domain/research-delivery";
-import type {TaskLifecycle} from "../domain/task-lifecycle-client";
+import {describeRemoteStops,type TaskLifecycle} from "../domain/task-lifecycle-client";
 import { loadRemoteAssetIds } from "../domain/datasets";
 import {QuestionScope} from "./QuestionScope";
+import {ChatRunOperationsPanel} from "./ChatRunOperationsPanel";
+import {WorkspaceDiscoveryMaterials} from "./WorkspaceDiscoveryMaterials";
+import {readChatArchiveAccessKey} from "../domain/session-storage";
 import {WorkspaceDiscoveryPanel} from "./WorkspaceDiscoveryPanel";
-import type {WorkspaceDiscoveryReference} from "../domain/workspace-discovery";
+import type {WorkspaceDiscoveryReference,WorkspaceDiscoveryRunReference} from "../domain/workspace-discovery";
 import {ObservationCatalogueContext,usePublishedObservationCatalogue} from "./observation-catalogue";
 import {GridCoverageRecord} from "./GridCoverageRecord";
 import type {CataloguePresentationState} from "../domain/catalogue-presentation";
@@ -16,7 +21,7 @@ import {QuestionCheck} from "./QuestionCheck";
 import {ClarificationCard} from "./ClarificationCard";
 import { AnswerBody } from "./AnswerBody";
 import { SourceDrawer } from "./SourceDrawer";
-import { sourcesFor } from "../domain/answer-sources";
+import { sourcesFor,sourceRows } from "../domain/answer-sources";
 import { literatureDisplay } from "../domain/literature-label";
 import { useCatalogRevision } from "./use-catalog-revision";
 import { sceneDocument } from "../domain/earth-search";
@@ -183,13 +188,9 @@ function ResearchRows({ message }: { message: Message }) {
   return message.answerNotes ? <details className="chat-role"><summary>查看研究需求与候选资料 <ChevronDown size={12}/></summary>{content}</details> : content;
 }
 const runtimePhaseLabels={
-  queued:"等待执行",executing:"正在执行","waiting-discovery":"等待资料发现","waiting-workspace":"等待原页面确认",resuming:"接续执行",
+  queued:"等待执行",executing:"正在执行","waiting-discovery":"等待资料发现","waiting-workspace":"等待原页面确认","waiting-executor":"模型原结果待核实，可取消本轮",resuming:"接续执行",
   "cancel-pending":"正在取消本地任务",complete:"本轮已完成",failed:"本轮执行未完成",cancelled:"本地任务已取消",
 } as const;
-const remoteStopLabels={
-  pending:"等待远端停止确认",unconfirmed:"远端停止未获确认",confirmed:"远端已确认停止",
-} as const;
-
 function runtimePhaseLabel(phase:NonNullable<TaskLifecycle["runtimePhase"]>){
   return phase.phase==="waiting-discovery" && phase.operation==="read" ? "等待读取资料" : runtimePhaseLabels[phase.phase];
 }
@@ -197,16 +198,14 @@ function runtimePhaseLabel(phase:NonNullable<TaskLifecycle["runtimePhase"]>){
 function ChatTaskStatus({lifecycle,remoteOnly=false,delivery}:{lifecycle?:TaskLifecycle;remoteOnly?:boolean;delivery?:Message["answerDelivery"]}){
   const phase=lifecycle?.runtimePhase;
   const stops=lifecycle?.remoteStops??[];
-  const state=stops.some(stop=>stop.state==="pending")?"pending"
-    : stops.some(stop=>stop.state==="unconfirmed")?"unconfirmed"
-    : stops.length?"confirmed":undefined;
+  const remote=describeRemoteStops(stops);
   const label=remoteOnly ? undefined : delivery ? answerDeliveryLabel(delivery)
     : phase && (phase.phase==="complete" || phase.phase==="failed") ? runtimePhaseLabel(phase) : undefined;
-  if(!state && !label)return null;
+  if(!remote && !label)return null;
   return <div className="answer-reply-context" role="status" data-answer-delivery={delivery?.status}>
     {label && <span>{label}</span>}
-    {state && <span data-remote-stop={state}>{remoteStopLabels[state]}{stops.length>1&&
-      "（"+stops.filter(stop=>stop.state==="confirmed").length+" / "+stops.length+" 项已确认）"}</span>}
+    {remote && <span data-remote-stop={remote.state}>{remote.label}{stops.length>1&&
+      "（"+remote.confirmed+" / "+stops.length+" 项已确认）"}</span>}
   </div>;
 }
 
@@ -220,6 +219,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
     send,
     confirmQuestion,
     answerClarification,
+    abandonClarification,
     cancelChat,
     attachScope,
     adoptCurrentResearchRange,clearResearchRange,adoptLegacyResearchRange,adoptArchivedResearchRange,
@@ -229,9 +229,8 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
     claimedReplyTerminals,
     switchSession,
     retrySessionSave,
-    refreshWorkspaceResearchRevision,
     sessionSummaries,
-    inspectAsset,
+    inspectAsset,presentCatalogue,
   } = useWorkspace();
   const observationCatalogue=usePublishedObservationCatalogue(s.chatOpen);
   const sourceHits=useMemo(()=>new Map(s.messages.map(m=>[m.id,m.answerNotes?.webSources])),[s.messages]);
@@ -266,6 +265,8 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
   const [text, setText] = useState("");
   const [selectedDiscovery,setSelectedDiscovery]=useState<{sessionId:string;reference:WorkspaceDiscoveryReference;query:string}>();
   const discoveryReference=selectedDiscovery?.sessionId===s.sessionId ? selectedDiscovery : undefined;
+  const [selectedRun,setSelectedRun]=useState<{sessionId:string;reference:WorkspaceDiscoveryRunReference;query:string}>();
+  const runReference=selectedRun?.sessionId===s.sessionId?selectedRun:undefined;
   const scrollViewport = useRef<HTMLDivElement>(null);
   const scrollContent = useRef<HTMLDivElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
@@ -475,6 +476,30 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
                   input.current?.focus({preventScroll:true});
                 }}>
               {hasCoverageRecord(m,questions.get(m.id)) && <GridCoverageRecord coverage={m.gridCoverage}/>}
+              {!!m.workspaceDiscoveries?.length&&<section className="workspace-discovery" aria-label="本条回答的资料批次">
+                {m.workspaceDiscoveries.map((batch,index)=><details key={batch.operationId} className="workspace-discovery-record" data-operation-id={batch.operationId} data-batch-id={batch.batchId}>
+                  <summary>资料批次 {index+1} · {batch.query}</summary>
+                  <WorkspaceDiscoveryMaterials result={batch}/>
+                </details>)}
+                <button type="button" className="activity-link" onClick={async()=>{
+                  const accessKey=await readChatArchiveAccessKey(m.id);
+                  if(!accessKey){patch({error:"本浏览器未保存这条资料的访问凭据，请从原记录重新打开。"});return;}
+                  setSelectedDiscovery(undefined);setSelectedRun({sessionId:s.sessionId,reference:{runId:m.id,accessKey},query:questions.get(m.id)?.text??"已选资料"});
+                  input.current?.focus({preventScroll:true});
+                }}>用本轮资料继续</button>
+              </section>}
+              {!!m.catalogueResults?.length&&<section className="workspace-discovery" aria-label="本条回答的原目录批次">
+                {m.catalogueResults.map(({source,result:catalogue},index)=><CatalogueResultCard key={source.operationId}
+                  source={source} result={catalogue} index={index} onPresent={(runId,batchId,accessRunId)=>void presentCatalogue(runId,batchId,accessRunId)}/>)}
+              </section>}
+              {m.workspaceEffects?.length ? <details className="answer-location-note" data-workspace-effects={m.id}>
+                <summary>工作台操作回执 · {m.workspaceEffects.length} 步</summary>
+                <ul>{m.workspaceEffects.map(effect=><li key={(effect.operationId??effect.actionId)+":"+(effect.stepId??effect.effectId)}
+                  data-operation-id={effect.operationId} data-step-id={effect.stepId} data-state={effect.status}>
+                  {effect.kind==="flight"?"飞行到达":"原目录条目呈现"} · {effect.status==="waiting"?"等待原页面":effect.status==="expired"?"已过期":effect.status==="cancelled"?"已取消":"已保存回执"}
+                  {effect.receipt?.kind==="catalogue-presentation" ? " · "+effect.receipt.presentation.items.filter(item=>item.state==="rendered").length+" 项已呈现" : ""}
+                </li>)}</ul>
+              </details> : null}
               {m.cataloguePresentation && <details className="answer-location-note" data-catalogue-presentation={m.cataloguePresentation.batchId}>
                 <summary>目录绘制回执 · {m.cataloguePresentation.items.filter(item=>item.state==="rendered").length} 项已绘制</summary>
                 <ul>
@@ -754,15 +779,28 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
             if(!await answerClarification(answer))return false;
             closeClarification(true);
             return true;
+          }} abandon={async ()=>{
+            if(!await abandonClarification(clarification.parentTaskId))return false;
+            closeClarification(true);
+            return true;
           }} close={()=>closeClarification()}/>}
-        <WorkspaceDiscoveryPanel key={s.sessionId} conversationId={s.sessionId} draft={text}
-          expectedRevision={s.researchRangeActionId===undefined ? undefined : s.researchRangeRevision}
-          refreshRevision={()=>refreshWorkspaceResearchRevision(s.sessionId)} onReference={(reference,query)=>{
-            setSelectedDiscovery({sessionId:s.sessionId,reference,query});
+        <WorkspaceActionHistoryPanel conversationId={s.sessionId}/>
+        <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId}
+          runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
+          activeRunIds={s.activeChats.map(chat=>chat.id)} onPresent={(runId,batchId,accessRunId)=>void presentCatalogue(runId,batchId,accessRunId)}
+          onOpenInterrupt={interruptId=>openClarification(interruptId)} onReference={(reference,query)=>{
+            setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});input.current?.focus({preventScroll:true});
+          }}/>
+        <WorkspaceDiscoveryPanel key={s.sessionId} conversationId={s.sessionId} onReference={(reference,query)=>{
+            setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});
             input.current?.focus({preventScroll:true});
           }}/>
-        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference ? " composer-with-reference" : "")}>
-        {(s.citation || !!s.draftScope?.length || discoveryReference) && <div className="composer-references">
+        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
+        {(s.citation || !!s.draftScope?.length || discoveryReference || runReference) && <div className="composer-references">
+        {runReference&&<div className="citation-attachment">
+          <Quote size={13} aria-hidden="true"/><span title={runReference.query}>本轮资料 · {runReference.query}</span>
+          <button type="button" aria-label="移除本轮资料引用" onClick={()=>{setSelectedRun(undefined);input.current?.focus({preventScroll:true});}}><X size={13}/></button>
+        </div>}
         {discoveryReference && <div className="citation-attachment">
           <Quote size={13} aria-hidden="true"/><span title={discoveryReference.query}>资料查找 · {discoveryReference.query}</span>
           <button type="button" aria-label="移除资料引用" onClick={()=>{
@@ -792,7 +830,8 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
             void send(submitted,()=>{
               setText(current=>current===submitted ? "" : current);
               setSelectedDiscovery(current=>current===discoveryReference ? undefined : current);
-            },discoveryReference?.reference);
+              setSelectedRun(current=>current===runReference?undefined:current);
+            },discoveryReference?.reference,runReference?.reference);
           }}
         >
           <textarea
@@ -827,7 +866,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         </form>
         </div>
       </div>
-      {composerSources && <SourceDrawer refs={sourcesFor(literatureDisplay(composerSources)).refs} message={composerSources} archived={historyIds.has(composerSources.id)}
+      {composerSources && <SourceDrawer rows={literatureDisplay(sourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
         title="本条回答的来源与依据" question={questions.get(composerSources.id)?.text} close={()=>setComposerSources(null)}/>}
     </aside>
   </ObservationCatalogueContext.Provider>;

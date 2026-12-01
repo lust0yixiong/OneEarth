@@ -1,3 +1,4 @@
+import {ModelRequestNotSent} from "./model-request-delivery";
 import https from "node:https";
 import {StringDecoder} from "node:string_decoder";
 import {randomUUID} from "node:crypto";
@@ -11,16 +12,21 @@ import type {ChatModel} from "../src/domain/chat-model";
 export function authorizedFlashApi(config:ChatModel){return config.model==="deepseek-flash"&&(config.provider==="deepseek"||config.provider==="custom"&&config.endpoint==="https://api.deepseek.com");}
 /** One HTTPS request, no CLI, provider tool, automatic retry, or fallback. */
 export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,options:{transport?:typeof https.request;reasoning?:ProviderReasoningSink;schema?:Record<string,unknown>;onOutputDelta?:(delta:string)=>void;reserveRequest?:ReserveModelRequest}={}){
- signal.throwIfAborted();prompt=modelSafeText(prompt);assertModelContextSafe(prompt);
- if(options.schema)assertModelContextSafe(JSON.stringify(options.schema));
- if(!key)throw Error("The authorized model service is unavailable.");
- const wire=projectProviderRequest(Buffer.from(JSON.stringify({model:"deepseek-flash",stream:true,store:false,tools:[],tool_choice:"none",input:[
-  {type:"message",role:"developer",content:[{type:"input_text",text:providerCliInstructions}]},
-  {type:"message",role:"user",content:[{type:"input_text",text:prompt}]},
- ]})),undefined,prompt);
- assertModelContextSafe(wire.toString());
- const reservation=await options.reserveRequest?.(wire,"responses-api");
- signal.throwIfAborted();
+ let wire:Buffer,reservation:Awaited<ReturnType<ReserveModelRequest>>;
+ try{
+  signal.throwIfAborted();prompt=modelSafeText(prompt);assertModelContextSafe(prompt);
+  if(options.schema)assertModelContextSafe(JSON.stringify(options.schema));
+  if(!key)throw new ModelRequestNotSent("configuration","flash-api-key");
+  wire=projectProviderRequest(Buffer.from(JSON.stringify({model:"deepseek-flash",stream:true,store:false,tools:[],tool_choice:"none",input:[
+   {type:"message",role:"developer",content:[{type:"input_text",text:providerCliInstructions}]},
+   {type:"message",role:"user",content:[{type:"input_text",text:prompt}]},
+  ]})),undefined,prompt);
+  assertModelContextSafe(wire.toString());
+ }catch(error){if(error instanceof ModelRequestNotSent)throw error;throw new ModelRequestNotSent("input","flash-api-wire");}
+ try{
+  reservation=await options.reserveRequest?.(wire,"responses-api");
+  signal.throwIfAborted();
+ }catch{throw new ModelRequestNotSent(signal.aborted?"preparation":"budget",signal.aborted?"flash-api-before-transport-aborted":"flash-api-reservation");}
  let usage:ModelUsage|undefined;
  const started=Date.now(),deadline=AbortSignal.any([signal,AbortSignal.timeout(110000)]);
  const fail=(kind:ExecutorFailureKind)=>new ExecutorFailure({kind,exitCode:null,signal:null,elapsedMs:Date.now()-started,outputChars:0,diagnosticTailChars:0});

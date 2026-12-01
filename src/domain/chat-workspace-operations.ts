@@ -1,12 +1,13 @@
 import {catalogBatch} from "./batch-context";
 import {caseById} from "./catalog";
-import {assetById, assetIdentity} from "./datasets";
+import {activeHainaRecordVersion,assetById, assetIdentity} from "./datasets";
 import {datasetLayers, globeCases} from "./regional-cases";
 import {createResearchList, listKey, parseResearchList, persistResearchList, type SavedEvidence} from "./research-list";
 import {makeCandidates} from "./results";
 import {researchRangeAdoptionKey} from "./research-range";
 import type {State} from "./store";
 import type {CandidateSet, Citation} from "./types";
+import {readWorkspaceCollectionSnapshot,readWorkspaceCollectionTarget,resolveWorkspaceCollectionTarget,workspaceCollectionIdentity,workspaceCollectionRevision,type WorkspaceCollectionItem,type WorkspaceCollectionOffer,type WorkspaceCollectionProposal,type WorkspaceCollectionReference,type WorkspaceCollectionSaveFact,type WorkspaceCollectionSnapshot,type WorkspaceCollectionTarget} from "./workspace-collection-action";
 import type {WorkspaceCandidateItem, WorkspaceOperationKind} from "./workspace-operations";
 
 export function chatCandidateBatch(s:State):CandidateSet|null {
@@ -46,7 +47,7 @@ export function chatCandidateKey(batch:CandidateSet|null) {
     batch.gridSystem,batch.sceneKey,batch.lookups]) : undefined;
 }
 
-type SaveTarget = {batch:CandidateSet;reference?:SavedEvidence;label:string};
+export type SaveTarget = {batch:CandidateSet;reference?:SavedEvidence;label:string};
 export type ChatOperationTarget = {key:string;save?:SaveTarget};
 
 function currentMaterial(s:State, batch:CandidateSet|null, citation:Citation|null):SaveTarget|undefined {
@@ -109,4 +110,101 @@ export function saveChatResearchList(id:string,target:SaveTarget,storage:Storage
   if (!existing) persistResearchList(list,storage);
   return "已保存 " + list.items.length + " 项资料（" + target.label + "）：" +
     list.items.map(item=>item.title).join("、") + "。可在数据触达的「研究清单」中导出或恢复。";
+}
+
+function collectionItems(ids:string[]):WorkspaceCollectionItem[]|undefined{
+ if(!ids.length||new Set(ids).size!==ids.length)return;
+ const items:WorkspaceCollectionItem[]=[];
+ for(const id of ids){
+  const asset=assetById.get(id);if(!asset)return;
+  items.push({id,version:asset.version??null,identity:workspaceCollectionIdentity(assetIdentity(asset)),...(asset.origins.includes("haina")?{publicationVersion:activeHainaRecordVersion(asset)||null}:{})});
+ }
+ return items;
+}
+function collectionReference(reference:SavedEvidence|undefined):WorkspaceCollectionReference|undefined{
+ if(!reference)return;
+ const {documentId,version,kind,page,rows,lines}=reference.locator;
+ if(!["table","pdf","text","code","trace"].includes(kind))return;
+ return {assetId:reference.assetId,documentId,version,kind,...(page!==undefined?{page}:{}),...(rows?{rows:[...rows]}:{}),...(lines?{lines:[...lines] as [number,number]}:{})};
+}
+/** Frozen browser observations only. The server still owns admission, targets
+ * and page ownership; neither this projection nor its digest grants a write. */
+export function buildWorkspaceCollectionSnapshot(s:State,batch:CandidateSet|null,citation=s.citation,labels:WorkspaceCandidateItem[]=[]):WorkspaceCollectionSnapshot{
+ const batchItems=batch&&collectionItems(batch.ids),targets:WorkspaceCollectionSnapshot["targets"]=[];
+ const visibleIds=batchItems?chatCandidateItems(s,batch,labels).map(item=>item.id):[];
+ const checkedIds=batchItems&&s.view==="discover"?s.search.compare.filter(id=>batch!.ids.includes(id)):[];
+ const batchRevision=batchItems?workspaceCollectionRevision({legacyCandidateKey:chatCandidateKey(batch),items:batchItems}):undefined;
+ for(const kind of ["open-candidate","compare-candidates"] as const){
+  if(!batchItems||!visibleIds.length||kind==="compare-candidates"&&visibleIds.length<2)continue;
+  const items=visibleIds.map(id=>batchItems.find(item=>item.id===id)!);
+  targets.push({kind,revision:workspaceCollectionRevision({kind,batchRevision,items}),ids:items.map(item=>item.id)});
+ }
+ for(const [kind,target] of availableChatOperations(s,batch,citation)){
+  if(!["open-saved","open-research-lists","return-to-results","save-current","save-checked","save-batch"].includes(kind))continue;
+  const items=target.save?collectionItems(target.save.batch.ids):[];if(!items)continue;
+  if((kind==="save-batch"||kind==="save-checked")&&!batchItems)continue;
+  const reference=collectionReference(target.save?.reference);
+  if(target.save?.reference&&!reference)continue;
+  targets.push({kind:kind as WorkspaceCollectionOffer["kind"],revision:workspaceCollectionRevision({kind,legacyOperationKey:target.key,items,reference}),ids:items.map(item=>item.id),...(kind==="save-current"?{items}:{}),...(reference?{reference}:{})});
+ }
+ const content={version:1 as const,...(batchItems?{batch:{revision:batchRevision!,items:batchItems,visibleIds}}:{}),checkedIds,targets};
+ const snapshot=readWorkspaceCollectionSnapshot({...content,revision:workspaceCollectionRevision(content)});
+ if(!snapshot)throw Error("当前候选或保存集合无法形成可核对快照。");
+ return snapshot;
+}
+export function collectionProposalForTarget(target:WorkspaceCollectionTarget):WorkspaceCollectionProposal{
+ return target.kind==="open-candidate"||target.kind==="compare-candidates"?{kind:target.kind,ids:target.items.map(item=>item.id)}:{kind:target.kind};
+}
+/** Compare the affected target, not unrelated selections elsewhere on the page.
+ * The outer browser effect separately checks original page/view identity. */
+export function matchesWorkspaceCollectionTarget(s:State,batch:CandidateSet|null,target:WorkspaceCollectionTarget,citation=s.citation,labels:WorkspaceCandidateItem[]=[]){
+ const normalized=readWorkspaceCollectionTarget(target);if(!normalized)return false;
+ const current=resolveWorkspaceCollectionTarget(buildWorkspaceCollectionSnapshot(s,batch,citation,labels),collectionProposalForTarget(normalized));
+ if(!current)return false;
+ const {snapshotRevision:_current,...currentTarget}=current,{snapshotRevision:_original,...originalTarget}=target;
+ return workspaceCollectionRevision(currentTarget)===workspaceCollectionRevision(originalTarget);
+}
+const collectionJournalKey=(id:string)=>"oneearth.workspace-collection.v1."+id;
+function listBinding(batch:CandidateSet,items:Array<{id:string;identity:string;version:string|null}>,reference:SavedEvidence|undefined,wireIdentities=false){
+ return workspaceCollectionRevision({batch,items:items.map(({id,identity,version})=>({id,identity:wireIdentities?identity:workspaceCollectionIdentity(identity),version})),reference});
+}
+function normalizedSaveBatch(batch:CandidateSet):CandidateSet{
+ return {...batch,...(batch.lookups?{lookups:batch.lookups.filter(lookup=>batch.ids.includes(lookup.assetId))}:{})};
+}
+/** This new-path wrapper keeps legacy manual/history saves unchanged. A small
+ * operation journal recovers a committed list after a lost effect receipt. */
+export function saveWorkspaceCollectionTarget(operationId:string,target:WorkspaceCollectionTarget,s:State,batch:CandidateSet|null,storage:Storage,citation=s.citation,labels:WorkspaceCandidateItem[]=[]):WorkspaceCollectionSaveFact{
+ const normalized=readWorkspaceCollectionTarget(target);if(!normalized)throw Error("原保存目标格式无效。");target=normalized;
+ if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(operationId)||!["save-current","save-checked","save-batch"].includes(target.kind))throw Error("原保存操作身份或类型无效。");
+ const key=collectionJournalKey(operationId),raw=storage.getItem(key);
+ let journal:undefined|{version:1;target:WorkspaceCollectionTarget;bindingRevision:string;state:"pending"|"applied";fact?:WorkspaceCollectionSaveFact};
+ if(raw){
+  try{journal=JSON.parse(raw);}catch{throw Error("原保存操作记录无法读取，未覆盖。");}
+  if(!journal||journal.version!==1||!["pending","applied"].includes(journal.state)||workspaceCollectionRevision(journal.target)!==workspaceCollectionRevision(target))throw Error("同一原操作已有不同的保存目标，未覆盖。");
+ }
+ const existing=storage.getItem(listKey(operationId));
+ if(!journal){
+  if(!matchesWorkspaceCollectionTarget(s,batch,target,citation,labels))throw Error("原保存目标、版次或勾选集合已变化，未保存。");
+  const save=availableChatOperations(s,batch,citation).get(target.kind as WorkspaceOperationKind)?.save;if(!save)throw Error("原保存目标不可用。");
+  journal={version:1,target:structuredClone(target),bindingRevision:listBinding(normalizedSaveBatch(save.batch),target.items,save.reference,true),state:"pending"};
+  if(existing){const list=parseResearchList(existing);if(listBinding(list.batch,list.items,list.items.find(item=>item.reference)?.reference)!==journal.bindingRevision)throw Error("原编号已有不同清单或版次，未覆盖。");}
+  storage.setItem(key,JSON.stringify(journal));
+ }
+ if(!existing){
+  if(journal.state==="applied")throw Error("原已保存清单已不可读，未重新创建。");
+  if(!matchesWorkspaceCollectionTarget(s,batch,target,citation,labels))throw Error("原保存目标已变化，未保存。");
+  const save=availableChatOperations(s,batch,citation).get(target.kind as WorkspaceOperationKind)?.save;if(!save)throw Error("原保存目标不可用。");
+  saveChatResearchList(operationId,save,storage);
+ }
+ const saved=parseResearchList(storage.getItem(listKey(operationId))??"");
+ if(saved.id!==operationId||listBinding(saved.batch,saved.items,saved.items.find(item=>item.reference)?.reference)!==journal.bindingRevision||
+  JSON.stringify(saved.items.map(({id,identity,version})=>({id,identity:workspaceCollectionIdentity(identity),version})))!==JSON.stringify(target.items.map(({id,identity,version})=>({id,identity,version}))))throw Error("实际保存清单与原身份、集合或版次不一致，未确认成功。");
+ if(journal.state==="applied"){
+  const fact=journal.fact;
+  if(!fact||fact.listId!==saved.id||fact.revision!==target.revision||workspaceCollectionRevision(fact.items)!==workspaceCollectionRevision(target.items)||!Number.isSafeInteger(fact.observedAt)||fact.observedAt<=0||fact.observedAt>Date.now()+10000)throw Error("原保存回执与实际清单不一致，未再次确认。");
+  return structuredClone(fact);
+ }
+ const fact={listId:saved.id,items:structuredClone(target.items),revision:target.revision,observedAt:Date.now()};
+ storage.setItem(key,JSON.stringify({...journal,state:"applied",fact}));
+ return fact;
 }

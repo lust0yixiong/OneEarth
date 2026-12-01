@@ -90,6 +90,7 @@ export interface ResearchRecord {
   interrupt?:unknown;
   workspaceTool?:unknown;
   workspaceEffect?:unknown;
+  workspaceEffects?:unknown[];
   workspaceReceipt?:WorkspaceReceipt;
   taskLifecycle?:TaskLifecycle;
   researchProgress?:unknown;

@@ -267,6 +267,21 @@ export type AnswerReference =
   | {kind:"asset"; id:string; title:string; source:string;referenceType?:CitationType;sourceChannel?:ReferenceChannel; evidenceLevel?:"catalogue-record"|"observation-file";
       observationEvidence?:import("./observation-evidence").ObservationEvidence}
   | {kind:"web"; title:string; url:string;referenceType?:CitationType;sourceChannel?:ReferenceChannel};
+export type DatasetMetadataFact={
+  id:string;title:string;source:string;publishedVersion:string|null;
+  origin:"published-local"|"published-haina"|"published-paper";contentDigest:string;evidenceLevel:"catalogue-record";
+  description:string;metadata:Record<string,unknown>;limitation:string;
+  publication?:{synced:string;endpoint:string};boundBatches?:string[];
+};
+export type AnswerReferenceFact={
+  sourceRunId:string;sourceTurnId:string;number:number;citationNumber:number;reference:AnswerReference;
+  origin?:{sourceRunId:string;sourceTurnId:string;number:number};
+  batch?:{batchId:string;coverageRevision?:string};
+  publishedVersion?:string;
+  savedSource?:WebHit;
+  workspaceWebReceipt?:{operationId:string;stepId:string};
+  datasetMetadata?:DatasetMetadataFact;
+};
 export interface AnswerDelivery {
   status: "partial" | "unavailable";
   reason: "timeout" | "incomplete";
@@ -305,10 +320,16 @@ export interface AnswerNotes {
 }
 export type ClarificationReply = {parentTaskId:string};
 export interface Message {
+  answerReferenceFacts?:AnswerReferenceFact[];
+  datasetMetadata?:DatasetMetadataFact[];
+  catalogueSource?:{operationId:string;accessRunId:string};
+  catalogueResults?:{source:{operationId:string;accessRunId:string};result:DiscoveryResponse}[];
+  workspaceDiscoveries?:import("./workspace-discovery").WorkspaceDiscoveryBatch[];
   caseObservation?: import("./case-observations").CaseObservation;
   caseObservationStatus?: import("./case-observations").CaseObservationStatus;
   layerObservation?: import("./layer-observations").LayerObservation;
   layerObservationStatus?: import("./layer-observations").LayerObservationStatus;
+  workspaceEffects?: import("./workspace-action-effect").WorkspaceActionEffect[];
   cataloguePresentationTarget?: import("./catalogue-presentation").CataloguePresentationTarget;
   cataloguePresentation?: import("./catalogue-presentation").CataloguePresentation;
   taskLifecycle?: import("./task-lifecycle-client").TaskLifecycle;
@@ -363,6 +384,7 @@ export interface VisualizationState {
 export interface DiscoveryAttempt {
   nativeResume?: boolean;
   abandonedQuestionCheckId?: string;
+  abandonedClarificationId?:string;
   clarificationReply?: ClarificationReply;
   clarificationAnswer?: import("./clarification").ClarificationAnswer;
   questionDecision?:QuestionDecision;
@@ -385,6 +407,8 @@ export interface DiscoveryContext {
   flightParentRunId?: string;
   browserTurnFrame?: import("./turn-context").BrowserTurnFrame;
   workspaceView?: import("./workspace-view-context").WorkspaceViewContext;
+  workspaceCollection?: import("./workspace-collection-action").WorkspaceCollectionSnapshot;
+  workspaceCollectionReference?:import("./workspace-collection-action").WorkspaceCollectionReferenceHandle;
   attachedScope?:import("./question-scope").ScopeItem[];
   inCandidateScope?: boolean;
   observationSource?: boolean;
@@ -415,6 +439,13 @@ export interface CapabilityGap {
   verification: string;
 }
 export interface DiscoveryResponse {
+  answerReferenceFacts?:AnswerReferenceFact[];
+  runtimeActionReceipts?:import("./runtime-action").RuntimeActionReceipt[];
+  datasetMetadata?:DatasetMetadataFact[];
+  catalogueSource?:{operationId:string;accessRunId:string};
+  catalogueResults?:{source:{operationId:string;accessRunId:string};result:DiscoveryResponse}[];
+  workspaceDiscovery?:import("./workspace-discovery").WorkspaceDiscoveryBatch;
+  workspaceDiscoveries?:import("./workspace-discovery").WorkspaceDiscoveryBatch[];
   caseObservation?: import("./case-observations").CaseObservation;
   caseObservationStatus?: import("./case-observations").CaseObservationStatus;
   layerObservation?: import("./layer-observations").LayerObservation;

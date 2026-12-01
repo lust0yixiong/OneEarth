@@ -18,6 +18,7 @@ import {workspacePageHeader,type WorkspaceActionEffect} from "../src/domain/work
 export const taskIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export type TaskStatus = "queued" | "running" | "complete" | "failed" | "cancelled";
 export type Payload = Record<string, unknown>;
+export type CancelledStepQuery = {kinds: readonly string[]; checkAt?: number};
 export function cancellationReceipt(event:Payload):Payload{
   const {error:_error,code:_code,result:_result,...receipt}=event;
   return {...receipt,cancellationReceipt:true};
@@ -154,9 +155,16 @@ export function openTaskStore(file: string) {
       db.prepare("INSERT INTO task_steps VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET checkpoint=excluded.checkpoint,wake_at=excluded.wake_at").run(id,JSON.stringify(checkpoint),wakeAt);
       const now=Date.now();db.prepare("UPDATE tasks SET updated=? WHERE id=?").run(now,id);if(event)write(id,event,now);return true;
     });},
-    cancelledSteps():TaskStep[]{return (db.prepare(`SELECT t.id,t.body,s.checkpoint FROM task_steps s JOIN tasks t ON t.id=s.id
-      WHERE t.status='cancelled' AND json_extract(s.checkpoint,'$.cancellation.reconciled') IS NOT 1 ORDER BY t.updated LIMIT 20`).all() as {id:string;body:string;checkpoint:string}[])
-      .map(row=>({id:row.id,body:JSON.parse(row.body),checkpoint:JSON.parse(row.checkpoint)}));},
+    cancelledSteps(query?:CancelledStepQuery):TaskStep[]{
+      const kinds=query ? JSON.stringify(query.kinds) : null;
+      const checkAt=query?.checkAt ?? null;
+      const rows=db.prepare(`SELECT t.id,t.body,s.checkpoint FROM task_steps s JOIN tasks t ON t.id=s.id
+        WHERE t.status='cancelled' AND json_extract(s.checkpoint,'$.cancellation.reconciled') IS NOT 1
+          AND (? IS NULL OR json_extract(s.checkpoint,'$.kind') IN (SELECT value FROM json_each(?)))
+          AND (? IS NULL OR COALESCE(json_extract(s.checkpoint,'$.cancellation.nextCheckAt'),0)<=?)
+        ORDER BY t.updated,t.id LIMIT 20`).all(kinds,kinds,checkAt,checkAt) as {id:string;body:string;checkpoint:string}[];
+      return rows.map(row=>({id:row.id,body:JSON.parse(row.body),checkpoint:JSON.parse(row.checkpoint)}));
+    },
     recoverInterrupted() {
       const rows = db.prepare("SELECT id FROM tasks WHERE status='running'").all() as {id:string}[];
       for (const {id} of rows) {
@@ -186,7 +194,7 @@ export type TaskStore = {
 }&{runtimeStatus?:(id:string)=>Promise<{runtimePhase?:import("../src/domain/runtime-status").RuntimePhase;remoteStop?:import("../src/domain/runtime-status").RemoteStop;remoteStops?:import("../src/domain/runtime-status").RemoteStop[]}>;
   researchProgress?:(id:string)=>Promise<ResearchProgress|undefined>;
   recordRemoteStop?:(id:string,receipt:import("../src/domain/runtime-status").RemoteStop)=>Promise<boolean>;
-  pendingRemoteStops?:()=>Promise<{id:string;discoveryTaskId:string}[]>;
+  dueRemoteStops?:(retryBefore:number,id?:string)=>Promise<{id:string;discoveryTaskId:string}[]>;
   renewLease?:(lease:RuntimeTaskLease)=>Promise<boolean>;releaseLease?:(lease:RuntimeTaskLease)=>Promise<void>;materialEvents?:(id:string)=>Payload[]|Promise<Payload[]>;researchHandoff?:(id:string)=>Promise<Payload|undefined>;
   workspaceDiscoveryArchive?:(id:string)=>Promise<WorkspaceDiscoveryArchiveBinding|undefined>;
   workspaceReceipt?:(id:string)=>Promise<import("../src/domain/turn-context").WorkspaceReceipt|undefined>;

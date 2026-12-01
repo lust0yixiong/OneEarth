@@ -1,4 +1,5 @@
 import {createHash, randomUUID} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
 import type {Pool, PoolClient} from "pg";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {bindRuntimeModelBudgetOwner,runtimeModelBudgetOwnersSchema} from "./runtime-model-budget";
@@ -18,12 +19,32 @@ export const runtimeOperationsSchema = runtimeModelBudgetOwnersSchema+`
     result jsonb
   );
   CREATE TABLE IF NOT EXISTS runtime_operation_runs (
-    run_id uuid PRIMARY KEY,
+    run_id uuid NOT NULL,
     operation_id uuid NOT NULL REFERENCES runtime_operations(operation_id),
     turn_id uuid NOT NULL,
     ordinal integer NOT NULL,
+    PRIMARY KEY(run_id,operation_id),
     UNIQUE(operation_id, ordinal)
   );
+  DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='runtime_operation_runs'::regclass
+      AND contype='p' AND array_length(conkey,1)=1) THEN
+      ALTER TABLE runtime_operation_runs DROP CONSTRAINT runtime_operation_runs_pkey;
+      ALTER TABLE runtime_operation_runs ADD PRIMARY KEY(run_id,operation_id);
+    END IF;
+  END $$;
+  CREATE TABLE IF NOT EXISTS runtime_executor_loop_cycles (
+    run_id uuid NOT NULL, cycle_id integer NOT NULL CHECK(cycle_id>=0),
+    ready boolean NOT NULL DEFAULT false, outcome jsonb, resume_recovery jsonb,
+    ready_deadline bigint NOT NULL DEFAULT ((extract(epoch FROM clock_timestamp())*1000)::bigint+120000),
+    PRIMARY KEY(run_id,cycle_id)
+  );
+  ALTER TABLE runtime_executor_loop_cycles ADD COLUMN IF NOT EXISTS ready_deadline bigint NOT NULL
+    DEFAULT ((extract(epoch FROM clock_timestamp())*1000)::bigint+120000);
+  ALTER TABLE runtime_executor_loop_cycles ADD COLUMN IF NOT EXISTS resume_recovery jsonb;
+  CREATE UNIQUE INDEX IF NOT EXISTS runtime_executor_call_identity
+    ON runtime_operations((body->>'runId'),(body#>>'{input,executorCallId}'))
+    WHERE body#>>'{input,executorCallId}' IS NOT NULL;
   CREATE TABLE IF NOT EXISTS runtime_operation_steps (
     operation_id uuid NOT NULL REFERENCES runtime_operations(operation_id),
     step_id uuid NOT NULL,
@@ -166,10 +187,48 @@ async function lockActiveRun(db:PoolClient,runId:string,allowUnleasedCancellatio
   return allowUnleasedCancellation&&!!(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND task_type='run'
     AND status='cancelled' AND xmin::text=mod(txid_current(),4294967296)::text FOR UPDATE`,[runId])).rowCount;
 }
+async function listForRun(db:Reader,runId:string) {
+  if(!uuid(runId))return [];
+  const {rows}=await db.query<{operation_id:string}>("SELECT operation_id FROM runtime_operation_runs WHERE run_id=$1 ORDER BY operation_id",[runId]);
+  const operations:RuntimeOperation[]=[];
+  for(const binding of rows){const operation=await readOperation(db,binding.operation_id);if(operation)operations.push(operation);}
+  return operations;
+}
 async function readForRun(db:Reader,runId:string) {
-  if(!uuid(runId))return;
-  const {rows:[binding]}=await db.query<{operation_id:string}>("SELECT operation_id FROM runtime_operation_runs WHERE run_id=$1",[runId]);
-  return binding&&readOperation(db,binding.operation_id);
+  const all=await listForRun(db,runId);
+  return all.length===1?all[0]:undefined;
+}
+async function executorCycleInTransaction(db:Reader,runId:string,cycleId:number){
+  const {rows:[cycle]}=await db.query<{ready:boolean;outcome:Payload|null;ready_deadline:string;resume_recovery:Payload|null}>("SELECT ready,outcome,ready_deadline,resume_recovery FROM runtime_executor_loop_cycles WHERE run_id=$1 AND cycle_id=$2",[runId,cycleId]);
+  const operations=(await listForRun(db,runId)).filter(op=>op.input.executorCycle===cycleId);
+  return cycle?{...cycle,operations}:undefined;
+}
+async function sealExecutorCycleInTransaction(db:PoolClient,runId:string,cycleId:number,outcome?:Payload){
+  return !!(await db.query("UPDATE runtime_executor_loop_cycles SET ready=true,outcome=COALESCE(outcome,$3::jsonb) WHERE run_id=$1 AND cycle_id=$2",[runId,cycleId,outcome??null])).rowCount;
+}
+export type ExecutorCycleRecovery={state:"unconfirmed";resumeId:string;receiptFingerprint:string;nextCycleId:number};
+async function recordExecutorCycleRecoveryInTransaction(db:PoolClient,runId:string,cycleId:number,recovery:ExecutorCycleRecovery){
+  if(!uuid(runId)||!Number.isSafeInteger(cycleId)||cycleId<0||recovery.state!=="unconfirmed"||
+    recovery.resumeId!==runId+":"+cycleId||recovery.nextCycleId!==cycleId+1||!/^[a-f0-9]{64}$/u.test(recovery.receiptFingerprint))
+    throw new TaskConflict("原执行器未知续接事实无效。");
+  const lease=runtimeTaskLease.getStore();
+  if(lease?.id!==runId||!(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND task_type='run'
+    AND status='running' AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,
+    [runId,lease.owner,lease.fence,Date.now()])).rowCount)return false;
+  const {rows:[step]}=await db.query<{checkpoint:Payload}>("SELECT checkpoint FROM runtime_steps WHERE id=$1",[runId]);
+  if(step?.checkpoint.cycleId!==cycleId||step.checkpoint.resumeStarted!==true)return false;
+  if(step.checkpoint.resumeId!==undefined&&step.checkpoint.resumeId!==recovery.resumeId||
+    step.checkpoint.receiptFingerprint!==undefined&&step.checkpoint.receiptFingerprint!==recovery.receiptFingerprint)
+    throw new TaskConflict("原执行器未知续接与已派发回执不一致。");
+  if(!(await db.query(`SELECT 1 FROM runtime_operation_runs b JOIN runtime_operations o ON o.operation_id=b.operation_id
+    WHERE b.run_id=$1 AND o.body->>'runId'=$1::text AND o.body#>>'{input,executorCycle}'=$2`,[runId,String(recovery.nextCycleId)])).rowCount)return false;
+  const {rows:[cycle]}=await db.query<{resume_recovery:Payload|null}>(`SELECT resume_recovery FROM runtime_executor_loop_cycles
+    WHERE run_id=$1 AND cycle_id=$2 FOR UPDATE`,[runId,cycleId]);
+  if(!cycle)return false;
+  if(cycle.resume_recovery&&!isDeepStrictEqual(cycle.resume_recovery,recovery))
+    throw new TaskConflict("原执行器未知续接事实存在冲突。");
+  return !!(await db.query(`UPDATE runtime_executor_loop_cycles SET resume_recovery=COALESCE(resume_recovery,$3::jsonb)
+    WHERE run_id=$1 AND cycle_id=$2`,[runId,cycleId,recovery])).rowCount;
 }
 async function readOperation(db:Reader,operationId:string){
   const row=await find(db,operationId);
@@ -192,16 +251,20 @@ async function linkRun(db:PoolClient,operation:OperationRow,binding:OperationBin
   const {operationId,conversationId}=operation.body;
   if(!uuid(binding.runId)||!uuid(binding.turnId)||binding.runId===operationId||binding.turnId===operationId||binding.conversationId!==conversationId)
     throw new TaskConflict("操作与续行轮次归属不一致。");
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended(($1::uuid)::text,7142550))",[binding.runId]);
+  if((await db.query(`SELECT 1 FROM runtime_operation_runs b JOIN runtime_operations o ON o.operation_id=b.operation_id
+    WHERE b.run_id=$1 AND (b.turn_id<>$2 OR o.body->>'conversationId'<>$3)`,[binding.runId,binding.turnId,conversationId])).rowCount)
+    throw new TaskConflict("同一轮次不能关联其他会话或用户轮次。");
   const {rows:[saved]}=await db.query<{operation_id:string;turn_id:string}>(`
     INSERT INTO runtime_operation_runs (run_id,operation_id,turn_id,ordinal)
     SELECT $1,$2,$3,COALESCE(max(ordinal),0)+1 FROM runtime_operation_runs WHERE operation_id=$2
-    ON CONFLICT(run_id) DO NOTHING RETURNING operation_id,turn_id`,[binding.runId,operationId,binding.turnId]);
+    ON CONFLICT(run_id,operation_id) DO NOTHING RETURNING operation_id,turn_id`,[binding.runId,operationId,binding.turnId]);
   if(saved){
     await bindRuntimeModelBudgetOwner(db,binding.runId,operation.body.runId??operationId);
     return true;
   }
-  const {rows:[existing]}=await db.query<{operation_id:string;turn_id:string}>("SELECT operation_id,turn_id FROM runtime_operation_runs WHERE run_id=$1",[binding.runId]);
-  if(existing?.operation_id!==operationId||existing.turn_id!==binding.turnId)throw new TaskConflict("该轮次已关联另一项操作。");
+  const {rows:[existing]}=await db.query<{operation_id:string;turn_id:string}>("SELECT operation_id,turn_id FROM runtime_operation_runs WHERE run_id=$1 AND operation_id=$2",[binding.runId,operationId]);
+  if(existing?.operation_id!==operationId||existing.turn_id!==binding.turnId)throw new TaskConflict("该操作与轮次的关联不一致。");
   return false;
 }
 async function linkRunInTransaction(db:PoolClient,operationId:string,binding:OperationBinding) {
@@ -378,20 +441,30 @@ async function completeFromRunInTransaction(db:PoolClient,operationId:string,run
   if(!operation||operation.run_id!==runId||operation.lease_owner)return false;
   return finishLocked(db,operation,status,result);
 }
+async function rejectHumanInTransaction(db:PoolClient,operationId:string,stepId:string,runId:string,result:Payload){
+  if(!await lockActiveRun(db,runId))return false;
+  const operation=await find(db,operationId,true),step=await findStep(db,operationId,stepId);
+  if(!operation||operation.run_id!==runId||operation.current_step_id||operation.lease_owner||step?.wait.kind!=="human"||step.state!=="received"||step.receipt?.late||step.receipt?.payload.runId!==runId||step.receipt?.payload.approved!==false)return false;
+  return finishLocked(db,operation,"failed",result);
+}
 async function cancelInTransaction(db:PoolClient,operationId:string,result?:Payload) {
   const operation=await find(db,operationId,true);
   return !!operation&&finishLocked(db,operation,"cancelled",result);
 }
-async function cancelForRunInTransaction(db:PoolClient,runId:string) {
-  const linked=await readForRun(db,runId);
-  const operation=linked&&await find(db,linked.operationId,true);
-  return !!operation&&operation.run_id===runId&&finishLocked(db,operation,"cancelled");
+async function cancelForRunInTransaction(db:PoolClient,runId:string,retained?:(operation:RuntimeOperation)=>Payload|undefined) {
+  let cancelled=false;
+  for(const linked of await listForRun(db,runId)){
+    if(linked.input.executorCancelScope==="independent")continue;
+    const operation=await find(db,linked.operationId,true);
+    if(operation&&operation.run_id===runId)cancelled=await finishLocked(db,operation,"cancelled",retained?.(operationView(operation))??operation.result??(operation.body.kind==="workspace-map"&&operation.body.input.retained?{result:operation.body.input.retained}:undefined))||cancelled;
+  }
+  return cancelled;
 }
 
 export const runtimeOperationTransactions = {
-  createInTransaction,readInTransaction,readForRunInTransaction:readForRun,readStepInTransaction,stepsInTransaction,linkRunInTransaction,
+  createInTransaction,readInTransaction,readForRunInTransaction:readForRun,listForRunInTransaction:listForRun,executorCycleInTransaction,sealExecutorCycleInTransaction,recordExecutorCycleRecoveryInTransaction,readStepInTransaction,stepsInTransaction,linkRunInTransaction,
   waitInTransaction,prepareDispatchInTransaction,rescheduleInTransaction,receiptInTransaction,expireInTransaction,
-  finishInTransaction,completeInTransaction,completeFromRunInTransaction,cancelInTransaction,cancelForRunInTransaction,
+  finishInTransaction,completeInTransaction,completeFromRunInTransaction,rejectHumanInTransaction,cancelInTransaction,cancelForRunInTransaction,
 };
 export function postgresRuntimeOperations(pool:Pool,transaction:Transaction) {
   return {...runtimeOperationTransactions,
@@ -399,6 +472,9 @@ export function postgresRuntimeOperations(pool:Pool,transaction:Transaction) {
     create:(input:OperationCreate)=>transaction(db=>createInTransaction(db,input)),
     read:(operationId:string)=>readOperation(pool,operationId),
     readForRun:(runId:string)=>readForRun(pool,runId),
+    listForRun:(runId:string)=>listForRun(pool,runId),
+    executorCycle:(runId:string,cycleId:number)=>executorCycleInTransaction(pool,runId,cycleId),
+    recordExecutorCycleRecovery:(runId:string,cycleId:number,recovery:ExecutorCycleRecovery)=>transaction(db=>recordExecutorCycleRecoveryInTransaction(db,runId,cycleId,recovery)),
     readStep:async(operationId:string,stepId:string)=>{const row=await findStep(pool,operationId,stepId);return row&&stepView(row);},
     steps:(operationId:string)=>stepsInTransaction(pool,operationId),
     wait:(operationId:string,wait:OperationWait,checkpoint:Payload,options?:WaitOptions)=>transaction(db=>waitInTransaction(db,operationId,wait,checkpoint,options)),

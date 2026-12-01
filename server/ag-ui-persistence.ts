@@ -1,3 +1,4 @@
+import {claimProductClarification} from "./postgres-product-clarification";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {projectDiscoveryOperationEnding,receiveDiscoveryOperationReply} from "./ag-ui-operation-discovery";
@@ -36,6 +37,7 @@ export const agUiSchema=`
  ALTER TABLE runtime_agui_runs ADD COLUMN IF NOT EXISTS public_step text;
  ALTER TABLE runtime_agui_runs ADD COLUMN IF NOT EXISTS research_progress jsonb;
  ALTER TABLE runtime_agui_runs ADD COLUMN IF NOT EXISTS workspace_action_effect jsonb;
+ ALTER TABLE runtime_agui_runs ADD COLUMN IF NOT EXISTS workspace_action_effects jsonb NOT NULL DEFAULT '[]';
 ` + agUiInterruptSchema + agUiWorkspaceSchema;
 export async function writeAgUiEvent(db:PoolClient,id:string,value:unknown){
  const event=EventSchema.parse(value);
@@ -51,6 +53,7 @@ export function agUiProgressStep(payload:Payload):NativeAgUiStep|undefined{
   if(name==="queued")return "research-queued";
   if(name==="executing")return "research-executing";
   if(name==="resuming")return "research-resuming";
+  if(name==="waiting-executor")return "executor-wait";
   if(name==="waiting-workspace")return "workspace-wait";
   if(name==="waiting-discovery")return operation==="read"?"source-read-wait":operation===undefined||operation==="discover"?"discovery-wait":undefined;
   return;
@@ -82,18 +85,21 @@ export async function projectAgUiResearchProgress(db:PoolClient,id:string,payloa
  await writeResearchProgress(db,id,progress);
 }
 async function writeResearchProgress(db:PoolClient,id:string,progress:ResearchProgress){
- const {rows:[run]}=await db.query<{workspace_action_effect:WorkspaceActionEffect|null}>(
-  "UPDATE runtime_agui_runs SET research_progress=$2 WHERE id=$1 RETURNING workspace_action_effect",[id,progress]);
+ const {rows:[run]}=await db.query<{workspace_action_effect:WorkspaceActionEffect|null;workspace_action_effects:WorkspaceActionEffect[]}>(
+  "UPDATE runtime_agui_runs SET research_progress=$2 WHERE id=$1 RETURNING workspace_action_effect,workspace_action_effects",[id,progress]);
  await writeAgUiEvent(db,id,{type:"STATE_SNAPSHOT",snapshot:{oneearth:{researchProgress:progress,
-  ...(run.workspace_action_effect?{workspaceEffect:run.workspace_action_effect}:{})}}});
+  ...(run.workspace_action_effect?{workspaceEffect:run.workspace_action_effect}:{}),workspaceEffects:run.workspace_action_effects??[]}}});
 }
 
 export async function writeAgUiWorkspaceEffect(db:PoolClient,id:string,effect:WorkspaceActionEffect,command?:WorkspaceEffectCommand){
- const {rows:[run]}=await db.query<{research_progress:unknown}>(
-  "UPDATE runtime_agui_runs SET workspace_action_effect=$2 WHERE id=$1 AND NOT terminal RETURNING research_progress",[id,effect]);
+ const run=(await db.query<{research_progress:unknown;workspace_action_effects:WorkspaceActionEffect[]}>(
+  "SELECT research_progress,workspace_action_effects FROM runtime_agui_runs WHERE id=$1 AND NOT terminal FOR UPDATE",[id])).rows[0];
  if(!run)return;
+ const value=command?{...effect,command}:effect;
+ const effects=[...(run.workspace_action_effects??[]).filter(prior=>!(prior.operationId===effect.operationId&&prior.stepId===effect.stepId)),value];
+ await db.query("UPDATE runtime_agui_runs SET workspace_action_effect=$2,workspace_action_effects=$3 WHERE id=$1",[id,effect,JSON.stringify(effects)]);
  const progress=readResearchProgress(run.research_progress,id);
- await writeAgUiEvent(db,id,{type:"STATE_SNAPSHOT",snapshot:{oneearth:{workspaceEffect:command?{...effect,command}:effect,
+ await writeAgUiEvent(db,id,{type:"STATE_SNAPSHOT",snapshot:{oneearth:{workspaceEffect:value,workspaceEffects:effects,
   ...(progress?{researchProgress:progress}:{})}}});
 }
 
@@ -148,9 +154,10 @@ export async function projectAgUiSummary(db:PoolClient,id:string,payload:Payload
  ])await writeAgUiEvent(db,id,event);
 }
 export async function admitAgUi(db:PoolClient,id:string,input:AgUiAdmission,body:RuntimeTurnInput){
- await claimAgUiResume(db,id,input.threadId,input.resume);
+ await claimProductClarification(db,body,input.resume);
+ await claimAgUiResume(db,id,input.threadId,input.resume,body);
  await bindAgUiWorkspaceReplies(db,input.threadId,input.previousTaskId,input.workspaceReplies??[],id,input.pendingWorkspaceToolCallIds);
- if(input.resume?.operation)await receiveDiscoveryOperationReply(db,id,body,input.resume);
+ if(input.resume?.operation&&!body.serverRuntimeAction)await receiveDiscoveryOperationReply(db,id,body,input.resume);
  await db.query("INSERT INTO runtime_agui_runs(id,thread_id,turn_id,fingerprint,workspace_tool) VALUES($1,$2,$3,$4,$5)",[id,input.threadId,input.turnId,input.fingerprint,!!input.workspaceTool]);
  await writeAgUiEvent(db,id,{type:"RUN_STARTED",threadId:input.threadId,runId:id,protocolVersion:nativeAgUiProtocolVersion});
 }
@@ -159,7 +166,11 @@ export async function admitAgUi(db:PoolClient,id:string,input:AgUiAdmission,body
 export function publicAgUiResponse(result:DiscoveryResponse):DiscoveryResponse{
  const {runTrace:_trace,conversationEvidence:_readings,conversationAssertionEvidence:_assertions,...response}=result;
  const projected=modelSafeValue(response);
- if(projected.answerNotes){const {searches:_tools,webSources:_rawSources,paperTrace:_diagnostic,...notes}=projected.answerNotes;projected.answerNotes=notes;}
+ if(projected.answerNotes){
+  const {searches:_tools,webSources:_rawSources,paperTrace:_diagnostic,...notes}=projected.answerNotes;
+  const selectedSources=projected.answerReferenceFacts?.flatMap(fact=>fact.savedSource?[fact.savedSource]:[])??[];
+  projected.answerNotes={...notes,...(selectedSources.length?{webSources:selectedSources}:{})};
+ }
  assertPublicAnswerSafe(JSON.stringify(projected));return projected;
 }
 export async function appendAgUiText(db:PoolClient,id:string,delta:string){
@@ -179,7 +190,7 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
  if(run.public_step&&nativeAgUiStepLabel(run.public_step))await writeAgUiEvent(db,id,{type:"STEP_FINISHED",stepName:run.public_step});
  const result=payload.result as DiscoveryResponse|undefined;
  if(status==="complete"&&result&&run.workspace_tool)await lockAgUiThread(db,run.thread_id);
- const operation=await projectDiscoveryOperationEnding(db,id,run.thread_id,run.turn_id,status,payload);
+ const operation=(payload.runtimeActionInterrupt as import("../src/domain/native-ag-ui").OneEarthOperationReply|undefined)??await projectDiscoveryOperationEnding(db,id,run.thread_id,run.turn_id,status,payload);
  if(status==="complete"&&result){
   const response=publicAgUiResponse(result),message=response.message;
   // An incrementally delivered message is append-only. Never report success
@@ -197,7 +208,8 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
    interrupt=agUiQuestionCheckDefinition(id,response.message,operation);
   }else if(validClarificationPrompt(prompt)){
    await saveAgUiInterrupt(db,id,run.thread_id,prompt,operation);
-   interrupt=agUiInterruptDefinition(id,prompt,operation);
+   interrupt=agUiInterruptDefinition(id,prompt,operation,!!(payload.runtimeActionSession||payload.runtimeActionInterrupt));
+   if(payload.runtimeActionInterrupt||payload.runtimeActionSession)(interrupt.metadata.oneearth as Record<string,unknown>).runtimeAction=true;
   }
   const call=run.workspace_tool&&!interrupt?workspaceToolCall(id,response):undefined;
   if(run.workspace_tool&&response.workspaceEffect&&!interrupt&&!call)throw Error("工作台原提案无法绑定唯一工具调用。");
@@ -264,7 +276,7 @@ export async function projectWorkspaceDiscoveryRun(db:PoolClient,runId:string,st
   JOIN runtime_operations o ON o.operation_id=b.operation_id AND o.body->>'conversationId'=a.thread_id::text
   JOIN runtime_tasks t ON t.id=b.operation_id AND t.task_type='operation'
   WHERE m.id=$1 AND m.status='handed_off' AND NOT a.terminal
-    AND m.handoff->>'kind'='workspace-discovery' AND m.handoff->>'operationId'=b.operation_id::text
+    AND m.handoff->>'kind'='workspace-discovery' AND NOT (m.handoff ? 'cycleId') AND m.handoff->>'operationId'=b.operation_id::text
     AND t.status=$2 AND m.body::jsonb->>'conversationId'=a.thread_id::text AND m.body::jsonb->>'turnId'=a.turn_id::text
   FOR UPDATE OF m`,[runId,status]);
  if(!binding)return false;

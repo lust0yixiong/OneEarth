@@ -1,0 +1,155 @@
+import {AgUiInputError} from "./ag-ui-input";
+import {createHash,timingSafeEqual} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
+import type {Pool,PoolClient} from "pg";
+import {readWorkspaceDiscoveryResult,validWorkspaceDiscoveryKey,type WorkspaceDiscoveryReference,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+import type {RuntimeActionReceipt} from "../src/domain/runtime-action";
+import type {RuntimeOperation,RuntimeOperationsStore} from "./runtime-operations";
+import type {TaskStore,Payload} from "./task-store";
+import {TaskConflict,taskIdPattern} from "./task-store";
+import {modelSafeText,modelSafeValue} from "./model-context-safety";
+import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource} from "./executor-answer-references";
+
+export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
+export type ExecutorRunAuthority={accessHash:string;sources:ExecutorSourceBinding[];parentRunId?:string;answerReferences?:AnswerReferenceBinding[]};
+export type ExecutorSourceRequest={discoveryReference?:WorkspaceDiscoveryReference;discoveryRunReference?:{runId:string;accessKey:string};answerReferenceSources?:AnswerReferenceSource[]};
+type WorkspaceHistoryReceipt=Extract<RuntimeActionReceipt,{capability:"workspace_collection"|"set_map_control"}>;
+type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:WorkspaceHistoryReceipt};
+export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:{role:"user"|"assistant";text:string}[]};
+export const executorAuthoritySchema=`
+ CREATE TABLE IF NOT EXISTS runtime_executor_run_authority (
+  run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,
+  access_hash text NOT NULL,source_bindings jsonb NOT NULL,parent_run_id uuid
+ );`;
+export const executorAccessHash=(key:string)=>createHash("sha256").update(key).digest("hex");
+export function equalExecutorKey(hash:unknown,key:unknown){
+ return typeof hash==="string"&&validWorkspaceDiscoveryKey(hash)&&validWorkspaceDiscoveryKey(key)&&
+  timingSafeEqual(Buffer.from(hash,"hex"),Buffer.from(executorAccessHash(key),"hex"));
+}
+type Reader=Pool|PoolClient;
+export async function readExecutorAuthority(db:Reader,runId:string){
+ if(!taskIdPattern.test(runId))return;
+ return (await db.query<{conversation_id:string;turn_id:string;access_hash:string;source_bindings:ExecutorSourceBinding[];parent_run_id:string|null}>(
+  "SELECT * FROM runtime_executor_run_authority WHERE run_id=$1",[runId])).rows[0];
+}
+export async function authorizeExecutorAuthority(db:Reader,runId:string,conversationId:string,key:unknown){
+ const binding=await readExecutorAuthority(db,runId);
+ return !!binding&&binding.conversation_id===conversationId&&equalExecutorKey(binding.access_hash,key);
+}
+export async function admitExecutorAuthority(db:PoolClient,runId:string,conversationId:string,turnId:string,authority:ExecutorRunAuthority){
+ if(!validWorkspaceDiscoveryKey(authority.accessHash)||authority.sources.length>16)throw new TaskConflict("原执行器资料授权无效。");
+ if(authority.answerReferences?.length)await verifyAnswerReferenceBindings(db,conversationId,authority.answerReferences);
+ for(const source of authority.sources){
+  const {rows:[op]}=await db.query<{body:{conversationId:string;input:Payload};result:{result?:unknown}|null}>(
+   "SELECT body,result FROM runtime_operations WHERE operation_id=$1 FOR SHARE",[source.operationId]);
+  const current=readWorkspaceDiscoveryResult(op?.result?.result);
+  if(!op||op.body.conversationId!==conversationId||op.body.input.accessHash!==source.accessHash||!current||
+   current.batchId!==source.batchId||!isDeepStrictEqual(current,source.result)||
+   op.body.input.researchRevision!==source.researchRevision||!isDeepStrictEqual(op.body.input.scope,source.scope))
+   throw new TaskConflict("原资料授权或快照在受理前已改变。");
+ }
+ await db.query(`INSERT INTO runtime_executor_run_authority(run_id,conversation_id,turn_id,access_hash,source_bindings,parent_run_id)
+  VALUES($1,$2,$3,$4,$5,$6)`,[runId,conversationId,turnId,authority.accessHash,JSON.stringify(authority.sources),authority.parentRunId??null]);
+}
+
+export function executorSourceBinding(op:RuntimeOperation|undefined,conversationId:string,expectedBatchId?:string,hash?:string):ExecutorSourceBinding|undefined{
+ const result=readWorkspaceDiscoveryResult(op?.result?.result);
+ if(!op||op.kind!=="discover-materials"||!["complete","failed","cancelled"].includes(op.status)||op.conversationId!==conversationId||!result||
+  expectedBatchId&&result.batchId!==expectedBatchId||hash&&op.input.accessHash!==hash||typeof op.input.accessHash!=="string"||
+  result.query!==op.input.query||!Number.isSafeInteger(op.input.researchRevision)||Number(op.input.researchRevision)<0)return;
+ return {operationId:op.operationId,batchId:result.batchId,accessHash:op.input.accessHash,researchRevision:Number(op.input.researchRevision),
+  ...(op.input.scope!==undefined?{scope:op.input.scope}:{}),result};
+}
+
+/** A normal parent link is not a fresh grant to expose protected file facts. */
+export function protectedObservationHistory(body:any,result:any):boolean{
+ return !!body?.observationCheck||body?.context?.attachedScope?.some((item:any)=>item?.kind==="observation")||
+  !!result?.observationCheckResult||!!result?.observationCheck||
+  result?.runtimeActionReceipts?.some((receipt:any)=>receipt?.capability==="read_observation")||
+  result?.answerNotes?.references?.some((ref:any)=>ref?.evidenceLevel==="observation-file"||!!ref?.observationEvidence||typeof ref?.id==="string"&&ref.id.startsWith("observation:"));
+}
+
+function sourceNotAuthorized():never{
+ throw new AgUiInputError("不能核对所选原轮或资料的读取权限。请从同一会话的原档重新引用。",404,"EXECUTOR_SOURCE_NOT_AUTHORIZED");
+}
+
+/** Source capabilities are consumed before any model dispatch. The resulting
+ * snapshot contains no raw key, and never rebinds old operations to this run. */
+export async function executorAuthorizedSources(operations:RuntimeOperationsStore,tasks:TaskStore,
+ conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined){
+ const sources:ExecutorSourceBinding[]=[],history:Array<{role:"user"|"assistant";text:string}>=[],workspaceHistory:WorkspaceHistoryItem[]=[];
+ let protectedObservationParent=false;
+ const add=async(operationId:string,expectedBatchId?:string,hash?:string)=>{
+  const binding=executorSourceBinding(await operations.read(operationId),conversationId,expectedBatchId,hash);
+  if(!binding)sourceNotAuthorized();
+  if(!sources.some(source=>source.operationId===operationId))sources.push(binding);
+ };
+ if(request.discoveryReference){
+  const ref=request.discoveryReference;await add(ref.operationId,ref.batchId,executorAccessHash(ref.accessKey));
+ }
+ const run=request.discoveryRunReference;
+ if(previousTaskId&&!run){
+  const parent=await tasks.get(previousTaskId);
+  if(!parent||!["complete","failed","cancelled"].includes(parent.status))sourceNotAuthorized();
+  const body=JSON.parse(parent.body);
+  if(body.conversationId!==conversationId||await tasks.workspaceDiscoveryArchive?.(previousTaskId))sourceNotAuthorized();
+  const result=(await tasks.terminal(previousTaskId))?.result as {message?:unknown}|undefined;
+  if(protectedObservationHistory(body,result))protectedObservationParent=true;
+  else {
+   if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
+   if(typeof result?.message==="string")history.push({role:"assistant",text:modelSafeText(result.message)});
+  }
+ }
+ if(run){
+  if(previousTaskId&&previousTaskId!==run.runId)sourceNotAuthorized();
+  const parent=await tasks.get(run.runId);
+  if(!parent||!["complete","failed","cancelled"].includes(parent.status))sourceNotAuthorized();
+  const body=JSON.parse(parent.body);
+  if(body.conversationId!==conversationId)sourceNotAuthorized();
+  const authority=await operations.transaction(db=>readExecutorAuthority(db,run.runId));
+  if(authority){
+   if(authority.conversation_id!==conversationId||authority.turn_id!==body.turnId||!equalExecutorKey(authority.access_hash,run.accessKey))sourceNotAuthorized();
+   for(const source of authority.source_bindings)await add(source.operationId,source.batchId,source.accessHash);
+  }else{
+   const archive=await tasks.workspaceDiscoveryArchive?.(run.runId);
+   const ids=archive?.operationIds??(archive?.operationId?[archive.operationId]:[]);
+   if(!ids.length)sourceNotAuthorized();
+   for(const operationId of ids)await add(operationId,undefined,executorAccessHash(run.accessKey));
+  }
+  let ownHash=authority?.access_hash??executorAccessHash(run.accessKey);
+  let owned=await operations.listForRun(run.runId);
+  const binding=(body as import("./runtime-turn-handoff").RuntimeTurnInput).serverRuntimeAction?.binding;
+  if(binding){
+   const session=await operations.transaction(async db=>(await db.query<{binding:unknown;context:{accessHash:string}}>("SELECT binding,context FROM runtime_action_sessions WHERE session_id=$1",[binding.sessionId])).rows[0]);
+   if(!authority||!session||!isDeepStrictEqual(session.binding,binding)||!validWorkspaceDiscoveryKey(session.context.accessHash))sourceNotAuthorized();
+   ownHash=session.context.accessHash;
+   const origin=await operations.transaction(db=>readExecutorAuthority(db,binding.originRunId));
+   if(origin?.access_hash!==ownHash||origin.conversation_id!==conversationId)sourceNotAuthorized();
+   for(const source of origin.source_bindings)await add(source.operationId,source.batchId,source.accessHash);
+   owned=await operations.transaction(async db=>{
+    const rows=await db.query<{operation_id:string}>("SELECT operation_id FROM runtime_action_admissions WHERE context#>>'{executorBinding,sessionId}'=$1",[binding.sessionId]);
+    const all:RuntimeOperation[]=[];for(const row of rows.rows){const op=await operations.readInTransaction(db,row.operation_id);if(op)all.push(op);}
+    return all;
+   });
+   if(owned.some(op=>op.conversationId!==conversationId||op.input.executorSessionId!==binding.sessionId||op.input.accessHash!==ownHash))sourceNotAuthorized();
+  }
+  owned.sort((a,b)=>Number(a.input.executorCycle??0)-Number(b.input.executorCycle??0)||
+   Number(a.input.executorCallOrder??0)-Number(b.input.executorCallOrder??0)||a.operationId.localeCompare(b.operationId));
+  for(const op of owned){
+   if(op.kind==="discover-materials"&&["complete","failed","cancelled"].includes(op.status)&&readWorkspaceDiscoveryResult(op.result?.result))
+    await add(op.operationId,undefined,ownHash);
+   if(op.kind!=="workspace-map"||op.status!=="complete"||!op.runId||!op.turnId)continue;
+   const receipt=projectWorkspace?.(op);
+   if((receipt?.capability==="workspace_collection"||receipt?.capability==="set_map_control")&&receipt.result)
+    workspaceHistory.push({sourceRunId:op.runId,sourceTurnId:op.turnId,receipt});
+  }
+  const result=(await tasks.terminal(run.runId))?.result as {message?:unknown}|undefined;
+  if(protectedObservationHistory(body,result))protectedObservationParent=true;
+  else {
+   if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
+   if(typeof result?.message==="string")history.push({role:"assistant",text:modelSafeText(result.message)});
+  }
+ }
+ if(sources.length>16)throw Error("SOURCE_SNAPSHOT_LIMIT");
+ return {sources,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),materialContexts:modelSafeValue(sources.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(sources.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
+}

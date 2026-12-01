@@ -64,7 +64,7 @@ export function CitationLink({reference,number,label,details,inspect,hover,inCel
       {selected?<Check size={13}/>:<MessageCirclePlus size={13}/>}
     </button>}</span>
     {openSaved && reference.kind==="web" && <button type="button" className="saved-web-evidence-action"
-      data-source-url={reference.url} onClick={()=>{hide();openSaved();}}>
+      data-source-url={reference.url} data-citation-number={number} onClick={()=>{hide();openSaved();}}>
       查看已保存依据
     </button>}
     {open && createPortal(<div ref={tooltip} id={tooltipId} className="oe-citation-tooltip" role="tooltip" style={position}

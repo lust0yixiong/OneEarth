@@ -1,3 +1,4 @@
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import { taskIdPattern, type TaskStore } from "./task-store";
 import { validContext } from "./validation";
 import { validChatModel } from "../src/domain/chat-model";
@@ -24,7 +25,7 @@ export async function clarificationAnswerContext(tasks:TaskStore,body:Record<str
   if(!parent||parent.status!=="complete"||JSON.parse(parent.body).conversationId!==body.conversationId)throw Error("原追问不属于当前会话或已不可回答。");
   const result=(await tasks.terminal(parent.id))?.result as DiscoveryResponse|undefined,prompt=result?.clarificationPrompt;
   if(!validClarificationPrompt(prompt))throw Error("原记录没有可回答的结构化追问。");
-  const query=clarificationAnswerText(prompt,answer);
+  const query=clarificationAnswerText(prompt,answer,{allowConfirmationNote:!!(JSON.parse(parent.body) as RuntimeTurnInput).serverRuntimeAction});
   if(query===undefined||body.query!==query)throw Error("答复内容与原追问选项或补充文字不一致。");
   if(prompt.kind==="research"){
     if(body.clarificationReply?.parentTaskId!==parent.id)throw Error("研究追问必须沿同一原受托记录继续。");

@@ -30,7 +30,7 @@ export function runtimeTurnHaina(){
 }
 
 /** Read exact IDs returned by the spatial authority, without expanding the scope. */
-export async function readGridHainaRecords(ids:readonly string[],signal:AbortSignal):Promise<RuntimeHainaMaterials>{
+export async function readGridHainaRecords(ids:readonly string[],signal:AbortSignal,options:{requireComplete?:boolean}={}):Promise<RuntimeHainaMaterials>{
   const wanted=[...new Set(ids.flatMap(id=>{
     if(!/^haina:[1-9][0-9]*$/.test(id))return [];
     const numeric=Number(id.slice(6));
@@ -42,10 +42,14 @@ export async function readGridHainaRecords(ids:readonly string[],signal:AbortSig
     return {page,record:page.records.find(record=>record.id===id)};
   }));
   signal.throwIfAborted();
+  if(options.requireComplete&&reads.some(read=>read.status==="rejected"))throw Error("海纳发布目录当前无法核对。");
   const pages=reads.flatMap(read=>read.status==="fulfilled"?[read.value]:[]);
   const first=pages[0]?.page;
   if(!first || !pages.every(({page})=>page.synced===first.synced && page.endpoint===first.endpoint &&
-    page.areaId===first.areaId && page.total===first.total))return {};
+    page.areaId===first.areaId && page.total===first.total)){
+    if(options.requireComplete)throw Error("海纳发布目录的修订在查询期间不一致。");
+    return {};
+  }
   const {total,synced,endpoint,warning}=first;
   return {hainaRecords:pages.flatMap(({record})=>record?[record]:[]),hainaCatalog:{total,synced,endpoint,warning}};
 }

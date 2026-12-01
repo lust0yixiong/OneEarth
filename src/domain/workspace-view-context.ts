@@ -155,12 +155,15 @@ export function validWorkspaceViewContext(value:unknown):value is WorkspaceViewC
       new Set(operations).size===operations.length);
 }
 
+export function validWorkspaceViewAction(action:unknown):action is WorkspaceViewAction {
+  return object(action,["kind","layerId","controlId","valueId","publicationRevision"])&&action.kind==="set-control"&&
+    id(action.layerId)&&id(action.controlId)&&id(action.valueId)&&optional(action.publicationRevision,publicationRevision);
+}
+
 /** Bind the model's absolute selection to the interface that exposed that choice. */
 export function workspaceViewActionAllowed(view:WorkspaceViewContext|undefined, action:unknown,
   publishedChoice?: (publication:WorkspaceViewPublication,valueId:string)=>boolean):action is WorkspaceViewAction {
-  if(!object(action,["kind","layerId","controlId","valueId","publicationRevision"])||action.kind!=="set-control"||
-      !id(action.layerId)||!id(action.controlId)||!id(action.valueId)||
-      !optional(action.publicationRevision,publicationRevision))return false;
+  if(!validWorkspaceViewAction(action))return false;
   const layer=view?.activeLayer;
   const valueId=action.valueId;
   return layer?.status==="ready"&&layer.id===action.layerId&&layer.controls.some(item=>

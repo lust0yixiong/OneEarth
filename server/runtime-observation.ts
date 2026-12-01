@@ -194,7 +194,7 @@ export function runtimeObservation(options:{tasks:TaskStore;engine?:RuntimeObser
     },
     async reconcileCancelled(){
       requireStore();
-      const pending=(await tasks.cancelledSteps!()).find(task=>task.checkpoint.kind==="observation-check-step.v1"&&Number((task.checkpoint.cancellation as Step["cancellation"])?.retryAt||0)<=now());
+      const pending=(await tasks.cancelledSteps!({kinds:["observation-check-step.v1"]})).find(task=>Number((task.checkpoint.cancellation as Step["cancellation"])?.retryAt||0)<=now());
       if(!pending)return;
       const state=pending.checkpoint as Step;
       try{

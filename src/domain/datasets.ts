@@ -161,8 +161,8 @@ function editionOf(a: Asset): Asset {
 export const assets = resources.flatMap(assetsFor).map(editionOf);
 export const assetById = new Map(assets.map((a) => [a.id, a]));
 const hainaRecordVersions=new WeakMap<Asset,string>();
-export function activeHainaRecordVersion(id:string) {
-  const asset=assetById.get(id);
+export function activeHainaRecordVersion(value:string|Asset) {
+  const asset=typeof value==="string"?assetById.get(value):value;
   return asset?hainaRecordVersions.get(asset):undefined;
 }
 let nonPaperCatalogue = [...assets];

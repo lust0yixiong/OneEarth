@@ -177,7 +177,7 @@ export function runtimeObservationResearch(options:{tasks:TaskStore;engine?:Runt
       }
     },
     async reconcileCancelled(){
-      requireStore();const pending=(await tasks.cancelledSteps!()).find(t=>t.checkpoint.kind==="observation-research-step.v1"&&Number((t.checkpoint.cancellation as Step["cancellation"])?.retryAt||0)<=now());if(!pending)return;
+      requireStore();const pending=(await tasks.cancelledSteps!({kinds:["observation-research-step.v1"]})).find(t=>Number((t.checkpoint.cancellation as Step["cancellation"])?.retryAt||0)<=now());if(!pending)return;
       const state=pending.checkpoint as Step;
       try{
         if(state.requestId&&engine)await engine.cancel(state.requestId);

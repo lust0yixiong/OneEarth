@@ -1,9 +1,10 @@
+import {ModelRequestNotSent} from "./model-request-delivery";
 import test,{type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import https from "node:https";
 import {once} from "node:events";
-import {mkdtemp,writeFile,rm} from "node:fs/promises";
+import {mkdtemp,readFile,symlink,rm} from "node:fs/promises";
 import path from "node:path";
 import {tmpdir} from "node:os";
 import {randomUUID} from "node:crypto";
@@ -29,7 +30,7 @@ test("server foreground Flash uses the pinned API with original prompt, public d
 
 for(const scenario of ["status","disconnect","tool","compressed","bad-delta"] as const)test("one API attempt fails without retry or CLI fallback: "+scenario,async t=>{
  let count=0;const transport=await upstream(t,async(req,res)=>{count++;for await(const _ of req){}if(scenario==="status"){res.writeHead(429).end('DO_NOT_LOG_PROVIDER_BODY');return;}res.writeHead(200,{"Content-Type":"text/event-stream",...(scenario==="compressed"?{"Content-Encoding":"gzip"}:{})});if(scenario==="disconnect"){res.end(frame("response.output_text.delta",0,{delta:"Partial"}));return;}if(scenario==="tool"){res.end(frame("response.function_call_arguments.delta",0,{delta:'{"path":"HIDDEN"}'})+success("bad"));return;}if(scenario==="bad-delta"){res.end(frame("response.output_text.delta",0,{delta:null})+frame("response.completed",1));return;}res.end(success("compressed"));});
- await assert.rejects(runFlashApi("Only the original authorized task.","CONTROLLED_KEY",AbortSignal.timeout(3000),{transport}));assert.equal(count,1);
+ await assert.rejects(runFlashApi("Only the original authorized task.","CONTROLLED_KEY",AbortSignal.timeout(3000),{transport}),error=>!(error instanceof ModelRequestNotSent));assert.equal(count,1);
 });
 
 test("API cancellation cuts the current request and stops public display without retries",async t=>{
@@ -44,9 +45,16 @@ test("public configuration cannot disguise a custom local endpoint as the fixed 
 });
 
 test("normal background models still use one CLI spawn rather than the foreground API",async t=>{
- const dir=await mkdtemp(path.join(tmpdir(),"oneearth-background-cli-")),prior=process.env.PATH;await writeFile(path.join(dir,"codex"),'#!/bin/sh\ncat >/dev/null\nprintf \'{"background":true}\'\n',{mode:0o700});process.env.PATH=dir+path.delimiter+(prior||"");t.after(async()=>{process.env.PATH=prior;await rm(dir,{recursive:true,force:true});});
- const tasks=openTaskStore(":memory:");t.after(()=>tasks.close());const run=createModelExecutor(()=>{},(()=>assert.fail("no API transport")) as typeof https.request);
+ const dir=await mkdtemp(path.join(tmpdir(),"oneearth-background-cli-")),prior=process.env.PATH,cli=path.join(dir,"codex");
+ // Execute the existing system shell directly instead of a newly written
+ // shebang script or an external cat. Its built-ins read the prompt at EOF.
+ await symlink("/bin/sh",cli);process.env.PATH=dir+path.delimiter+(prior||"");t.after(async()=>{process.env.PATH=prior;await rm(dir,{recursive:true,force:true});});
+ const script='printf \'invoked\\n\' >> "$0.calls"\nIFS= read -r prompt\nprintf \'%s\' "$prompt" > "$0.prompt"\nprintf \'%s\\n\' "$@" > "$0.args"\nprintf \'{"background":true}\'\n';
+ const tasks=openTaskStore(":memory:");t.after(()=>tasks.close());const run=createModelExecutor((_config,args)=>{assert.equal(args[0],"exec");assert.ok(args.includes("--ignore-user-config"));args.splice(0,args.length,"-c",script,cli);},(()=>assert.fail("no API transport")) as typeof https.request);
  assert.equal(await modelExecutionContext.run({role:"background",taskId:randomUUID(),tasks},()=>run({executor:"codex",model:"gpt-6-luna"},"Original background task.",AbortSignal.timeout(3000))),'{"background":true}');
+ assert.equal(await readFile(cli+".calls","utf8"),"invoked\n");
+ assert.equal(await readFile(cli+".prompt","utf8"),"Original background task.");
+ assert.equal(await readFile(cli+".args","utf8"),"--model\ngpt-6-luna\n-\n");
 });
 
 

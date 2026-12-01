@@ -32,7 +32,7 @@ function saveDraft(key:string,draft?:Draft) {
   } catch { /* The in-memory draft still supports closing and reopening. */ }
 }
 
-export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOnOpen,close,submit,openOrigin}:{
+export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOnOpen,close,submit,abandon,openOrigin}:{
   id:string;
   sessionId:string;
   parentTaskId:string;
@@ -41,6 +41,7 @@ export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOn
   focusOnOpen:boolean;
   close:()=>void;
   submit:(answer:ClarificationAnswer)=>Promise<boolean>;
+  abandon:()=>Promise<boolean>;
   openOrigin?:()=>void;
 }) {
   const questionId=useId();
@@ -122,7 +123,13 @@ export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOn
         {error && <p className="oe-clarification-error" role="alert">{error}</p>}
       </div>
       <footer>
-        <button type="button" onClick={close}>稍后回答</button>
+        <button type="button" disabled={submitting} onClick={close}>稍后回答</button>
+        <button type="button" disabled={submitting} onClick={async()=>{
+          if(submittingRef.current)return;
+          submittingRef.current=true;setSubmitting(true);
+          try{if(await abandon())saveDraft(key);else setError("此问题暂时无法放弃，请回到原消息查看状态。");}
+          finally{submittingRef.current=false;setSubmitting(false);}
+        }}>放弃回答</button>
         <button type="submit" disabled={!ready || submitting}>提交回复</button>
       </footer>
     </form>

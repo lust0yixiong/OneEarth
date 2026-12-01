@@ -1,3 +1,4 @@
+import {visibleCatalogueEntityIds} from "../domain/catalogue-frame-observation";
 import {localLayerObservationRevisions,type LayerObservationRef} from "../domain/layer-observations";
 import {samePublishedRaster,type PublishedRasterPresentation,type PublishedRasterTarget} from "../domain/published-raster-observation";
 import type {CatalogueFrameObservation} from "../domain/catalogue-presentation";
@@ -173,6 +174,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
     : (activeAnswer?.answerNotes?.sources || []).map((r,i)=>({assetId:r.id,number:i+1})),[activeAnswer]);
   const focusedBatch=useMemo(()=>s.mapResult?{...s.mapResult,filters:s.filters,layer:s.layer}:null,[s.mapResult,s.filters,s.layer]);
   const mappedEvidence=useMemo(()=>focusedBatch?answerEvidence(focusedBatch):new Map(),[focusedBatch,revision]);
+  const catalogueMembership=!!s.mapResult?.selection&&s.mapResult.resultBatch?.kind==="catalogue"&&
+    s.mapResult.resultBatch.channels.some(channel=>channel.source==="authoritative-grid-catalogue"&&(channel.status==="done"||channel.status==="partial"));
   const focusedEvidence=useMemo(()=>focusedBatch && s.mapFocus && s.mapFocus.answerId===focusedBatch.answerId
     ? mappedEvidence.get(s.mapFocus.assetId):undefined,[focusedBatch,s.mapFocus,mappedEvidence]);
   const windCanvas = useRef<HTMLCanvasElement>(null);
@@ -187,7 +190,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
     globeRoot=useRef<HTMLElement>(null),
     controls = useRef<HTMLDivElement>(null),
     cesiumHost = useRef<HTMLDivElement>(null),
-    renderer = useRef<(ReturnType<typeof createRenderer> & {retryViirs?:()=>void}) | null>(null),
+    renderer = useRef<(ReturnType<typeof createRenderer> & {retryViirs?:()=>void;requestRasterFrame?:(observe:(targets:PublishedRasterTarget[])=>void)=>void}) | null>(null),
     cesiumFlight = useRef<ReturnType<typeof createCesiumRenderer>["flyTo"] | null>(null);
   const publicLayer=s.publicLayer;
   const basicCesiumScene = !s.caseId && s.overview !== "simulation" && !visibleLayers.length &&
@@ -527,24 +530,25 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
       patch({error:error?.message || null});
     };
     const observePaint=(observation:CatalogueFrameObservation)=>{
-      const renderedCanvas=canvas.current,section=globeRoot.current;
-      const editions=new Map(observation.datasetIds.map(id=>[id,activeHainaRecordVersion(id)]));
-      // The renderer supplied an already drawn Cesium frame. Confirm the
-      // corresponding React annotations have also reached the visible view.
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        const batch=latest.current.mapResult?.resultBatch;
-        if(!section||!renderedCanvas||canvas.current!==renderedCanvas||!section.isConnected||
-          batch?.taskId!==observation.runId||batch.batchId!==observation.batchId)return;
-        const visible=new Set<string>();
-        for(const pin of section.querySelectorAll<HTMLButtonElement>(".answer-map-pin[data-answer-id][data-batch-id]")){
-          const id=pin.dataset.assetId;
-          if(!id||!editions.get(id)||editions.get(id)!==activeHainaRecordVersion(id)||
-            pin.dataset.answerId!==observation.runId||pin.dataset.batchId!==observation.batchId)continue;
-          const box=pin.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
-          if(box.width>0&&box.height>0&&hit&&pin.contains(hit))visible.add(id);
-        }
-        if(visible.size)observeCatalogueFrame({...observation,datasetIds:[...visible]});
-      }));
+      const renderedCanvas=canvas.current,section=globeRoot.current,batch=latest.current.mapResult?.resultBatch;
+      // Cesium directory entities can truthfully present membership in the
+      // authorized region even when the item has no known data footprint. The
+      // renderer callback proves installed entities after postRender; a React
+      // answer-map-pin is neither required nor sufficient evidence.
+      if(!section||!renderedCanvas||!section.isConnected||!renderedCanvas.isConnected||document.visibilityState!=="visible"||
+        renderedCanvas.dataset.globeEngine!=="cesium"||!renderedCanvas.clientWidth||!renderedCanvas.clientHeight||!batch)return false;
+      const bounds=renderedCanvas.getBoundingClientRect();
+      if(!bounds.width||!bounds.height)return false;
+      const revision=batch.conditions?.find(condition=>/^权威覆盖修订：[a-f0-9]{64}$/.test(condition))?.slice("权威覆盖修订：".length);
+      if(!revision)return false;
+      const visible=visibleCatalogueEntityIds(observation,{runId:batch.taskId,batchId:batch.batchId,coverageRevision:revision,
+        width:renderedCanvas.clientWidth,height:renderedCanvas.clientHeight},activeHainaRecordVersion,(x,y)=>{
+          const px=bounds.left+x*bounds.width/renderedCanvas.clientWidth,py=bounds.top+y*bounds.height/renderedCanvas.clientHeight;
+          const hit=document.elementFromPoint(px,py);
+          return !!hit&&(hit===renderedCanvas||renderedCanvas.contains(hit));
+        });
+      if(visible.length){observeCatalogueFrame({...observation,datasetIds:visible});return true;}
+      return false;
     };
     try {
       const candidate = cesiumProof && host
@@ -1015,7 +1019,10 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
       }
     }
     return {
-      surface: "earth", camera: renderer.current?.currentCamera(), activeLayer, applyControl, resolvePublishedChoice,rasterPresentations,selectedCoverage,
+      surface: "earth", camera: renderer.current?.currentCamera(), activeLayer, applyControl, resolvePublishedChoice,rasterPresentations,requestRasterFrame:()=>renderer.current?.requestRasterFrame?.(targets=>{
+        paintedRasters.current={targets,at:Date.now()};
+        observePublishedRasters(rasterReading.current());
+      }),selectedCoverage,
       layerObservation,
       ...(canvas.current?.dataset.globeEngine==="cesium"?{catalogueRenderer:"cesium" as const}:{}),
       panels: {layerMenu:basemapOpen},candidateBatch:gridList??undefined,candidateListExpanded:!!gridList&&!s.evidence,
@@ -1477,11 +1484,12 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
           <button onClick={()=>patch({mapResult:null,mapFocus:null})} aria-label="解除本轮结果范围"><X size={13}/></button>
         </div>
         {activeAnswer && <div className="globe-answer-reference-list" role="group" aria-label="本轮地图依据">
+          {catalogueMembership&&<small data-catalogue-membership-note>区域和编号表示原授权范围内的目录成员；无独立几何的条目坐标尚未核实，未加载观测影像。</small>}
           {answerReferences.map(ref=>{const evidence=mappedEvidence.get(ref.assetId);if(!evidence)return null;
             return <button key={ref.number} className={(s.mapFocus?.assetId===ref.assetId?"focused ":"")+(evidence.kind==="unlocated"?"unlocated":"")}
               title={(assetById.get(ref.assetId)?.title || "资料")+(evidence.kind==="range"?" · 目录范围，非精确数据位置":"")}
               onPointerEnter={()=>focusAnswerEvidence(activeAnswer,ref.assetId)} onPointerLeave={()=>focusAnswerEvidence(activeAnswer,null)}
-              onClick={()=>flyToEvidence(activeAnswer,ref.assetId)}>{evidence.kind==="global"?"全球":evidence.kind==="range"?"范围":evidence.kind==="unlocated"?"待定位":"位置"}〔{ref.number}〕</button>;
+              onClick={()=>flyToEvidence(activeAnswer,ref.assetId)}>{evidence.kind==="global"?"全球":evidence.kind==="range"?"范围":evidence.kind==="unlocated"?(catalogueMembership?"目录成员":"待定位"):"位置"}〔{ref.number}〕</button>;
           })}
         </div>}
       </div>}

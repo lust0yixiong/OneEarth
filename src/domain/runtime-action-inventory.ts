@@ -1,0 +1,10 @@
+import type {WorkspaceCatalogueApplication,WorkspaceControlApplication} from "./workspace-action-effect";
+import type {RuntimeActionCapability,RuntimeActionReceipt} from "./runtime-action";
+import type {ClarificationPrompt} from "./clarification";
+export type RuntimeOperationInventoryStep={stepId:string;kind:"human"|"browser"|"service";state:"waiting"|"received"|"expired"|"cancelled"|"failed";ordinal:number;expiresAt?:number;
+ application?:WorkspaceCatalogueApplication;controlApplication?:WorkspaceControlApplication;
+ interruptId?:string;interruptStatus?:"pending"|"resolved"|"cancelled"|"unavailable";prompt?:ClarificationPrompt;
+ receipt?:{late:boolean;receivedAt:number;payload:Record<string,unknown>}};
+export type RuntimeOperationInventoryItem={operationId:string;conversationId:string;runId?:string;turnId?:string;accessRunId:string;kind:string;capability:RuntimeActionCapability;status:"queued"|"running"|"complete"|"failed"|"cancelled";phase:number;callOrder:number;query?:string;
+ researchTransition?:{stepId:string;beforeRevision:number;beforeActionId:string|null;revision:number;actionId:string};frozenResearchRevision?:number;
+ steps:RuntimeOperationInventoryStep[];receipt?:RuntimeActionReceipt;result?:Record<string,unknown>};

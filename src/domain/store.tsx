@@ -1,3 +1,11 @@
+import {workspaceCollectionRevision} from "./workspace-collection-action";
+import {inheritOwnResearchInvalidations,sameMapRangeGuardRead,type ResearchRevisionIdentity,type RangePresentationInvalidation} from "./map-range-inheritance";
+import {sameNavigationView} from "./navigation-view";
+import {sameCatalogueView,validCatalogueAppliedView} from "./catalogue-view-transition";
+import {readRuntimeRunOperation,loadRuntimeRunOperationInventory,runtimeOperationActive} from "./runtime-operation-client";
+import {submitWorkspaceResearchOperation,readWorkspaceResearchOperation} from "./workspace-research-client";
+import {needsWorkspaceResearchForReply,refreshWorkspaceResearchForReply} from "./workspace-research-refresh";
+import {verifiedChatParentReference} from "./chat-operation-parent";
 import {resolvePublishedFieldLayer,type PublishedFieldCatalogues} from "../components/published-field-layer";
 import {publishedWorkspaceLayerRecipes,validWorkspacePublishedLayerAction,workspaceObservationTarget} from "./workspace-published-layer";
 import {boundResultBatch, browserPanelKey, browserTurnFrame, browserTurnRelations, previousChatAnswer, readBrowserBatch, resultBatchCandidates} from "./browser-turn-frame";
@@ -5,19 +13,19 @@ import { datasetLayerFromView, decodeGlobeLayers, encodeGlobeLayers, focusedData
 import {submitsWorkspaceFields, workspaceEffectActivity, workspaceEffectFor, workspaceReceiptDetail} from "./workspace-effect";
 import type {BrowserWorkspaceReceipt,WorkspaceReceipt,WorkspaceRejectionReason} from "./turn-context";
 import {samePublishedRaster,type PublishedRasterPresentation,type PublishedRasterTarget} from "./published-raster-observation";
-import {availableChatOperations, chatCandidateBatch, chatCandidateItems, chatCandidateKey, saveChatResearchList} from "./chat-workspace-operations";
+import {availableChatOperations,buildWorkspaceCollectionSnapshot,chatCandidateBatch,chatCandidateItems,chatCandidateKey,matchesWorkspaceCollectionTarget,saveChatResearchList,saveWorkspaceCollectionTarget} from "./chat-workspace-operations";
 import {authorizesResearchRangeAdoption, authorizesResearchRangeClear, validWorkspaceOperationKind, workspaceCandidateOperationAllowed} from "./workspace-operations";
 import {projectWorkspaceView, workspaceActionState, type WorkspaceSurfaceReading, type WorkspacePanelReading} from "./workspace-view-projection";
 import {workspaceViewActionAllowed, type WorkspaceViewPublication} from "./workspace-view-context";
-import { loadWorkspaceResearchState, submitWorkspaceResearchAction, WorkspaceResearchActionError, discoveryClarificationResult, loadResearchRecord, researchRecordId, cancelChatRequest, readArchivedChatTrace, readRecordWorkspaceReceipt, reportWorkspaceReceipt, isClarificationAttempt, type ResearchRecord } from "./runtime-client";
+import { loadWorkspaceResearchState, WorkspaceResearchActionError, discoveryClarificationResult, loadResearchRecord, researchRecordId, cancelChatRequest, readArchivedChatTrace, readRecordWorkspaceReceipt, reportWorkspaceReceipt, isClarificationAttempt, type ResearchRecord } from "./runtime-client";
 import {clarificationAnswerText,validClarificationPrompt,type ClarificationAnswer} from "./clarification";
 import {datasetScope,mergeScope,scopedQuestionContext,type ScopeItem} from "./question-scope";
 import {attachCoverageScope,waitForBoundCoverage} from "./coverage-attachment";
-import {boundCatalogueMapBatch,cataloguePresentationTarget,readCataloguePresentation,type CatalogueFrameObservation,
+import {boundCatalogueMapBatch,cataloguePresentationTarget,catalogueSourceOwner,readCataloguePresentation,type CatalogueFrameObservation,
   type CataloguePresentation,type CataloguePresentationTarget} from "./catalogue-presentation";
 import {createCataloguePresentationObserver} from "./catalogue-presentation-client";
 import {readWorkspaceActionEffect,type WorkspaceActionEffect,type WorkspaceEffectReceipt} from "./workspace-action-effect";
-import {advancesWorkspaceActionEffect,createWorkspacePageToken,reportWorkspaceActionEffect} from "./workspace-action-effect-client";
+import {advancesWorkspaceActionEffect,createWorkspacePageToken,reportWorkspaceActionEffect,reportWorkspaceActionApplication,catalogueWorkspaceAction,type CatalogueActionRequest} from "./workspace-action-effect-client";
 
 import {caseObservationCase, readCaseObservation, readCaseObservationRef, readCaseObservationStatus} from "./case-observations";
 import {layerObservationMatchesView, readLayerObservation, readLayerObservationRef, readLayerObservationStatus} from "./layer-observations";
@@ -25,8 +33,8 @@ import {flightCatalogueFollowUp,type FlightMapReceipt} from "./flight-catalogue"
 import {canAdoptCurrentSelection,hasExplicitTurnRange,prepareResearchRange,readResearchRangeScope,
   type ResearchRange,type ResearchRangeInput} from "./research-range";
 import {readWorkspaceResearchState,type WorkspaceResearchObservation,type WorkspaceResearchState} from "./workspace-research-state";
-import {newWorkspaceDiscoveryHandle,type WorkspaceDiscoveryAdmission} from "./workspace-discovery-client";
-import {workspaceDiscoveryIntent,type WorkspaceDiscoveryReference} from "./workspace-discovery";
+import {newWorkspaceDiscoveryHandle,newWorkspaceOperationAccessKey,type WorkspaceDiscoveryAdmission} from "./workspace-discovery-client";
+import {workspaceDiscoveryIntent,readWorkspaceDiscoveryBatches,type WorkspaceDiscoveryReference,type WorkspaceDiscoveryRunReference} from "./workspace-discovery";
 import {previewableTab} from "./web-preview";
 import {archivedAnswerDelivery,retainedWebReadings} from "./research-delivery";
 import {researchRegionCamera,validResearchRegion,sameResearchRegion,type ResearchRegion,type ResearchRegionLayer} from "./research-region";
@@ -57,7 +65,7 @@ import type {ClarificationReply, ProviderReasoningSnapshot, QuestionDecision} fr
 import {validAccessSection,initialAccessSection} from "./data-access";
 import { registerHaina, registerObservations, registerPapers, loadRemoteAssetIds } from "./datasets";
 import {loadHainaCatalog,type HainaCatalogStatus} from "./haina-catalog-client";
-import { type ChatDelivery, attachArchivedRunTrace, claimWorkspaceEffect, readChatArchiveAccessKey, saveChatDelivery, unfinishedChatDeliveries, removeChatDelivery, legacySession, mergeMessages, readFavorites, readSession, readSessionMessage, sessionMessages, sessionSummaries, writeFavorite, writeSession } from "./session-storage";
+import { type ChatDelivery, type WorkspaceActionHandle, saveWorkspaceActionHandle, savedWorkspaceActionHandles, attachArchivedRunTrace, claimWorkspaceEffect, readChatArchiveAccessKey, readChatOperationRun, saveChatDelivery, unfinishedChatDeliveries, removeChatDelivery, legacySession, mergeMessages, readFavorites, readSession, readSessionMessage, sessionMessages, sessionSummaries, writeFavorite, writeSession } from "./session-storage";
 import { sampleCamera } from "./earth-search";
 import { catalogResults, type SearchState } from "./results";
 import { catalogBatch } from "./batch-context";
@@ -181,7 +189,7 @@ export interface State {
   previewKind: string | null;
   dataView: DataView | null;
 }
-type ChatDiscoveryInput = {discoveryAction:WorkspaceDiscoveryAdmission} | {discoveryReference:WorkspaceDiscoveryReference};
+type ChatDiscoveryInput = {discoveryAction:WorkspaceDiscoveryAdmission} | {discoveryReference:WorkspaceDiscoveryReference} | {discoveryRunReference:WorkspaceDiscoveryRunReference};
 type ActiveChat = {
   id:string;
   userMessageId:string;
@@ -473,11 +481,9 @@ function initial(sessionId: string, url = new URL(location.href), saved: Record<
     selection: null,
     mesh: visualization || fieldLayer || publicLayer ? false : saved.mesh !== false,
     source: -1,
-    draftScope: (() => {
-      const id = fieldLayer?.id === "forest" ? "haina:1846764" : fieldLayer?.id === "c40" ? "haina:1846639" : null;
-      const asset = id ? assetById.get(id) : undefined;
-      return asset ? [datasetScope(asset)] : null;
-    })(),
+    // The active layer is projected by the workbench view. A dataset
+    // attachment always means the user explicitly chose its published edition.
+    draftScope:null,
     messages: Array.isArray(saved.messages)
       ? saved.messages
           .filter(
@@ -566,7 +572,8 @@ function archivedChatMessages(saved:ResearchRecord,runTrace?:Message["runTrace"]
   const workspaceTool=readWorkspaceToolRecord(saved.workspaceTool,saved.id,reply);
   const receipt=effect && (saved.workspaceTool===undefined || workspaceTool) ? readRecordWorkspaceReceipt(saved) : undefined;
   const proposed=reply.workspaceLayerOpen ?? reply.workspaceAction ?? reply.workspaceOperation ?? effect;
-  const batch=boundResultBatch(reply.resultBatch,saved.id,saved.turnId,saved.conversationId);
+  const source=reply.catalogueSource;
+  const batch=boundResultBatch(reply.resultBatch,source?.operationId??saved.id,source?reply.resultBatch?.turnId??saved.turnId:saved.turnId,saved.conversationId);
   const grid=reply.gridCoverage?.status==="ready" ? reply.gridCoverage.summary : undefined;
   const researchRange=readResearchRangeScope(saved.researchRange);
   const catalogueTarget=cataloguePresentationTarget(reply,{runId:saved.id,conversationId:saved.conversationId,turnId:saved.turnId});
@@ -587,9 +594,9 @@ function archivedChatMessages(saved:ResearchRecord,runTrace?:Message["runTrace"]
         researchRecord:{sessionId:saved.conversationId,messageId:saved.id,question:saved.question,
           intent:reply.researchIntent,notes:reply.answerNotes?.researchNotes ?? []},
       },historicalReply:true} : {}),
-      workspacePending:reply.workspacePending,researchIntent:reply.researchIntent,conversationContext:reply.conversationContext,
+      catalogueResults:reply.catalogueResults,catalogueSource:reply.catalogueSource,workspacePending:reply.workspacePending,workspaceEffects:saved.workspaceEffects?.flatMap(value=>{const effect=readWorkspaceActionEffect(value,saved.id);return effect?[effect]:[];}),workspaceDiscoveries:readWorkspaceDiscoveryBatches(reply),researchIntent:reply.researchIntent,conversationContext:reply.conversationContext,
       conversationEvidence:reply.conversationEvidence,conversationAssertionEvidence:reply.conversationAssertionEvidence,
-      answerNotes,answerDelivery,runTrace,researchProgress,researchRegion:reply.researchRegion,
+      answerNotes,answerReferenceFacts:reply.answerReferenceFacts,datasetMetadata:reply.datasetMetadata,answerDelivery,runTrace,researchProgress,researchRegion:reply.researchRegion,
       gridCoverage:reply.gridCoverage,cataloguePresentationTarget:catalogueTarget,cataloguePresentation,
       ...observationFields(reply),
       ...(reply.clarification || clarificationPrompt ? {clarification:true} : {}),
@@ -625,7 +632,9 @@ async function loadInitialSession(): Promise<State> {
       !url.searchParams.has("result") && state.caseId === migrated.caseId &&
       Array.from(url.searchParams.keys()).every(key => ["task", "case", "topic"].includes(key))
     ));
-    const resume = remembered || (firstMigration && matchesLegacy ? legacySession : null);
+    const requestedRun=url.searchParams.get("research");
+    const originalRun=requestedRun?await readChatOperationRun(requestedRun):undefined;
+    const resume = originalRun?.conversationId || remembered || (firstMigration && matchesLegacy ? legacySession : null);
     const record = resume ? await readSession(resume) : null;
     if (record) {
       state.sessionId = resume;
@@ -690,7 +699,8 @@ async function loadInitialSession(): Promise<State> {
           }
         }
       }catch(error){
-        state.sessionError=error instanceof Error?error.message:"研究记录暂时无法打开。";
+        if(originalRun?.conversationId===state.sessionId){state.chatOpen=true;state.sessionError=null;}
+        else state.sessionError=error instanceof Error?error.message:"研究记录暂时无法打开。";
       }
     }else if(!record)await writeSession(state.sessionId,sessionTitle(state),captureWorkspace(state));
   } catch {
@@ -777,12 +787,15 @@ const mapPresentationFields = [
 ] as const satisfies readonly (keyof State)[];
 
 type MapEffectRevisions={navigation:number;presentation:number};
-type MapEffectSubmission=MapEffectRevisions&{sessionId:string};
+type MapEffectSubmission=MapEffectRevisions&{sessionId:string;collectionCitation?:Citation|null};
 type ActiveMapEffect={id:string;kind:WorkspaceActionEffect["kind"];supersede:()=>void;observe?:(frame:CatalogueFrameObservation)=>void};
 type MapEffectPage={
   token:string;
   submission:MapEffectSubmission;
+  research?:ResearchRevisionIdentity;
   latest?:WorkspaceActionEffect;
+  effects?:Map<string,WorkspaceActionEffect>;
+  queue?:Promise<unknown>;
   started:Set<string>;
 };
 
@@ -795,10 +808,18 @@ function useWorkspaceValue(initialState: State) {
   const latest = useRef(state);
   latest.current = state;
   const mapEffectRevisions=useRef<MapEffectRevisions>({navigation:0,presentation:0});
+  const presentationInvalidations=useRef<RangePresentationInvalidation[]>([]);
   const activeMapEffect=useRef<ActiveMapEffect|undefined>(undefined);
   const mapEffectPages=useRef(new Map<string,MapEffectPage>());
-  const invalidateMapEffect=useCallback((scope:"navigation"|"presentation"="navigation")=>{
+  const invalidateMapEffect=useCallback((scope:"navigation"|"presentation"="navigation",research?:{conversationId:string;before:ResearchRevisionIdentity;after:ResearchRevisionIdentity})=>{
     mapEffectRevisions.current[scope]++;
+    if(scope==="presentation"){
+      const ordinal=mapEffectRevisions.current.presentation;
+      presentationInvalidations.current.push(research?{ordinal,kind:"research-range",...research}:{ordinal,kind:"other"});
+      // The page capability is memory-only too. A missing journal window is an
+      // unknown history and cannot be inherited by an old page.
+      if(presentationInvalidations.current.length>256)presentationInvalidations.current.shift();
+    }
     const active=activeMapEffect.current;
     if(scope==="navigation" || active?.kind==="catalogue-presentation")active?.supersede();
   },[]);
@@ -807,7 +828,9 @@ function useWorkspaceValue(initialState: State) {
     if(sessionId!==snapshot.conversationId || next===current)return;
     // The initial read establishes the range without changing an existing browser target.
     if(current.researchRangeActionId!==undefined && current.researchRangeRevision!==next.researchRangeRevision)
-      invalidateMapEffect("presentation");
+      invalidateMapEffect("presentation",{conversationId:sessionId,
+        before:{revision:current.researchRangeRevision,actionId:current.researchRangeActionId},
+        after:{revision:next.researchRangeRevision,actionId:next.researchRangeActionId??null}});
     latest.current=withWorkspaceResearchState(latest.current,snapshot);
     dispatch({type:"research-range",sessionId,snapshot});
   },[invalidateMapEffect]);
@@ -1357,28 +1380,28 @@ function useWorkspaceValue(initialState: State) {
       globeLayerFocus:focused?.id??null,globeLayerFit:null,evidence:null,error:null});
 
   }, [patch]);
-  const mapCandidates = (ids: string[]) => {
-    const s = latest.current;
-    const result = catalogBatch(s.search, ids, s.camera, s.gridSystem);
-    const observations=ids.flatMap(id=>observationById(id)||[]);
-    if(observations.length && observations.length===ids.length && !result.selection) {
+  const openCandidateGlobe = (batch: CandidateSet) => {
+    const s=latest.current;
+    const {resultBatch:_authoritativeBatch,answerId:_answer,...result}=batch;
+    const observations=result.ids.flatMap(id=>observationById(id)??[]);
+    if(observations.length && observations.length===result.ids.length && !result.selection){
       result.camera=observationBatchCamera(observations);
       result.filters={...result.filters,source:"constellation"};
     }
-    patch({
-      view: "earth",
-      caseId: null,
-      filters: result.filters,
-      camera: result.camera,
-      selection: result.selection,
-      gridSystem: result.gridSystem,
-      layer: result.layer,
-      overview: "catalog",
-      mapResult: result,
-      search: {...s.search, result, compare:s.search.compare.filter(id => ids.includes(id))},
-      origin: remember(s),
-      evidence: null,
-    });
+    patch({view:"earth",caseId:null,overview:"catalog",mapResult:result,inspector:null,
+      filters:result.filters,camera:result.camera,selection:result.selection,gridSystem:result.gridSystem,layer:result.layer,
+      search:{...s.search,result,compare:s.search.compare.filter(id=>result.ids.includes(id))},
+      origin:remember(s),evidence:null,error:null});
+  };
+  const mapCandidates = (ids: string[]) => {
+    const s=latest.current,reading=readWorkspaceSurface();
+    const page=reading?.surface==="discover"?reading.candidateBatch?.ids:undefined;
+    const visible=new Set(page??s.search.pageIds??[]);
+    if(s.view!=="discover"||!ids.length||new Set(ids).size!==ids.length||
+       ids.some(id=>!visible.has(id)||!assetById.has(id))){
+      patch({error:"当前页面的候选资料已变化，请重新选择要查看的条目。"});return;
+    }
+    openCandidateGlobe(catalogBatch(s.search,ids,s.camera,s.gridSystem));
   };
   const activateAnswer = useCallback((message:Message,fit=true,reveal=false,mapEffectOwner?:string) => {
     const s=latest.current,batch=answerMapBatch(message);
@@ -1518,10 +1541,12 @@ function useWorkspaceValue(initialState: State) {
   }
   function openEarth() {
     const s = latest.current;
-    if (s.view === "discover" && s.search.result) {
-      mapCandidates(catalogResults(s.search,s.saved).map(a => a.id));
-    } else if (s.view === "discover" && s.origin?.view === "earth") leaveDetail();
-    else patch({ view: "earth", evidence: null });
+    if(s.view==="discover"&&s.search.result){
+      const ids=catalogResults(s.search,s.saved).map(asset=>asset.id);
+      openCandidateGlobe(catalogBatch(s.search,ids,s.camera,s.gridSystem));
+    }else if(s.view==="discover"&&s.origin?.view==="earth"){
+      leaveDetail();
+    }else patch({view:"earth",evidence:null});
   }
   const preview = useCallback(
     async (
@@ -1659,16 +1684,13 @@ function useWorkspaceValue(initialState: State) {
     const current=latest.current,info=globeCases[field.id];
     const layer=globeDatasetLayer({kind:"field",selection:field});
     const alreadyFocused=current.view==="earth" && current.globeLayerFocus===layer.id;
-    const asset=assetById.get(layer.id);
     patch({...focusProjection(layer),view:"earth",globeLayers:setDatasetLayer(current.globeLayers,layer),
       globeLayerFocus:layer.id,globeLayerFit:verified?null:layer.id,overview:"catalog",layer:"all",mesh:false,
       origin:current.inspector ? remember(current) : current.origin || remember(current),
       ...(verified?.flight ? {flight:verified.flight}
         : !verified || !alreadyFocused ? {camera:{center:info.center,zoom:info.zoom,reason:info.title}} : {}),
       inspector:null,evidence:null,error:null,
-      ...(verified ? {publishedFieldCatalogues:{...current.publishedFieldCatalogues,...verified.catalogues}}
-        : (field.id==="forest"||field.id==="c40") && asset
-          ? {draftScope:mergeScope(current.draftScope || [],[datasetScope(asset)])} : {}),
+      ...(verified ? {publishedFieldCatalogues:{...current.publishedFieldCatalogues,...verified.catalogues}} : {}),
     });
   },[patch]);
   const publishChatProgress = useCallback(()=>{
@@ -1724,7 +1746,7 @@ function useWorkspaceValue(initialState: State) {
             channel.current?.postMessage({sessionId:session,id});
           }),()=>{if(latest.current.sessionId===session)failedMessages.current.set(id,updated);});
         }
-        if(merged.remoteStops?.length)shouldCheckAgain=merged.remoteStops.some(stop=>stop.state==="pending");
+        if(merged.remoteStops?.length)shouldCheckAgain=merged.remoteStops.some(stop=>stop.state!=="confirmed");
       }catch{
         // A failed read cannot establish that the remote work stopped.
         shouldCheckAgain=true;
@@ -1880,6 +1902,30 @@ function useWorkspaceValue(initialState: State) {
     dispatch({type:"messages",sessionId:threadId,messages:[updated]});
     channel.current?.postMessage({sessionId:threadId,id:runId});
   },[]);
+  const refreshWorkspaceAction=useCallback(async(handle:WorkspaceActionHandle)=>{
+    const view=await readWorkspaceResearchOperation(handle.conversationId,handle.actionId,handle.accessKey).catch(()=>undefined);
+    if(!view)return;
+    await saveWorkspaceActionHandle({...handle,status:view.status,operationId:view.operationId,stepId:view.stepId});
+    if(view.status==="applied"&&view.state){
+      publishResearchRange(handle.conversationId,view.state);
+      channel.current?.postMessage({sessionId:handle.conversationId,researchRange:true});
+    }else if(view.status==="rejected"&&latest.current.sessionId===handle.conversationId)patch({error:view.error??"原工作台操作未能生效。"});
+    return view;
+  },[patch,publishResearchRange]);
+  useEffect(()=>{
+    const session=state.sessionId;let disposed=false;
+    const poll=async()=>{
+      const handles=await savedWorkspaceActionHandles(session).catch(()=>[]);
+      for(const handle of handles){
+        if(disposed)return;
+        if(handle.capability==="adopt_research_range"||handle.capability==="clear_research_range"){
+          if(handle.status==="submitted"||handle.status==="accepted")await refreshWorkspaceAction(handle);
+        }
+      }
+    };
+    void poll();const timer=setInterval(()=>void poll(),1500);
+    return ()=>{disposed=true;clearInterval(timer);};
+  },[state.sessionId,refreshWorkspaceAction]);
   const changingResearchRange=useRef(new Set<string>());
   const changeResearchRange=useCallback(async (
     resolve:(state:State,signal:AbortSignal)=>Promise<ResearchRangeInput|null>,
@@ -1898,12 +1944,27 @@ function useWorkspaceValue(initialState: State) {
           return snapshot.revision;
         }) : Promise.resolve(source.researchRangeRevision);
       const [range,expectedRevision]=await Promise.all([resolve(source,AbortSignal.timeout(10000)),expected]);
-      const snapshot=await submitWorkspaceResearchAction(session,range
-        ? {actionId,expectedRevision,kind:"adopt-research-range",range}
-        : {actionId,expectedRevision,kind:"clear-research-range"});
-      publishResearchRange(session,snapshot);
-      channel.current?.postMessage({sessionId:session,researchRange:true});
-      if(range && stillCurrent())patch({chatOpen:true});
+      const action=range ? {actionId,expectedRevision,kind:"adopt-research-range" as const,range}
+        : {actionId,expectedRevision,kind:"clear-research-range" as const};
+      const handle:WorkspaceActionHandle={conversationId:session,actionId,accessKey:newWorkspaceOperationAccessKey(),
+        capability:range?"adopt_research_range":"clear_research_range",request:action,created:Date.now(),status:"submitted"};
+      // Durability precedes the one POST. Unknown responses are recovered by GET only.
+      await saveWorkspaceActionHandle(handle);
+      let accepted;
+      try{accepted=await submitWorkspaceResearchOperation(session,action,handle.accessKey);}
+      catch(error){
+        accepted=await refreshWorkspaceAction(handle);
+        if(!accepted)throw error;
+      }
+      if(accepted){
+        await saveWorkspaceActionHandle({...handle,status:accepted.status,operationId:accepted.operationId,stepId:accepted.stepId});
+        if(accepted.status==="applied"&&accepted.state){
+          publishResearchRange(session,accepted.state);
+          channel.current?.postMessage({sessionId:session,researchRange:true});
+          if(range && stillCurrent())patch({chatOpen:true});
+        }else if(accepted.status==="accepted"&&stillCurrent())patch({error:"研究范围操作已受理，正在等待生效。"});
+        else if(accepted.status==="rejected")throw Error(accepted.error??"研究范围操作未能生效。");
+      }
     } catch(error) {
       const conflict=error instanceof WorkspaceResearchActionError ? error.state : undefined;
       const snapshot=conflict ?? await loadWorkspaceResearchState(session).catch(()=>undefined);
@@ -1919,7 +1980,7 @@ function useWorkspaceValue(initialState: State) {
       changingResearchRange.current.delete(session);
       if(latest.current.sessionId===session)patch({attachingMapScope:false});
     }
-  },[patch,publishResearchRange]);
+  },[patch,publishResearchRange,refreshWorkspaceAction]);
   const adoptCurrentResearchRange=useCallback(()=>changeResearchRange((state,signal)=>
     currentResearchRangeInput(state,signal,selectedCoverageRevision(state,readWorkspaceSurface()))),
     [changeResearchRange,readWorkspaceSurface]);
@@ -1948,14 +2009,14 @@ function useWorkspaceValue(initialState: State) {
     return readoptResearchRange({scope,...(scope.coverageScope.summary.candidateCount===null ? {batch:null} : {})},signal);
   }),[changeResearchRange]);
   const executePageMapEffect=useCallback(async(
-    task:WorkspaceActionEffect,token:string,submission:MapEffectSubmission,signal:AbortSignal,
+    task:WorkspaceActionEffect,token:string,submission:MapEffectSubmission,signal:AbortSignal,verifyCurrent?:()=>Promise<{allowed:boolean;application?:import("./workspace-action-effect").WorkspaceCatalogueApplication}>,
   )=>{
     const command=task.command;
     if(!command)return;
     const id=task.effectId;
     const submit=(receipt:WorkspaceEffectReceipt)=>reportWorkspaceActionEffect(task,token,receipt);
     const isCurrent=()=>!signal.aborted && latest.current.sessionId===submission.sessionId &&
-      latest.current.view==="earth" && mapEffectRevisions.current.navigation===submission.navigation &&
+      mapEffectRevisions.current.navigation===submission.navigation &&
       (command.kind==="flight" || mapEffectRevisions.current.presentation===submission.presentation);
     const claimViewport=()=>{
       invalidateMapEffect();
@@ -1966,7 +2027,9 @@ function useWorkspaceValue(initialState: State) {
     const deadline=()=>AbortSignal.timeout(Math.max(1,Math.min(8000,task.expiresAt-Date.now())));
     if(command.kind==="flight"){
       let flight:FlightMapReceipt;
-      if(!isCurrent())flight=supersededFlight();
+      const expectedCurrent=!command.expectedView||sameNavigationView(command.expectedView,
+        command.expectedView.publishedLayerActions===true?chatRequestSnapshot(latest.current,chatCandidateBatch(latest.current)).workspaceView:projectWorkspaceView(latest.current,readWorkspaceSurface()));
+      if(!isCurrent()||!expectedCurrent)flight=supersededFlight();
       else if(!canRender() || Date.now()>=task.expiresAt)flight={state:"ground-unavailable",observedAt:Date.now()};
       else flight=await new Promise<FlightMapReceipt>(resolve=>{
         const timer=deadline();
@@ -1990,24 +2053,159 @@ function useWorkspaceValue(initialState: State) {
         signal.addEventListener("abort",cancelled,{once:true});
         patch({flight:{id,kind:"catalogue",camera:command.camera,label:command.placeLabel}},id);
       });
-      return submit({kind:"flight",flight});
+      const now=latest.current;
+      const view=command.expectedView?.publishedLayerActions===true?chatRequestSnapshot(now,chatCandidateBatch(now)).workspaceView:projectWorkspaceView(now,readWorkspaceSurface());
+      const resultingView=flight.state==="arrived"&&command.targetRevision&&isCurrent()?{version:1 as const,targetRevision:command.targetRevision,observedAt:Date.now(),view}:undefined;
+      return submit({kind:"flight",flight,...(resultingView?{resultingView}:{})});
+    }
+    if(command.kind==="workspace-collection"){
+      const {target,expectedView,targetRevision}=command;
+      const current=verifyCurrent?await verifyCurrent().catch(()=>({allowed:false})):undefined;
+      const viewState=(view:typeof expectedView)=>workspaceActionState({...view,operations:undefined,candidateItems:undefined,publishedLayerActions:undefined});
+      const stillValid=()=>{
+        const now=latest.current,reading=readWorkspaceSurface(),batch=chatCandidateBatch(now);
+        const labels=reading?.surface===now.view?reading?.candidateItems:undefined;
+        return isCurrent()&&Date.now()<task.expiresAt&&viewState(expectedView)===viewState(projectWorkspaceView(now,reading))&&
+          matchesWorkspaceCollectionTarget(now,batch,target,submission.collectionCitation??null,labels)?{now,batch,labels}:undefined;
+      };
+      let applied=false,saved:import("./workspace-action-effect").WorkspaceCollectionReceipt["saved"];
+      let origin:State["origin"]=null;
+      if(!current||current.allowed)try{
+        let original=stillValid();
+        if(original&&(target.kind==="open-candidate"||target.kind==="compare-candidates")){
+          const ids=target.items.map(item=>item.id);
+          if(ids.some(id=>!assetById.has(id)))await loadRemoteAssetIds(ids);
+          original=stillValid();
+          if(original?.batch){
+            const {batch}=original,chosen=ids.flatMap(id=>assetById.get(id)??[]);
+            if(chosen.length===ids.length){
+              if(target.kind==="open-candidate")inspectAsset(chosen[0].id,batch.filters,batch.selection,batch);
+              else patch({inspector:{comparison:comparison(chosen,batch.filters,batch.selection),comparedBatch:{...batch,ids}},evidence:null});
+              applied=true;
+            }
+          }
+        }else if(original){
+          const {now,batch,labels}=original;
+          if(target.kind==="open-saved"){
+            patch({view:"discover",search:{...emptySearch,savedOnly:true},listLibraryOpen:false,inspector:null,evidence:null});
+            applied=true;
+          }else if(target.kind==="open-research-lists"){
+            patch({view:"discover",listLibraryOpen:true,inspector:null,evidence:null,origin:now.view==="earth"?remember(now):now.origin});
+            applied=true;
+          }else if(target.kind==="return-to-results"&&now.origin){
+            origin=now.origin;
+            leaveDetail();
+            applied=true;
+          }else if(target.kind.startsWith("save-")&&task.operationId){
+            const fact=saveWorkspaceCollectionTarget(task.operationId,target,now,batch,localStorage,submission.collectionCitation??null,labels);
+            saved={listId:fact.listId,count:fact.items.length,itemsRevision:workspaceCollectionRevision(fact.items)};
+            window.dispatchEvent(new Event("oneearth-list-changed"));
+            applied=true;
+          }
+        }
+        if(applied&&!saved){
+          Object.assign(submission,mapEffectRevisions.current);
+          await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+          const after=latest.current;
+          applied=isCurrent()&&(target.kind==="open-saved"?after.view==="discover"&&after.search.savedOnly===true:
+           target.kind==="open-research-lists"?after.view==="discover"&&after.listLibraryOpen:
+           target.kind==="return-to-results"?!!origin&&after.view===origin.view&&!after.inspector:
+           target.kind==="open-candidate"?after.inspector!==null&&"assetId" in after.inspector&&after.inspector.assetId===target.items[0].id:
+           after.inspector!==null&&"comparedBatch" in after.inspector&&JSON.stringify(after.inspector.comparedBatch?.ids)===JSON.stringify(target.items.map(item=>item.id)));
+        }
+      }catch{ /* A stale view or storage failure never confirms the original effect. */ }
+      return submit({kind:command.kind,state:applied?"applied":"not-applied",observedAt:Date.now(),targetRevision,...(applied&&saved?{saved}:{})});
+    }
+    if(command.kind==="workspace-control"){
+      const {action,expectedView,targetRevision}=command;
+      const current=verifyCurrent?await verifyCurrent().catch(()=>({allowed:false})):undefined;
+      const viewState=(view:typeof expectedView)=>workspaceActionState({...view,operations:undefined,candidateItems:undefined,publishedLayerActions:undefined});
+      const surface=readWorkspaceSurface(),view=projectWorkspaceView(latest.current,surface);
+      const publishedChoice=(publication:WorkspaceViewPublication,valueId:string)=>!!surface?.resolvePublishedChoice?.(publication,valueId);
+      const startedAt=Date.now(),rangeRevision=latest.current.researchRangeRevision;
+      let applied=false;
+      if(isCurrent()&&(!current||current.allowed)&&startedAt<task.expiresAt&&viewState(expectedView)===viewState(view)&&
+        workspaceViewActionAllowed(expectedView,action,publishedChoice)&&workspaceViewActionAllowed(view,action,publishedChoice)){
+        try{applied=surface?.applyControl?.(action)===true;}catch{ /* The original control rejected the choice. */ }
+      }
+      // The synchronous control dispatch can invalidate the prior view itself.
+      // Observe the newly installed control while rejecting any further change.
+      if(applied)Object.assign(submission,mapEffectRevisions.current);
+      const installed=()=>{
+        const layer=readWorkspaceSurface()?.activeLayer;
+        return latest.current.sessionId===submission.sessionId&&latest.current.view==="earth"&&layer?.id===action.layerId&&
+          layer.controls.some(item=>item.id===action.controlId&&item.current.id===action.valueId&&item.publication?.revision===action.publicationRevision);
+      };
+      if(applied){
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+        applied=installed();
+      }
+      const state=applied?"applied" as const:"not-applied" as const;
+      const application=await reportWorkspaceActionApplication(task,token,{state,targetRevision,observedAt:startedAt},"workspace-control");
+      if(!application)return;
+      const raster=applied?workspaceObservationTarget({workspaceAction:action}):undefined;
+      let rendering:import("./workspace-action-effect").WorkspaceControlRendering|undefined;
+      if(raster){
+        readWorkspaceSurface()?.requestRasterFrame?.();
+        while(Date.now()<task.expiresAt-250&&!rendering){
+          const now=Date.now();
+          if(!isCurrent()||latest.current.researchRangeRevision!==rangeRevision||!installed()){
+            rendering={...raster,state:"superseded",observedAt:now};
+            break;
+          }
+          const observed=readWorkspaceSurface()?.rasterPresentations?.find(item=>samePublishedRaster(item,raster));
+          if(observed&&observed.state!=="loading"&&observed.observedAt>=startedAt)rendering={...observed,state:observed.state};
+          if(!rendering)await new Promise<void>(resolve=>setTimeout(resolve,125));
+        }
+        rendering??={...raster,state:"unconfirmed",observedAt:Date.now()};
+      }
+      return submit({kind:command.kind,state,targetRevision,observedAt:Date.now(),...(rendering?{rendering}:{})});
     }
     const {target,result}=command;
-    const batch=boundCatalogueMapBatch(result,target);
+    const source=catalogueSourceOwner(target);
+    const currentView=()=>{
+      const now=latest.current;
+      return command.expectedView?.publishedLayerActions===true ? chatRequestSnapshot(now,chatCandidateBatch(now)).workspaceView : projectWorkspaceView(now,readWorkspaceSurface());
+    };
+    const batch=boundCatalogueMapBatch(result,source);
     const facts=new Map<string,number>();
-    const report=(state:"failed"|"superseded")=>{
-      const {runId:_run,items,...identity}=target;
+    let applicationAttempted=false;
+    let applicationCheckDone=false;
+    let applicationWrite:Promise<unknown>|undefined;
+    let applicationConfirmed=false;
+    let resultingView:import("./workspace-action-effect").CatalogueResultingView|undefined;
+    let paintedCamera:{center:[number,number];zoom:number}|undefined;
+    const recordApplication=(state:"applied"|"not-applied")=>{
+      if(applicationWrite||!command.targetRevision)return applicationWrite;
+      const fact={state,observedAt:Date.now(),targetRevision:command.targetRevision};
+      applicationWrite=reportWorkspaceActionApplication(task,token,fact).then(saved=>{applicationConfirmed=saved?.state==="applied";return saved;});
+      return applicationWrite;
+    };
+    const report=async(state:"failed"|"superseded")=>{
+      if(!applicationAttempted)recordApplication("not-applied");
+      await applicationWrite;
+      if(!isCurrent()){facts.clear();resultingView=undefined;}
+      const {runId:_run,sourceRunId:_sourceRun,sourceTurnId:_sourceTurn,items,...identity}=target;
       const observedAt=Date.now();
       return submit({kind:"catalogue-presentation",presentation:{...identity,items:items.map(item=>{
         const rendered=facts.get(item.datasetId);
         return {...item,state:rendered===undefined?state:"rendered",observedAt:rendered??observedAt};
-      })}});
+      })},...(resultingView?{resultingView}:{})});
     };
-    if(!isCurrent())return report("superseded");
-    if(!batch || !canRender() || Date.now()>=task.expiresAt)return report("failed");
+    const current:{allowed:boolean;application?:import("./workspace-action-effect").WorkspaceCatalogueApplication}|undefined=verifyCurrent?await verifyCurrent().catch(()=>({allowed:false})):undefined;
+    const existingApplication=current?.application;
+    if(existingApplication){applicationAttempted=true;applicationCheckDone=true;}
+    if(current&&!current.allowed)return report("superseded");
+    if(existingApplication?.state==="not-applied")return report("superseded");
+    const observingExisting=existingApplication?.state==="applied";
+    if(observingExisting)applicationConfirmed=true;
+    if(observingExisting){const installed=latest.current.mapResult?.resultBatch;if(latest.current.view!=="earth"||installed?.taskId!==source.runId||installed.batchId!==target.batchId)return report("superseded");}
+    if(!isCurrent()||!observingExisting&&command.expectedView&&!sameCatalogueView(currentView(),command.expectedView))return report("superseded");
+    if(!batch || Date.now()>=task.expiresAt)return report("failed");
+    if(target.items.some(item=>{const current=activeHainaRecordVersion(item.datasetId);return current!==undefined&&current!==item.version;}))return report("superseded");
     if(result.hainaRecords?.length && result.hainaCatalog)
       registerHaina(result.hainaRecords,result.hainaCatalog.synced,result.hainaCatalog.endpoint,false);
-    const record={id:task.runId,conversationId:task.conversationId,turnId:task.turnId,
+    const record={id:source.runId,conversationId:source.conversationId,turnId:source.turnId,
       question:batch.query,created:Date.now(),updated:Date.now(),result};
     const [,message]=archivedChatMessages(record,result.runTrace);
     if(!message.candidates?.ids.length)return report("failed");
@@ -2022,23 +2220,95 @@ function useWorkspaceValue(initialState: State) {
       };
       const unavailable=()=>finish("failed");
       const superseded=()=>finish("superseded");
-      claimViewport();
+      if(!observingExisting)claimViewport();
       activeMapEffect.current={id,kind:command.kind,supersede:superseded,observe(frame){
         if(!isCurrent()){superseded();return;}
-        if(frame.runId!==target.runId || frame.batchId!==target.batchId)return;
+        if(frame.runId!==source.runId || frame.batchId!==target.batchId || frame.coverageRevision!==target.coverageRevision)return;
         if(Date.now()>=task.expiresAt){unavailable();return;}
         for(const {datasetId,version} of target.items){
-          if(!facts.has(datasetId) && frame.datasetIds.includes(datasetId) && activeHainaRecordVersion(datasetId)===version)
+          if(!facts.has(datasetId) && frame.datasetIds.includes(datasetId) && frame.recordVersions?.[datasetId]===version && activeHainaRecordVersion(datasetId)===version)
             facts.set(datasetId,frame.observedAt);
         }
-        if(facts.size===target.items.length)finish("observed");
+        if(facts.size===target.items.length){
+          const camera=readWorkspaceSurface()?.camera;
+          paintedCamera=camera?{center:[...camera.center],zoom:camera.zoom}:undefined;
+          if(applicationCheckDone)finish("observed");
+        }
       }};
       timer.addEventListener("abort",unavailable,{once:true});
       signal.addEventListener("abort",superseded,{once:true});
+      if(observingExisting)return; // Continue observing the installed original target; never apply it twice.
+      applicationAttempted=true;
       activateAnswer(message,true,false,id);
+      // React's committed source state is the business application fact. It is
+      // saved independently before waiting for actual Cesium visibility. A
+      // frame arriving while this HTTP acknowledgement is pending stays cached.
+      requestAnimationFrame(()=>{
+        const installed=latest.current.mapResult?.resultBatch;
+        const committed=isCurrent()&&latest.current.view==="earth"&&installed?.taskId===source.runId&&installed.batchId===target.batchId;
+        const recorded=committed?recordApplication("applied"):undefined;
+        void Promise.resolve(recorded).finally(()=>{
+          applicationCheckDone=true;
+          if(!isCurrent()){superseded();return;}
+          if(facts.size===target.items.length)finish("observed");
+        });
+      });
     });
+    if(end==="observed"&&applicationConfirmed&&command.expectedView&&command.targetRevision&&paintedCamera){
+      // The renderer emitted only after its camera settled. Wait one more RAF
+      // for React's installed target and surface projection, then retain the
+      // exact resulting view only while the original page still owns it.
+      await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+      const view=currentView(),installed=latest.current.mapResult?.resultBatch;
+      if(isCurrent()&&Date.now()<=task.expiresAt&&installed?.taskId===source.runId&&installed.batchId===target.batchId&&
+        JSON.stringify(view.map?.camera)===JSON.stringify(paintedCamera)&&validCatalogueAppliedView(view,result,command.expectedView)&&
+        target.items.every(item=>activeHainaRecordVersion(item.datasetId)===item.version))
+        resultingView={version:1,targetRevision:command.targetRevision,observedAt:Date.now(),view};
+    }
     return report(end==="superseded"?"superseded":"failed");
-  },[activateAnswer,invalidateMapEffect,patch]);
+  },[activateAnswer,chatRequestSnapshot,inspectAsset,invalidateMapEffect,leaveDetail,patch,readWorkspaceSurface]);
+  const requestCataloguePresentation=useCallback(async(sourceRunId:string,sourceBatchId:string,accessRunId?:string)=>{
+    const source=latest.current,conversationId=source.sessionId,actionId=randomId();
+    const origin=source.messages.flatMap(message=>[...(message.catalogueSource?[message.catalogueSource]:[]),...(message.catalogueResults?.map(batch=>batch.source)??[])])
+      .find(reference=>reference.operationId===sourceRunId);
+    const sourceAccessRunId=accessRunId??origin?.accessRunId??sourceRunId;
+    const savedSourceKey=await readChatArchiveAccessKey(sourceAccessRunId);
+    if(!savedSourceKey&&(accessRunId||origin)){
+      patch({error:"当前浏览器没有原目录来源的访问能力，请从原会话操作记录恢复后再呈现。"});return;
+    }
+    const sourceAccessKey=savedSourceKey??newWorkspaceOperationAccessKey();
+    const accessKey=newWorkspaceOperationAccessKey();
+    const token=createWorkspacePageToken(),submission={sessionId:conversationId,...mapEffectRevisions.current};
+    const context={...scopedQuestionContext([],null),workspaceView:projectWorkspaceView(source,readWorkspaceSurface())};
+    const request:CatalogueActionRequest={kind:"present-catalogue",actionId,sourceRunId,sourceBatchId,
+      targetRef:"catalogue:"+sourceRunId+":"+sourceBatchId,expectedResearchRevision:source.researchRangeRevision,context};
+    const handle:WorkspaceActionHandle={conversationId,actionId,accessKey,capability:"present_catalogue",request,created:Date.now(),status:"submitted"};
+    const controller=new AbortController();
+    try{
+      await saveWorkspaceActionHandle(handle);
+      // A response lost after acceptance is recovered by GET; no second POST.
+      let view;
+      try{view=await catalogueWorkspaceAction(conversationId,actionId,accessKey,{request,pageToken:token,sourceReference:{accessRunId:sourceAccessRunId,accessKey:sourceAccessKey}});}
+      catch(error){view=await catalogueWorkspaceAction(conversationId,actionId,accessKey);if(!view)throw error;}
+      if(!view)throw Error("未能核对原目录操作是否受理，请查看原操作记录。");
+      await saveWorkspaceActionHandle({...handle,status:"accepted",operationId:view.operationId,stepId:view.stepId});
+      for(const effect of view.effects){
+        if(effect.status!=="waiting"||!effect.command)continue;
+        await executePageMapEffect(effect,token,submission,controller.signal,async()=>{
+          const current=await catalogueWorkspaceAction(conversationId,actionId,accessKey);
+          const step=current?.effects.find(step=>step.stepId===effect.stepId);
+          return {allowed:!!current&&["queued","running"].includes(current.operationStatus)&&step?.status==="waiting",...(step?.application?{application:step.application}:{})};
+        });
+      }
+      const saved=await catalogueWorkspaceAction(conversationId,actionId,accessKey);
+      if(saved)await saveWorkspaceActionHandle({...handle,status:saved.status==="applied"?"applied":saved.status==="rejected"?"rejected":"accepted",operationId:saved.operationId,stepId:saved.stepId});
+    }catch(error){if(latest.current.sessionId===conversationId)patch({error:error instanceof Error?error.message:"目录操作结果暂时无法核对。"});}
+  },[executePageMapEffect,patch,readWorkspaceSurface]);
+  const requestAnswerPresentation=useCallback((message:Message,fit=true,reveal=false)=>{
+    const batch=message.candidates?.resultBatch;
+    if(batch?.kind==="catalogue")void requestCataloguePresentation(batch.taskId,batch.batchId);
+    else activateAnswer(message,fit,reveal);
+  },[activateAnswer,requestCataloguePresentation]);
   const workspaceAnchors=useRef(new Map<string,string>());
   const executeDiscovery = useCallback(
     async function runDiscovery(attempt: DiscoveryAttempt, retrying: boolean, saved?: ChatDelivery,
@@ -2054,7 +2324,7 @@ function useWorkspaceValue(initialState: State) {
         : previousChatAnswer(preceding)?.id);
       const reply=attempt.nativeResume ? attempt.clarificationAnswer : undefined;
       const decision=attempt.nativeResume ? attempt.questionDecision : undefined;
-      const abandon=attempt.nativeResume && attempt.abandonedQuestionCheckId;
+      const abandon=attempt.nativeResume && (attempt.abandonedQuestionCheckId??attempt.abandonedClarificationId);
       const parentId=reply?.parentTaskId ?? decision?.checkMessageId ?? (abandon || undefined);
       const parentMessage=current.messages.find(m=>m.id===parentId);
       const parentInterrupt=parentClaim?.id===parentId ? parentClaim : parentMessage?.nativeInterrupt;
@@ -2068,6 +2338,8 @@ function useWorkspaceValue(initialState: State) {
             ? {choice:"edited",dataQuestion:decision.dataQuestion} : {choice:decision.choice};
           resume={interruptId:parentRun.runId,status:"resolved",payload};
         }
+      }else if(parentRun && abandon){
+        resume={interruptId:parentRun.runId,status:"cancelled"};
       }else if(parentRun && reply){
         const payload:OneEarthAgUiResumePayload={...(reply.optionId?{optionId:reply.optionId}:{}),...(reply.text?{text:reply.text}:{})};
         resume={interruptId:parentRun.runId,status:"resolved",payload};
@@ -2093,16 +2365,20 @@ function useWorkspaceValue(initialState: State) {
       const controller = new AbortController();
       const transport = new AbortController();
       controller.signal.addEventListener("abort",()=>transport.abort(),{once:true});
-      const discoveryAccessKey=discoveryInput && ("discoveryAction" in discoveryInput
-        ? discoveryInput.discoveryAction.accessKey : discoveryInput.discoveryReference.accessKey);
       const delivery:ChatDelivery=saved ?? {id:randomId(),attempt};
       const session = current.sessionId;
       const run = {threadId:session,runId:delivery.id,turnId:attempt.userMessageId};
       if(mapEffectSubmission && !saved && !restoring && !resume && mapEffectSubmission.sessionId===session){
-        mapEffectPages.current.set(run.runId,{token:createWorkspacePageToken(),submission:mapEffectSubmission,started:new Set()});
+        mapEffectPages.current.set(run.runId,{token:createWorkspacePageToken(),submission:mapEffectSubmission,started:new Set(),
+          ...(current.researchRangeActionId!==undefined?{research:{revision:current.researchRangeRevision,actionId:current.researchRangeActionId}}:{})});
+      }
+      if(resume&&parentRun){
+        const originalPage=mapEffectPages.current.get(parentRun.runId);
+        if(originalPage)mapEffectPages.current.set(run.runId,originalPage);
       }
       const mapPage=mapEffectPages.current.get(run.runId);
       const pageToken=mapPage?.token;
+      const originalMapEffects=new Map<string,WorkspaceActionEffect>();
       let originalMapEffect=mapPage?.latest;
 
       const priorReasoning=saved ? savedNativeSummaries(run.runId,current.messages.find(message=>
@@ -2132,11 +2408,15 @@ function useWorkspaceValue(initialState: State) {
         publishChatProgress();
       };
       let hydrateCompletedProcess=false;
+      let preserveMapPage=false;
       const complete = (message:string, extra:Partial<Message>) =>{
         const lifecycle=extra.taskLifecycle??entry.progress.taskLifecycle;
         const written=add("assistant",message,{taskLifecycle:entry.progress.taskLifecycle,
           researchProgress:entry.progress.researchProgress,...extra,chatMessage:true,
-          ...(!extra.failed && lifecycle?.runtimePhase?.phase!=="cancelled" ? observationFields(canonicalResponse) : {})});
+          ...(canonicalResponse?.catalogueResults?{catalogueResults:canonicalResponse.catalogueResults}:{}),
+          ...(originalMapEffects.size?{workspaceEffects:[...originalMapEffects.values()].map(({command:_command,...fact})=>fact)}:{}),
+          ...(!extra.failed && lifecycle?.runtimePhase?.phase!=="cancelled" ? {
+            ...observationFields(canonicalResponse),...(canonicalResponse&&message===canonicalResponse.message?{workspaceDiscoveries:readWorkspaceDiscoveryBatches(canonicalResponse)}:{})} : {})});
         if(hydrateCompletedProcess && !extra.failed && lifecycle?.runtimePhase?.phase==="complete" && message===canonicalResponse?.message)
           void written.then(()=>hydrateRunProcess(run,message));
         return written;
@@ -2171,7 +2451,7 @@ function useWorkspaceValue(initialState: State) {
           ...(state==="stale" ? {reason:"workspace-changed" as const} : reason ? {reason} : {}),
           ...(state==="applied" && target ? {observation:{...target,state:"loading" as const,observedAt:Date.now()}} : {})} : undefined;
       const completeWorkspace=async (message:string,extra:Partial<Message>,receipt?:BrowserWorkspaceReceipt)=>{
-        const ready=complete(canonicalResponse?.message??message,{answerNotes:canonicalResponse?.answerNotes,answerDelivery:canonicalResponse?.answerDelivery,...extra,
+        const ready=complete(canonicalResponse?.message??message,{answerNotes:canonicalResponse?.answerNotes,answerReferenceFacts:canonicalResponse?.answerReferenceFacts,datasetMetadata:canonicalResponse?.datasetMetadata,answerDelivery:canonicalResponse?.answerDelivery,...extra,
           workspaceEffect:effect,workspaceReceipt:receipt,verifiedWorkspaceCall});
         if(receipt?.observation?.state==="loading")
           watchingRasters.current.set(delivery.id,{receipt,version:serial.current,
@@ -2227,22 +2507,53 @@ function useWorkspaceValue(initialState: State) {
             updateProgress({trace:{...trace,providerReasoning:[...(trace.providerReasoning ?? []),snapshot]}});
           },
           onWorkspaceEffect:(effect:WorkspaceActionEffect)=>{
-            if(!isCurrent() || !advancesWorkspaceActionEffect(originalMapEffect,effect))return;
+            const key=(effect.operationId??effect.actionId)+":"+(effect.stepId??effect.effectId);
+            if(!isCurrent() || !advancesWorkspaceActionEffect(originalMapEffects.get(key),effect))return;
+            originalMapEffects.set(key,effect);
             originalMapEffect=effect;
-            if(mapPage)mapPage.latest=effect;
+            if(mapPage){mapPage.latest=effect;(mapPage.effects??=new Map()).set(key,effect);}
             const missingPage=effect.status==="waiting" && !mapPage;
             if(!!entry.progress.waitingForOriginalPage!==missingPage)updateProgress({waitingForOriginalPage:missingPage});
             if(!mapPage || !effect.command || effect.status!=="waiting" ||
               mapPage.started.has(effect.effectId) || entry.progress.cancelling)return;
             mapPage.started.add(effect.effectId);
-            updateProgress({stage:effect.kind==="flight"?"等待实际飞行到达":"等待目录标注实际绘制"});
-            void refreshResearchRange().then(()=>isCurrent() && !entry.progress.cancelling &&
-              originalMapEffect?.effectId===effect.effectId && originalMapEffect.status==="waiting"
+            updateProgress({stage:effect.kind==="flight"?"等待实际飞行到达":effect.kind==="workspace-control"?"等待原地图控件回执":effect.kind==="workspace-collection"?"等待原工作台资料动作回执":"等待目录标注实际绘制"});
+            mapPage.queue=(mapPage.queue??Promise.resolve()).catch(()=>{}).then(()=>refreshResearchRange()).then(()=>isCurrent() && !entry.progress.cancelling &&
+              originalMapEffects.get(key)?.status==="waiting"
               ? executePageMapEffect(effect,mapPage.token,researchRevisionReadable || effect.kind==="flight"
-                ? mapPage.submission : {...mapPage.submission,presentation:-1},controller.signal) : undefined).then(saved=>{
-              if(!saved || !isCurrent() || originalMapEffect?.effectId!==saved.effectId ||
-                !advancesWorkspaceActionEffect(originalMapEffect,saved))return;
+                ? mapPage.submission : {...mapPage.submission,presentation:-1},controller.signal,effect.runtimeAction?async()=>{
+                  const key=await readChatArchiveAccessKey(run.runId);if(!key||!effect.operationId)return {allowed:false};
+                  let current=await readRuntimeRunOperation(session,run.runId,effect.operationId,key,controller.signal);
+                  let step=current?.steps.find(step=>step.stepId===effect.stepId);
+                  if(current&&runtimeOperationActive(current)&&step?.state==="waiting"&&
+                    mapPage.submission.presentation!==mapEffectRevisions.current.presentation){
+                    const counters={...mapEffectRevisions.current},snapshot=latest.current;
+                    const research=snapshot.researchRangeActionId!==undefined?
+                      {revision:snapshot.researchRangeRevision,actionId:snapshot.researchRangeActionId}:undefined;
+                    if(!researchRevisionReadable||!research||mapPage.submission.navigation!==counters.navigation)return {allowed:false};
+                    const inventory=await loadRuntimeRunOperationInventory(session,run.runId,key,controller.signal);
+                    const now=latest.current;
+                    if(!isCurrent()||entry.progress.cancelling||!inventory||!sameMapRangeGuardRead(
+                      {conversationId:session,...counters,research},
+                      {conversationId:now.sessionId,...mapEffectRevisions.current,research:now.researchRangeActionId!==undefined?
+                        {revision:now.researchRangeRevision,actionId:now.researchRangeActionId}:undefined},mapPage.submission.navigation))return {allowed:false};
+                    const inherited=inheritOwnResearchInvalidations({conversationId:session,from:mapPage.submission.presentation,to:counters.presentation,
+                      before:mapPage.research,current:research,journal:presentationInvalidations.current,operations:inventory.runtimeOperations,
+                      mapOperationId:effect.operationId,mapStepId:effect.stepId!});
+                    if(!inherited)return {allowed:false};
+                    // Update this memory-only original page after every missed
+                    // invalidation was proven. Never revive an older step or
+                    // reset the global navigation/presentation generations.
+                    mapPage.submission.presentation=counters.presentation;mapPage.research=inherited;
+                    current=inventory.runtimeOperations.find(op=>op.operationId===effect.operationId);
+                    step=current?.steps.find(step=>step.stepId===effect.stepId);
+                  }
+                  return {allowed:!!current&&runtimeOperationActive(current)&&step?.state==="waiting",...(step?.application?{application:step.application}:{})};
+                }:undefined) : undefined).then(saved=>{
+              if(!saved || !isCurrent() || !advancesWorkspaceActionEffect(originalMapEffects.get(key),saved))return;
+              originalMapEffects.set(key,saved);
               originalMapEffect=mapPage.latest=saved;
+              (mapPage.effects??=new Map()).set(key,saved);
             }).catch(()=>{});
           },
           onResearchProgress:(researchProgress:ResearchProgress)=>{
@@ -2285,13 +2596,35 @@ function useWorkspaceValue(initialState: State) {
             throw new ChatResponseError("暂时无法核对原工作台回执，请重新提交。","workspace_receipt_read_failed");
           });
           const deepseekTools=await loadDeepSeekTools(controller.signal);
-          await saveChatDelivery(session,delivery,discoveryAccessKey).catch(()=>{
+          const accessKey=discoveryInput&&"discoveryAction" in discoveryInput
+            ? discoveryInput.discoveryAction.accessKey : newWorkspaceOperationAccessKey();
+          let materialInput=discoveryInput;
+          if(!materialInput&&!resume){
+            const reference=await verifiedChatParentReference(session,previousTaskId,previousChatAnswer(preceding)?.id,controller.signal);
+            if(reference)materialInput={discoveryRunReference:reference};
+          }
+          if(materialInput&&"discoveryRunReference" in materialInput)submission.previousTaskId=materialInput.discoveryRunReference.runId;
+          else if(materialInput&&"discoveryReference" in materialInput)submission.previousTaskId=undefined;
+          // This capability authorizes only the persisted parent card. The
+          // child keeps its fresh delivery key and its own source permissions.
+          const parentAccessKey=resume&&parentRun&&(!parentInterrupt?.operation||parentInterrupt.runtimeAction)?await readChatArchiveAccessKey(parentRun.runId):undefined;
+          const clarificationReference=parentAccessKey&&parentRun?{runId:parentRun.runId,accessKey:parentAccessKey}:undefined;
+          // Source keys travel only with this new POST. Keep them out of the
+          // persisted attempt and the submission shown in the saved message.
+          const answerReferenceSources=resume?[]:await Promise.all([...new Set(
+            (attempt.context.attachedScope??[]).flatMap(item=>item.kind==="reference"?[item.messageId]:[]),
+          )].map(async runId=>{
+            const sourceKey=await readChatArchiveAccessKey(runId);
+            return {runId,...(sourceKey?{accessKey:sourceKey}:{})};
+          }));
+          await saveChatDelivery(session,delivery,accessKey).catch(()=>{
             patch({sessionError:sessionFailure});
             throw new ChatResponseError("浏览器无法保存本轮编号。","local_storage_unavailable");
           });
           if(!isCurrent())return;
           try {
-            liveResult=await submitNativeChat(run,q,{...submission,deepseekTools,...discoveryInput},transport,progress,resume,toolMessages,pageToken);
+            liveResult=await submitNativeChat(run,q,{...submission,deepseekTools,...materialInput,...(clarificationReference?{clarificationReference}:{}),
+              ...(answerReferenceSources.length?{answerReferenceSources}:{})},transport,progress,accessKey,resume,toolMessages,pageToken);
           } catch(error) {
             if(!transport.signal.aborted || !isCurrent())throw error;
           }
@@ -2310,7 +2643,7 @@ function useWorkspaceValue(initialState: State) {
           if(!isCurrent())return;
           if(claim){
             await publishInterrupt(parentRun,claim);
-            const claimed=claim.status==="resolved" || (claim.kind==="question-check" && claim.status==="cancelled" && claim.resumedBy);
+            const claimed=claim.status==="resolved" || (claim.status==="cancelled" && claim.resumedBy);
             if(claimed && (conflict || claim.resumedBy!==run.runId)){
               if(await recoverClaimed(parentRun,claim,controller.signal,run,conflict?.locationId))onResumeAccepted?.();
               return;
@@ -2372,7 +2705,9 @@ function useWorkspaceValue(initialState: State) {
           (validClarificationPrompt(r.clarificationPrompt) ? r.clarificationPrompt : undefined);
         if(interrupt?.kind==="question-check" && interrupt.questionCheck.originalQuestion!==q)
           throw Error("归档问题确认与原提问不符。");
-        if(interrupt)markInterrupt(session,delivery.id,interrupt.status==="pending");
+        if(interrupt){markInterrupt(session,delivery.id,interrupt.status==="pending");
+          preserveMapPage=interrupt.status==="pending";
+        }
         if (questionCheck || clarificationPrompt || r.clarification || interrupt) {
           if (questionCheck) {
             await complete(r.message,{id:delivery.id,replyTo:attempt.userMessageId,runTrace:r.runTrace,
@@ -2800,7 +3135,7 @@ function useWorkspaceValue(initialState: State) {
           };
         }
         if(r.pushFeed) registerObservations(r.pushFeed.records);
-        const resultBatch=boundResultBatch(r.resultBatch,delivery.id,attempt.userMessageId,session);
+        const resultBatch=boundResultBatch(r.resultBatch,r.catalogueSource?.operationId??delivery.id,r.catalogueSource?r.resultBatch?.turnId??attempt.userMessageId:attempt.userMessageId,session);
         const viewOnly=!!effect && !resultBatch;
         const match = r.catalogMatch;
         const support = r.gap?.dataSupport;
@@ -2909,13 +3244,13 @@ function useWorkspaceValue(initialState: State) {
           : receipt?.state==="stale" ? "工作台已变化，本轮操作未应用。" : r.message;
         await completeWorkspace(message, {
           id: delivery.id,
-          cataloguePresentationTarget:recommendations&&!effect?
+          catalogueSource:r.catalogueSource,cataloguePresentationTarget:recommendations&&!effect?
             cataloguePresentationTarget(r,{runId:delivery.id,conversationId:session,turnId:attempt.userMessageId}):undefined,
           researchRegion:r.researchRegion,
           researchIntent:r.researchIntent,conversationContext:r.conversationContext,
           conversationEvidence:r.conversationEvidence,
           conversationAssertionEvidence:r.conversationAssertionEvidence,
-          runTrace:r.runTrace, answerNotes:r.answerNotes, gridCoverage:r.gridCoverage, workspacePending:r.workspacePending,
+          runTrace:r.runTrace, answerNotes:r.answerNotes, answerReferenceFacts:r.answerReferenceFacts,datasetMetadata:r.datasetMetadata, workspaceDiscoveries:readWorkspaceDiscoveryBatches(r), gridCoverage:r.gridCoverage, workspacePending:r.workspacePending,
           replyTo: attempt.userMessageId,
           ...(historicalReply ? { historicalReply: true, context: "原问题 · " + q + " · " + context } : {}),
           ...(r.gap ? {dataSupport:r.gap.dataSupport} : {}),
@@ -3038,7 +3373,7 @@ function useWorkspaceValue(initialState: State) {
       } finally {
         if (isCurrent()) {
           closeProgress();
-          if(!keepDelivery)mapEffectPages.current.delete(run.runId);
+          if(!keepDelivery&&!preserveMapPage)mapEffectPages.current.delete(run.runId);
           if(clarificationAttempt && !keepDelivery)rememberClarificationDelivery(delivery.id);
           if (!keepDelivery && !failedMessages.current.has(delivery.id))
             await removeChatDelivery(session, delivery.id).catch(() => {
@@ -3204,8 +3539,9 @@ function useWorkspaceValue(initialState: State) {
     [patch,openFieldLayer],
   );
   const answeringClarifications=useRef(new Set<string>());
-  const answerClarification=useCallback(async (draft:ClarificationAnswer)=>{
+  const answerClarification=useCallback(async (draft:ClarificationAnswer,abandon=false)=>{
     const s=latest.current;
+    const switchId=switchVersion.current;
     const key=s.sessionId+"/"+draft.parentTaskId;
     const parent=s.messages.find(m=>m.id===draft.parentTaskId);
     if(answeringClarifications.current.has(key) || !verifiedInterrupts.has(key) ||
@@ -3219,14 +3555,27 @@ function useWorkspaceValue(initialState: State) {
       await publishInterrupt(run,claim);
       if(claim.status!=="pending")return await recoverClaimed(run,claim,signal);
       const reply={...draft,...(draft.text?{text:draft.text.trim()}:{})};
-      const query=clarificationAnswerText(claim.prompt,reply);
+      const query=abandon?"放弃回答原问题。":clarificationAnswerText(claim.prompt,reply,{allowConfirmationNote:!!claim.runtimeAction});
       if(!query)return false;
+      // A worker can have applied this run's range before it requests confirmation.
+      // Publish the real current range before projecting available UI operations;
+      // the server still checks the submitted view against the original target.
+      if(needsWorkspaceResearchForReply(claim,reply,abandon) && !await refreshWorkspaceResearchForReply(run.threadId,{
+        isCurrent:()=>{
+          const current=latest.current;
+          const card=current.messages.find(message=>message.id===run.runId && message.replyTo===run.turnId);
+          return switchVersion.current===switchId && current.sessionId===run.threadId &&
+            card?.nativeInterrupt?.status==="pending" && card.taskLifecycle?.runtimePhase?.phase!=="cancelled" &&
+            !requests.current.get(run.runId)?.progress.cancelling;
+        },
+        publish:snapshot=>publishResearchRange(run.threadId,snapshot),
+      },signal))return false;
       const now=latest.current;
-      if(now.sessionId!==run.threadId)return false;
+      if(now.sessionId!==run.threadId || switchVersion.current!==switchId)return false;
       const {workspaceView,browserTurnFrame,...snapshot}=chatRequestSnapshot(now,chatCandidateBatch(now),parent.id);
       const attempt:DiscoveryAttempt={query,userMessageId:randomId(),view:now.view,
         context:structuredClone({...scopedQuestionContext([],null),workspaceView,browserTurnFrame}),
-        ...snapshot,clarificationAnswer:reply,nativeResume:true};
+        ...snapshot,...(abandon?{abandonedClarificationId:parent.id}:{clarificationAnswer:reply}),nativeResume:true};
       return await new Promise<boolean>(resolve=>{
         void executeDiscovery(attempt,false,undefined,false,()=>resolve(true),undefined,claim).then(()=>resolve(false),()=>resolve(false));
       });
@@ -3235,17 +3584,17 @@ function useWorkspaceValue(initialState: State) {
     }finally{
       answeringClarifications.current.delete(key);
     }
-  },[chatRequestSnapshot,executeDiscovery,publishInterrupt,recoverClaimed,verifiedInterrupts]);
+  },[chatRequestSnapshot,executeDiscovery,publishInterrupt,publishResearchRange,recoverClaimed,verifiedInterrupts]);
 
   const preparingResearchTurn=useRef(new Set<string>());
-  const send = useCallback(async (query:string,onPrepared?:()=>void,discoveryReference?:WorkspaceDiscoveryReference) => {
+  const send = useCallback(async (query:string,onPrepared?:()=>void,discoveryReference?:WorkspaceDiscoveryReference,discoveryRunReference?:WorkspaceDiscoveryRunReference) => {
     const q = query.trim(), s = latest.current;
     if (!q || s.attachingMapScope || preparingResearchTurn.current.has(s.sessionId)) return;
     const discoveryIntent=workspaceDiscoveryIntent(q);
-    if(discoveryIntent && discoveryReference){patch({error:"发起新查找前，请移除已选资料引用。"});return;}
-    const discoveryTurn=!!(discoveryIntent || discoveryReference);
+    if(discoveryIntent && (discoveryReference||discoveryRunReference)){patch({error:"发起新查找前，请移除已选资料引用。"});return;}
+    const discoveryTurn=!!(discoveryIntent || discoveryReference || discoveryRunReference);
     const switchId=switchVersion.current;
-    const mapEffectSubmission=s.view==="earth" && !discoveryTurn ? {sessionId:s.sessionId,...mapEffectRevisions.current} : undefined;
+    const mapEffectSubmission={sessionId:s.sessionId,collectionCitation:s.citation,...mapEffectRevisions.current};
     const batch=chatCandidateBatch(s);
     const {workspaceView,browserTurnFrame,...snapshot}=chatRequestSnapshot(s,batch);
     const visibleCase=workspaceView.surface==="cases" && workspaceView.case &&
@@ -3266,7 +3615,7 @@ function useWorkspaceValue(initialState: State) {
     const adopt=!discoveryTurn && authorizesResearchRangeAdoption(q),clear=!discoveryTurn && authorizesResearchRangeClear(q);
     let authority=s;
     let workspaceResearchAction:WorkspaceResearchObservation|undefined;
-    if(adopt || clear || (!discoveryReference && s.researchRangeActionId===undefined)){
+    if(adopt || clear || s.researchRangeActionId===undefined){
       preparingResearchTurn.current.add(s.sessionId);
       try {
         const [confirmed,range]=await Promise.all([
@@ -3294,7 +3643,7 @@ function useWorkspaceValue(initialState: State) {
         preparingResearchTurn.current.delete(s.sessionId);
       }
     }
-    const boundRange=!discoveryTurn && !workspaceResearchAction && !hasExplicitTurnRange(draft) && !pinnedCatalogue &&
+    const boundRange=!discoveryIntent && !workspaceResearchAction && !hasExplicitTurnRange(draft) && !pinnedCatalogue &&
       authority.researchRangeActionId ? authority.researchRange : null;
     const items=boundRange ? mergeScope(draft,[boundRange.scope]) : draft;
     if(items.length>10){patch({error:"一次最多引用 10 个对象，请先移除一项。"});return;}
@@ -3317,8 +3666,23 @@ function useWorkspaceValue(initialState: State) {
         })),
         ...(observationBatch?{observationBatch:{catalogConditions:observationBatch.catalogConditions,
           selection:observationBatch.selection,period:observationBatch.filters.period,utcWindow:observationBatch.filters.utcWindow}}:{})};
+    let workspaceCollection:import("./workspace-collection-action").WorkspaceCollectionSnapshot|undefined;
+    if(!discoveryTurn&&/(?:保存|存入|存到|收藏|清单|比较|对照|对比|返回|回到|打开|查看第)/u.test(q)){
+      try{
+        const snapshot=buildWorkspaceCollectionSnapshot(s,batch,s.citation,workspaceView.candidateItems);
+        const command=q.replace(/^(?:(?:请|帮我|麻烦)\s*)+/u,"");
+        const only=/^(?:打开|查看|显示)(?:我(?:的)?|已保存的?)?研究清单/u.test(command)?"open-research-lists":
+          /^(?:打开|查看|显示)(?:我(?:的)?|已)?收藏/u.test(command)?"open-saved":
+          /^(?:返回|回到)(?:原来|原|候选)?(?:列表|结果|候选)/u.test(command)?"return-to-results":undefined;
+        if(only){
+          const content={version:1 as const,checkedIds:[],targets:snapshot.targets.filter(target=>target.kind===only)};
+          if(content.targets.length)workspaceCollection={...content,revision:workspaceCollectionRevision(content)};
+        }else if(JSON.stringify(snapshot.batch?.visibleIds??[])===JSON.stringify(workspaceView.candidateItems?.map(item=>item.id)??[]))
+          workspaceCollection=snapshot;
+      }catch{ /* An unavailable candidate snapshot does not grant a workspace action. */ }
+    }
     const attempt:DiscoveryAttempt = {query:q,userMessageId:turnId,
-      view:s.view,context:structuredClone({...context,workspaceView,browserTurnFrame,
+      view:s.view,context:structuredClone({...context,workspaceView,browserTurnFrame,...(workspaceCollection?{workspaceCollection}:{}),
         ...(caseObservationRef ? {caseObservationRef} : {}),
         ...(layerObservationRef ? {layerObservationRef} : {})}),...snapshot,
       researchRangeRevision:authority.researchRangeRevision,workspaceResearchAction,
@@ -3335,7 +3699,7 @@ function useWorkspaceValue(initialState: State) {
       ...(!discoveryTurn && now.citation===s.citation ? {citation:null} : {}),unansweredQuestionId:null,error:null});
     const discoveryInput:ChatDiscoveryInput|undefined=discoveryIntent
       ? {discoveryAction:{...newWorkspaceDiscoveryHandle(),expectedRevision:authority.researchRangeRevision}}
-      : discoveryReference ? {discoveryReference} : undefined;
+      : discoveryReference ? {discoveryReference} : discoveryRunReference?{discoveryRunReference}:undefined;
     onPrepared?.();
     await executeDiscovery(attempt,false,undefined,false,undefined,mapEffectSubmission,undefined,discoveryInput);
   },[add,chatRequestSnapshot,executeDiscovery,patch,publishResearchRange,readWorkspaceSurface]);
@@ -3384,7 +3748,7 @@ function useWorkspaceValue(initialState: State) {
     patch,
     add,
     send,
-    attachScope,adoptCurrentResearchRange,clearResearchRange,adoptLegacyResearchRange,adoptArchivedResearchRange,confirmQuestion,answerClarification,cancelChat,
+    attachScope,adoptCurrentResearchRange,clearResearchRange,adoptLegacyResearchRange,adoptArchivedResearchRange,confirmQuestion,answerClarification,abandonClarification:(parentTaskId:string)=>answerClarification({parentTaskId},true),cancelChat,
     registerWorkspaceSurface, registerWorkspacePanel, noteManualNavigation, reportGlobeCamera, observePublishedRasters, observeCatalogueFrame, settleCatalogueFlight,cancelCatalogueFlight,
     retry,recoverableClarifications,verifiedInterrupts,claimedReplyTerminals,
     openCase,
@@ -3393,7 +3757,7 @@ function useWorkspaceValue(initialState: State) {
     openVisualization,
     openPublicLayer,focusGlobeLayer,setGlobeLayerVisible,
     mapCandidates,
-    activateAnswer,flyToGrid,flyToEvidence,focusAnswerEvidence,flyToResearchRegion,
+    presentCatalogue:requestCataloguePresentation,activateAnswer:requestAnswerPresentation,flyToGrid,flyToEvidence,focusAnswerEvidence,flyToResearchRegion,
     showCandidates,
     inspectCandidates,
     openCatalog,

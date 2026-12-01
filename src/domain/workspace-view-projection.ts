@@ -24,6 +24,7 @@ export type WorkspaceSurfaceReading = {
   selectedCoverage?: {selection:Selection;filters:Filters;batch?:CandidateSet|null;revision:string};
   camera?: Camera;
   rasterPresentations?: PublishedRasterPresentation[];
+  requestRasterFrame?:()=>void;
   activeLayer?: WorkspaceViewContext["activeLayer"];
   case?: WorkspaceViewContext["case"];
   focus?: WorkspaceViewContext["focus"];
@@ -124,13 +125,19 @@ export function projectWorkspaceView(state: State, reading?: WorkspaceSurfaceRea
   return view;
 }
 
+function canonicalViewValue(value:unknown):unknown{
+ if(Array.isArray(value))return value.map(canonicalViewValue);
+ if(!value||typeof value!=="object")return value;
+ return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,entry])=>[key,canonicalViewValue(entry)]));
+}
+
 /** Labels resolved by background feeds do not change the controls or target of an operation. */
 export function workspaceActionState(view: WorkspaceViewContext | undefined) {
   if (!view) return undefined;
   const {display: _display, activeLayer, map, ...focus} = view;
   // The store distinguishes settled navigation from a new manual move.
   const {camera: _camera, ...mapScope} = map || {};
-  if (!activeLayer) return JSON.stringify({...focus, map:map ? mapScope : undefined});
+  if (!activeLayer) return JSON.stringify(canonicalViewValue({...focus, map:map ? mapScope : undefined}));
   const {display: _layerDisplay, ...controls} = activeLayer;
-  return JSON.stringify({...focus, map:map ? mapScope : undefined, activeLayer:controls});
+  return JSON.stringify(canonicalViewValue({...focus, map:map ? mapScope : undefined, activeLayer:controls}));
 }

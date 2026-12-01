@@ -7,11 +7,12 @@ import {RunAgentInputSchema} from "@ag-ui/core/schemas";
 import {nativeAgUiProtocolVersion,readOneEarthAgUiSubmission,readOneEarthOperationReply} from "../src/domain/native-ag-ui";
 import {taskIdPattern} from "./task-store";
 import {readWorkspaceResearchObservation,readWorkspaceResearchReference} from "../src/domain/workspace-research-state";
-import {hasWorkspaceDiscoveryIntent,readWorkspaceDiscoveryAction,readWorkspaceDiscoveryReference,validWorkspaceDiscoveryKey,workspaceDiscoveryIntent} from "../src/domain/workspace-discovery";
+import {hasWorkspaceDiscoveryIntent,readWorkspaceDiscoveryRunReference,readWorkspaceDiscoveryAction,readWorkspaceDiscoveryReference,validWorkspaceDiscoveryKey,workspaceDiscoveryIntent} from "../src/domain/workspace-discovery";
 import {workspacePageTokenPattern} from "../src/domain/workspace-action-effect";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
+import type {AnswerReferenceSource} from "./executor-answer-references";
 
-export class AgUiInputError extends Error {constructor(message:string,readonly status=400){super(message);}}
+export class AgUiInputError extends Error {constructor(message:string,readonly status=400,readonly code?:string){super(message);}}
 export function workspacePageHash(token:unknown){
  if(typeof token==="string"&&workspacePageTokenPattern.test(token))return createHash("sha256").update(token).digest("hex");
 }
@@ -21,6 +22,20 @@ function readDiscoveryAction(value:unknown,query:string|undefined){
  if(!validWorkspaceDiscoveryKey(accessKey))return;
  const action=readWorkspaceDiscoveryAction({actionId,expectedRevision,kind:"discover-materials",query});
  if(action)return {action,accessKey};
+}
+
+function readAnswerReferenceSources(value:unknown):AnswerReferenceSource[]|undefined{
+ if(value===undefined)return;
+ if(!Array.isArray(value)||!value.length||value.length>10)throw new AgUiInputError("原出处授权列表格式无效。");
+ const sources:AnswerReferenceSource[]=[],seen=new Set<string>();
+ for(const item of value){
+  if(!item||typeof item!=="object"||Array.isArray(item)||Object.keys(item).some(key=>key!=="runId"&&key!=="accessKey")||
+   typeof item.runId!=="string"||!taskIdPattern.test(item.runId)||item.runId!==item.runId.toLowerCase()||seen.has(item.runId)||
+   item.accessKey!==undefined&&!validWorkspaceDiscoveryKey(item.accessKey))throw new AgUiInputError("原出处授权格式无效。");
+  seen.add(item.runId);
+  sources.push({runId:item.runId,...(item.accessKey!==undefined?{accessKey:item.accessKey}:{})});
+ }
+ return sources.sort((a,b)=>a.runId.localeCompare(b.runId));
 }
 
 export function readAgUiInput(raw:unknown){
@@ -43,16 +58,23 @@ export function readAgUiInput(raw:unknown){
  const latest=run.messages.at(-1),submission=readOneEarthAgUiSubmission(run.forwardedProps);
  if(latest?.role!=="user"||typeof latest.content!=="string"||!taskIdPattern.test(latest.id)||!latest.content.trim()||!submission)
   throw new AgUiInputError("请提交实际用户消息与 OneEarth 工作台输入。");
- const allowed=new Set(["context","config","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference"]);
+ const allowed=new Set(["context","config","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
  if(Object.keys(submission).some(key=>!allowed.has(key)))throw new AgUiInputError("工作台输入含未登记的字段。");
  const {workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
-  discoveryAction:rawDiscoveryAction,discoveryReference:rawDiscoveryReference,...turnSubmission}=submission;
+  discoveryAction:rawDiscoveryAction,discoveryReference:rawDiscoveryReference,discoveryRunReference:rawRunReference,clarificationReference:rawClarificationReference,answerReferenceSources:rawAnswerSources,...turnSubmission}=submission;
+ const answerReferenceSources=readAnswerReferenceSources(rawAnswerSources);
+ if(answerReferenceSources&&resume)throw new AgUiInputError("续接使用原轮已核对的出处。");
+ const discoveryRunReference=readWorkspaceDiscoveryRunReference(rawRunReference);
+ const clarificationReference=readWorkspaceDiscoveryRunReference(rawClarificationReference);
+ if(rawClarificationReference!==undefined&&(!clarificationReference||!resume||clarificationReference.runId!==resume.interruptId))
+  throw new AgUiInputError("原追问引用必须使用同一原运行与访问凭据。");
+ if(rawRunReference!==undefined&&!discoveryRunReference)throw new AgUiInputError("原资料轮引用需要同会话运行和原凭据。");
  const discoveryQuery=workspaceDiscoveryIntent(latest.content);
  const discoveryAction=readDiscoveryAction(rawDiscoveryAction,discoveryQuery),discoveryReference=readWorkspaceDiscoveryReference(rawDiscoveryReference);
  if((rawDiscoveryAction!==undefined&&!discoveryAction)||(rawDiscoveryReference!==undefined&&!discoveryReference)||
-   (hasWorkspaceDiscoveryIntent(latest.content)&&!discoveryAction)||(discoveryAction&&discoveryReference))
+   (hasWorkspaceDiscoveryIntent(latest.content)&&!discoveryAction)||(discoveryAction&&discoveryReference)||(discoveryRunReference&&(discoveryAction||discoveryReference)))
   throw new AgUiInputError("发现命令需要原动作凭据，引用已保存资料需要同会话的原批次。");
- if((discoveryAction||discoveryReference)&&(resume||rawResearch!==undefined||rawAction!==undefined||
+ if((discoveryAction||discoveryReference||discoveryRunReference)&&(resume||(discoveryAction&&rawResearch!==undefined)||rawAction!==undefined||
     ["operationReply","clarificationReply","clarificationAnswer","observationCheck"].some(key=>Object.hasOwn(submission,key))))
   throw new AgUiInputError("发现动作、资料引用与原任务续接或其他研究动作应分别提交。");
  const discovery=discoveryAction?{kind:"action" as const,...discoveryAction}:
@@ -60,6 +82,7 @@ export function readAgUiInput(raw:unknown){
  const operation=readOneEarthOperationReply(rawOperationReply);
  if(rawOperationReply!==undefined&&(!operation||!resume))
   throw new AgUiInputError("操作答复必须明确指定原操作、步骤和标准续接。");
+
  if(resume&&operation)resume={...resume,operation};
  const pageHash=workspacePage&&typeof workspacePage==="object"&&Object.keys(workspacePage).length===1&&"token" in workspacePage
    ?workspacePageHash(workspacePage.token):undefined;
@@ -85,10 +108,11 @@ export function readAgUiInput(raw:unknown){
   if(!taskIdPattern.test(message.id)||message.id!==message.id.toLowerCase()||call.function.name!==nativeWorkspaceToolName||call.id!=="workspace:"+message.id||call.function.arguments.length>32768||!result||typeof result.content!=="string"||result.content.length>4096||run.messages.indexOf(result)<=run.messages.indexOf(message)||run.messages.indexOf(result)>=run.messages.length-1)throw new AgUiInputError("工具结果必须引用原助手调用并位于新的实际用户消息之前。");
   workspaceReplies.push({runId:message.id,call,message:result});
  }
- const identity=resume||workspaceTool||workspaceReplies.length||research||researchAction||pageHash||discovery
+ const identity=resume||workspaceTool||workspaceReplies.length||research||researchAction||pageHash||discovery||discoveryRunReference||answerReferenceSources
    ?{body,...(resume?{resume}:{}),...(workspaceTool?{workspaceTool:true}:{}),...(workspaceReplies.length?{workspaceReplies}:{}),
      ...(research?{research}:{}),...(researchAction?{researchAction}:{}),...(pageHash?{pageHash}:{}),
-     ...(discovery?{discovery}:{})}:body;
+     ...(discovery?{discovery}:{}),...(discoveryRunReference?{discoveryRunReference}:{}),...(clarificationReference?{clarificationReference}:{}),...(answerReferenceSources?{answerReferenceSources}:{})}:body;
+ if(body.context?.workspaceCollectionReference&&body.context.workspaceCollection)throw new AgUiInputError("只能提交一份原工作台资料集合。");
  const fingerprint=createHash("sha256").update(JSON.stringify(canonical(identity))).digest("hex");
- return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,...(resume?{resume}:{})};
+ return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
 }

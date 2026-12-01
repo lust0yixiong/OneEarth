@@ -19,7 +19,6 @@ import type { constellationService } from "./constellations";
 import { assetById, registerObservations, registerPapers } from "../src/domain/datasets";
 import { modelReply } from "./research-answer";
 import { validHistory } from "./turn-history";
-import path from "node:path";
 import {gridCoverageSummary,questionGridEvidence,verifiedGridContext} from "./question-grid";
 import {flightCataloguePlace} from "../src/domain/flight-catalogue";
 import {researchRegionCamera} from "../src/domain/research-region";
@@ -42,9 +41,8 @@ import { numberedReference } from "./follow-up-reference";
 import { parentResearchEvidence } from "./parent-research-evidence";
 import {AnswerReferenceError,synthesisFailureDiagnostic} from "./scientific-answer";
 import {scopeLabel} from "../src/domain/question-scope";
-import {navigationTarget,parseCoordinates,photonLookup,wikipediaLookup,placeVariants,canonicalPlaceNames,placeLookupSchema,geocoderEnabled,type NavigationTarget,type PlaceHit} from "./place-lookup";
-import {chinaBoundary,chinaBoundaryEnabled} from "./china-boundaries";
-import {validResearchRegion} from "../src/domain/research-region";
+import {navigationTarget,parseCoordinates,placeVariants,canonicalPlaceNames,placeLookupSchema,type NavigationTarget} from "./place-lookup";
+import {trustedPlaceResolver} from "./place-navigation";
 import type {ResearchRegion} from "../src/domain/research-region";
 import type { AnswerReference, DiscoveryResponse, RunTrace, ToolCall, SearchRun } from "../src/domain/types";
 import { discoverObservations } from "./observation-query";
@@ -62,7 +60,8 @@ import {answerLayerObservation,stripLayerObservationContext} from "./runtime-lay
 import {answerCaseObservation} from "./runtime-case-observation";
 import {runtimeTurnFingerprint,runtimeTurnHandoff,validRuntimeTurnHandoff,type RuntimeTurnInput,type RuntimeTurnHandoff,type RuntimeTurnOptions,type ForegroundTurnOutcome} from "./runtime-turn-handoff";
 import {createClarificationPrompt,clarificationAnswerText,type ClarificationPrompt} from "../src/domain/clarification";
-import {authorizesResearchRangeAdoption,authorizesResearchRangeClear,type WorkspaceOperationKind} from "../src/domain/workspace-operations";
+import type {WorkspaceOperationKind} from "../src/domain/workspace-operations";
+import {grantsWorkspaceRangeAdoption as authorizesResearchRangeAdoption,grantsWorkspaceRangeClear as authorizesResearchRangeClear} from "./workspace-range-command-grant";
 import {readResearchRangeScope} from "../src/domain/research-range";
 import {readWorkspaceResearchCoverage,type WorkspaceResearchStateStore} from "./workspace-research-state";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
@@ -818,52 +817,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
         pinnedIds.flatMap(id=>cachedPapers.get(id)||[]);
       if(pinnedPapers.length)registerPapers(pinnedPapers,false);
       if(turn.workspaceReply)return complete({...turn.workspaceReply,...continuity,...(pinnedPapers.length?{paperRecords:pinnedPapers}:{})});
-      const chinaBoundaryDirectory=path.join(adminBoundaryDir,"datav");
-      const administrativeLevel=(place:string,photon?:PlaceHit):"city"|"district"|null=>{
-        // Towns and villages have no boundary in the dataset; never borrow the county's.
-        if(/[镇乡村]$/u.test(place)||/街道$/u.test(place))return null;
-        if(/[市州盟]$/u.test(place))return "city";
-        if(/[区县旗]$/u.test(place))return "district";
-        if(photon?.type==="city")return "city";
-        if(photon?.type==="county"||photon?.type==="district")return "district";
-        return null;
-      };
-      const administrativeReply=async(name:string,point:[number,number],hints:{province?:string;city?:string;level?:"city"|"district"|null}):Promise<DiscoveryResponse|null>=>{
-        if(!chinaBoundaryEnabled()||!hints.level)return null;
-        const hit=await chinaBoundary(name,point,hints,chinaBoundaryDirectory);
-        if(!hit)return null;
-        const region={label:hit.name,status:"located" as const,geometry:hit.geometry,precision:"boundary" as const,
-          source:"DataV.GeoAtlas",sourceUrl:"https://datav.aliyun.com/portal/school/atlas/area_selector",
-          note:"行政区轮廓仅用于定位，不代表研究区边界或数据覆盖。"};
-        if(!validResearchRegion(region))return null;
-        return {message:"已定位到「"+hit.name+"」并高亮行政区轮廓。轮廓来自 DataV.GeoAtlas，仅用于定位，不代表研究区或数据覆盖。",researchRegion:region};
-      };
-      const photonReply=(hit:PlaceHit):DiscoveryResponse=>({message:"已定位到「"+hit.label+"」"+(hit.detail?"（"+hit.detail+"）":"")+"。地名位置来自 OpenStreetMap，只用于移动视图，不代表研究区或数据覆盖。",
-        camera:{center:hit.center,zoom:hit.zoom,reason:"地名定位 · "+hit.label},fly:true,placeLabel:hit.label});
-      const wikipediaReply=(hit:PlaceHit):DiscoveryResponse=>({message:"已按维基百科「"+hit.label+"」定位到近似中心。该位置只用于移动视图，不代表流域边界、研究区或数据覆盖。",
-        camera:{center:hit.center,zoom:hit.zoom,reason:"地名定位 · "+hit.label},fly:true,placeLabel:hit.label});
-      /** Local atlas first, then OSM, then the encyclopedia for basin names and shorthands. */
-      async function placeReplyFor(name:string):Promise<DiscoveryResponse|null>{
-        const region=await researchRegionService.locate(name).catch(()=>null);
-        if(region?.status==="located"&&region.precision==="global")
-          return {message:"已回到全球视图。",camera:{center:[105,20],zoom:1,reason:"全球总览"},fly:true};
-        if(region?.status==="located")
-          return {message:"已定位到「"+region.label+"」。"+(region.precision==="boundary"?"轮廓仅用于定位，不代表研究区或数据覆盖。":""),researchRegion:region};
-        if(!geocoderEnabled())return null;
-        const photon=await photonLookup(name,controller.signal).catch(()=>null);
-        if(photon&&!photon.weak){
-          const level=administrativeLevel(photon.label,photon);
-          const boundary=level?await administrativeReply(photon.label,photon.center,{province:photon.province,city:photon.city,level}):null;
-          return boundary??photonReply(photon);
-        }
-        const wikipedia=await wikipediaLookup(name,controller.signal).catch(()=>null);
-        if(wikipedia){
-          const level=administrativeLevel(wikipedia.label);
-          const boundary=level?await administrativeReply(wikipedia.label,wikipedia.center,{level}):null;
-          return boundary??wikipediaReply(wikipedia);
-        }
-        return null;
-      }
+      const placeReplyFor=trustedPlaceResolver(services,controller.signal);
       async function resolveNavigation(navigation:NavigationTarget):Promise<DiscoveryResponse>{
         const tried=new Set<string>();
         for(const name of placeVariants(navigation.place)){

@@ -80,8 +80,33 @@ test("native discovery reference keeps exact batch identity outside the persiste
  assert.notEqual(readAgUiInput(source).fingerprint,decoded.fingerprint);
  raw.discoveryReference=reference;
  raw.workspaceResearch={revision:1,actionId:randomUUID()};
- assert.throws(()=>readAgUiInput(source),AgUiInputError);
+ assert.deepEqual(readAgUiInput(source).research,raw.workspaceResearch);
  delete raw.workspaceResearch;
  raw.discoveryReference={...reference,title:"FORGED_TITLE"};
  assert.throws(()=>readAgUiInput(source),AgUiInputError);
+});
+
+
+test("authorized source-run references remain outside model body and cannot conflict with single-batch credentials",()=>{
+ const source=input(),raw=source.forwardedProps.oneearth.submission as Record<string,unknown>;
+ const reference={runId:randomUUID(),accessKey:"b".repeat(64)};raw.discoveryRunReference=reference;
+ const decoded=readAgUiInput(source);assert.deepEqual(decoded.discoveryRunReference,reference);
+ assert.doesNotMatch(JSON.stringify(decoded.body),/discoveryRunReference|b{64}/u);
+ raw.discoveryRunReference={...reference,accessKey:"c".repeat(64)};
+ assert.notEqual(readAgUiInput(source).fingerprint,decoded.fingerprint);
+ raw.discoveryReference={operationId:randomUUID(),batchId:randomUUID(),accessKey:"a".repeat(64)};
+ assert.throws(()=>readAgUiInput(source),AgUiInputError);
+});
+
+test("clarification parent capability is scoped to the exact interrupt, fingerprinted and consumed outside model body",()=>{
+ const source=input(),parent=randomUUID(),key="a".repeat(64);
+ const wire={...source,resume:[{interruptId:parent,status:"resolved",payload:{text:"补充时段"}}],forwardedProps:{oneearth:{version:1,submission:{...source.forwardedProps.oneearth.submission,previousTaskId:parent,clarificationReference:{runId:parent,accessKey:key}}}}};
+ const read=readAgUiInput(wire);assert.deepEqual(read.clarificationReference,{runId:parent,accessKey:key});
+ assert.equal(JSON.stringify(read.body).includes(key),false);assert.equal(Object.hasOwn(read.body,"clarificationReference"),false);
+ const changed=structuredClone(wire);changed.forwardedProps.oneearth.submission.clarificationReference.accessKey="b".repeat(64);
+ assert.notEqual(read.fingerprint,readAgUiInput(changed).fingerprint);
+ for(const reference of [{runId:randomUUID(),accessKey:key},{runId:parent,accessKey:"bad"},{runId:parent,accessKey:key,authority:true}])
+  assert.throws(()=>readAgUiInput({...wire,forwardedProps:{oneearth:{version:1,submission:{...wire.forwardedProps.oneearth.submission,clarificationReference:reference}}}}));
+ const {resume:_resume,...noResume}=wire;assert.throws(()=>readAgUiInput(noResume));
+ const cancelled=readAgUiInput({...wire,resume:[{interruptId:parent,status:"cancelled"}]});assert.deepEqual(cancelled.clarificationReference,read.clarificationReference);
 });

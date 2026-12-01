@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {Pool,PoolClient} from "pg";
 import {cataloguePresentationTarget} from "../src/domain/catalogue-presentation";
-import type {WorkspaceActionEffect,WorkspaceEffectCommand,WorkspaceEffectReceipt} from "../src/domain/workspace-action-effect";
+import {workspaceCollectionReceiptMatches,workspaceControlReceiptMatches,type WorkspaceActionEffect,type WorkspaceEffectCommand,type WorkspaceEffectReceipt} from "../src/domain/workspace-action-effect";
 import type {DiscoveryResponse} from "../src/domain/types";
 import {publicAgUiResponse,writeAgUiWorkspaceEffect} from "./ag-ui-persistence";
 import {runtimeTaskLease} from "./runtime-task-lease";
@@ -82,6 +82,17 @@ export function mergeWorkspaceEffectReceipt(effect:StoredEffect,receipt:Workspac
     }
     return receipt;
   }
+  if(receipt.kind==="workspace-collection"&&effect.command.kind==="workspace-collection"){
+    if(prior)return isDeepStrictEqual(prior,receipt)?prior:undefined;
+    if(!effect.operationId||!workspaceCollectionReceiptMatches(effect.command,receipt,effect.operationId)||!receiptTimeFits(receipt.observedAt,start,now))return;
+    return receipt;
+  }
+  if(receipt.kind==="workspace-control"&&effect.command.kind==="workspace-control"){
+    if(prior)return isDeepStrictEqual(prior,receipt)?prior:undefined;
+    if(!workspaceControlReceiptMatches(effect.command,receipt)||!receiptTimeFits(receipt.observedAt,start,now)||
+      receipt.rendering&&(!receiptTimeFits(receipt.rendering.observedAt,start,now)||receipt.rendering.observedAt>receipt.observedAt))return;
+    return receipt;
+  }
   if(receipt.kind!=="catalogue-presentation"||effect.command.kind!=="catalogue-presentation")return;
   const {presentation}=receipt,{target}=effect.command;
   if(presentation.conversationId!==effect.conversationId||presentation.turnId!==effect.turnId||
@@ -94,7 +105,12 @@ export function mergeWorkspaceEffectReceipt(effect:StoredEffect,receipt:Workspac
     const record=saved.find(item=>item.datasetId===target.datasetId)??presentation.items.find(item=>item.datasetId===target.datasetId);
     return record?[record]:[];
   });
-  return {kind:receipt.kind,presentation:{...presentation,items}};
+  if(prior?.kind==="catalogue-presentation"&&prior.application&&receipt.application&&
+    !isDeepStrictEqual(prior.application,receipt.application))return;
+  if(prior?.kind==="catalogue-presentation"&&prior.resultingView&&receipt.resultingView&&
+    !isDeepStrictEqual(prior.resultingView,receipt.resultingView))return;
+  const resultingView=prior?.kind==="catalogue-presentation"&&prior.resultingView||receipt.resultingView;
+  return {kind:receipt.kind,presentation:{...presentation,items},...(receipt.application?{application:receipt.application}:{}),...(resultingView?{resultingView}:{})};
 }
 
 export function postgresWorkspaceEffects(pool:Pool,transaction:Transaction){
@@ -128,7 +144,7 @@ export function postgresWorkspaceEffects(pool:Pool,transaction:Transaction){
       if(!fact)return {status:409 as const};
       const active=task.status==="running"||task.status==="queued";
       const expired=row.effect.status==="waiting"&&row.effect.expiresAt<=now;
-      const complete=fact.kind==="flight"||row.effect.command.kind==="catalogue-presentation"&&
+      const complete=fact.kind==="flight"||fact.kind==="catalogue-presentation"&&row.effect.command.kind==="catalogue-presentation"&&
         fact.presentation.items.length===row.effect.command.target.items.length;
       const status=expired?"expired":row.effect.status==="waiting"&&active&&complete?"received":row.effect.status;
       const effect:StoredEffect={...row.effect,status,receipt:fact};

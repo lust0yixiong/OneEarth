@@ -1,3 +1,4 @@
+import type {ExecutorAuthorizedContext} from "./executor-run-authority";
 import {createHash} from "node:crypto";
 import type {DiscoveryContext,DiscoveryResponse,RunTrace,QuestionDecision} from "../src/domain/types";
 import {validResearchIntent} from "../src/domain/research-intent";
@@ -14,7 +15,7 @@ import type {WorkspaceResearchObservation,WorkspaceResearchReference} from "../s
 
 export type RuntimeTurnInput={query:string;conversationId:string;turnId:string;previousTaskId?:string;context:DiscoveryContext;
   history:TurnHistory;config:ChatModel;questionDecision?:QuestionDecision;deepseekTools?:DeepSeekTools;clarificationReply?:ClarificationReply;clarificationAnswer?:ClarificationAnswer;
-  serverWorkspaceResearch?:WorkspaceResearchReference;serverWorkspaceResearchAction?:WorkspaceResearchObservation};
+  serverRuntimeAction?:import("./runtime-action-session").RuntimeActionSessionInput;serverProductClarification?:{parentRunId:string;invocationId:string;revision:string;accessHash:string;originalQuestion:string;question:string};serverExecutorInput?:ExecutorAuthorizedContext;serverWorkspaceResearch?:WorkspaceResearchReference;serverWorkspaceResearchAction?:WorkspaceResearchObservation};
 export type ObservationTurnMaterial={artifactId:string;version:string;title:string;variables:string[]};
 export type RuntimeWorkspacePending={taskId:string;question:string;originalQuestion?:string;proposedAction?:import("../src/domain/workspace-view-context").WorkspaceViewAction;
   proposalOrigin?:{layerId:string;controlId:string;valueId:string};clarificationPrompt?:ClarificationPrompt;answer?:ClarificationAnswer};
@@ -30,8 +31,8 @@ function canonical(value:any):any{
   return value;
 }
 export function runtimeTurnFingerprint(body:RuntimeTurnInput){
-  const {query,conversationId,turnId,previousTaskId,context,history,config,questionDecision,deepseekTools,clarificationReply,clarificationAnswer,serverWorkspaceResearch,serverWorkspaceResearchAction}=body;
-  return createHash("sha256").update(JSON.stringify(canonical({query,conversationId,turnId,previousTaskId,context,history,config,questionDecision,deepseekTools,clarificationReply,clarificationAnswer,serverWorkspaceResearch,serverWorkspaceResearchAction}))).digest("hex");
+  const {query,conversationId,turnId,previousTaskId,context,history,config,questionDecision,deepseekTools,clarificationReply,clarificationAnswer,serverWorkspaceResearch,serverWorkspaceResearchAction,serverExecutorInput,serverProductClarification,serverRuntimeAction}=body;
+  return createHash("sha256").update(JSON.stringify(canonical({query,conversationId,turnId,previousTaskId,context,history,config,questionDecision,deepseekTools,clarificationReply,clarificationAnswer,serverWorkspaceResearch,serverWorkspaceResearchAction,serverExecutorInput,serverProductClarification,serverRuntimeAction}))).digest("hex");
 }
 export function validRuntimeTurnHandoff(value:unknown):value is RuntimeTurnHandoff{
   if(!value||typeof value!=="object"||Array.isArray(value))return false;

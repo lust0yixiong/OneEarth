@@ -16,7 +16,10 @@ export function validWorkspaceOperationKind(value: unknown): value is WorkspaceO
   return workspaceOperationKinds.some(kind => kind === value);
 }
 
-/** The planner selects the operation; the current user's wording grants permission. */
+/** Client candidate observation only. The legacy authorizes* export names
+ * remain for UI compatibility and do not grant a write. Server admission,
+ * planning and workers use workspace-range-command-grant.ts instead; a model
+ * proposal or a candidate observation never supplies confirmation authority. */
 export function authorizesResearchRangeAdoption(question:string) {
   const text=question.trim();
   if(!text || /[？?「」“”"`]|(?:不要|不用|不必|无需|别|不想|暂不|不应|如果|假如|举例|为什么|如何|怎么|是否|多少|先确认|等我确认)|\b(?:don't|do not|not|why|how|whether|if|example|confirm first)\b/iu.test(text))
@@ -32,6 +35,7 @@ export function authorizesResearchRangeAdoption(question:string) {
     /^(?:请\s*|帮我\s*)?采用(?:当前|刚刚?)选格[。！!]?$/u.test(text));
 }
 
+/** Client candidate observation only; never a server write grant. */
 export function authorizesResearchRangeClear(question:string) {
   const text=question.trim();
   if(!text||/[？?「」“”"`]|(?:不要|不用|不必|无需|别|不想|暂不|如果|假如|举例|为什么|如何|怎么|是否|先确认|等我确认)|\b(?:don't|do not|not|why|how|whether|if|example|confirm first)\b/iu.test(text))return false;

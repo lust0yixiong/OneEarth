@@ -13,6 +13,7 @@ test("public progress accepts only original bounded lifecycle fields and fixed s
   [{runtimePhase:{phase:"waiting-discovery",operation:"discover"}},"discovery-wait"],
   [{runtimePhase:{phase:"waiting-discovery",operation:"read"}},"source-read-wait"],
   [{runtimePhase:{phase:"resuming"}},"research-resuming"],
+  [{runtimePhase:{phase:"waiting-executor"}},"executor-wait"],
  ];
  for(const [payload,expected] of cases){assert.equal(agUiProgressStep(payload),expected);for(const type of ["STEP_STARTED","STEP_FINISHED"])assert.equal(EventSchema.parse({type,stepName:expected}).type,type);assert.ok(Object.hasOwn(nativeAgUiStepLabels,expected));}
  for(const payload of [
