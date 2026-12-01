@@ -103,7 +103,7 @@ svg.append(
     f'href="data:image/png;base64,{logo}"/>'
 )
 text(229, 70, "架构", 43, weight=720)
-text(1945, 69, "统一执行器候选 · 5474", 23, MUTED, 600, "end")
+text(1945, 69, "统一执行器在运 · 5474", 23, MUTED, 600, "end")
 rule(55, 1945, 101)
 
 planned("data-processing", 1060, 280, "数据处理智能体服务（预留）", "受理处理委托")
@@ -195,7 +195,7 @@ arrow("spatial-storage", "M1609 846 H1646", "data")
 edge_label(1628, 832, "读取", "data", size=14)
 
 rule(55, 1945, 1192)
-text(55, 1217, "实线为统一执行器候选的运行链路，虚线为预留或规划接入。", 18, MUTED)
+text(55, 1217, "实线为已运行的统一执行器链路，虚线为预留或规划接入。", 18, MUTED)
 text(1945, 1217, "正式在运版本见发布记录", 17, MUTED, 500, "end")
 
 svg.append("</svg>")
