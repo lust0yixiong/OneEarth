@@ -214,7 +214,9 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  assert.deepEqual(outbound[5].channels,["haina"]);
  assert.equal(grants.length,0);
  const confirmed=await submit(conditionalWeb);
- assert.deepEqual(confirmed.operations.map(op=>[op.kind,op.status]),[["discover-materials","complete"],["research-web","complete"]]);
+ // The inventory is ordered by UUID. The following outbound log records the actual call order.
+ const completed=[...confirmed.operations].sort((left,right)=>left.kind.localeCompare(right.kind));
+ assert.deepEqual(completed.map(op=>[op.kind,op.status]),[["discover-materials","complete"],["research-web","complete"]]);
  assert.deepEqual(outbound.slice(6).map(row=>[row.query,row.channels,row.grant]),[
   [conditionalWeb,["haina","web"],false],[conditionalWeb,["haina","web"],true],
  ]);

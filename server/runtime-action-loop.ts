@@ -42,6 +42,7 @@ import {validateTurnStructure} from "./runtime-input";
 import type {ChatPreparation} from "./runtime-chat-channel";
 import {workspaceDiscoveryReply} from "./ag-ui-persistence";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
+import {groundCatalogueTimeDelivery,type CatalogueDeliveryIdentity} from "./runtime-catalogue-delivery";
 import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
@@ -74,7 +75,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    return all.sort((a,b)=>Number(a.input.executorCycle)-Number(b.input.executorCycle)||Number(a.input.executorCallOrder)-Number(b.input.executorCallOrder));
   });
  }
- function finalPayload(context:RuntimeActionContext,all:RuntimeOperation[],message:string,extra:Payload={}):Payload{
+ function finalPayload(context:RuntimeActionContext,all:RuntimeOperation[],message:string,extra:Payload={},groundTime=false):Payload{
   assertPublicAnswerSafe(message);
   const materials=[...(context.body?.serverExecutorInput?.materials??[]).map((r,i)=>workspaceDiscoveryReply(context.body!.serverExecutorInput!.materialContexts?.[i]?.operationId??r.batchId,r)),...all.filter(op=>op.kind==="discover-materials").flatMap(op=>{
    const result=readWorkspaceDiscoveryResult(op.result?.result);return result?[workspaceDiscoveryReply(op.operationId,result)]:[];
@@ -93,6 +94,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const base=answerNotes??{sources:[],limitation:"观测依据来自已核原文件读据。",followUp:"",reviewed:observations.length,elapsedMs:0,executor:"运行时受权执行器"};
    answerNotes={...base,references:[...(base.references??[]),...observations]};
   }
+  let naturalReferences=answerNotes?.references??[];
   if(quoted.length||datasets.length){
    const identity=(ref:AnswerReference)=>ref.kind==="web"?ref.url:ref.id;
    const archiveNotes:AnswerNotes={sources:[],limitation:datasets.length?"出处来自本轮核对的目录元数据或本会话原答复；未读取原文件。":"出处来自本会话原答复的已保存记录。",followUp:"",reviewed:quoted.length+datasets.length,elapsedMs:0,executor:"原出处记录"};
@@ -102,8 +104,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     item.datasetMetadata.contentDigest===fact.contentDigest)).map(datasetFactReference);
    const references=[...originalReferences,...datasetReferences];
    const savedWeb=quoted.flatMap(item=>item.savedSource?[item.savedSource]:[]);
-   const deliveryReferences=context.citationReferences?.map(item=>item.reference)??
-    [...references,...(base.references??[]).filter(ref=>!references.some(selected=>identity(selected)===identity(ref)))];
+   naturalReferences=[...references,...(base.references??[]).filter(ref=>!references.some(selected=>identity(selected)===identity(ref)))];
+   const deliveryReferences=context.citationReferences?.map(item=>item.reference)??naturalReferences;
    answerNotes={...base,
     references:deliveryReferences,
     webSources:[...savedWeb,...(base.webSources??[]).filter(hit=>!savedWeb.some(saved=>saved.url===hit.url))]};
@@ -115,8 +117,27 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    answerNotes={...base,references,webSources:[...(base.webSources??[]),...freshWeb.flatMap(fact=>fact.savedSource?[fact.savedSource]:[])]};
   }
   const answerReferenceFacts=[...quoted,...freshWeb];
-  return {runtimeActionSession:true,result:{...catalogue,...latest,message,...(catalogueResults.length?{catalogueResults}:{}),...(catalogueSource?{catalogueSource:{operationId:catalogueSource.operationId,accessRunId:catalogueSource.runId??catalogueSource.operationId}}:{}),workspaceDiscoveries:materials.map(m=>m.workspaceDiscovery),runtimeActionReceipts:all.flatMap(op=>{const r=admission.receipt(op);return r?[r]:[];}),
-   ...(answerNotes?{answerNotes}:{}),...(answerReferenceFacts.length?{answerReferenceFacts}:{}),...(datasets.length?{datasetMetadata:datasets}:{}),...extra}};
+  const result:DiscoveryResponse={...catalogue,...latest,message,...(catalogueResults.length?{catalogueResults}:{}),...(catalogueSource?{catalogueSource:{operationId:catalogueSource.operationId,accessRunId:catalogueSource.runId??catalogueSource.operationId}}:{}),workspaceDiscoveries:materials.map(m=>m.workspaceDiscovery),runtimeActionReceipts:all.flatMap(op=>{const r=admission.receipt(op);return r?[r]:[];}),
+   ...(answerNotes?{answerNotes}:{}),...(answerReferenceFacts.length?{answerReferenceFacts}:{}),...(datasets.length?{datasetMetadata:datasets}:{}),...extra};
+  if(groundTime&&materials.length){
+   const origins=new Map<AnswerReference,CatalogueDeliveryIdentity>();
+   for(const {workspaceDiscovery,answerNotes} of materials){
+    for(const ref of answerNotes.references){
+     const matches=workspaceDiscovery.items.filter(item=>ref.kind==="web"&&item.url===ref.url);
+     const item=matches.length===1?matches[0]:undefined;
+     if(item?.title===ref.title)origins.set(ref,{operationId:workspaceDiscovery.operationId,batchId:workspaceDiscovery.batchId,itemId:item.id});
+    }
+   }
+   const numbered=new Map<number,CatalogueDeliveryIdentity>();
+   for(const [index,ref] of (result.answerNotes?.references??[]).entries()){
+    const natural=naturalReferences[index];
+    const origin=origins.get(ref)??(isDeepStrictEqual(ref,natural)?origins.get(natural):undefined);
+    if(origin)numbered.set(index+1,origin);
+   }
+   result.message=groundCatalogueTimeDelivery(result,numbered);
+   assertPublicAnswerSafe(result.message);
+  }
+  return {runtimeActionSession:true,result};
  }
  function workspaceWebCitations(context:RuntimeActionContext,all:RuntimeOperation[],offset:number):AnswerReferenceFact[]{
   const binding=context.executorBinding;
@@ -144,7 +165,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
  }
  async function deliver(context:RuntimeActionContext,all:RuntimeOperation[],message:string,extra:Payload={}):Promise<Payload>{
   try{await assertObservationContextGranted(context);}catch(error){if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);throw error;}
-  return Object.hasOwn(extra,"error")?{...finalPayload(context,all,message),...extra}:finalPayload(context,all,message,extra);
+  return Object.hasOwn(extra,"error")?{...finalPayload(context,all,message),...extra}:finalPayload(context,all,message,extra,!extra.clarification);
  }
  function deliverFailure(context:RuntimeActionContext,all:RuntimeOperation[],failure:Payload){
   const runtimeActionOperationHistory=all.length?"recorded":"none";

@@ -4,6 +4,7 @@ import {publicObservationTargets} from "./workspace-observation-action";
 import {modelSafeValue,assertModelContextSafe} from "./model-context-safety";
 import {runtimeActionModelReceipt,runtimeActionPhaseLimits} from "./runtime-action-executor";
 import type {RuntimeActionCapability,RuntimeActionReceipt} from "../src/domain/runtime-action";
+import {readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 
 /** Remove authorization handles, while retaining source identities and revisions.
@@ -21,10 +22,13 @@ export function publicRuntimeActionReceipt(receipt:RuntimeActionReceipt):Runtime
 }
 export function runtimeReceiptSummary(receipt:RuntimeActionReceipt){
  const r=publicRuntimeActionReceipt(receipt),result=r.result as Record<string,unknown>|undefined;
+ const discovery=receipt.capability==="find_materials"?readWorkspaceDiscoveryResult(receipt.result):undefined;
+ const facts=discovery?modelSafeValue({batchId:discovery.batchId,savedCatalogueCandidateCount:discovery.items.length,
+  complete:discovery.complete,...(discovery.channels!==undefined?{channels:discovery.channels}:{})}):
+  Object.fromEntries(Object.entries(result??{}).filter(([k])=>["revision","status","source","sourceRunId","sourceTurnId","sourceBatchId","coverageRevision","publishedRevision"].includes(k)));
  return {operationId:r.operationId,stepId:r.stepId,capability:r.capability,status:r.status,
   ...(r.humanResponse?{humanResponse:r.humanResponse}:{}),
-  ...(result?{facts:Object.fromEntries(Object.entries(result).filter(([k])=>["revision","status","source","sourceRunId","sourceTurnId","sourceBatchId","coverageRevision","publishedRevision"].includes(k))),
-   originalReference:{operationId:r.operationId,stepId:r.stepId}}:{})};
+  ...(result?{facts,originalReference:{operationId:r.operationId,stepId:r.stepId}}:{})};
 }
 export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:string;sessionId:string;conversationId:string;query?:string;adapter:{id:string;revision:string};model:string};query?:string;
  authorized?:(Omit<import("./executor-run-authority").ExecutorAuthorizedContext,"scope">&{researchState:{revision:number;scope?:unknown}});phase:number;capabilities:RuntimeActionCapability[];limits:typeof runtimeActionPhaseLimits;

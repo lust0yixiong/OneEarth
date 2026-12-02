@@ -261,7 +261,7 @@ export function workspaceDiscoveryReply(operationId:string,result:WorkspaceDisco
   return item.excerpt?line+"\n   "+discoveryDisplayText(item.excerpt):line;
  });
  const summary=reused?"以下为你选定的原批次资料。":"本轮已保存发现资料。";
- const limitation=publicResult.limitation??(publicResult.complete?"仅报告发现操作保存的资料。本轮未额外读取来源。":"发现操作仅返回部分资料，未覆盖的内容不能据此判断。");
+ const limitation=publicResult.limitation??(publicResult.complete?"本批次列出发现操作保存的目录资料。原文件或网页的读取情况以对应操作回执为准。":"发现操作仅返回部分资料，未覆盖的内容不能据此判断。");
  const empty=publicResult.complete?"该批次没有返回符合条件的资料。":"该批次暂未返回资料。";
  const message=[summary,items.length?items.join("\n\n"):empty,discoveryDisplayText(limitation)].join("\n\n");
  return {message,workspaceDiscovery:{operationId,...publicResult},

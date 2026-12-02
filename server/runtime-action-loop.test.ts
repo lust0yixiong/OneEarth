@@ -14,6 +14,7 @@ import {readRuntimeActionDecision} from "./runtime-action-executor";
 import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-action-registry";
 import {workspaceResearchStateStore} from "./workspace-research-state";
 import {modelExecutionContext} from "./model-execution-context";
+import {executorAuthorizedSources} from "./executor-run-authority";
 import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
@@ -56,7 +57,10 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
    JSON.stringify({kind:"answer",message:"RAW_PRIVATE_MARKER",limitations:["RAW_PRIVATE_MARKER"]}):input.session.query==="unavailable-capability"?
    JSON.stringify({kind:"operations",operations:[{action:{capability:"RAW_PRIVATE_MARKER"}}]}):input.session.query==="approved-evidence-gap"?
    JSON.stringify({kind:"answer",message:"现有目录缺实际记录。需要原始记录的时间戳和观测值才能继续比对。"}):
-   input.session.query==="dependent"&&input.phase===0?JSON.stringify({kind:"operations",operations:[
+   input.session.query==="dependent"&&input.phase===1?JSON.stringify({kind:"answer",message:[
+    "已读取原始两份真实回执。","", "### 实测采样","", "| 条目 | 采样间隔 |","| --- | --- |",
+    "| fixture:32〔1〕 | 6 小时 |","","可以先把实际时刻整理到同一张表。",
+   ].join("\n")}):input.session.query==="dependent"&&input.phase===0?JSON.stringify({kind:"operations",operations:[
     {action:{capability:"find_materials",query:"原问题一"}},{action:{capability:"find_materials",query:"原问题二"}},
    ]}):JSON.stringify(decision);
   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"one",output_index:0,content_index:0,text:raw})+"\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
@@ -85,7 +89,10 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
   await runtimeTaskLease.run(task.lease,async()=>{
    if(task.body.type==="workspace-operation"){
     const op=await worker.operations!.read(task.id);assert.ok(op?.currentStepId);const dispatch=await worker.operations!.prepareDispatch(op.operationId,op.currentStepId!);assert.ok(dispatch);
-    const result={batchId:op.operationId,query:op.input.query,complete:true,items:[{kind:"dataset",id:"fixed",title:"固定资料",source:"固定源"}]};
+    const first=op.input.query==="原问题一";
+    const catalogue={level:"catalogue-metadata",description:first?"Results are available at 6 hour intervals.":"Files contain 15 minutes of data."};
+    const result={batchId:op.operationId,query:op.input.query,complete:true,items:[{kind:"dataset",id:first?"fixture:31":"fixture:32",
+     title:"固定资料",source:"固定源",url:"https://example.org/catalogue/"+(first?"31":"32"),catalogue}]};
     await worker.operations!.transaction(async tx=>{await worker.operations!.receiptInTransaction(tx,{operationId:op.operationId,stepId:op.currentStepId!,kind:"service",requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{batchId:op.operationId}},{requireLease:true});await worker.operations!.finishInTransaction(tx,op.operationId,"complete",{result});});opCount++;
    }else{
     const result=await modelExecutionContext.run({role:"background",taskId:task.id,tasks:worker},()=>loop.run(task.id,task.body,Number(task.checkpoint!.phase),new AbortController().signal));
@@ -93,7 +100,18 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
    }
   });
  }
- assert.equal(opCount,2);assert.equal(calls,2);assert.equal(final.result.message,"已读取原始两份真实回执");assert.equal(final.result.workspaceDiscoveries.length,2);
+ assert.equal(opCount,2);assert.equal(calls,2);assert.match(final.result.message,/已读取原始两份真实回执/u);
+ assert.match(final.result.message,/可以先把实际时刻整理到同一张表/u);
+ assert.doesNotMatch(final.result.message,/实测采样|6 小时|6 hour intervals/u);
+ assert.match(final.result.message,/fixture:32）〔2〕/u);
+ assert.match(final.result.message,/文件或场景时长，原句「Files contain 15 minutes of data\.」/u);
+ assert.equal(final.result.workspaceDiscoveries.length,2);
+ assert.equal((await tasks.terminal(run.id))?.result&&((await tasks.terminal(run.id))?.result as {message:string}).message,final.result.message);
+ const savedEvents=await tasks.chat.agUiEvents(run.id);
+ assert.match(JSON.stringify(savedEvents),/Files contain 15 minutes of data/u);
+ assert.doesNotMatch(JSON.stringify(savedEvents),/\| 6 小时 \|/u);
+ const next=await executorAuthorizedSources(tasks.operations,tasks,run.body.conversationId,run.id,{discoveryRunReference:{runId:run.id,accessKey:run.key}});
+ assert.ok(next.history.some(item=>item.role==="assistant"&&item.text===final.result.message));
  for(const count of [0,1]){
   const gap=await start("gap-"+count,count);const before:number=calls;
   assert.equal((await tasks.operations.listForRun(gap.id)).length,count);

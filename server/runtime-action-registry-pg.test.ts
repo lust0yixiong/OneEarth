@@ -32,7 +32,7 @@ test("registry phases keep full current receipts, read exact old facts locally, 
   if(input.context.body?.query==="budget-stop"&&input.phase===1)throw new RuntimeActionExecutionStopped("MODEL_BUDGET_EXCEEDED",{phaseOutcome:"unknown",forwardedRequests:1,blockedRequests:1,proposalsRecorded:1});
   if(input.phase<2)result={decision:{kind:"operations",operations:[{action:{capability:"find_materials",query:"original "+input.phase},completion:"await-result",cancelScope:"run"}]}};
   else if(input.phase===2){assert.equal(input.receipts.length,1);assert.equal((input.receipts[0].result as any).items[0].title,"fact-original 1");const prior=input.prior.find(p=>p.phase===1)!;const r=(prior.input as any).receipts[0];result={decision:{kind:"read_receipts",references:[{phase:1,operationIds:[r.operationId]}]}};}
-  else {assert.equal(input.phase,3);assert.equal(input.receipts.length,1);assert.equal((input.receipts[0].result as any).items[0].title,"fact-original 1");assert.equal(input.requestedReceipts?.length,1);assert.equal((input.requestedReceipts![0].result as any).items[0].title,"fact-original 0");result={decision:{kind:"answer",message:"original older and current facts read"}};}
+  else {assert.equal(input.phase,3);assert.equal(input.receipts.length,1);assert.equal((input.receipts[0].result as any).items[0].title,"fact-original 1");assert.equal(input.requestedReceipts?.length,1);assert.equal((input.requestedReceipts![0].result as any).items[0].title,"fact-original 0");result={decision:{kind:"answer",message:"original older and current facts read\n\nfixture:2 的实测采样间隔为 3 秒〔2〕。"}};}
   return result;
  },async recover(input){recoveries++;const stopped=stops.get(input.binding.sessionId);if(stopped){assert.equal(runtimeActionDigest(input),stopped.fingerprint);throw stopped.stop;}const known=cache.get(input.binding.sessionId);if(!known)return;assert.equal(runtimeActionDigest(input),known.fingerprint);return known.result;}};
  const registry=createRuntimeActionRegistry([adapter]),loop=await runtimeActionLoop(tasks,[],async()=>({}),undefined,undefined,registry);
@@ -46,7 +46,9 @@ test("registry phases keep full current receipts, read exact old facts locally, 
   await runtimeTaskLease.run(task.lease,async()=>{
    if(task.body.type==="workspace-operation"){
     const op=await worker.operations!.read(task.id),dispatch=await worker.operations!.prepareDispatch(task.id,op!.currentStepId!);assert.ok(dispatch);
-    await worker.operations!.transaction(async tx=>{await worker.operations!.receiptInTransaction(tx,{operationId:op!.operationId,stepId:op!.currentStepId!,kind:"service",requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{}},{requireLease:true});await worker.operations!.finishInTransaction(tx,op!.operationId,"complete",{result:{batchId:op!.operationId,query:op!.input.query,complete:true,items:[{kind:"dataset",id:"original",title:"fact-"+op!.input.query,source:"verified fixture"}]}});});
+    const itemId=op!.input.query==="original 0"?"1":"2";
+    const catalogue={level:"catalogue-metadata",description:itemId==="1"?"Earlier recorded catalogue version.":"The product output is available at 3 second intervals."};
+    await worker.operations!.transaction(async tx=>{await worker.operations!.receiptInTransaction(tx,{operationId:op!.operationId,stepId:op!.currentStepId!,kind:"service",requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{}},{requireLease:true});await worker.operations!.finishInTransaction(tx,op!.operationId,"complete",{result:{batchId:op!.operationId,query:op!.input.query,complete:true,items:[{kind:"dataset",id:"fixture:"+itemId,title:"fact-"+op!.input.query,source:"verified fixture",url:"https://example.org/catalogue/"+itemId,catalogue}]}});});
    }else {const out=await modelExecutionContext.run({role:"background",taskId:task.id,tasks:worker},()=>loop.run(task.id,task.body,Number(task.checkpoint!.phase),new AbortController().signal));if(out.constructor.name!=="TaskParked"){result=out;await worker.finish(task.id,(out as any).error?"failed":"complete",out as any);}}
   });
  }
@@ -59,7 +61,10 @@ test("registry phases keep full current receipts, read exact old facts locally, 
   await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
  }
  const result=await drain();
- assert.equal(result?.result.message,"original older and current facts read");assert.equal(dispatches,4);assert.equal((await tasks.operations.listForRun(run.id)).length,2);
+ assert.match(result?.result.message,/original older and current facts read/u);
+ assert.match(result?.result.message,/产品产出或合成，原句「The product output is available at 3 second intervals\.」/u);
+ assert.doesNotMatch(result?.result.message,/实测采样间隔/u);
+ assert.equal(dispatches,4);assert.equal((await tasks.operations.listForRun(run.id)).length,2);
  assert.deepEqual((await db.query("SELECT phase,ready FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[run.id])).rows.map(r=>r.phase),[0,1,2,3]);
  assert.equal(observed[3].requestedReceipts![0].operationId,(observed[1].receipts[0]).operationId);
  const stopped=await start("budget-stop"),stoppedResult=await drain();
