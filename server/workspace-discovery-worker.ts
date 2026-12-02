@@ -72,10 +72,33 @@ function resultItem(kind:Item["kind"],id:unknown,title:unknown,source:unknown,ur
   return {kind,id,title:titleText,source:sourceText,...(locator&&locator.length<=1200?{url:locator}:{})};
 }
 
-function catalogueFacts(level:WorkspaceDiscoveryCatalogue["level"],details:Partial<Record<keyof typeof workspaceCatalogueTextLimits,unknown>>,
+/** Preserve a source paragraph naming the specific catalogue item when a shared
+ * family description exceeds the receipt budget. Never synthesize a property. */
+function catalogueDescription(value:unknown,title:string):Pick<WorkspaceDiscoveryCatalogue,"description"|"descriptionExcerpt">{
+  if(typeof value!=="string")return {};
+  const limit=workspaceCatalogueTextLimits.description;
+  const normalized=modelSafeText(value);
+  const cleaned=normalized.replace(/[\x00-\x1f\x7f]+/gu," ").trim();
+  if(!cleaned)return {};
+  const excerpt=cleaned.length>limit;
+  let description=cleaned;
+  if(excerpt){
+    const label=title.replace(/\s+v\d+(?:\.\d+)*$/iu,"").trim();
+    const matches=label.length>=8?normalized.split(/(?:\r?\n[ \t]*){2,}/u)
+      .filter(paragraph=>paragraph.includes(label)):[];
+    if(matches.length===1)description=matches[0].replace(/[\x00-\x1f\x7f]+/gu," ").trim();
+    description=description.slice(0,limit);
+  }
+  try{assertPublicAnswerSafe(description);}
+  catch{return {};}
+  return {description,...(excerpt?{descriptionExcerpt:true}:{})};
+}
+
+function catalogueFacts(title:string,level:WorkspaceDiscoveryCatalogue["level"],details:Partial<Record<keyof typeof workspaceCatalogueTextLimits,unknown>>,
   profile?:SourceProfile):WorkspaceDiscoveryCatalogue{
-  const evidence:WorkspaceDiscoveryCatalogue={level};
+  const evidence:WorkspaceDiscoveryCatalogue={level,...catalogueDescription(details.description,title)};
   for(const key of Object.keys(workspaceCatalogueTextLimits) as (keyof typeof workspaceCatalogueTextLimits)[]){
+    if(key==="description")continue;
     const value=text(details[key],workspaceCatalogueTextLimits[key]);
     if(!value)continue;
     try {assertPublicAnswerSafe(value); evidence[key]=value;} catch {/* Do not project private locators from a source description. */}
@@ -113,7 +136,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
       const variableColumn=Array.isArray(usage?.columns)?usage.columns.indexOf("变量"):-1;
       const variables=variableColumn>=0&&Array.isArray(usage?.rows)
         ?usage.rows.filter(Array.isArray).map(row=>text(row[variableColumn],120)).filter(Boolean).join("；"):undefined;
-      const catalogue=catalogueFacts(metadata?"catalogue-metadata":"literature-index",{
+      const catalogue=catalogueFacts(item.title,metadata?"catalogue-metadata":"literature-index",{
         description:metadata?paper.need?.detail:paper.studyContext||paper.need?.paperSource?.abstract||paper.need?.detail,
         version:version==="未提供"?undefined:version,studyVariables:variables,
         resourceType:paper.need?.type,reportedCoverage:profile?.coverage,
@@ -128,7 +151,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
     const item=resultItem("dataset",dataset.id,dataset.title,dataset.source,dataset.url);
     if(!item)continue;
     const record=hainaRecords.get(dataset.id);
-    const catalogue=catalogueFacts("catalogue-metadata",{
+    const catalogue=catalogueFacts(item.title,"catalogue-metadata",{
       description:record?.description||dataset.description,version:record?.version||dataset.version,
       resourceType:dataset.type,reportedCoverage:dataset.profile?.coverage,
     },dataset.profile);

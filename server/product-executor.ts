@@ -25,10 +25,10 @@ export const productExecutorSchema=`
   input_hash text NOT NULL,input jsonb NOT NULL,state text NOT NULL CHECK(state IN ('started','complete')),
   decision jsonb,outcome jsonb,PRIMARY KEY(run_id,invocation_id)
  );`;
-const answer=(message:unknown):ExecutorLoopAnswer=>{
+export function executorAnswer(message:unknown):ExecutorLoopAnswer{
  if(typeof message!=="string"||!message.trim()||Buffer.byteLength(message)>48_000)throw Error("模型正文无效。");
  return {kind:"answer",message:message.trim()};
-};
+}
 type Decision=ExecutorLoopAnswer|ExecutorLoopClarification|{kind:"operations";operations:Array<{query:string;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
 export function readProductExecutorDecision(raw:string):Decision{
  const value=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));
@@ -40,7 +40,7 @@ export function readProductExecutorDecision(raw:string):Decision{
  }
  if(value?.kind==="answer"){
   if(Object.keys(value).some(key=>!["kind","message"].includes(key)))throw Error("模型答复字段无效。");
-  return answer(value.message);
+  return executorAnswer(value.message);
  }
  if(value?.kind!=="operations"||Object.keys(value).length!==2||!Array.isArray(value.operations)||!value.operations.length||value.operations.length>8)throw Error("模型操作决策无效。");
  for(const op of value.operations)if(!op||Object.keys(op).some(key=>!["query","completion","cancelScope"].includes(key))||

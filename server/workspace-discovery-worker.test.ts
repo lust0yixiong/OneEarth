@@ -24,7 +24,12 @@ const paper={id:paperId,paperTitle:"固定来源论文",studyContext:"研究废�
     profile:{coverage:"两个处理池",years:[2021,2022]},
     tabs:[{label:"数据集时空元数据",rows:[["数据集版次","2.1"]]},
       {label:"论文用法（本页）",columns:["角色与用途","变量"],rows:[["研究测量","溶解氧（mg/L）"]]}]}};
-const result={plan:{},papers:[paper],haina:[dataset("original-dataset",acceptedUrl),dataset("signed-dataset",signedUrl)],searches:[],
+const familyIntro="这一系列包含多个独立资料。".repeat(31);
+const surveyed="控制资料 original-dataset 是一次采样的标本目录。";
+const familyDescription=[familyIntro,"另一份资料按月更新。",surveyed].join("\n\n");
+const result={plan:{},papers:[paper],haina:[
+  {...dataset("original-dataset",acceptedUrl),title:"控制资料 original-dataset V003",description:familyDescription},
+  {...dataset("signed-dataset",signedUrl),description:familyDescription}],searches:[],
   sourceStatus:[{source:"文献资料",status:"done",count:1},{source:"海纳",status:"done",count:2}],issues:[]};
 
 async function waitFor<T>(read:()=>Promise<T|undefined>){
@@ -129,8 +134,8 @@ test("workspace discovery worker recovers a lost A2A receipt and owns cancellati
     {kind:"paper",id:paperId,title:"固定来源论文",source:"文献资料",url:"https://archive.example.test/article",
       catalogue:{level:"literature-index",description:"研究废水处理过程中的溶解氧变化。",
         version:"2.1",resourceType:"现场监测",studyVariables:"溶解氧（mg/L）",reportedCoverage:"两个处理池",reportedYears:[2021,2022]}},
-    {kind:"dataset",id:"original-dataset",title:"控制资料 original-dataset",source:"海纳",url:acceptedUrl,catalogue:{level:"catalogue-metadata"}},
-    {kind:"dataset",id:"signed-dataset",title:"控制资料 signed-dataset",source:"海纳",catalogue:{level:"catalogue-metadata"}},
+    {kind:"dataset",id:"original-dataset",title:"控制资料 original-dataset V003",source:"海纳",url:acceptedUrl,catalogue:{level:"catalogue-metadata",description:surveyed,descriptionExcerpt:true}},
+    {kind:"dataset",id:"signed-dataset",title:"控制资料 signed-dataset",source:"海纳",catalogue:{level:"catalogue-metadata",description:familyIntro.slice(0,320),descriptionExcerpt:true}},
   ]}});
 
   const interrupt=await submit("needs input");

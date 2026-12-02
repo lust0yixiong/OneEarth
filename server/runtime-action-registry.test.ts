@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
+import type {ClientRequest,IncomingMessage} from "node:http";
+import type https from "node:https";
+import {PassThrough,Writable} from "node:stream";
 import {createRuntimeModelCatalog,loadRuntimeModelCatalog,type RuntimeModel} from "./runtime-model-catalog";
 import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-action-registry";
 import {readRuntimeActionDecision} from "./runtime-action-executor";
@@ -25,7 +28,7 @@ test("independent model directory routes across executors by protocol and capabi
   ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
  const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
   model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
- const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v4")[0];
+ const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v5")[0];
  const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
   capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
   selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
@@ -49,6 +52,74 @@ test("independent model directory routes across executors by protocol and capabi
  assert.deepEqual(unavailable.executors()[0].availability,{state:"unavailable",reason:"服务端未配置"});
  assert.deepEqual(createRuntimeActionRegistry([codex]).executors()[0].availability,{state:"available"});
  assert.throws(()=>unavailable.configForSelection(input("oneearth","deepseek","deepseek-flash")),{code:"EXECUTOR_ADAPTER_UNAVAILABLE",message:"服务端未配置"});
+});
+test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decisions",async()=>{
+ let fixedOutput="";
+ const wires:Array<{input:Array<{content:Array<{text:string}>}>;text?:unknown;response_format?:unknown}>=[];
+ const transport=((_options:unknown,receive:(response:IncomingMessage)=>void)=>{
+  const chunks:Buffer[]=[];
+  return new Writable({
+   write(chunk:Buffer,_encoding,callback){chunks.push(chunk);callback();},
+   final(callback){
+    wires.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    const response=Object.assign(new PassThrough(),{statusCode:200,headers:{"content-type":"text/event-stream"}});
+    const frame=(type:string,sequence_number:number,data:object)=>"data: "+JSON.stringify({
+     type,sequence_number,item_id:"fixed",output_index:0,content_index:0,...data,
+    })+"\n\n";
+    const cut=Math.floor(fixedOutput.length/2);
+    receive(response as unknown as IncomingMessage);
+    response.end(frame("response.output_text.delta",0,{delta:fixedOutput.slice(0,cut)})+
+     frame("response.output_text.delta",1,{delta:fixedOutput.slice(cut)})+
+     frame("response.output_text.done",2,{text:fixedOutput})+
+     frame("response.completed",3,{response:{status:"completed"}}));
+    callback();
+   },
+  }) as unknown as ClientRequest;
+ }) as typeof https.request;
+ const catalog=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"});
+ const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,catalog),catalog);
+ const config=registry.configForSelection({executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"});
+ assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v5");
+ const original=input();
+ async function decide(revision:"flash-structured.v4"|"flash-structured.v5",output:string){
+  fixedOutput=output;
+  const binding={...original.binding,config,adapter:{kind:"codex" as const,id:"flash-structured",revision}};
+  const adapter=registry.resolve(binding);
+  assert.ok(adapter);
+  const value=await adapter.decide({...original,binding:{...binding,adapter:{...binding.adapter,metadata:adapter.bindingMetadata?.(config)}}},AbortSignal.timeout(3000));
+  return value.decision;
+ }
+ const v4="flash-structured.v4",v5="flash-structured.v5";
+ const heading="Content-Type: text/markdown";
+ const example=String.raw`## 复验
+
+采用 $\Delta x=\sqrt{a^2+b^2}$，保留“引号”。
+
+{"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"仅作为正文的示例"}}]}`;
+ for(const newline of ["\n","\r\n"]){
+  assert.deepEqual(await decide(v5,heading+newline+newline+example),{kind:"answer",message:example});
+ }
+ await assert.rejects(decide(v4,heading+"\n\n"+example),{code:"EXECUTOR_DECISION_INVALID",issue:"invalid-json"});
+ const nearLimit="字".repeat(16000);
+ assert.deepEqual(await decide(v5,heading+"\n\n"+nearLimit),{kind:"answer",message:nearLimit});
+ await assert.rejects(decide(v5,heading+"\n\n"+nearLimit+"字"),{code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-message"});
+ for(const raw of [example,heading+"\n\n ",heading+"\n"+example,"content-type: text/markdown\n\n"+example]){
+  await assert.rejects(decide(v5,raw),{code:"EXECUTOR_DECISION_INVALID"});
+ }
+ const json=JSON.stringify({kind:"answer",message:example});
+ for(const revision of [v4,v5] as const)assert.deepEqual(await decide(revision,json),{kind:"answer",message:example});
+ const action={kind:"operations",operations:[{action:{capability:"find_materials",query:"固定检索问题"}}]};
+ assert.equal((await decide(v5,JSON.stringify(action))).kind,"operations");
+ await assert.rejects(decide(v5,JSON.stringify({...action,message:"不能混合正文和动作"})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"operations-envelope"});
+ assert.ok(wires.every(wire=>wire.text===undefined&&wire.response_format===undefined));
+ const prompts=wires.map(wire=>wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n")[0]);
+ assert.match(prompts[0],/Content-Type: text\/markdown/u);
+ assert.doesNotMatch(prompts[0],/"operationIds":\["原operationId"\]/u);
+ assert.doesNotMatch(prompts[2],/Content-Type: text\/markdown/u);
+ assert.match(prompts[2],/每次只输出一个JSON/u);
+ // V4 instructions captured from 284e3da through the same fixed Responses transport.
+ assert.equal(createHash("sha256").update(prompts[2]).digest("hex"),"323026559b70d91e61f039ed3497a31d4e33a7f12a63fa1446664cc4a545ac9e");
 });
 test("new internal read protocol cannot change old v2 decision parser",()=>{
  const raw=JSON.stringify({kind:"read_receipts",references:[{phase:1,operationIds:[receipt.operationId]}]});assert.throws(()=>readRuntimeActionDecision(raw));

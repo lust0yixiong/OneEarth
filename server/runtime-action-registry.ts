@@ -1,3 +1,4 @@
+import {executorAnswer} from "./product-executor";
 import {acceptsRuntimeModel,configuredModelFor,loadRuntimeModelCatalog,type ModelRequirements,type RuntimeModel,type RuntimeModelCatalog} from "./runtime-model-catalog";
 import {modelCredentialIssue,userModelServiceId} from "../src/domain/user-model-profile";
 import {chatExecutorLabels,type ChatExecutorSelection} from "../src/domain/chat-executor-selection";
@@ -5,8 +6,8 @@ import {type ChatModel} from "../src/domain/chat-model";
 import type {RuntimeExecutorCapabilities,RuntimeExecutorProfile,RuntimeExecutorChoice,RuntimeModelChoice} from "../src/domain/runtime-executor-capabilities";
 import type {RuntimeActionAdapter,RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import type {ExecutorBinding} from "./runtime-action-domain";
-import {flashActionCapabilities,runtimeActionFlashExecutor,runtimeActionAdapterRevision,runtimeActionInstructions,readRuntimeActionDecision} from "./runtime-action-executor";
-import {runtimeResearchEvidenceInstructions} from "./runtime-research-evidence-instructions";
+import {flashActionCapabilities,runtimeActionFlashExecutor,runtimeActionAdapterRevision,runtimeActionInstructions,runtimeDecisionAuthority,runtimeDecisionCapabilities,RuntimeActionDecisionInvalid,readRuntimeActionDecision} from "./runtime-action-executor";
+import {originalResearchEvidenceInstructions,runtimeResearchEvidenceInstructions} from "./runtime-research-evidence-instructions";
 import {buildRuntimeActionPublicInput} from "./runtime-action-public-input";
 import {createModelExecutor} from "./executor";
 import {authorizedFlashApi} from "./flash-api";
@@ -20,10 +21,40 @@ const flashV4DecisionContract=`
 只输出一种决策的 JSON 对象，不能把正文或澄清字段混入 operations。JSON 动作只是交给应用审核的提案，无需调用供应商工具。每项操作放入 operations 数组，每项的 action 必须使用下文所示字段。省略 completion 与 cancelScope 分别默认为 await-result 和 run。仅 find_materials 支持独立完成和取消。目标引用必须逐字取自对应 targets，不能把资料标题、回执 ID 或链接当作 targetRef。
 答复区分目录线索、原文节选、实际读据和方法建议。引用历史资料时说明原轮或批次，不能把此前操作算作本轮新取得的证据。材料不足时可用 answer 交付已知事实、缺失字段、可查入口和当前能做的步骤。相同检索已返回无结果或渠道不可用时，不重复相同操作，应说明限制或使用另一个获准来源。公开规范可在获准渠道直接核查，只有缺少不能从授权输入和回执确定且会实质改变任务的条件时才用 clarify。澄清 message 最多 500 字，options 可省略，提供时使用 2 到 4 个各不超过 100 字且不同的字符串。
 科学推论要说明证据范围和假设。相关性或聚类结果一致不能单独证明因果或某变量的贡献。方法性的筛选建议不能作为已验证的产品适用门槛。报告实测结论时给出可核的对象、单位、时空范围、版本和缺测情况。`;
+const extendedActionGuidance=`
+navigate_map 是当前原地球页面的导航提案。仅当用户明确要求移动地图时提出 {capability:"navigate_map",targetRef:"输入targets.navigation中的原身份",place:"用户所指地名或坐标"}。place必须逐字使用该target的place，不得改目标、提供camera或自造经纬度。运行时核对原用户本次明确导航原话作为授权，worker从定位来源解析并等待原页面实际flight回执；读取该回执后再决定交付。导航不采用研究范围，不自动查询或显示目录。若原targets.navigation的arrivalCatalogue存在，只有原到达回执与权威覆盖范围核验保存后，后阶段targets.catalogueQueries才可能出现原到达网格目标；由你另提query_catalogue、读真实目录回执后决定交付或按用户原要求提present_catalogue。收到前不得用旧视野、原选格或假想到达点查询。无法确定目标时clarify。不要把否定、假设、只问解释当作移动许可。
+research_web 提议原用户允许的网页取证。仅 targets.webResearch 存在时可用；完成普通公开搜索用 {capability:"research_web",proposal:{mode:"search",query}}，读取指定原网页或PDF用 {capability:"research_web",proposal:{mode:"read",sources:[{url,locators?}]}}，URL 必须取自原目标。等真实原回执并按 stage 区分搜索摘要、网页节选和 PDF 原文；不把线索当已读取。
+workspace_collection 在原工作台管理已显示的资料。提案为 {capability:"workspace_collection",proposal:{kind,ids?}}。只用 targets.collections 的 kinds；打开或比较候选时照 candidates 的原顺序按用户编号取 ids；保存（当前资料、勾选、整批）和打开清单、收藏或返回只传原 kind，运行时冻结集合与原版次。等原页面回执再交付。
+set_map_control 只接受当前页面的受控图层选项，提案为 {capability:"set_map_control",action:{kind:"set-control",layerId,controlId,valueId,publicationRevision}}。用 targets.mapControls 的原可见控制及发布修订。森林须用确切已发布日期，C40 须用原发布城市 ID；服务端会独立核对发布目录，页面控件状态和实际绘制分别回执。一次只提一项，读实际回执再交付，不宣称只接受配置就已绘制。
+read_observation 只读用户附加的原观测文件。action只含capability和targets.observations下发的targetRef；不得自报路径、变量、版本或统计值。附加文件只是读取授权，不是已经读到的数据，必须先提出read_observation并等待原文件真实回执，再决定继续或交付。回执中的netcdf提供原文件变量角色、非缺测UTC时段与掩码计数；未应用QC时不得宣称已通过质量筛选。较早阶段仅保留原引用，需要时可输出read_receipts读取同会话原回执。authorized.selectedContext.observationHistory 是经服务端核对的此前结构化读据，可直接复用并明示此前已保存；不得为复用重读原件。服务端会在读取及模型投递前复核原权限。`;
+const originalReceiptExample="若需要原文，输出{\"kind\":\"read_receipts\",\"references\":[{\"phase\":0,\"operationIds\":[\"原operationId\"]}]}。";
+const markdownAnswerHeader="Content-Type: text/markdown";
+const flashV5DecisionContract=`
+交付普通科研答复时，第一行原样输出 Content-Type: text/markdown，接着一个空行，然后直接写 Markdown 正文。正文最长 48000 UTF-8 字节。不要将正文放进代码围栏或 JSON 字符串；公式、引号与换行按 Markdown 原样书写。此形式只展示文字，绝不申请资料、操作或授权。
+需要应用实际执行动作、打开澄清卡或读原回执时，整份响应只输出一个 JSON 对象，不能带上面用于正文的标记。合法的既有 JSON answer 也受支持。JSON 字段按 kind 选一组：
+- answer：必填 kind 和非空字符串 message。正文、分节、局限、出处和后续建议都写进 message，不添加其他 JSON 字段。message 最多 48000 UTF-8 字节。
+- clarify：必填 kind 和非空字符串 message。只有 options 可选，省略时无需占位。不提供原生工具字段或选项 ID。
+- operations：必填 kind 和非空 operations 数组。每项只写 action 以及可省略的 completion、cancelScope。action 只用下文所示字段，find_materials 的 query 为最多 1200 字符的非空字符串。省略 completion 与 cancelScope 分别默认为 await-result 和 run。仅 find_materials 支持独立完成和取消。目标引用逐字取自对应 targets。没有该目标时不得提该动作。
+- read_receipts：只有输入的 prior 中有需要读回的原回执引用时才选。必填 kind 和非空 references 数组，每项只写 phase 和 operationIds，使用 prior 中的原值。
+JSON 动作由应用审核，无需调用供应商工具。提出动作或读回时不附答复或澄清字段。
+完整格式示例（示意值按实际输入替换）：
+{"kind":"answer","message":"正文、出处与局限。"}
+{"kind":"clarify","message":"请问要核对哪一版？","options":["原版","修订版"]}
+{"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"按用户所限渠道查公开资料"}}]}
+{"kind":"read_receipts","references":[{"phase":0,"operationIds":["00000000-0000-4000-8000-000000000001"]}]}
+operations 的 action 只取以下字段组合：
+- find_materials：{capability,query}。将主题和渠道约束写入 query 字符串，应用按原用户约束核验；不添加 sourcePolicy、sources、targetRef 或其他字段。
+- query_catalogue、adopt_research_range、clear_research_range、present_catalogue、read_observation：{capability,targetRef}，不附完整目标对象。
+- navigate_map：{capability,targetRef,place}，place 是对应目标中给出的字符串。
+- research_web：{capability,proposal}。proposal 只能是 {mode:"search",query} 或 {mode:"read",sources}。sources 是 1 到 3 个来源，元素只能有 url 和可选 locators。locators 是 1 到 4 个 {kind,value}，kind 取 section、table、figure、page、equation，value 为字符串。
+- workspace_collection：{capability,proposal}。打开候选用 {kind:"open-candidate",ids}，ids 含一个候选 ID；对比用 {kind:"compare-candidates",ids}，ids 含 2 到 6 个不同 ID；其余目标只用 {kind}。
+- set_map_control：{capability,action}。内层 action 为 {kind:"set-control",layerId,controlId,valueId}，目标有发布修订时还须传 publicationRevision。
+答复区分目录线索、原文节选、实际读据和方法建议。引用历史资料时说明原轮或批次，不能把此前操作算作本轮新取得的证据。材料不足时可用 answer 交付已知事实、缺失字段、可查入口和当前能做的步骤。相同检索已返回无结果或渠道不可用时，不重复相同操作，应说明限制或使用另一个获准来源。公开规范可在获准渠道直接核查，只有缺少不能从授权输入和回执确定且会实质改变任务的条件时才用 clarify。澄清 message 最多 500 字，options 可省略，提供时使用 2 到 4 个各不超过 100 字且不同的字符串。
+科学推论要说明证据范围和假设。相关性或聚类结果一致不能单独证明因果或某变量的贡献。方法性的筛选建议不能作为已验证的产品适用门槛。报告实测结论时给出可核的对象、单位、时空范围、版本和缺测情况。`;
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
 export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog()):RuntimeActionAdapter[]{
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
- const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(revision==="flash-structured.v4"),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
+ const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(revision==="flash-structured.v4" || revision==="flash-structured.v5"),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
  const requires:ModelRequirements={protocol:"responses",capability:"structured-text"};
  const lookup=(choice:ChatModel)=>configuredModelFor(catalog,"oneearth",choice);
@@ -34,17 +65,36 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
   return {model:target.modelId,providerMode:"structured-responses",modelServiceId:target.modelServiceId,modelRevision:target.revision};
  };
  return [{capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
-  ...(["flash-structured.v3","flash-structured.v4"].map(revision=>({capabilities:capabilities(revision),
-   ...(revision==="flash-structured.v4"?{selection:{executorId:"oneearth" as const,requires}}:{}),
-   accepts:(choice:ChatModel)=>revision==="flash-structured.v4"&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
+  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5"].map(revision=>({capabilities:capabilities(revision),
+   ...(revision==="flash-structured.v5"?{selection:{executorId:"oneearth" as const,requires}}:{}),
+   accepts:(choice:ChatModel)=>revision==="flash-structured.v5"&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
    available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
-   let prompt:string;try{prompt=runtimeActionInstructions+(revision==="flash-structured.v4"?flashV4DecisionContract+runtimeResearchEvidenceInstructions+"\nnavigate_map 是当前原地球页面的导航提案。仅当用户明确要求移动地图时提出 {capability:\"navigate_map\",targetRef:\"输入targets.navigation中的原身份\",place:\"用户所指地名或坐标\"}。place必须逐字使用该target的place，不得改目标、提供camera或自造经纬度。运行时核对原用户本次明确导航原话作为授权，worker从定位来源解析并等待原页面实际flight回执；读取该回执后再决定交付。导航不采用研究范围，不自动查询或显示目录。若原targets.navigation的arrivalCatalogue存在，只有原到达回执与权威覆盖范围核验保存后，后阶段targets.catalogueQueries才可能出现原到达网格目标；由你另提query_catalogue、读真实目录回执后决定交付或按用户原要求提present_catalogue。收到前不得用旧视野、原选格或假想到达点查询。无法确定目标时clarify。不要把否定、假设、只问解释当作移动许可。\nresearch_web 提议原用户允许的网页取证。仅 targets.webResearch 存在时可用；完成普通公开搜索用 {capability:\"research_web\",proposal:{mode:\"search\",query}}，读取指定原网页或PDF用 {capability:\"research_web\",proposal:{mode:\"read\",sources:[{url,locators?}]}}，URL 必须取自原目标。等真实原回执并按 stage 区分搜索摘要、网页节选和 PDF 原文；不把线索当已读取。\nworkspace_collection 在原工作台管理已显示的资料。提案为 {capability:\"workspace_collection\",proposal:{kind,ids?}}。只用 targets.collections 的 kinds；打开或比较候选时照 candidates 的原顺序按用户编号取 ids；保存（当前资料、勾选、整批）和打开清单、收藏或返回只传原 kind，运行时冻结集合与原版次。等原页面回执再交付。\nset_map_control 只接受当前页面的受控图层选项，提案为 {capability:\"set_map_control\",action:{kind:\"set-control\",layerId,controlId,valueId,publicationRevision}}。用 targets.mapControls 的原可见控制及发布修订。森林须用确切已发布日期，C40 须用原发布城市 ID；服务端会独立核对发布目录，页面控件状态和实际绘制分别回执。一次只提一项，读实际回执再交付，不宣称只接受配置就已绘制。\nread_observation 只读用户附加的原观测文件。action只含capability和targets.observations下发的targetRef；不得自报路径、变量、版本或统计值。附加文件只是读取授权，不是已经读到的数据，必须先提出read_observation并等待原文件真实回执，再决定继续或交付。回执中的netcdf提供原文件变量角色、非缺测UTC时段与掩码计数；未应用QC时不得宣称已通过质量筛选。较早阶段仅保留原引用，需要时可输出read_receipts读取同会话原回执。authorized.selectedContext.observationHistory 是经服务端核对的此前结构化读据，可直接复用并明示此前已保存；不得为复用重读原件。服务端会在读取及模型投递前复核原权限。":"")+"\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。若需要原文，输出{\"kind\":\"read_receipts\",\"references\":[{\"phase\":0,\"operationIds\":[\"原operationId\"]}]}。这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(buildRuntimeActionPublicInput(input));}
+   const acceptsMarkdown=revision==="flash-structured.v5";
+   const extended=acceptsMarkdown || revision==="flash-structured.v4";
+   const instructions=acceptsMarkdown ? runtimeDecisionAuthority+"\n"+runtimeDecisionCapabilities : runtimeActionInstructions;
+   const decisionContract=acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
+   const researchInstructions=acceptsMarkdown ? runtimeResearchEvidenceInstructions : originalResearchEvidenceInstructions;
+   const receiptRequest=acceptsMarkdown ? "如需原文且 prior 中确有对应原引用，输出 read_receipts。" : originalReceiptExample;
+   let prompt:string;
+   try{
+    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+
+     "\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
+     "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(buildRuntimeActionPublicInput(input));
+   }
    catch{throw new ModelRequestNotSent("input","runtime-action-public-input");}
    const config=input.binding.config,target=config.modelServiceId?lookup(config):undefined;
    if(config.modelServiceId&&(!target||target.revision!==input.binding.adapter.metadata?.modelRevision||!acceptsRuntimeModel(requires,target)))
     throw new TaskConflict("原模型配置已变更。");
    const raw=await model(config,prompt,signal,{...(target?{directModel:target}:{}),outputSchema:{type:"object",description:"OneEarth动作或原回执读取JSON决策"},directFlash:true,singleRequest:true});
-   return {decision:readRuntimeActionDecision(raw,true,revision==="flash-structured.v4")};
+   if(acceptsMarkdown){
+    const separator=raw.startsWith(markdownAnswerHeader+"\r\n\r\n") ? "\r\n\r\n" : "\n\n";
+    const prefix=markdownAnswerHeader+separator;
+    if(raw.startsWith(prefix)){
+     try{return {decision:executorAnswer(raw.slice(prefix.length))};}
+     catch{throw new RuntimeActionDecisionInvalid("执行器返回的正文为空或超出限制。","invalid-shape","answer-message");}
+    }
+   }
+   return {decision:readRuntimeActionDecision(raw,true,extended)};
   }} satisfies RuntimeActionAdapter)))];
 }
 export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],catalog:RuntimeModelCatalog=loadRuntimeModelCatalog()){

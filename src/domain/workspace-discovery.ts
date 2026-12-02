@@ -16,6 +16,7 @@ export type WorkspaceDiscoveryAccepted={operationId:string;actionId:string;conve
 export type WorkspaceDiscoveryCatalogue = {
   level: "catalogue-metadata" | "literature-index";
   description?: string;
+  descriptionExcerpt?: true;
   version?: string;
   resourceType?: string;
   studyVariables?: string;
@@ -92,6 +93,10 @@ function readCatalogue(value:unknown):WorkspaceDiscoveryCatalogue|undefined{
       if(!text(field,workspaceCatalogueTextLimits[key]))return;
       catalogue[key]=field;
     }
+  }
+  if(value.descriptionExcerpt!==undefined){
+    if(value.descriptionExcerpt!==true||!catalogue.description)return;
+    catalogue.descriptionExcerpt=true;
   }
   for(const key of ["reportedYears","catalogueYears"] as const){
     const field=value[key];

@@ -295,7 +295,11 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
      :error.issue?{decisionDiagnostic:{stage:"structured-decision",phase,reason:error.issue}}:{})};
     await operations.transaction(async db=>{
      await lockActionRun(db,id,body.conversationId,body.turnId);
-     await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND decision IS NULL AND error IS NULL",[binding.sessionId,phase,failure]);
+     // This is a local schema category. Never retain supplier keys, values or output text.
+     const shapeIssue=error instanceof RuntimeActionDecisionInvalid?error.shapeIssue:undefined;
+     await db.query(`UPDATE runtime_action_calls SET state='complete',error=$3,
+      metadata=CASE WHEN $4::text IS NULL THEN metadata ELSE COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('decisionShapeIssue',$4::text) END
+      WHERE session_id=$1 AND phase=$2 AND decision IS NULL AND error IS NULL`,[binding.sessionId,phase,failure,shapeIssue??null]);
     });
    }
    if(error instanceof ModelCapacityUnavailable)await operations.transaction(db=>db.query("DELETE FROM runtime_action_calls WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase]));

@@ -5,9 +5,10 @@ import type {Pool,PoolClient} from "pg";
 import {readWorkspaceDiscoveryResult,validWorkspaceDiscoveryKey,type WorkspaceDiscoveryReference,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {RuntimeActionReceipt} from "../src/domain/runtime-action";
 import type {RuntimeOperation,RuntimeOperationsStore} from "./runtime-operations";
-import type {TaskStore,Payload} from "./task-store";
+import type {TaskStore,Task,Payload} from "./task-store";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
+import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
 export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
@@ -15,7 +16,9 @@ export type ExecutorRunAuthority={accessHash:string;sources:ExecutorSourceBindin
 export type ExecutorSourceRequest={discoveryReference?:WorkspaceDiscoveryReference;discoveryRunReference?:{runId:string;accessKey:string};answerReferenceSources?:AnswerReferenceSource[]};
 type WorkspaceHistoryReceipt=Extract<RuntimeActionReceipt,{capability:"workspace_collection"|"set_map_control"}>;
 type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:WorkspaceHistoryReceipt};
-export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:{role:"user"|"assistant";text:string}[]};
+type ExecutorHistoryEntry={role:"user"|"assistant";text:string};
+type HistoryTurn=Pick<import("./runtime-turn-handoff").RuntimeTurnInput,"conversationId"|"turnId"|"query"|"previousTaskId"|"serverExecutorInput">;
+export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:ExecutorHistoryEntry[]};
 export const executorAuthoritySchema=`
  CREATE TABLE IF NOT EXISTS runtime_executor_run_authority (
   run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,
@@ -63,7 +66,7 @@ export function executorSourceBinding(op:RuntimeOperation|undefined,conversation
 
 /** A normal parent link is not a fresh grant to expose protected file facts. */
 export function protectedObservationHistory(body:any,result:any):boolean{
- return !!body?.observationCheck||body?.context?.attachedScope?.some((item:any)=>item?.kind==="observation")||
+ return !!body?.serverExecutorInput?.selectedContext?.observationHistory?.length||!!body?.observationCheck||body?.context?.attachedScope?.some((item:any)=>item?.kind==="observation")||
   !!result?.observationCheckResult||!!result?.observationCheck||
   result?.runtimeActionReceipts?.some((receipt:any)=>receipt?.capability==="read_observation")||
   result?.answerNotes?.references?.some((ref:any)=>ref?.evidenceLevel==="observation-file"||!!ref?.observationEvidence||typeof ref?.id==="string"&&ref.id.startsWith("observation:"));
@@ -73,11 +76,48 @@ function sourceNotAuthorized():never{
  throw new AgUiInputError("不能核对所选原轮或资料的读取权限。请从同一会话的原档重新引用。",404,"EXECUTOR_SOURCE_NOT_AUTHORIZED");
 }
 
+/** Only a recorded, terminal chain can supply additional user questions.
+ * Earlier source bindings and model replies do not enter this projection. */
+async function earlierUserQuestions(operations:RuntimeOperationsStore,tasks:TaskStore,conversationId:string,
+ child:Task,body:HistoryTurn,parentRunId:string,childAccessHash:string):Promise<ExecutorHistoryEntry[]>{
+ const history:ExecutorHistoryEntry[]=[],seen=new Set([child.id]);
+ const accessHashes=[childAccessHash];
+ let remaining=12_000;
+ while(history.length<6&&parentRunId&&parentRunId===body.previousTaskId&&taskIdPattern.test(parentRunId)&&!seen.has(parentRunId)){
+  const priorId=parentRunId;
+  const link=await operations.transaction(async db=>(await db.query<{turn_id:string;parent_run_id:string|null;access_hash:string}>(`
+   SELECT e.turn_id,e.parent_run_id,e.access_hash FROM runtime_executor_run_authority e
+   JOIN runtime_agui_runs a ON a.id=e.run_id AND a.thread_id=e.conversation_id AND a.turn_id=e.turn_id
+   WHERE e.run_id=$1 AND e.conversation_id=$2 AND a.terminal`,[priorId,conversationId])).rows[0]);
+  if(!link||!validWorkspaceDiscoveryKey(link.access_hash))break;
+  const parent=await tasks.get(priorId);
+  if(!parent||parent.id!==priorId||!["complete","failed","cancelled"].includes(parent.status)||parent.created>child.created)break;
+  const original=JSON.parse(parent.body) as HistoryTurn;
+  if(original?.conversationId!==conversationId||original.turnId!==link.turn_id||typeof original.query!=="string"||!original.query.trim())break;
+  const terminal=await tasks.terminal(priorId);
+  if(!terminal||protectedObservationHistory(original,terminal.result))break;
+  const text=modelSafeText(original.query);
+  if(text.length>remaining)break;
+  history.push({role:"user",text});
+  accessHashes.push(link.access_hash);
+  remaining-=text.length;
+  seen.add(priorId);
+  if(!link.parent_run_id)break;
+  child=parent;body=original;parentRunId=link.parent_run_id;
+ }
+ const privateAt=history.findIndex(entry=>{
+  if(accessHashes.some(hash=>entry.text.includes(hash)))return true;
+  try{assertRuntimeActionPrivateInput(entry,accessHashes);return false;}
+  catch(error){if(error instanceof TaskConflict)return true;throw error;}
+ });
+ return (privateAt<0?history:history.slice(0,privateAt)).reverse();
+}
+
 /** Source capabilities are consumed before any model dispatch. The resulting
  * snapshot contains no raw key, and never rebinds old operations to this run. */
 export async function executorAuthorizedSources(operations:RuntimeOperationsStore,tasks:TaskStore,
  conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined){
- const sources:ExecutorSourceBinding[]=[],history:Array<{role:"user"|"assistant";text:string}>=[],workspaceHistory:WorkspaceHistoryItem[]=[];
+ const sources:ExecutorSourceBinding[]=[],history:ExecutorHistoryEntry[]=[],workspaceHistory:WorkspaceHistoryItem[]=[];
  let protectedObservationParent=false;
  const add=async(operationId:string,expectedBatchId?:string,hash?:string)=>{
   const binding=executorSourceBinding(await operations.read(operationId),conversationId,expectedBatchId,hash);
@@ -146,6 +186,8 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
   const result=(await tasks.terminal(run.runId))?.result as {message?:unknown}|undefined;
   if(protectedObservationHistory(body,result))protectedObservationParent=true;
   else {
+   if(authority?.parent_run_id&&previousTaskId===run.runId)
+    history.push(...await earlierUserQuestions(operations,tasks,conversationId,parent,body,authority.parent_run_id,authority.access_hash));
    if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
    if(typeof result?.message==="string")history.push({role:"assistant",text:modelSafeText(result.message)});
   }

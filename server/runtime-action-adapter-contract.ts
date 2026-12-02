@@ -51,6 +51,9 @@ const runtimeActionDecisionIssueMessages={
  "invalid-operation-policy":"执行器提出的动作数量或完成方式不符合本轮规则。",
 } as const;
 export type RuntimeActionDecisionIssue=keyof typeof runtimeActionDecisionIssueMessages;
+export type RuntimeActionDecisionShapeIssue="decision-kind"|"answer-fields"|"answer-message"|
+ "clarification-fields"|"clarification-content"|"operations-envelope"|"operation-entry"|"operation-action"|
+ "receipt-envelope"|"receipt-reference";
 export function runtimeActionDecisionIssueMessage(reason:unknown){
  if(typeof reason==="string"&&Object.hasOwn(runtimeActionDecisionIssueMessages,reason))
   return runtimeActionDecisionIssueMessages[reason as RuntimeActionDecisionIssue];

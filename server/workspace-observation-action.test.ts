@@ -66,10 +66,10 @@ async function storeFixture(f:Awaited<ReturnType<typeof fixture>>,options:{befor
  return {store,op,step,facts,run,finished:()=>finished,queries:()=>queries};
 }
 
-test("v4 alone admits new observation rounds, exact v2/v3 remain resolvable and native revision does not invent a tool",()=>{
+test("v5 admits new observation rounds, exact v2 through v4 remain resolvable and native revision does not invent a tool",()=>{
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters());
- for(const revision of ["flash-structured.v2","flash-structured.v3","flash-structured.v4"]){const adapter=registry.resolve({adapter:{id:"flash-structured",revision}} as any)!;assert.ok(adapter);assert.equal(adapter.capabilities.actions.includes("read_observation"),revision.endsWith("v4"));}
- assert.equal(registry.profiles().filter(p=>p.id==="flash-structured").length,1);assert.equal(registry.profiles()[0].adapter.revision,"flash-structured.v4");
+ for(const revision of ["flash-structured.v2","flash-structured.v3","flash-structured.v4","flash-structured.v5"]){const adapter=registry.resolve({adapter:{id:"flash-structured",revision}} as any)!;assert.ok(adapter);assert.equal(adapter.capabilities.actions.includes("read_observation"),["flash-structured.v4","flash-structured.v5"].includes(revision));}
+ assert.equal(registry.profiles().filter(p=>p.id==="flash-structured").length,1);assert.equal(registry.profiles()[0].adapter.revision,"flash-structured.v5");
  assert.equal(nativeTools({capabilities:["read_observation"]} as any,{observationTargets:{any:{}}} as any,false).some(tool=>tool.name==="read_observation"),false);
 });
 test("server binds original artifact, variable set and digest; changed model grant or expanded variables cannot reuse it",async t=>{
@@ -106,6 +106,7 @@ test("cancelled operation keeps the late original read receipt without reopening
 test("ordinary previousTaskId never exports protected observation answer text, while public parent history is kept",async()=>{
  const id=randomUUID(),conversationId=randomUUID(),protectedResult={message:"PRIVATE_VALUE_COUNT_927",answerNotes:{references:[{kind:"asset",id:"observation:any",evidenceLevel:"observation-file"}]}};
  assert.equal(protectedObservationHistory({},protectedResult),true);
+ assert.equal(protectedObservationHistory({serverExecutorInput:{selectedContext:{observationHistory:[{evidence:{}}]}}},{}),true);
  const tasks={get:async()=>({status:"complete",body:JSON.stringify({conversationId,query:"原观测问题"})}),workspaceDiscoveryArchive:async()=>undefined,terminal:async()=>({result:protectedResult})};
  const sources=await executorAuthorizedSources({} as any,tasks as any,conversationId,id);assert.deepEqual(sources.history,[]);assert.ok(!JSON.stringify(sources).includes("PRIVATE_VALUE"));
  const publicTasks={...tasks,terminal:async()=>({result:{message:"公开目录说明"}})};
