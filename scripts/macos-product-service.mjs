@@ -67,9 +67,11 @@ function inheritedSandbox(label){
   if(!existsSync(file(label)))return;
   validPrivate(file(label));
   const args=JSON.parse(execFileSync("/usr/bin/plutil",["-extract","ProgramArguments","json","-o","-",file(label)],{encoding:"utf8"}));
-  if(!Array.isArray(args)||args[0]!=="/usr/bin/sandbox-exec"||args[1]!=="-p"||typeof args[2]!=="string"||!args[2].trim())
-    throw Error("现有应用启动项缺少可保留的隔离配置。");
-  return args[2];
+  const directory=execFileSync("/usr/bin/plutil",["-extract","WorkingDirectory","raw","-o","-",file(label)],{encoding:"utf8"}).trim();
+  const profile=Array.isArray(args)&&(args[0]==="/usr/bin/sandbox-exec"&&args[1]==="-p"
+    ? args[2] : args[1]===path.join(directory,"scripts/macos-native-supervisor.mjs") ? args[3] : undefined);
+  if(typeof profile!=="string"||!profile.trim())throw Error("现有应用启动项缺少可保留的隔离配置。");
+  return profile;
 }
 function applicationPath(candidate){
   if(!candidate||!path.isAbsolute(candidate))throw Error("发布目录和数据目录须为绝对路径。");
@@ -236,7 +238,7 @@ if(action==="install"){
   ].join("\n");
   const runtimeLabel=applicationLabels[2];
   const previousProfile=inheritedSandbox(runtimeLabel)??inheritedSandbox(labels.app);
-  const app=["/usr/bin/sandbox-exec","-p",previousProfile??profile,node,"--env-file="+config,path.join(release,"scripts/launch.mjs")];
+  const roleArgs=[node,"--env-file="+config,path.join(release,"scripts/launch.mjs")];
   const previousAppEnvironment=appEnvironment(applicationLabels[2]);
   const legacyEnvironment=appEnvironment(labels.app);
   const haveStorage=!!registered(labels.db)&&!!registered(labels.objects);
@@ -255,13 +257,19 @@ if(action==="install"){
   for (const name of ["ONEEARTH_RUNTIME_PORT","ONEEARTH_RUNTIME_URL","ONEEARTH_DISCOVERY_RECOVERY_TOKEN"]) delete previous[name];
   const environment={...env,...previous,ONEEARTH_PORT:"5474",ONEEARTH_DISCOVERY_PORT:"5475",
     ONEEARTH_SPATIAL_PORT:"5476",ONEEARTH_DATA_DIR:data,ONEEARTH_DIST_DIR:path.join(release,"dist"),ONEEARTH_HOST:"127.0.0.1"};
+  const flags={...parseEnv(readFileSync(config,"utf8")),...environment};
+  const nativeState=flags.ONEEARTH_NATIVE_STATE_DIR;
+  if(nativeState){applicationPath(nativeState);validPrivate(nativeState);}
+  const sandbox=previousProfile??profile;
   const savedRecoveryToken = appEnvironment(applicationLabels[3]).ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
   const recoveryToken = savedRecoveryToken || randomBytes(32).toString("base64url");
   const jobs = applicationRoles.map(({role,label})=>{
     const roleEnvironment = {...environment};
     if (role==="worker" || role==="discovery") roleEnvironment.ONEEARTH_DISCOVERY_RECOVERY_TOKEN = recoveryToken;
     if (role==="worker") roleEnvironment.ONEEARTH_OBSERVATION_COORDINATOR = String(label===applicationLabels[3]);
-    return {label,content:jobContent(label,release,[...app,role],roleEnvironment)};
+    const supervised=nativeState&&(role==="workbench"||role==="worker");
+    const launcher=supervised?[node,path.join(release,"scripts/macos-native-supervisor.mjs"),nativeState,sandbox]:["/usr/bin/sandbox-exec","-p",sandbox];
+    return {label,content:jobContent(label,release,[...launcher,...roleArgs,role],roleEnvironment)};
   });
   await requireCompatibleRuntime(jobs);
   await requireIdleQueues();

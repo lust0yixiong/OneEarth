@@ -24,6 +24,7 @@ export function nativeBinaryDigest(path:string){
 export function nativeAvailability(config:NativeExecutorConfig):{available:boolean;reason?:string}{
  try{
   if(process.platform!=="darwin")return {available:false,reason:"当前原生适配器需要已验收的 macOS 隔离进程环境。"};
+  if(process.env.ONEEARTH_NATIVE_BROKER_REQUIRED==="true"&&(!process.env.ONEEARTH_NATIVE_BROKER_SOCKET||!process.env.ONEEARTH_NATIVE_BROKER_KEY))return {available:false,reason:"本机原生执行器启动监督器未就绪。"};
   if(!config.stateRoot||!isAbsolute(config.stateRoot))return {available:false,reason:"本机原生执行器尚未配置隔离状态目录。"};
   const root=realpathSync(config.stateRoot),state=lstatSync(config.stateRoot);
   if(!state.isDirectory()||state.isSymbolicLink()||state.mode&0o077||process.getuid&&state.uid!==process.getuid()||root===homedir()||[".codex",".claude","Library/Keychains"].some(part=>root===join(homedir(),part)||root.startsWith(join(homedir(),part)+"/")))return {available:false,reason:"原生执行器需要独立、仅服务账号可读写的状态目录。"};
