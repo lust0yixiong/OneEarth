@@ -35,7 +35,7 @@ request=$(jq -n --arg thread "$thread_id" --arg run "$run_id" --arg turn "$turn_
           citation: null,
           selection: null
         },
-        config: {executor: "codex", provider: "deepseek", model: "deepseek-flash"}
+        executorSelection: {executorId: "oneearth", modelServiceId: "deepseek", modelId: "deepseek-flash"}
       }
     }
   }
@@ -49,7 +49,7 @@ post_run "$request"
 ```
 
 - `threadId` 对应会话。每次新运行用新的 `runId` 和末条用户消息 ID，分别对应任务和用户轮次。三者均使用小写 UUID。
-- 用户问题来自最后一条 `role: "user"` 消息，最长 4,000 字符。业务上下文与模型配置放在 `forwardedProps.oneearth.submission`。先前的对话由服务端从同会话的持久记录读取。
+- 用户问题来自最后一条 `role: "user"` 消息，最长 4,000 字符。业务上下文与新轮执行器和模型选择放在 `forwardedProps.oneearth.submission`。可选项及错误码见[运行时与执行器契约](运行时与执行器-接口.md#执行器和模型选择)。旧客户端仍可发送 `config`。先前的对话由服务端从同会话的持久记录读取。
 - 提交 JSON 请求体上限为 256 KiB。普通 Chat 可用空 `tools`。需要地图动作时使用[工作台工具声明](../src/domain/native-workspace-tool.ts)和[地图回执契约](架构与接口现状.md#原生-ag-ui)。[请求解析](../server/ag-ui-input.ts) · [业务校验](../server/runtime-input.ts) · [请求体限制](../server/runtime-api-service.ts)
 
 ## 读取 SSE

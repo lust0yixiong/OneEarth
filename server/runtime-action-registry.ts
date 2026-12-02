@@ -1,4 +1,5 @@
-import type {ChatModel} from "../src/domain/chat-model";
+import {chatExecutorLabels,type ChatExecutorSelection} from "../src/domain/chat-executor-selection";
+import {validChatModel,type ChatModel} from "../src/domain/chat-model";
 import type {RuntimeExecutorCapabilities,RuntimeExecutorProfile} from "../src/domain/runtime-executor-capabilities";
 import type {RuntimeActionAdapter,RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import type {ExecutorBinding} from "./runtime-action-domain";
@@ -28,18 +29,39 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
 export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[]){
  const keys=new Set<string>();for(const adapter of adapters){const key=adapter.capabilities.identity.id+":"+adapter.capabilities.identity.revision;if(keys.has(key))throw Error("Duplicate runtime adapter revision.");keys.add(key);}
  const resolve=(binding:ExecutorBinding)=>adapters.find(a=>a.capabilities.identity.revision===binding.adapter.revision&&a.capabilities.identity.id===(binding.adapter.id??(binding.adapter.revision===runtimeActionAdapterRevision?"flash-structured":undefined)));
+ const registered=adapters.filter(a=>![runtimeActionAdapterRevision,"flash-structured.v3"].includes(a.capabilities.identity.revision)).flatMap(adapter=>{
+  const c=adapter.capabilities;
+  const executorId=c.transport==="flash-structured"?"oneearth":c.executor;
+  const modelServiceId=c.transport==="flash-structured"?"deepseek":c.executor==="codex"?"openai":"anthropic";
+  return c.models.flatMap((model,index)=>{
+   const config:ChatModel={executor:c.executor,provider:c.transport==="flash-structured"?"deepseek":"native",model,adapterId:c.identity.id};
+   const selection:ChatExecutorSelection={executorId,modelServiceId,modelId:model};
+   if(!model||!validChatModel(config)||!adapter.accepts(config))return [];
+   return [{adapter,config,selection,id:index===0?c.identity.id:c.identity.id+":"+model}];
+  });
+ });
+ function unsupported(){
+  return new AgUiInputError("所选执行器与模型组合尚未注册，请选择可用组合。",422,"EXECUTOR_COMBINATION_UNSUPPORTED");
+ }
  function select(config:ChatModel){
   const matches=adapters.filter(a=>a.accepts(config)&&a.capabilities.models.includes(config.model)&&(!config.adapterId||a.capabilities.identity.id===config.adapterId));
-  if(matches.length!==1)throw new AgUiInputError("所选执行器与模型组合尚未注册，请选择可用组合。",422,"EXECUTOR_COMBINATION_UNSUPPORTED");
+  if(matches.length!==1)throw unsupported();
   const adapter=matches[0],availability=adapter.available();if(!availability.available)throw new AgUiInputError(availability.reason??"所选执行器当前不可用。",422,"EXECUTOR_ADAPTER_UNAVAILABLE");
   return adapter;
  }
- function profiles():RuntimeExecutorProfile[]{return adapters.filter(a=>![runtimeActionAdapterRevision,"flash-structured.v3"].includes(a.capabilities.identity.revision)).map(adapter=>{
-  const c=adapter.capabilities,state=adapter.available();return {id:c.identity.id,label:c.transport==="flash-structured"?"Flash 结构化执行器":c.executor==="codex"?"Codex 原生执行器":"Claude Code 原生执行器",
-   config:{executor:c.executor,provider:c.transport==="flash-structured"?"deepseek":"native",model:c.models[0],adapterId:c.identity.id},adapter:c.identity,
+ function configForSelection(selection:ChatExecutorSelection):ChatModel {
+  const matches=registered.filter(row=>row.selection.executorId===selection.executorId&&row.selection.modelServiceId===selection.modelServiceId&&row.selection.modelId===selection.modelId);
+  if(matches.length!==1)throw unsupported();
+  const config={...matches[0].config};
+  select(config);
+  return config;
+ }
+ function profiles():RuntimeExecutorProfile[]{return registered.map(({adapter,config,selection,id})=>{
+  const c=adapter.capabilities,state=adapter.available();
+  return {id,label:chatExecutorLabels[selection.executorId],config:{...config},selection:{...selection},adapter:c.identity,
    availability:{state:state.available?"available":"unavailable",...(state.reason?{reason:state.reason}:{})},capabilities:c.actions,inputKinds:c.inputs,recoveryMode:c.recovery,stopMode:c.stop,usageSource:c.usage,
    testScope:"隔离固定回环验证；"+(c.inputs.includes("attachments")?"附件支持明确时间条件与经服务端核对的数据集目录元数据；"+(c.actions.includes("read_observation")?"观测原件按当前授权和实际读回执提供；":""):"附件未注册；")+"真实供应商用量另行验收"};
  });}
- return {resolve,select,profiles};
+ return {resolve,select,profiles,configForSelection};
 }
 export type RuntimeActionRegistry=ReturnType<typeof createRuntimeActionRegistry>;

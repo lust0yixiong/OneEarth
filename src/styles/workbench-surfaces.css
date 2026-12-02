@@ -337,6 +337,16 @@
   color: #fff;
 }
 
+.runtime-executor-settings .runtime-executor-capabilities { margin: 4px 0 14px; }
+.runtime-executor-settings .runtime-executor-capabilities p { margin: 0 0 4px; }
+.runtime-executor-settings summary { cursor: pointer; }
+.settings-page .runtime-executor-settings .settings-save:enabled:hover { background: var(--workbench-action); }
+.settings-page .runtime-executor-settings .settings-save:disabled {
+  background: var(--workbench-control);
+  color: var(--workbench-secondary);
+  cursor: default;
+}
+
 .app :is(.data-access-view, .cases-view, .strike-case, .grid-data-popover, .grid-policy-popover, .globe-layer-menu, .about-popover)
   :is(button, a, select, input):focus-visible,
 .settings-page :is(button, a, select, input, textarea):focus-visible,

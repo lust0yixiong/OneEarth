@@ -1,3 +1,4 @@
+import {readChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {isDeepStrictEqual} from "node:util";
 import {nativeWorkspaceTool,nativeWorkspaceToolName} from "../src/domain/native-workspace-tool";
 import type {AgUiWorkspaceReply} from "./postgres-ag-ui-workspace";
@@ -58,10 +59,13 @@ export function readAgUiInput(raw:unknown){
  const latest=run.messages.at(-1),submission=readOneEarthAgUiSubmission(run.forwardedProps);
  if(latest?.role!=="user"||typeof latest.content!=="string"||!taskIdPattern.test(latest.id)||!latest.content.trim()||!submission)
   throw new AgUiInputError("请提交实际用户消息与 OneEarth 工作台输入。");
- const allowed=new Set(["context","config","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
+ const allowed=new Set(["context","config","executorSelection","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
  if(Object.keys(submission).some(key=>!allowed.has(key)))throw new AgUiInputError("工作台输入含未登记的字段。");
- const {workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
+ const {executorSelection:rawExecutorSelection,workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
   discoveryAction:rawDiscoveryAction,discoveryReference:rawDiscoveryReference,discoveryRunReference:rawRunReference,clarificationReference:rawClarificationReference,answerReferenceSources:rawAnswerSources,...turnSubmission}=submission;
+ const executorSelection=readChatExecutorSelection(rawExecutorSelection);
+ if(rawExecutorSelection!==undefined&&(!executorSelection||resume||Object.hasOwn(submission,"config")))
+  throw new AgUiInputError("新轮须提交唯一的执行器与模型选择，续接沿用原轮。",400,"EXECUTOR_SELECTION_INVALID");
  const answerReferenceSources=readAnswerReferenceSources(rawAnswerSources);
  if(answerReferenceSources&&resume)throw new AgUiInputError("续接使用原轮已核对的出处。");
  const discoveryRunReference=readWorkspaceDiscoveryRunReference(rawRunReference);
@@ -108,11 +112,11 @@ export function readAgUiInput(raw:unknown){
   if(!taskIdPattern.test(message.id)||message.id!==message.id.toLowerCase()||call.function.name!==nativeWorkspaceToolName||call.id!=="workspace:"+message.id||call.function.arguments.length>32768||!result||typeof result.content!=="string"||result.content.length>4096||run.messages.indexOf(result)<=run.messages.indexOf(message)||run.messages.indexOf(result)>=run.messages.length-1)throw new AgUiInputError("工具结果必须引用原助手调用并位于新的实际用户消息之前。");
   workspaceReplies.push({runId:message.id,call,message:result});
  }
- const identity=resume||workspaceTool||workspaceReplies.length||research||researchAction||pageHash||discovery||discoveryRunReference||answerReferenceSources
-   ?{body,...(resume?{resume}:{}),...(workspaceTool?{workspaceTool:true}:{}),...(workspaceReplies.length?{workspaceReplies}:{}),
+ const identity=executorSelection||resume||workspaceTool||workspaceReplies.length||research||researchAction||pageHash||discovery||discoveryRunReference||answerReferenceSources
+   ?{body,...(executorSelection?{executorSelection}:{}),...(resume?{resume}:{}),...(workspaceTool?{workspaceTool:true}:{}),...(workspaceReplies.length?{workspaceReplies}:{}),
      ...(research?{research}:{}),...(researchAction?{researchAction}:{}),...(pageHash?{pageHash}:{}),
      ...(discovery?{discovery}:{}),...(discoveryRunReference?{discoveryRunReference}:{}),...(clarificationReference?{clarificationReference}:{}),...(answerReferenceSources?{answerReferenceSources}:{})}:body;
  if(body.context?.workspaceCollectionReference&&body.context.workspaceCollection)throw new AgUiInputError("只能提交一份原工作台资料集合。");
  const fingerprint=createHash("sha256").update(JSON.stringify(canonical(identity))).digest("hex");
- return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
+ return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,executorSelection,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
 }

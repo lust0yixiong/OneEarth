@@ -1,3 +1,4 @@
+import type {ChatExecutorSelection} from "./chat-executor-selection";
 import type {ChatModel} from "./chat-model";
 import type {RuntimeActionCapability} from "./runtime-action";
 
@@ -20,7 +21,7 @@ export type RuntimeExecutorCapabilities={
  maxPresentCataloguePerPhase:number;
 };
 export type RuntimeExecutorAvailability={capabilities:RuntimeExecutorCapabilities;available:boolean;reason?:string};
-export type RuntimeExecutorProfile={id:string;label:string;config:ChatModel;adapter:RuntimeExecutorIdentity;
+export type RuntimeExecutorProfile={id:string;label:string;config:ChatModel;selection:ChatExecutorSelection;adapter:RuntimeExecutorIdentity;
  availability:{state:"available"|"unavailable"|"unsupported";reason?:string};
  capabilities:RuntimeActionCapability[];inputKinds:RuntimeExecutorInputKind[];
  recoveryMode:RuntimeExecutorCapabilities["recovery"];stopMode:RuntimeExecutorCapabilities["stop"];

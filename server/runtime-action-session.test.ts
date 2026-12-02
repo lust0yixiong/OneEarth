@@ -56,7 +56,7 @@ test("human confirmation keeps immutable executor origin, claims once and grants
   assert.doesNotMatch(JSON.stringify(card),/binding|accessHash|budgetOwner/u);
   const childId=randomUUID(),childKey="b".repeat(64),payload=choice==="text"?{text:"不要，改为另一范围"}:choice.endsWith("-text")?{optionId:choice.split("-")[0],text:"先不要执行，保留页面，只查公开资料"}:{optionId:choice};
   const resume:AgUiResume={interruptId:id,status:choice==="cancel"?"cancelled":"resolved",operation:{operationId:op.operationId,stepId:step!.stepId},...(choice!=="cancel"?{payload}:{})};
-  const child:RuntimeTurnInput={...body,turnId:randomUUID(),previousTaskId:id,query:choice.endsWith("-text")?(choice.startsWith("approve")?"确认执行":"不执行")+"\n先不要执行，保留页面，只查公开资料":choice==="approve"?"确认执行":choice==="decline"?"不执行":"不要，改为另一范围"};delete child.serverRuntimeAction;
+  const child:RuntimeTurnInput={...body,config:{executor:"claude",provider:"native",model:"claude-sonnet-4-6",adapterId:"claude-code-native"},turnId:randomUUID(),previousTaskId:id,query:choice.endsWith("-text")?(choice.startsWith("approve")?"确认执行":"不执行")+"\n先不要执行，保留页面，只查公开资料":choice==="approve"?"确认执行":choice==="decline"?"不执行":"不要，改为另一范围"};delete child.serverRuntimeAction;
   const pending=await inventory.read(id,op.operationId,key);assert.equal(pending?.steps[0].interruptId,id);assert.equal(pending?.steps[0].interruptStatus,"pending");
   await assert.rejects(bindAgUiResume(tasks,{...child,conversationId:randomUUID()},resume),/会话|一致|找不到/u);
   await assert.rejects(bindAgUiResume(tasks,child,{...resume,operation:{operationId:op.operationId,stepId:randomUUID()}}),/步骤|一致|找不到/u);
@@ -70,7 +70,8 @@ test("human confirmation keeps immutable executor origin, claims once and grants
   await assert.rejects(tasks.operations.transaction(tx=>bindRuntimeActionResume(tx,resumed,resume,undefined)),/权限/u);
   await assert.rejects(tasks.operations.transaction(tx=>bindRuntimeActionResume(tx,resumed,resume,"c".repeat(64))),/权限/u);
   const bound=await tasks.operations.transaction(tx=>bindRuntimeActionResume(tx,resumed,resume,key));assert.ok(bound?.serverRuntimeAction);
-  assert.deepEqual(bound!.serverRuntimeAction!.binding,binding);
+  assert.deepEqual(bound.config,binding.config);
+  assert.deepEqual(bound.serverRuntimeAction.binding,binding);
   await tasks.chat.admit(childId,bound!,20,{threadId:conversationId,turnId:bound!.turnId,fingerprint:childId,resume},undefined,undefined,{accessHash:executorAccessHash(childKey),sources:[],parentRunId:id});
   const childIndex=await inventory.list(childId,childKey);assert.equal(childIndex?.runtimeOperations[0].operationId,op.operationId);
   assert.equal(await inventory.list(childId,key),undefined);

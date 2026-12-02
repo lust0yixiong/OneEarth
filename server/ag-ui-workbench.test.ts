@@ -12,6 +12,7 @@ import {EventSchema} from "@ag-ui/core/schemas";
 import {postgresTaskStore} from "./postgres-task-store";
 import {productDatabase} from "./product-database";
 import {agUiWorkbench} from "./ag-ui-workbench";
+import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-action-registry";
 import {prepareRuntimeChat} from "./runtime-chat-turn";
 import {taskRoutes} from "./task-store";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
@@ -45,7 +46,10 @@ test("native AG-UI normal HTTP + PG + pinned public Flash text: incremental, att
  });upstream.listen(0,"127.0.0.1");await once(upstream,"listening");const upstreamAddress=upstream.address();assert.ok(upstreamAddress&&typeof upstreamAddress!=="string");
  https.request=((options:any,callback:any)=>{assert.equal(options.hostname,"api.deepseek.com");assert.equal(options.path,"/responses");return http.request({...options,protocol:"http:",hostname:"127.0.0.1",port:upstreamAddress.port},callback);}) as typeof https.request;
  const services={tasks,push:{latest:()=>({records:[]})},coverage:async()=>undefined,researchRegionService:{locate:async()=>null},adminBoundaryDir:"",canonicalCache:new Map()} as unknown as RuntimeServices;
- const app=express();app.use(express.json());const native=await agUiWorkbench(app,tasks,(id,body)=>prepareRuntimeChat(services,id,body,c=>tasks.chat.latestCompleted(c),{publicAnswer:true}));
+ const {configForSelection}=createRuntimeActionRegistry(flashRuntimeActionAdapters());
+ const app=express();app.use(express.json());const native=await agUiWorkbench(app,tasks,
+  (id,body)=>prepareRuntimeChat(services,id,body,c=>tasks.chat.latestCompleted(c),{publicAnswer:true}),
+  undefined,undefined,undefined,false,undefined,undefined,undefined,undefined,undefined,configForSelection);
  taskRoutes(app,"/api/tasks",tasks,()=>undefined,{researchRecords:true,onCancelled:id=>native.cancel(id)});
  const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const base="http://127.0.0.1:"+address.port;
  t.after(async()=>{hold.resolve();await native.close();server.closeAllConnections();upstream.closeAllConnections();await Promise.all([new Promise<void>(r=>server.close(()=>r())),new Promise<void>(r=>upstream.close(()=>r()))]);await closeRuntimeModelCapacity();await tasks.close();await audit.end();https.request=old.request;if(old.path===undefined)delete process.env.PATH;else process.env.PATH=old.path;for(const [key,value] of [["ONEEARTH_RUNTIME_DATABASE_URL",old.runtime],["DEEPSEEK_API_KEY",old.key]])if(value===undefined)delete process.env[key!];else process.env[key!]=value;});
@@ -53,10 +57,16 @@ test("native AG-UI normal HTTP + PG + pinned public Flash text: incremental, att
  const input=(query:string,id=randomUUID(),submission:Record<string,unknown>={})=>({protocolVersion:"1.0",runId:id,threadId:thread,messages:[{id:randomUUID(),role:"user",content:query}],tools:[],context:[],state:{},forwardedProps:{oneearth:{version:1,submission:{context,config,...submission}}}});
  const post=(body:unknown)=>fetch(base+"/api/ag-ui",{method:"POST",headers:{"Content-Type":"application/json",Accept:"text/event-stream"},body:JSON.stringify(body)});
  async function until(check:()=>Promise<boolean>){for(let i=0;i<100;i++){if(await check())return;await new Promise(r=>setTimeout(r,20));}assert.fail("original run did not settle");}
- const plain=input("说明一下当前界面。"),stream=events(await post(plain));const seen:any[]=[];
+ const executorSelection={executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"};
+ const unsupported=input("不兼容的组合",randomUUID(),{config:undefined,executorSelection:{...executorSelection,executorId:"codex"}});
+ const refused=await post(unsupported);assert.equal(refused.status,422);assert.equal((await refused.json()).code,"EXECUTOR_COMBINATION_UNSUPPORTED");
+ assert.equal(await tasks.get(unsupported.runId),undefined);assert.equal(calls,0);
+ const plain=input("说明一下当前界面。",randomUUID(),{config:undefined,executorSelection}),stream=events(await post(plain));const seen:any[]=[];
  for await(const event of stream){seen.push(event);if(event.type==="TEXT_MESSAGE_CONTENT"&&seen.filter(e=>e.type==="TEXT_MESSAGE_CONTENT").length===1){assert.equal((await tasks.get(plain.runId))?.status,"running");assert.equal(calls,2);assert.equal((await post(plain)).status,409);hold.resolve();}}
  assert.equal(seen[0].type,"RUN_STARTED");assert.equal(seen.at(-1).type,"RUN_FINISHED");assert.equal(seen.filter(e=>e.type==="TEXT_MESSAGE_START").length,1);assert.equal(seen.filter(e=>e.type==="TEXT_MESSAGE_END").length,1);
  const text=seen.filter(e=>e.type==="TEXT_MESSAGE_CONTENT").map(e=>e.delta).join("");const record=await (await fetch(base+"/api/tasks/"+plain.runId+"/record")).json();assert.equal(record.id,plain.runId);assert.equal(record.turnId,plain.messages[0].id);assert.equal(record.conversationId,thread);assert.equal(record.result.message,text);assert.equal(seen.at(-1).result.oneearth.response.message,text);assert.equal(seen.at(-1).result.oneearth.messageId,plain.runId);assert.doesNotMatch(JSON.stringify(seen),/NOT_A_PUBLIC_ANSWER|"decide"|CONTROLLED_NON_SECRET_KEY|skills_instructions|environment_context/);
+ assert.deepEqual(JSON.parse((await tasks.get(plain.runId))!.body).config,
+  {executor:"codex",provider:"deepseek",model:"deepseek-flash",adapterId:"flash-structured"});
  assert.equal((await post(plain)).status,409);assert.equal(calls,2);assert.equal((await post({...plain,messages:[{...plain.messages[0],content:"another input"}]})).status,409);
  const bad=input("invalid");bad.forwardedProps.oneearth.submission.context={} as any;assert.equal((await post(bad)).status,400);assert.equal(await tasks.get(bad.runId),undefined);assert.equal(calls,2);
  // Same backend, explicitly saved original source. No new reading or discovery.

@@ -14,9 +14,25 @@ const input=():RuntimeActionAdapterInput=>({binding,context:{operationId:id,step
 test("registry resolves exact old Flash binding without confusing UI Codex with native",()=>{
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters());assert.equal(registry.resolve({...binding,adapter:{kind:"codex",revision:"flash-structured.v2"}})?.capabilities.transport,"flash-structured");
  assert.equal(registry.resolve({...binding,adapter:{kind:"codex",id:"codex-native",revision:"flash-structured.v2"}}),undefined);
- const profile=registry.profiles()[0];assert.equal(profile.label,"Flash 结构化执行器");assert.equal(profile.config.adapterId,profile.id);assert.doesNotMatch(JSON.stringify(profile),/endpoint|privatehash|binaryPath|binarySha/);
+ const profile=registry.profiles()[0];assert.equal(profile.label,"OneEarth 内置执行器");assert.equal(profile.config.adapterId,profile.id);assert.doesNotMatch(JSON.stringify(profile),/endpoint|privatehash|binaryPath|binarySha/);
  assert.throws(()=>registry.select({executor:"codex",provider:"native",model:"unregistered"}),/未注册/);
  assert.throws(()=>registry.select({...binding.config,adapterId:"codex-native"}),/未注册/);
+});
+test("canonical selections bind the registered adapter and never cross model-service constraints",()=>{
+ const flash=flashRuntimeActionAdapters().map(adapter=>({...adapter,available:()=>({available:true})}));
+ const latest=flash.find(adapter=>adapter.capabilities.identity.revision==="flash-structured.v4")!;
+ const codex:typeof latest={...latest,capabilities:{...latest.capabilities,identity:{id:"codex-native",revision:"codex-native.v1"},transport:"codex-app-server",models:["first","second"]},
+  accepts:config=>config.executor==="codex"&&config.provider==="native",available:()=>({available:true})};
+ const registry=createRuntimeActionRegistry([...flash,codex]);
+ const selection={executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"} as const;
+ assert.equal(registry.select(registry.configForSelection(selection)),latest);
+ assert.equal(registry.resolve(binding)?.capabilities.identity.revision,"flash-structured.v3");
+ assert.deepEqual(registry.profiles().map(row=>row.selection.modelId),["deepseek-flash","first","second"]);
+ const nativeConfig=registry.configForSelection({executorId:"codex",modelServiceId:"openai",modelId:"second"});
+ assert.equal(nativeConfig.model,"second");assert.equal(registry.select(nativeConfig),codex);
+ assert.throws(()=>registry.configForSelection({...selection,executorId:"codex"}),{code:"EXECUTOR_COMBINATION_UNSUPPORTED"});
+ const unavailable=createRuntimeActionRegistry([{...latest,available:()=>({available:false,reason:"服务端未配置"})}]);
+ assert.throws(()=>unavailable.configForSelection(selection),{code:"EXECUTOR_ADAPTER_UNAVAILABLE",message:"服务端未配置"});
 });
 test("new internal read protocol cannot change old v2 decision parser",()=>{
  const raw=JSON.stringify({kind:"read_receipts",references:[{phase:1,operationIds:[receipt.operationId]}]});assert.throws(()=>readRuntimeActionDecision(raw));

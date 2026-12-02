@@ -1,3 +1,5 @@
+import {readChatExecutorSelection, type ChatExecutorSelection} from "./chat-executor-selection";
+
 export interface ChatModel {
   executor: "codex" | "claude";
   model: string;
@@ -30,22 +32,39 @@ export function validChatModel(value: unknown): value is ChatModel {
     typeof v.model === "string" && /^(?:[a-zA-Z0-9][a-zA-Z0-9_./:\[\]-]{0,99})?$/.test(v.model);
 }
 const key = "oneearth.chat-model.v1";
-export function readChatModel(): ChatModel {
-  try {
-    const stored = JSON.parse(localStorage.getItem(key) || "null");
-    return validChatModel(stored) ? resolvedChatModel(stored) : defaultChatModel;
-  } catch { return defaultChatModel; }
+function readStoredChatConfig(): unknown {
+  try { return JSON.parse(localStorage.getItem(key) || "null"); }
+  catch { return null; }
 }
+
+export function readChatModel(): ChatModel {
+  const stored = readStoredChatConfig();
+  if (!validChatModel(stored)) return defaultChatModel;
+  const {executorSelection: _selection, ...legacy} = stored as ChatModel & {executorSelection?: ChatExecutorSelection};
+  return resolvedChatModel(legacy);
+}
+
+export function readSavedChatExecutorSelection(): ChatExecutorSelection | undefined {
+  const stored = readStoredChatConfig();
+  if (validChatModel(stored) && "executorSelection" in stored)
+    return readChatExecutorSelection(stored.executorSelection);
+}
+
+export function chatExecutorSubmission(resume: boolean): {config: ChatModel} | {executorSelection: ChatExecutorSelection} {
+  const selection = !resume && readSavedChatExecutorSelection();
+  return selection ? {executorSelection: selection} : {config: readChatModel()};
+}
+
 export function rememberedModel(executor: ChatModel["executor"]): string {
   try {
     const stored = localStorage.getItem(key+"."+executor);
     return resolvedChatModel({executor,model:validChatModel({executor,model:stored}) ? stored! : ""}).model;
   } catch { return resolvedChatModel({executor,model:""}).model; }
 }
-export function saveChatModel(value: ChatModel, models: Record<ChatModel["executor"],string>) {
+export function saveChatModel(value: ChatModel, models: Record<ChatModel["executor"],string>, selection?: ChatExecutorSelection) {
   if(!value.provider || value.provider==="native")localStorage.setItem(key+"."+value.executor,models[value.executor]);
   localStorage.setItem(key+"."+value.executor+"."+(value.provider || "native"),JSON.stringify(value));
-  localStorage.setItem(key, JSON.stringify(value));
+  localStorage.setItem(key, JSON.stringify(selection ? {...value, executorSelection: selection} : value));
 }
 
 export function rememberedService(executor:ChatModel["executor"],provider:ChatModel["provider"]):ChatModel {

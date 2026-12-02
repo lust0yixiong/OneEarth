@@ -55,7 +55,7 @@ import {readWorkspaceToolRecord,workspaceActionFields} from "./native-workspace-
 import {nativeAgUiPath,readOneEarthAgUiInterruptRecord,type OneEarthAgUiInterruptRecord,type OneEarthAgUiResumePayload,type OneEarthQuestionCheckResumePayload} from "./native-ag-ui";
 import {mergeTaskLifecycle,readCancelledTaskLifecycle,type TaskLifecycle} from "./task-lifecycle-client";
 import {loadDeepSeekTools} from "./deepseek-tools";
-import { readChatModel } from "./chat-model";
+import { chatExecutorSubmission } from "./chat-model";
 import {geoBounds,geoCentroid} from "d3-geo";
 import {checkedScenes} from "./product-distribution";
 import {validWindow,windowFilters} from "./time-window";
@@ -2349,7 +2349,7 @@ function useWorkspaceValue(initialState: State) {
         patch({error:"此轮使用旧浏览器研究范围，请采用或重新选择范围后再发问。"});
         return;
       }
-      const submission = {context:attempt.context,config:readChatModel(),previousTaskId:parentRun?.runId ?? previousTaskId,
+      const submission = {context:attempt.context,...chatExecutorSubmission(!!resume),previousTaskId:parentRun?.runId ?? previousTaskId,
         workspaceResearch:attempt.workspaceResearch,workspaceResearchAction:attempt.workspaceResearchAction,
         ...(resume && parentInterrupt?.operation ? {operationReply:parentInterrupt.operation} : {})};
       const workspaceKey=(state:State)=>attempt.context.browserTurnFrame

@@ -110,3 +110,18 @@ test("clarification parent capability is scoped to the exact interrupt, fingerpr
  const {resume:_resume,...noResume}=wire;assert.throws(()=>readAgUiInput(noResume));
  const cancelled=readAgUiInput({...wire,resume:[{interruptId:parent,status:"cancelled"}]});assert.deepEqual(cancelled.clarificationReference,read.clarificationReference);
 });
+
+test("new executor selection has its own replay identity and cannot override a resume",()=>{
+ const wire=input(),{config,...context}=wire.forwardedProps.oneearth.submission;
+ const executorSelection={executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"};
+ const selected=(submission:unknown)=>({...wire,forwardedProps:{oneearth:{version:1,submission}}});
+ const request=selected({...context,executorSelection}),decoded=readAgUiInput(request);
+ assert.deepEqual(decoded.executorSelection,executorSelection);
+ assert.equal(Object.hasOwn(decoded.body,"config"),false);
+ assert.notEqual(decoded.fingerprint,readAgUiInput(wire).fingerprint);
+ assert.notEqual(decoded.fingerprint,readAgUiInput(selected({...context,executorSelection:{...executorSelection,modelId:"other"}})).fingerprint);
+ for(const invalid of [selected({...context,config,executorSelection}),selected({...context,executorSelection:{...executorSelection,adapterId:"flash-structured"}}),
+  {...request,resume:[{interruptId:randomUUID(),status:"cancelled"}]}])
+  assert.throws(()=>readAgUiInput(invalid),{code:"EXECUTOR_SELECTION_INVALID"});
+ assert.deepEqual(readAgUiInput(wire).body.config,config);
+});

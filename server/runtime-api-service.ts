@@ -142,7 +142,7 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
       }
       return prepareRuntimeChat(services,id,input,tasks.chat.latestCompleted,{publicAnswer:true,caseObservation,layerObservation});
     },
-      resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery,body=>!!runtimeActions?.enabled(body)||!!executorLoopForInput(adapters,body)?.adapter.capabilities?.approvedContext,tasks.operations,async(id,body)=>await runtimeActions?.recoverPlanning(id,body)||recoverProductPlanning(tasks,workspaceDiscovery,adapters,id,body));
+      resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery,body=>!!runtimeActions?.enabled(body)||!!executorLoopForInput(adapters,body)?.adapter.capabilities?.approvedContext,tasks.operations,async(id,body)=>await runtimeActions?.recoverPlanning(id,body)||recoverProductPlanning(tasks,workspaceDiscovery,adapters,id,body),runtimeActions?.configForSelection);
     stopWork.push(() => chat.close());
     cataloguePresentationRoutes(business,tasks.cataloguePresentation);
     agUiWorkspaceInventory(business, tasks, tasks.chat.agUiPendingWorkspaceCalls,

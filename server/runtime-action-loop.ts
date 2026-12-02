@@ -1,3 +1,4 @@
+import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {buildRuntimeWebTargets} from "./workspace-web-research";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
@@ -52,7 +53,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
  const inFlight=new Map<string,ExecutorBinding>();
  // postgresTaskStore completes runtime migrations under the shared startup lock.
  // Loop assembly must not reacquire schema locks after that transaction commits.
- const enabled=(body:RuntimeTurnInput)=>!!body.serverRuntimeAction||process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED==="true"&&process.env.ONEEARTH_ACTION_ADMISSION_ENABLED!=="false"&&!body.serverProductClarification;
+ const acceptingNewRuns=()=>process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED==="true"&&process.env.ONEEARTH_ACTION_ADMISSION_ENABLED!=="false";
+ const enabled=(body:RuntimeTurnInput)=>!!body.serverRuntimeAction||acceptingNewRuns()&&!body.serverProductClarification;
  const readCall=(session:string,phase:number)=>operations.transaction(async db=>(await db.query<Call>("SELECT input,decision,ready,error,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=$2",[session,phase])).rows[0]);
  async function sessionOps(session:string){
   return operations.transaction(async db=>{
@@ -301,7 +303,10 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();
   return run(id,body,phase+1,signal,true);
  }
- return {enabled,admission,profiles:()=>registry.profiles().map(profile=>process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED==="true"&&process.env.ONEEARTH_ACTION_ADMISSION_ENABLED!=="false"?profile:{...profile,availability:{state:"unavailable" as const,reason:"当前运行时暂停新执行器轮受理；已受理原轮继续使用原版本。"}}),
+ return {enabled,admission,configForSelection(selection:ChatExecutorSelection){
+  if(!acceptingNewRuns())throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
+  return registry.configForSelection(selection);
+ },profiles:()=>registry.profiles().map(profile=>acceptingNewRuns()?profile:{...profile,availability:{state:"unavailable" as const,reason:"当前运行时暂停新执行器轮受理；已受理原轮继续使用原版本。"}}),
  async stopRun(id:string,reason:"cancelled"|"lease-lost"|"shutdown"){
   const task=await tasks.get(id),body=task?JSON.parse(task.body) as RuntimeTurnInput:undefined,binding=body?.serverRuntimeAction?.binding;if(!binding)return;
   const adapter=registry.resolve(binding);if(!adapter?.stop)return;

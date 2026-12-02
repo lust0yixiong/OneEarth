@@ -1,3 +1,5 @@
+import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
+import type {ChatModel} from "../src/domain/chat-model";
 import {assertRuntimeFreshAdmissionOpen,RuntimeFreshAdmissionPaused} from "./runtime-fresh-admission";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import {bindRuntimeActionResume} from "./runtime-action-session";
@@ -41,7 +43,7 @@ import type {runtimeMapOperations} from "./runtime-map-operation";
 export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresChatMessages},prepare:(id:string,input:unknown,observation?:CaseObservationBinding,layerObservation?:LayerObservationBinding,operationKey?:string,sources?:ExecutorSourceRequest,pageHash?:string)=>Promise<ChatPreparation>,
  resolveObservation?:ResolveCaseObservation,resolveLayerObservation?:ResolveLayerObservation,workspaceResearch?:WorkspaceResearchStateStore,
  requireWorkspacePage=false,mapOperations?:Pick<ReturnType<typeof runtimeMapOperations>,"start">,
- workspaceDiscovery?:Pick<WorkspaceDiscovery,"admitInTransaction"|"readReference"|"authorizeArchive"|"authorityForReference">,productExecutor?:(body:RuntimeTurnInput)=>boolean,productOperations?:RuntimeOperationsStore,recovery?:(id:string,body:RuntimeTurnInput)=>Promise<boolean>){
+ workspaceDiscovery?:Pick<WorkspaceDiscovery,"admitInTransaction"|"readReference"|"authorizeArchive"|"authorityForReference">,productExecutor?:(body:RuntimeTurnInput)=>boolean,productOperations?:RuntimeOperationsStore,recovery?:(id:string,body:RuntimeTurnInput)=>Promise<boolean>,configForSelection?:(selection:ChatExecutorSelection)=>ChatModel){
  const {chat}=tasks;await chat.acquire(recovery);nativeWorkspaceReceiptRoutes(app,chat);let stopping=false;
  const active=new Map<string,{controller:AbortController;done:Promise<void>}>();
  function start(id:string,prepared:Exclude<ChatPreparation,{error:string}>,body:RuntimeTurnInput,pageHash:string|undefined){
@@ -133,6 +135,10 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
     res.status(409).set("Location","/api/tasks/"+id).json({error:same?"该运行已受理，请只读原状态与归档。":"该运行编号已用于另一份提交。",code:same?"RUN_ALREADY_ACCEPTED":"RUN_ID_CONFLICT"});return;
    }
    if(!resume)assertRuntimeFreshAdmissionOpen();
+   if(decoded.executorSelection){
+    if(!configForSelection)throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
+    decoded.body.config=configForSelection(decoded.executorSelection);
+   }
    if(!resume&&decoded.body.previousTaskId){
     const parent=await tasks.get(decoded.body.previousTaskId),parentBody=parent?JSON.parse(parent.body) as RuntimeTurnInput:undefined;
     if(parentBody?.serverRuntimeAction&&(await chat.agUiInterrupt(decoded.body.previousTaskId))?.status==="pending")throw new AgUiInputError("请明确回答或放弃原执行器确认卡。",409,"ACTION_CONFIRMATION_REQUIRED");
