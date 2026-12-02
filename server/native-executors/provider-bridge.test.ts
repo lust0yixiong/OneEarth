@@ -35,3 +35,39 @@ test("provider bridge rejects ungranted tool output before native execution and 
   assert.equal((await invoke()).status,502);assert.equal(bridge.observations[0].outcome,"unknown");assert.equal((await invoke()).status,400);assert.equal(calls,1);assert.equal(bridge.observations[0].inputTokens,undefined);
  }finally{await bridge.close();upstream.closeAllConnections();await new Promise<void>(resolve=>upstream.close(()=>resolve()));rmSync(directory,{recursive:true,force:true});}
 });
+
+test("vendored OpenScience conversion preserves allowed namespaced tool identities and rejects ungranted functions",async()=>{
+ const forwarded:any[]=[];
+ let allowed=true;
+ const upstream=createServer(async(req,res)=>{
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);
+  forwarded.push({route:req.url,request:JSON.parse(Buffer.concat(chunks).toString())});
+  const target=allowed?"oneearth__find_materials":"shell";
+  res.setHeader("content-type","application/json");
+  res.end(JSON.stringify({id:"chatcmpl-fixture",model:"user-glm",choices:[{finish_reason:"tool_calls",message:{role:"assistant",
+   tool_calls:[{id:"call_original",type:"function",function:{name:target,arguments:'{"query":"sample"}'}}]}}],usage:{prompt_tokens:20,completion_tokens:4}}));
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const {port}=upstream.address() as {port:number};
+ const directory=mkdtempSync(join(tmpdir(),"native-openscience-bridge-"));
+ const model={protocol:"chat-completions",modelId:"user-glm",endpoint:`http://127.0.0.1:${port}/api/paas/v4`,
+  token:"fixture-server-token",personal:true,allowedLocal:true} as RuntimeModel;
+ const bridge=await nativeProviderBridge(model,directory,new AbortController().signal,undefined,["find_materials"]);
+ try{
+  const post=()=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token,"content-type":"application/json"},
+   body:JSON.stringify({model:model.modelId,stream:false,input:"sample",tools:[{type:"namespace",name:"oneearth",
+    tools:[{type:"function",name:"find_materials",parameters:{type:"object"}}]},{type:"function",name:"shell"}]})});
+  const result=await post();
+  assert.equal(result.status,200);
+  const value=await result.json();
+  assert.deepEqual(value.output.find((item:any)=>item.type==="function_call"),
+   {...value.output.find((item:any)=>item.type==="function_call"),namespace:"oneearth",name:"find_materials",call_id:"call_original"});
+  assert.equal(forwarded[0].route,"/api/paas/v4/chat/completions");
+  assert.deepEqual(forwarded[0].request.tools.map((tool:any)=>tool.function.name),["oneearth__find_materials"]);
+  assert.equal(bridge.observations[0].inputTokens,20);
+  allowed=false;
+  assert.equal((await post()).status,502);
+  assert.equal((await post()).status,400);
+  assert.equal(forwarded.length,2);
+ }finally{await bridge.close();upstream.closeAllConnections();await new Promise<void>(resolve=>upstream.close(()=>resolve()));rmSync(directory,{recursive:true,force:true});}
+});

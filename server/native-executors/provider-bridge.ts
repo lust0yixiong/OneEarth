@@ -1,5 +1,8 @@
-import {createServer,request as httpRequest} from "node:http";
-import {request as httpsRequest} from "node:https";
+import {createServer} from "node:http";
+import type {ClientRequest} from "node:http";
+import {createResponsesAdapter} from "../../vendor/open-science-providers/responses/adapter";
+import type {ResponsesNamespacedTool} from "../../vendor/open-science-providers/responses/types";
+import {configuredProviderRequest} from "../user-model-transport";
 import {randomUUID,createHash} from "node:crypto";
 import {appendFileSync} from "node:fs";
 import {join} from "node:path";
@@ -34,17 +37,19 @@ export function compactNativeHistory(value:unknown,current?:NativePublicContinua
 /** Server-owned bridge. Native processes can contact only its loopback port,
  * never discover credentials or choose an upstream destination themselves. */
 export async function nativeProviderBridge(model:RuntimeModel,directory:string,signal:AbortSignal,reserve?:(body:Buffer)=>Promise<ModelRequestReservation|undefined>,grantedTools:string[]=[],privatePaths:string[]=[],continuation?:NativePublicContinuation,knownHistory:Array<{phase:number;input:unknown}>=[]){
- const endpoint=runtimeModelEndpoint(model),token=randomUUID(),observations:NativeProviderObservation[]=[],outgoing=new Set<import("node:http").ClientRequest>();let blockedBudgetRequests=0;
+ const endpoint=runtimeModelEndpoint(model),token=randomUUID(),observations:NativeProviderObservation[]=[],outgoing=new Set<ClientRequest>();let blockedBudgetRequests=0;
+ const responsesToChat=model.protocol==="chat-completions"?createResponsesAdapter({maxResponseBytes:4*1024*1024}):undefined;
+ const messages=model.protocol==="messages";
  const journal=(value:unknown)=>appendFileSync(join(directory,"provider.ndjson"),JSON.stringify({at:Date.now(),...value as object})+"\n",{mode:0o600});
  const server=createServer(async(req,res)=>{
   let row:NativeProviderObservation|undefined,stage="input";
   try{
    // Claude's custom-endpoint liveness probe is local-only, never forwarded and
    // never counted as a model request.
-   if(model.protocol==="messages"&&req.method==="HEAD"&&req.url==="/api/hello"){res.writeHead(200).end();return;}
+   if(messages&&req.method==="HEAD"&&req.url==="/api/hello"){res.writeHead(200).end();return;}
    const auth=req.headers.authorization===`Bearer ${token}`||req.headers["x-api-key"]===token;
    if(!auth||req.method!=="POST"){res.writeHead(403).end();return;}
-   const path=req.url??"",allowed=model.protocol==="responses"?/^\/v1\/responses$/:/^\/v1\/messages(?:\?[^#]*)?$/;
+   const path=req.url??"",allowed=messages?/^\/v1\/messages(?:\?[^#]*)?$/:/^\/v1\/responses$/;
    if(!allowed.test(path)){res.writeHead(403).end();return;}
    const chunks:Buffer[]=[];let bytes=0;
    for await(const chunk of req){bytes+=chunk.length;if(bytes>512*1024)throw Error("Native request exceeds full-input byte budget.");chunks.push(Buffer.from(chunk));}
@@ -56,7 +61,7 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
    function granted(name:unknown){return typeof name==="string"&&grantedTools.some(t=>name===t||name==="mcp__oneearth__"+t);}
    function toolsOnly(tools:any[],namespace?:string):any[]{return tools.flatMap(tool=>{
     if(tool.type==="namespace"){const children=toolsOnly(tool.tools??[],tool.name);return children.length?[{...tool,tools:children}]:[];}
-    if(!granted(tool.name)||model.protocol==="responses"&&tool.type!=="function")return [];
+    if(!granted(tool.name)||!messages&&tool.type!=="function")return [];
     advertised.add((namespace??"")+":"+tool.name);return [tool];
    });}
    parsed.tools=toolsOnly(parsed.tools??[]);
@@ -65,7 +70,12 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
     if(Array.isArray(value))return value.map(removePrivatePaths);
     if(value&&typeof value==="object")return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,removePrivatePaths(item)]));return value;
    }
-   const body=Buffer.from(JSON.stringify(removePrivatePaths(modelSafeValue(compactNativeHistory(parsed,continuation,knownHistory)))));assertModelContextSafe(body.toString("utf8"));
+   const sanitized=removePrivatePaths(modelSafeValue(compactNativeHistory(parsed,continuation,knownHistory))) as Record<string,unknown>;
+   const namespaced:ResponsesNamespacedTool[]=Array.isArray(sanitized.tools)?sanitized.tools.flatMap((tool:any)=>
+    tool?.type==="namespace"&&typeof tool.name==="string"&&Array.isArray(tool.tools)?
+     tool.tools.map((item:any)=>({...item,namespace:tool.name})):[]):[];
+   const turn=responsesToChat?.prepare({body:sanitized,model:model.modelId,tools:namespaced,scope:continuation?.session.sessionId});
+   const body=Buffer.from(JSON.stringify(turn?.request??sanitized));assertModelContextSafe(body.toString("utf8"));
    if(privatePaths.some(path=>path&&body.includes(path)))throw Error("Native model body contains a private state path.");
    if(body.includes(token)||model.token&&body.includes(model.token))throw Error("Native model body contains transport credentials.");
    // CLI-internal retries cannot turn an unknown/failed request into a second
@@ -75,15 +85,25 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
    row={ordinal:observations.length+1,requestId:randomUUID(),nativeInputBytes:nativeBody.length,inputBytes:body.length,inputSha256:createHash("sha256").update(body).digest("hex"),outcome:"started"};observations.push(row);journal(row);
    const target=new URL(endpoint);target.search=new URL(path,"http://127.0.0.1").search;
    const headers:Record<string,string>={"content-type":"application/json"};
-   if(model.protocol==="responses")headers.authorization=`Bearer ${model.token}`;
-   else{headers["x-api-key"]=model.token!;for(const name of ["anthropic-version","anthropic-beta"])if(typeof req.headers[name]==="string")headers[name]=req.headers[name] as string;}
-   const upstream=(target.protocol==="https:"?httpsRequest:httpRequest)(target,{method:"POST",headers,signal},response=>{
+   if(model.token){
+    if(messages&&!model.personal)headers["x-api-key"]=model.token;
+    else headers.authorization=`Bearer ${model.token}`;
+   }
+   if(messages)for(const name of ["anthropic-version","anthropic-beta"])if(typeof req.headers[name]==="string")headers[name]=req.headers[name] as string;
+   const upstream=configuredProviderRequest(target,{method:"POST",headers,signal},!!model.personal,!!model.allowedLocal,response=>{
     row!.status=response.statusCode;
     const responseChunks:Buffer[]=[];let captured=0;
     response.on("data",chunk=>{captured+=chunk.length;if(captured<=4*1024*1024)responseChunks.push(Buffer.from(chunk));else{upstream.destroy();res.destroy();}});
-    response.once("end",()=>{
+    response.once("end",async()=>{
      try{
-      const raw=Buffer.concat(responseChunks).toString("utf8"),packets:unknown[]=[];
+      const status=response.statusCode??502;
+      let bytes=Buffer.concat(responseChunks),contentType=response.headers["content-type"]??"application/json";
+      if(turn&&status===200){
+       const converted=await turn.convert(new Response(new Uint8Array(bytes),{headers:{"content-type":contentType}}));
+       bytes=Buffer.from(await converted.arrayBuffer());
+       contentType=converted.headers.get("content-type")??"application/json";
+      }
+      const raw=bytes.toString("utf8"),packets:unknown[]=[];
       if(raw.trim().startsWith("{"))packets.push(JSON.parse(raw));
       else for(const line of raw.split("\n"))if(line.startsWith("data: ")&&line!=="data: [DONE]"){try{packets.push(JSON.parse(line.slice(6)));}catch{}}
       const validateCalls=(value:any):void=>{
@@ -100,7 +120,7 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
       }
       if(reportedUsage.length)row!.reportedUsage=reportedUsage;
       if(inputTokens!==undefined&&outputTokens!==undefined&&inputTokens>=0&&outputTokens>=0){row!.inputTokens=inputTokens;row!.outputTokens=outputTokens;void reservation?.recordUsage({inputTokens,outputTokens}).catch(()=>{});}
-      row!.outcome="complete";journal(row);res.writeHead(response.statusCode??502,{"content-type":response.headers["content-type"]??"application/json","cache-control":"no-store"});res.end(Buffer.concat(responseChunks));
+      row!.outcome="complete";journal(row);res.writeHead(status,{"content-type":contentType,"cache-control":"no-store"});res.end(bytes);
      }catch{row!.outcome="unknown";journal(row);res.writeHead(502).end();}
     });
     response.once("error",()=>{row!.outcome="unknown";journal(row);res.destroy();});
@@ -111,6 +131,6 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
  await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
  const address=server.address();if(!address||typeof address==="string")throw Error("Native provider bridge did not bind.");
  const abort=()=>{for(const request of outgoing)request.destroy();server.closeAllConnections();};signal.addEventListener("abort",abort,{once:true});
- return {endpoint:`http://127.0.0.1:${address.port}${model.protocol==="responses"?"/v1":""}`,token,observations,get blockedBudgetRequests(){return blockedBudgetRequests;},
-  async close(){signal.removeEventListener("abort",abort);abort();await new Promise<void>(resolve=>server.close(()=>resolve()));}};
+ return {endpoint:`http://127.0.0.1:${address.port}${messages?"":"/v1"}`,token,observations,get blockedBudgetRequests(){return blockedBudgetRequests;},
+  async close(){signal.removeEventListener("abort",abort);responsesToChat?.dispose();abort();await new Promise<void>(resolve=>server.close(()=>resolve()));}};
 }

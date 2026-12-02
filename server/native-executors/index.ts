@@ -62,7 +62,7 @@ export function createNativeRuntimeActionAdapters(operations:RuntimeOperationsSt
    },
    async decide(input,signal){
     const model=assertBinding(input);signal.throwIfAborted();
-    const availability=nativeAvailability(config);if(!availability.available||!model.token)throw new ModelRequestNotSent("configuration","native-runtime-availability");
+    const availability=nativeAvailability(config);if(!availability.available||!model.token&&!model.anonymous)throw new ModelRequestNotSent("configuration","native-runtime-availability");
     let publicInput:ReturnType<typeof buildRuntimeActionPublicInput>,tools:ReturnType<typeof nativeTools>,originalReceipts:Array<{phase:number;receipts:unknown[]}>;
     const prior=input.phase?input.prior.find(row=>row.phase===input.phase-1)?.metadata?.native:undefined;
     if(input.phase&&(!prior||!prior.turnId||!prior.rootTurnId||prior.executorVersion!==config.version||prior.binarySha256!==config.sha256||prior.model!==model.modelId))throw new TaskConflict("原生执行器原会话检查点尚未确认；不会新建或重发原模型请求。");

@@ -1,3 +1,5 @@
+import {userModelProfiles} from "./user-model-profiles";
+import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
 import {createRuntimeActions} from "./runtime-action-factory";
 import {productExecutorAdapters} from "./product-executor";
 import path from "node:path";
@@ -20,7 +22,7 @@ const services=runtimeServices(state,tasks,webTools);
 const engine=process.env.ONEEARTH_SKILL_REGISTRY&&(process.env.ONEEARTH_SKILL_SERVICE_TOKEN?.length??0)>=32?
   await observationExecution({follower:process.env.ONEEARTH_OBSERVATION_COORDINATOR==="false"}):undefined;
 const runner=runtimeWorkerRunner(services,engine,{chatHandoff:id=>tasks.chat.handoff(id),workspaceEffects:tasks.workspaceEffects,operations:tasks.operations,
-  runtimeActions:await createRuntimeActions(tasks),workspaceDiscoveryProjection:projectWorkspaceDiscoveryRun,executorLoopChat:tasks.chat,executorLoopAdapters:await productExecutorAdapters(tasks.operations)});
+  runtimeActions:await createRuntimeActions(tasks,loadRuntimeModelCatalog(process.env,userModelProfiles(state))),workspaceDiscoveryProjection:projectWorkspaceDiscoveryRun,executorLoopChat:tasks.chat,executorLoopAdapters:await productExecutorAdapters(tasks.operations)});
 const stop=await workTasks(services.tasks, (task, signal, emit) => {
   const timings:ExecutorTiming[]=[];
   return requestPerformance.run(timings, () => runner.run(task,signal,emit));

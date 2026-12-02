@@ -1,92 +1,109 @@
-import {useEffect, useState} from "react";
+import {useEffect,useState} from "react";
 import {SlidersHorizontal} from "lucide-react";
-import {
-  chatModelChoiceKey, type ChatExecutorId,
-} from "../domain/chat-executor-selection";
-import {readChatModel, readSavedChatExecutorSelection, rememberedModel, saveChatModel} from "../domain/chat-model";
-import {
-  runtimeActionLabels, runtimeExecutorProfileForConfig, runtimeExecutorProfileForSelection,
-  runtimeExecutorCatalog, runtimeInputLabels, type RuntimeExecutorCatalog,
-} from "../domain/runtime-executor-client";
+import {chatModelChoiceKey,type ChatExecutorId} from "../domain/chat-executor-selection";
+import {readChatModel,readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
+import {runtimeExecutorProfileForConfig,runtimeExecutorCatalog,type RuntimeExecutorCatalog} from "../domain/runtime-executor-client";
+import {localModelProfiles,rememberModelProfile,submitModelProfile} from "../domain/user-model-profile-client";
+import {readModelProfileDraft,type ModelApiFormat,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
+
+const emptyDraft:ModelProfileDraft={label:"",baseUrl:"",modelId:"",protocol:"responses"};
+const protocolNames:Record<ModelApiFormat,string>={responses:"Responses",messages:"Messages","chat-completions":"Chat Completions"};
+
+function routeIssue(executor:ChatExecutorId,protocol:ModelApiFormat){
+ if(executor==="claude"&&protocol!=="messages")return "Claude Code 需要 Messages 接口。";
+ if(executor==="codex"&&protocol==="messages")return "Codex 需要 Responses 或 Chat Completions 接口。";
+ if(executor==="oneearth"&&protocol!=="responses")return "OneEarth 内置执行器需要 Responses 接口。";
+}
 
 export function RuntimeExecutorSettings(){
-  const [catalog,setCatalog]=useState<RuntimeExecutorCatalog>({executors:[],models:[],profiles:[]});
-  const [executor,setExecutor]=useState<ChatExecutorId|"">("");
-  const [model,setModel]=useState("");
-  const [loading,setLoading]=useState(true),[error,setError]=useState(""),[notice,setNotice]=useState("");
-  const [attempt,setAttempt]=useState(0);
+ const [catalog,setCatalog]=useState<RuntimeExecutorCatalog>({executors:[],models:[],profiles:[]});
+ const [executor,setExecutor]=useState<ChatExecutorId>("oneearth");
+ const [connection,setConnection]=useState("");
+ const [profiles,setProfiles]=useState(localModelProfiles);
+ const [draft,setDraft]=useState<ModelProfileDraft|null>(null);
+ const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
+ const [error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [attempt,setAttempt]=useState(0);
 
-  useEffect(()=>{
-    const controller=new AbortController();
-    setLoading(true);setError("");setCatalog({executors:[],models:[],profiles:[]});setExecutor("");setModel("");
-    runtimeExecutorCatalog(controller.signal).then(result=>{
-      const rows=result.profiles;
-      if(controller.signal.aborted)return;
-      const saved=readSavedChatExecutorSelection();
-      const profile=saved?runtimeExecutorProfileForSelection(rows,saved):runtimeExecutorProfileForConfig(rows,readChatModel());
-      const selection=saved??profile?.selection;
-      setCatalog(result);
-      if(selection){
-        if(result.executors.some(row=>row.id===selection.executorId))setExecutor(selection.executorId);
-        const modelKey=chatModelChoiceKey(selection);
-        if(result.models.some(row=>chatModelChoiceKey(row)===modelKey))setModel(modelKey);
-      }
-    }).catch(err=>{
-      if(!controller.signal.aborted)setError(err instanceof Error?err.message:"无法读取执行器与模型。");
-    }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-    return ()=>controller.abort();
-  },[attempt]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  setLoading(true);setError("");
+  runtimeExecutorCatalog(controller.signal).then(result=>{
+   if(controller.signal.aborted)return;
+   const saved=readSavedChatExecutorSelection()??runtimeExecutorProfileForConfig(result.profiles,readChatModel())?.selection;
+   setCatalog(result);
+   if(saved){setExecutor(saved.executorId);setConnection(chatModelChoiceKey(saved));}
+  }).catch(reason=>{if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:"无法读取运行时设置。");})
+    .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+  return ()=>controller.abort();
+ },[attempt]);
 
-  const {executors,models,profiles}=catalog;
-  const profilesForExecutor=profiles.filter(item=>item.selection.executorId===executor);
-  const profile=profilesForExecutor.find(item=>chatModelChoiceKey(item.selection)===model);
-  const available=profile?.availability.state==="available";
+ const selected=profiles.find(row=>row.id+":"+row.modelId===connection);
+ const preset=catalog.profiles.find(row=>row.selection.executorId===executor&&chatModelChoiceKey(row.selection)===connection);
+ const issue=selected?routeIssue(executor,selected.protocol):connection&&!preset?"所选模型服务未为当前执行器提供所需接口。":preset?.availability.reason;
+ const canApply=!!selected&&!issue||preset?.availability.state==="available";
+ const edit=(row:SavedModelProfile)=>setDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,previousId:row.id});
+ async function submitProfile(action:"test"|"save"){
+  const value=readModelProfileDraft(draft);
+  setError("");setNotice("");
+  if(!value){setError("请填写有效的服务名称、Base URL 和模型 ID。");return;}
+  setBusy(true);
+  try{
+   const saved=await submitModelProfile(action,value,executor);
+   if(saved){
+    const activeId=readSavedChatExecutorSelection()?.modelServiceId;
+    setProfiles(rememberModelProfile(saved,activeId===value.previousId?undefined:value.previousId));
+    setConnection(saved.id+":"+saved.modelId);
+    setDraft(null);setNotice("模型服务已保存。点击「应用对话设置」后用于新轮。");
+   }else setNotice("连接测试通过。");
+  }catch(reason){setError(reason instanceof Error?reason.message:"无法配置模型服务。");}
+  finally{setBusy(false);}
+ }
+ function apply(){
+  const selection=selected?{executorId:executor,modelServiceId:selected.id,modelId:selected.modelId}:preset?.selection;
+  const config:ChatModel|undefined=selected?{executor:executor==="claude"?"claude":"codex",model:selected.modelId,modelServiceId:selected.id,
+   adapterId:executor==="oneearth"?"flash-structured":executor==="codex"?"codex-native":"claude-code-native",
+   ...(executor==="oneearth"?{}:{provider:"native"})}:preset?.config;
+  if(!canApply||!selection||!config)return;
+  try {
+   saveChatModel(config,{codex:rememberedModel("codex"),claude:rememberedModel("claude"),[config.executor]:config.model},selection);
+   setError("");setNotice("已应用到下一次新对话。");
+  }catch{setError("浏览器未能保存设置。");}
+ }
 
-  return <section className="runtime-executor-settings" aria-labelledby="runtime-executor-heading">
-    <h2 id="runtime-executor-heading"><SlidersHorizontal size={19}/>模型与执行器</h2>
-    <form onSubmit={event=>{
-      event.preventDefault();
-      if(!profile||!available)return;
-      try{
-        saveChatModel(profile.config,{codex:rememberedModel("codex"),claude:rememberedModel("claude"),[profile.config.executor]:profile.config.model},profile.selection);
-        setError("");setNotice("已保存，下一次新对话轮次使用此设置。");
-      }catch{setError("浏览器未能保存设置，请检查本地存储权限。");}
-    }}>
-      <label>执行器<select value={executor} disabled={loading||!executors.length} onChange={event=>{
-        const next=executors.find(row=>row.id===event.target.value)?.id??"";
-        setExecutor(next);setNotice("");
-      }}>
-        <option value="">{loading?"正在读取执行器…":"请选择执行器"}</option>
-        {executors.map(({id,label})=><option key={id} value={id}>
-          {label}{profiles.some(item=>item.selection.executorId===id&&item.availability.state==="available")?"":"（不可用）"}
-        </option>)}
-      </select></label>
-      <label>模型<select value={model} disabled={loading||!models.length} onChange={event=>{setModel(event.target.value);setNotice("");}}>
-        <option value="">请选择模型</option>
-        {models.map(item=>{
-          const id=chatModelChoiceKey(item);
-          const compatibility=profilesForExecutor.find(row=>chatModelChoiceKey(row.selection)===id);
-          const suffix=!executor?"":!compatibility?"（不兼容）":compatibility.availability.state==="available"?"":"（不可用）";
-          return <option key={id} value={id}>{item.modelId} · {item.serviceLabel}{suffix}</option>;
-        })}
-      </select></label>
-      {!loading&&!error&&!executor&&<small role="status">请分别选择执行器与模型。</small>}
-      {!loading&&executor&&model&&!profile&&<small role="status">该执行器与模型的协议或能力不兼容。</small>}
-      {!loading&&executor&&!profilesForExecutor.length&&<small role="status">当前部署尚未配置适合此执行器的模型。</small>}
-      {!profile&&!model&&profilesForExecutor.length>0&&profilesForExecutor.every(item=>item.availability.state!=="available")&&
-        <small role="status">{profilesForExecutor[0].availability.reason??"此执行器当前没有可用模型。"}</small>}
-      {profile&&<div className="runtime-executor-capabilities">
-        <p role="status">{available?"当前可用":profile.availability.state==="unsupported"?"当前不支持":"当前不可用"}{profile.availability.reason?"："+profile.availability.reason:""}</p>
-        <details><summary>查看能力</summary>
-          <small>支持动作：{profile.capabilities.map(value=>runtimeActionLabels[value]??value).join("、")||"无"}</small>
-          <small>支持输入：{profile.inputKinds.map(value=>runtimeInputLabels[value]??value).join("、")||"无"}</small>
-        </details>
-      </div>}
-      {error&&<p role="alert">{error}</p>}
-      {error&&!executors.length&&<button type="button" disabled={loading} onClick={()=>setAttempt(value=>value+1)}>重新读取</button>}
-      <button type="submit" className="settings-save" disabled={loading||!available}>保存设置</button>
-      <small>设置用于新轮。进行中的任务和补答沿用原轮配置。</small>
-      {notice&&<p role="status">{notice}</p>}
-    </form>
-  </section>;
+ return <section className="runtime-executor-settings" aria-labelledby="runtime-executor-heading">
+  <h2 id="runtime-executor-heading"><SlidersHorizontal size={19}/>模型与执行器</h2>
+  <label>执行器<select value={executor} disabled={loading||busy} onChange={event=>{setExecutor(event.target.value as ChatExecutorId);setNotice("");}}>
+   {catalog.executors.map(({id,label})=><option key={id} value={id}>{label}</option>)}
+  </select></label>
+  <label>模型服务<select value={connection} disabled={loading||busy} onChange={event=>{setConnection(event.target.value);setNotice("");setDraft(null);}}>
+   <option value="">选择已配置的连接</option>
+   {profiles.map(row=><option key={row.id} value={row.id+":"+row.modelId}>{row.label} · {row.modelId}</option>)}
+   {catalog.models.map(row=><option key={chatModelChoiceKey(row)} value={chatModelChoiceKey(row)}>{row.serviceLabel} · {row.modelId}（部署预设）</option>)}
+  </select></label>
+  {selected&&<p><code>{selected.baseUrl}</code> · {protocolNames[selected.protocol]}</p>}
+  {issue&&<p role="status">{issue}</p>}
+  <div className="provider-settings-buttons">
+   <button type="button" disabled={busy} onClick={()=>{setDraft({...emptyDraft});setNotice("");setError("");}}>添加模型服务</button>
+   {selected&&<button type="button" disabled={busy} onClick={()=>{edit(selected);setError("");setNotice("");}}>编辑模型服务</button>}
+   <button type="button" className="settings-save" disabled={loading||busy||!canApply} onClick={apply}>应用对话设置</button>
+  </div>
+  {draft&&<form aria-label="配置模型服务" onSubmit={event=>{event.preventDefault();void submitProfile("save");}}>
+   <label>服务名称<input required maxLength={80} disabled={busy} value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
+   <label>Base URL<input required type="url" autoCapitalize="none" spellCheck={false} placeholder="https://gateway.example/v1" disabled={busy} value={draft.baseUrl} onChange={e=>setDraft({...draft,baseUrl:e.target.value,apiKey:""})}/></label>
+   <label>API 格式<select disabled={busy} value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value as ModelApiFormat,apiKey:""})}>
+    {Object.entries(protocolNames).map(([id,name])=><option value={id} key={id}>{name}</option>)}
+   </select></label>
+   <label>模型 ID<input required maxLength={100} spellCheck={false} disabled={busy} value={draft.modelId} onChange={e=>setDraft({...draft,modelId:e.target.value})}/></label>
+   <label>API Key<input type="password" autoComplete="off" disabled={busy} placeholder={draft.previousId?"留空保留当前地址的密钥":""} value={draft.apiKey??""} onChange={e=>setDraft({...draft,apiKey:e.target.value})}/></label>
+   <div className="provider-settings-buttons">
+    <button type="button" disabled={busy} onClick={()=>void submitProfile("test")}>测试连接</button>
+    <button type="submit" className="settings-save" disabled={busy}>保存模型服务</button>
+    <button type="button" disabled={busy} onClick={()=>setDraft(null)}>取消</button>
+   </div>
+  </form>}
+  {error&&<p role="alert">{error}</p>}
+  {notice&&<p role="status">{notice}</p>}
+  {error&&!catalog.executors.length&&<button type="button" disabled={loading} onClick={()=>setAttempt(n=>n+1)}>重新读取</button>}
+ </section>;
 }

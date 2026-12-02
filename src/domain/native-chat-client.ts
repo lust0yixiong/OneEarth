@@ -1,3 +1,5 @@
+import {modelProfileAccessHeader,userModelServiceId} from "./user-model-profile";
+import {modelProfileOwner} from "./user-model-profile-client";
 import {workspaceCollectionSnapshotPath} from "./workspace-collection-action";
 import {fitNativeChatWorkspaceContext} from "./native-chat-request-size";
 import {HttpAgent, type AgentSubscriber} from "@ag-ui/client";
@@ -75,6 +77,7 @@ const sourceRefusals:Readonly<Record<string,string>>={
   WORKSPACE_ACTION_ID_CONFLICT:"查找编号已对应另一份输入，请核对后重新提交。",
   WORKSPACE_DISCOVERY_UNAVAILABLE:"资料查找暂时不可用。",
   EXECUTOR_CAPABILITY_UNSUPPORTED:"当前对话暂不支持使用所选资料，请保留原资料记录并稍后继续。",
+  MODEL_PROFILE_UNKNOWN:"无法读取当前模型服务，请在设置中核对已保存的配置。",
   RUN_ID_CONFLICT:"本轮编号已对应另一份请求，请重新提交。",
 };
 
@@ -114,6 +117,11 @@ export async function submitNativeChat<T extends object>(
       posted = true;
       const headers = new Headers(options.headers);
       headers.set(workspaceDiscoveryAccessHeader,accessKey);
+      const selected=(submission as {executorSelection?:{modelServiceId?:string}}).executorSelection;
+      if(userModelServiceId(selected?.modelServiceId)){
+        const owner=modelProfileOwner();
+        if(owner)headers.set(modelProfileAccessHeader,owner);
+      }
       let body=options.body;
       if(typeof body==="string"){
         try{

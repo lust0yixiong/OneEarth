@@ -1,4 +1,5 @@
 import {acceptsRuntimeModel,configuredModelFor,loadRuntimeModelCatalog,type ModelRequirements,type RuntimeModel,type RuntimeModelCatalog} from "./runtime-model-catalog";
+import {userModelServiceId} from "../src/domain/user-model-profile";
 import {chatExecutorLabels,type ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {type ChatModel} from "../src/domain/chat-model";
 import type {RuntimeExecutorCapabilities,RuntimeExecutorProfile,RuntimeExecutorChoice,RuntimeModelChoice} from "../src/domain/runtime-executor-capabilities";
@@ -57,7 +58,7 @@ export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],cata
    if(reason)return {available:false,reason};
    return executor;
   }
-  if(target&&!target.token)return {available:false,reason:"所选模型服务尚未配置运行时凭据。"};
+  if(target&&!target.token&&(!target.anonymous||adapter.selection?.executorId==="oneearth"))return {available:false,reason:"所选模型服务尚未配置运行时凭据。"};
   return executor;
  }
  function select(config:ChatModel){
@@ -83,7 +84,9 @@ export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],cata
   return {executor:adapter.capabilities.executor,...(provider?{provider}:{}),model:model.modelId,
    modelServiceId:model.modelServiceId,adapterId:adapter.capabilities.identity.id};
  }
- function configForSelection(selection:ChatExecutorSelection):ChatModel {
+ function configForSelection(selection:ChatExecutorSelection,profileOwner?:string):ChatModel {
+  if(userModelServiceId(selection.modelServiceId)&&!catalog.authorize?.(selection.modelServiceId,profileOwner))
+    throw new AgUiInputError("无法读取该模型服务配置。",404,"MODEL_PROFILE_UNKNOWN");
   const target=catalog.get(selection.modelServiceId,selection.modelId);
   const matches=target?selectable.filter(row=>row.selection!.executorId===selection.executorId&&acceptsRuntimeModel(row.selection!.requires,target)):[];
   if(!target||matches.length!==1)throw unsupported();

@@ -7,6 +7,7 @@ import {providerCliInstructions,projectProviderRequest} from "./provider-cli-req
 import {modelSafeText,assertModelContextSafe} from "./model-context-safety";
 import {ExecutorFailure,type ExecutorFailureKind} from "./executor-failure";
 import {modelUsage,type ReserveModelRequest,type ModelUsage} from "./runtime-model-budget";
+import {configuredProviderRequest} from "./user-model-transport";
 import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import type {ChatModel} from "../src/domain/chat-model";
 
@@ -36,7 +37,8 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
  try{return await new Promise<string>((resolve,reject)=>{
   let completed=false,pending="",sequence=-1,size=0;const outputs=new Map<string,string>(),decoder=new StringDecoder("utf8");
   const transport=options.transport??https.request;
-  const request=transport({protocol:endpoint.protocol,hostname:endpoint.hostname,port:endpoint.port||(endpoint.protocol==="https:"?443:80),path:endpoint.pathname,method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json",accept:"text/event-stream","accept-encoding":"identity","content-length":wire.length},signal:deadline},response=>{
+  const requestOptions={protocol:endpoint.protocol,hostname:endpoint.hostname,port:endpoint.port||(endpoint.protocol==="https:"?443:80),path:endpoint.pathname,method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json",accept:"text/event-stream","accept-encoding":"identity","content-length":wire.length},signal:deadline};
+  const receive=(response:import("node:http").IncomingMessage)=>{
    if(response.statusCode!==200){response.resume();reject(fail(response.statusCode===401||response.statusCode===403?"authentication":response.statusCode===429?"rate-limit":"network"));return;}
    if(String(response.headers["content-type"]||"").split(";")[0].trim()!=="text/event-stream"||response.headers["content-encoding"]&&response.headers["content-encoding"]!=="identity"){
     response.destroy();reject(fail("network"));return;
@@ -82,7 +84,8 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
     const joined=[...outputs.values()].join("\n"),text=options.onOutputDelta?joined:modelSafeText(joined).trim();
     try{assertModelContextSafe(text);if(!text)throw fail("schema");resolve(text);}catch(error){reject(error);}
    });
-  });
+  };
+  const request=options.model?.personal?configuredProviderRequest(endpoint,requestOptions,true,!!options.model.allowedLocal,receive):transport(requestOptions,receive);
   request.on("error",()=>reject(fail(deadline.aborted?(signal.aborted?"aborted":"timeout"):"network")));
   request.end(wire);
  });}finally{observer.close();if(usage)void reservation?.recordUsage(usage).catch(()=>{});}

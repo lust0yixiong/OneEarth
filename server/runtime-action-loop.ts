@@ -303,9 +303,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();
   return run(id,body,phase+1,signal,true);
  }
- return {enabled,admission,executors:registry.executors,models:registry.models,configForSelection(selection:ChatExecutorSelection){
+ return {enabled,admission,executors:registry.executors,models:registry.models,configForSelection(selection:ChatExecutorSelection,profileOwner?:string){
   if(!acceptingNewRuns())throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
-  return registry.configForSelection(selection);
+  return registry.configForSelection(selection,profileOwner);
  },profiles:()=>registry.profiles().map(profile=>acceptingNewRuns()?profile:{...profile,availability:{state:"unavailable" as const,reason:"当前运行时暂停新执行器轮受理；已受理原轮继续使用原版本。"}}),
  async stopRun(id:string,reason:"cancelled"|"lease-lost"|"shutdown"){
   const task=await tasks.get(id),body=task?JSON.parse(task.body) as RuntimeTurnInput:undefined,binding=body?.serverRuntimeAction?.binding;if(!binding)return;

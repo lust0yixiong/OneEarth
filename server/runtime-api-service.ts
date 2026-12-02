@@ -1,3 +1,6 @@
+import {userModelProfiles} from "./user-model-profiles";
+import {userModelProfileRoutes} from "./user-model-profile-routes";
+import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
 import {bindWorkspaceCollectionSnapshot,workspaceCollectionSnapshotRoutes} from "./workspace-collection-snapshots";
 import {persistedLegacyExecutorContinuation} from "./runtime-action-legacy-continuation";
 import {runtimeActionInventory,runtimeActionInventoryRoutes} from "./runtime-action-inventory";
@@ -72,7 +75,9 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     dispose.push(() => tasks.close());
     if(!tasks.operations)throw Error("运行时业务操作存储不可用。");
     const adapters=options.executorLoopAdapters??await productExecutorAdapters(tasks.operations);
-    const runtimeActions=options.executorLoopAdapters?undefined:await createRuntimeActions(tasks);
+    const modelProfiles=userModelProfiles(state);
+    const modelCatalog=options.executorLoopAdapters?undefined:loadRuntimeModelCatalog(process.env,modelProfiles);
+    const runtimeActions=modelCatalog?await createRuntimeActions(tasks,modelCatalog):undefined;
     if(runtimeActions)stopWork.push(()=>runtimeActions.stopActive());
     const mapOperations=runtimeMapOperations(tasks.operations);
     await mapOperations.initialize();
@@ -93,6 +98,7 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     dispose.push(() => snapshots.close());
 
     const business = express.Router();
+    if(modelCatalog)business.use("/api/runtime/model-profiles",userModelProfileRoutes(modelProfiles,modelCatalog.models));
     if(runtimeActions)business.get("/api/runtime/executors",(_req,res)=>res.set("Cache-Control","no-store").json({executors:runtimeActions.executors(),models:runtimeActions.models(),profiles:runtimeActions.profiles()}));
     // Coverage and feed routes own their streaming formats and body limits.
     business.use(queries.router);

@@ -24,6 +24,7 @@ import {modelExecutionContext} from "./model-execution-context";
 import {requestPerformance,type ExecutorTiming} from "./request-performance";
 import {publicAnswerContext} from "./public-answer-stream";
 import {workspaceDiscoveryReply} from "./ag-ui-persistence";
+import {modelProfileAccessHeader} from "../src/domain/user-model-profile";
 import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
 import {WorkspaceDiscoveryConflict,type WorkspaceDiscovery} from "./workspace-discovery-operations";
 import {AgUiInputError,readAgUiInput} from "./ag-ui-input";
@@ -43,7 +44,7 @@ import type {runtimeMapOperations} from "./runtime-map-operation";
 export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresChatMessages},prepare:(id:string,input:unknown,observation?:CaseObservationBinding,layerObservation?:LayerObservationBinding,operationKey?:string,sources?:ExecutorSourceRequest,pageHash?:string)=>Promise<ChatPreparation>,
  resolveObservation?:ResolveCaseObservation,resolveLayerObservation?:ResolveLayerObservation,workspaceResearch?:WorkspaceResearchStateStore,
  requireWorkspacePage=false,mapOperations?:Pick<ReturnType<typeof runtimeMapOperations>,"start">,
- workspaceDiscovery?:Pick<WorkspaceDiscovery,"admitInTransaction"|"readReference"|"authorizeArchive"|"authorityForReference">,productExecutor?:(body:RuntimeTurnInput)=>boolean,productOperations?:RuntimeOperationsStore,recovery?:(id:string,body:RuntimeTurnInput)=>Promise<boolean>,configForSelection?:(selection:ChatExecutorSelection)=>ChatModel){
+ workspaceDiscovery?:Pick<WorkspaceDiscovery,"admitInTransaction"|"readReference"|"authorizeArchive"|"authorityForReference">,productExecutor?:(body:RuntimeTurnInput)=>boolean,productOperations?:RuntimeOperationsStore,recovery?:(id:string,body:RuntimeTurnInput)=>Promise<boolean>,configForSelection?:(selection:ChatExecutorSelection,profileOwner?:string)=>ChatModel){
  const {chat}=tasks;await chat.acquire(recovery);nativeWorkspaceReceiptRoutes(app,chat);let stopping=false;
  const active=new Map<string,{controller:AbortController;done:Promise<void>}>();
  function start(id:string,prepared:Exclude<ChatPreparation,{error:string}>,body:RuntimeTurnInput,pageHash:string|undefined){
@@ -137,7 +138,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    if(!resume)assertRuntimeFreshAdmissionOpen();
    if(decoded.executorSelection){
     if(!configForSelection)throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
-    decoded.body.config=configForSelection(decoded.executorSelection);
+    decoded.body.config=configForSelection(decoded.executorSelection,req.get(modelProfileAccessHeader));
    }
    if(!resume&&decoded.body.previousTaskId){
     const parent=await tasks.get(decoded.body.previousTaskId),parentBody=parent?JSON.parse(parent.body) as RuntimeTurnInput:undefined;

@@ -1,0 +1,4 @@
+Source: AIPOCH Open-Science, packages/providers, commit cb3a49f0bc61b9f2363e77ad390d3d0fb042ce9c
+https://github.com/aipoch/open-science/tree/cb3a49f0bc61b9f2363e77ad390d3d0fb042ce9c/packages/providers
+The Apache-2.0 license text is retained. OneEarth replaces the upstream diagnostic
+imports with a local adapter that suppresses request logging and redacts errors.

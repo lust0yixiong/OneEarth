@@ -354,3 +354,7 @@
   outline: 2px solid var(--workbench-focus);
   outline-offset: 2px;
 }
+
+.runtime-executor-settings .provider-settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.runtime-executor-settings label input { min-width: 0; width: 100%; }
+.runtime-executor-settings code { overflow-wrap: anywhere; }
