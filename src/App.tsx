@@ -24,6 +24,9 @@ import { EvidenceReader } from "./components/EvidenceReader";
 import { SourcePreviewProvider } from "./components/SourcePreviewHost";
 
 import type { View } from "./domain/types";
+import { version } from "../package.json";
+
+const productGoal = "让地球成为一个整体，可被理解，可被计算";
 const promoHome = new URL(`http://${location.hostname}:5176/`);
 const fromPromo = Boolean(document.referrer) && new URL(document.referrer).origin === promoHome.origin;
 
@@ -101,7 +104,7 @@ function Workspace() {
             height="244"
           />
         </button>
-        <span className="workspace-name">让地球可被理解和计算</span>
+        <span className="workspace-name">{productGoal}</span>
         <div className="header-actions">
           {resultLink.notice && <small role="status">{resultLink.notice}
             {!resultLink.notice.startsWith("正在") && <button onClick={resultLink.retry}>重试保存链接</button>}
@@ -203,9 +206,9 @@ function Workspace() {
             <p>人工或传统流程难以快速发现<span><strong>行星规模</strong>、</span><strong>长时间尺度</strong>数据中的关系与模式。</p>
             <p>OneEarth 持续推动多源开放数据的时空对齐与关联，并为异构数据构建统一表征。</p>
           </div>
-          <p className="about-goal"><span>目标：</span><strong>让地球可被理解和计算。</strong></p>
+          <p className="about-goal"><span>目标：</span><strong>{productGoal}。</strong></p>
           <p className="about-release">
-            当前版本 v0.1 · <span>评测报告（待发布）</span>
+            当前版本 v{version} · <span>评测报告（待发布）</span>
           </p>
         </div>
       )}

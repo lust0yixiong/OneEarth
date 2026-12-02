@@ -5,7 +5,7 @@
   <img alt="OneEarth" width="224" src="public/brand/OneEarth-lockup-light-transparent@1x.png">
 </picture>
 
-让地球可被理解和计算。
+让地球成为一个整体，可被理解，可被计算。
 
 OneEarth 用于提出研究问题、核对数据和文献依据，以及在球体上查看数据的空间范围与时相。
 

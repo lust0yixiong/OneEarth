@@ -2072,6 +2072,7 @@ select {
   .workspace-name {
     font-size: 10px;
     padding-left: 10px;
+    white-space: normal;
   }
 }
 
