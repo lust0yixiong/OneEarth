@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {nativeProviderBridge,compactNativeHistory} from "./provider-bridge";
-import type {NativeExecutorConfig} from "./config";
+import type {RuntimeModel} from "../runtime-model-catalog";
 test("native wire compacts only older original-session contexts using verified summaries",()=>{
  const old={session:{sessionId:"original"},phase:1,query:"question",receipts:[{operationId:"old-op",result:{full:"large-original-receipt"}}]},current={session:{sessionId:"original"},phase:2,receipts:[{operationId:"current-op",stepId:"current-step",result:{full:"complete-current-receipt"}}]},foreign={...old,session:{sessionId:"foreign"}},summary={phase:1,decisionSummary:{kind:"operations"},receiptSummaries:[{operationId:"old-op",stepId:"old-step",originalReference:{operationId:"old-op"}}]};
  const value={input:[{output:JSON.stringify({oneearthContinuation:old})},{output:JSON.stringify({oneearthContinuation:current})},{text:JSON.stringify(foreign)},{output:JSON.stringify({phase:1,receipts:old.receipts})}]},projected=compactNativeHistory(value,{...current,prior:[summary]},[{phase:1,input:old}]) as typeof value;
@@ -16,7 +16,7 @@ test("native wire compacts only older original-session contexts using verified s
 test("provider bridge pins model, strips native paths and builtins, counts actual requests and preserves usage",async()=>{
  const calls:any[]=[],upstream=createServer(async(req,res)=>{const chunks=[];for await(const c of req)chunks.push(c);calls.push({body:JSON.parse(Buffer.concat(chunks).toString()),authorization:req.headers.authorization});res.setHeader("content-type","application/json");res.end(JSON.stringify({output:[],usage:{input_tokens:19,output_tokens:7,total_tokens:26}}));});
  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));const address=upstream.address() as {port:number};
- const directory=mkdtempSync(join(tmpdir(),"native-bridge-protocol-")),config={kind:"codex",model:"pinned",endpoint:`http://127.0.0.1:${address.port}/v1`,token:"literal-controlled-server-token"} as NativeExecutorConfig,recorded:any[]=[];
+ const directory=mkdtempSync(join(tmpdir(),"native-bridge-protocol-")),config={protocol:"responses",modelId:"pinned",endpoint:`http://127.0.0.1:${address.port}/v1`,token:"literal-controlled-server-token"} as RuntimeModel,recorded:any[]=[];
  const bridge=await nativeProviderBridge(config,directory,new AbortController().signal,async body=>{recorded.push({bytes:body.length});return {async recordUsage(usage){recorded.at(-1).usage=usage;}};},["find_materials"]);
  const post=(body:unknown)=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token,"content-type":"application/json"},body:JSON.stringify(body)});
  try{
@@ -29,7 +29,7 @@ test("provider bridge pins model, strips native paths and builtins, counts actua
 test("provider bridge rejects ungranted tool output before native execution and never retries unknown supplier output",async()=>{
  let calls=0;const upstream=createServer(async(req,res)=>{for await(const _ of req){}calls++;res.setHeader("content-type","application/json");res.end(JSON.stringify({output:[{type:"function_call",name:"shell",call_id:"forbidden",arguments:"{}"}]}));});
  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));const address=upstream.address() as {port:number},directory=mkdtempSync(join(tmpdir(),"native-bridge-reject-"));
- const bridge=await nativeProviderBridge({kind:"codex",model:"pinned",endpoint:`http://127.0.0.1:${address.port}/v1`,token:"literal-controlled-server-token"} as NativeExecutorConfig,directory,new AbortController().signal,undefined,["find_materials"]);
+ const bridge=await nativeProviderBridge({protocol:"responses",modelId:"pinned",endpoint:`http://127.0.0.1:${address.port}/v1`,token:"literal-controlled-server-token"} as RuntimeModel,directory,new AbortController().signal,undefined,["find_materials"]);
  try{
   const invoke=()=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token,"content-type":"application/json"},body:JSON.stringify({model:"pinned",tools:[{type:"function",name:"mcp__oneearth__find_materials"}]})});
   assert.equal((await invoke()).status,502);assert.equal(bridge.observations[0].outcome,"unknown");assert.equal((await invoke()).status,400);assert.equal(calls,1);assert.equal(bridge.observations[0].inputTokens,undefined);

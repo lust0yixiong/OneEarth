@@ -63,6 +63,8 @@ export function readAgUiInput(raw:unknown){
  if(Object.keys(submission).some(key=>!allowed.has(key)))throw new AgUiInputError("工作台输入含未登记的字段。");
  const {executorSelection:rawExecutorSelection,workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
   discoveryAction:rawDiscoveryAction,discoveryReference:rawDiscoveryReference,discoveryRunReference:rawRunReference,clarificationReference:rawClarificationReference,answerReferenceSources:rawAnswerSources,...turnSubmission}=submission;
+ if(turnSubmission.config&&typeof turnSubmission.config==="object"&&Object.hasOwn(turnSubmission.config,"modelServiceId"))
+  throw new AgUiInputError("模型服务由运行时从独立选择解析。",400,"EXECUTOR_SELECTION_INVALID");
  const executorSelection=readChatExecutorSelection(rawExecutorSelection);
  if(rawExecutorSelection!==undefined&&(!executorSelection||resume||Object.hasOwn(submission,"config")))
   throw new AgUiInputError("新轮须提交唯一的执行器与模型选择，续接沿用原轮。",400,"EXECUTOR_SELECTION_INVALID");

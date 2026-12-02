@@ -1,3 +1,4 @@
+import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
 import {buildRuntimeWebTargets,workspaceWebResearchDomain} from "./workspace-web-research";
 import {workspaceCollectionActionDomain} from "./workspace-collection-operation";
 import {workspaceControlActionDomain} from "./workspace-control-action";
@@ -71,7 +72,8 @@ export async function deriveRuntimeActionPhaseContext(operations:RuntimeOperatio
 
 }
 export async function createRuntimeActions(tasks:Parameters<typeof runtimeActionLoop>[0]){
- return runtimeActionLoop(tasks,[workspaceRangeActionDomain(tasks.operations),catalogueActionDomain(),queryCatalogueActionDomain(),navigationActionDomain(),observationActionDomain(),workspaceControlActionDomain(),workspaceCollectionActionDomain(),workspaceWebResearchDomain()],async(db,body,accessHash)=>({navigationTargets:buildNavigationTargets(body),catalogueQueryTargets:buildCatalogueQueryTargets({conversationId:body.conversationId,body,frozen:{researchRevision:body.serverExecutorInput!.researchRevision,scope:body.serverExecutorInput!.scope}}),rangeTargets:await buildWorkspaceRangeTargets(db,body),catalogueTargets:await buildCatalogueTargets(db,body,accessHash)}),(context,all,phase)=>deriveRuntimeActionPhaseContext(tasks.operations,context,all,phase),undefined,createRuntimeActionRegistry([...flashRuntimeActionAdapters(),...createNativeRuntimeActionAdapters(tasks.operations)]));
+ const catalog=loadRuntimeModelCatalog();
+ return runtimeActionLoop(tasks,[workspaceRangeActionDomain(tasks.operations),catalogueActionDomain(),queryCatalogueActionDomain(),navigationActionDomain(),observationActionDomain(),workspaceControlActionDomain(),workspaceCollectionActionDomain(),workspaceWebResearchDomain()],async(db,body,accessHash)=>({navigationTargets:buildNavigationTargets(body),catalogueQueryTargets:buildCatalogueQueryTargets({conversationId:body.conversationId,body,frozen:{researchRevision:body.serverExecutorInput!.researchRevision,scope:body.serverExecutorInput!.scope}}),rangeTargets:await buildWorkspaceRangeTargets(db,body),catalogueTargets:await buildCatalogueTargets(db,body,accessHash)}),(context,all,phase)=>deriveRuntimeActionPhaseContext(tasks.operations,context,all,phase),undefined,createRuntimeActionRegistry([...flashRuntimeActionAdapters(undefined,catalog),...createNativeRuntimeActionAdapters(tasks.operations,catalog)],catalog));
 }
 export async function runRuntimeResearchAction(operations:RuntimeOperationsStore,operation:Parameters<typeof runWorkspaceResearchOperation>[1],signal:AbortSignal){
  return runWorkspaceResearchOperation(operations,operation,signal,lockVerifiedActionInTransaction);

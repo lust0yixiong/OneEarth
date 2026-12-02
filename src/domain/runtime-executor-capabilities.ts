@@ -9,7 +9,7 @@ export type RuntimeExecutorCapabilities={
  identity:RuntimeExecutorIdentity;
  executor:ChatModel["executor"];
  transport:"flash-structured"|"codex-app-server"|"claude-stream-json";
- models:string[];
+
  actions:RuntimeActionCapability[];
  inputs:RuntimeExecutorInputKind[];
  tools:"structured-decision"|"native-mcp";
@@ -21,8 +21,11 @@ export type RuntimeExecutorCapabilities={
  maxPresentCataloguePerPhase:number;
 };
 export type RuntimeExecutorAvailability={capabilities:RuntimeExecutorCapabilities;available:boolean;reason?:string};
-export type RuntimeExecutorProfile={id:string;label:string;config:ChatModel;selection:ChatExecutorSelection;adapter:RuntimeExecutorIdentity;
+export type RuntimeExecutorProfile={id:string;label:string;serviceLabel?:string;config:ChatModel;selection:ChatExecutorSelection;adapter:RuntimeExecutorIdentity;
  availability:{state:"available"|"unavailable"|"unsupported";reason?:string};
  capabilities:RuntimeActionCapability[];inputKinds:RuntimeExecutorInputKind[];
  recoveryMode:RuntimeExecutorCapabilities["recovery"];stopMode:RuntimeExecutorCapabilities["stop"];
  usageSource:RuntimeExecutorCapabilities["usage"];testScope?:string};
+
+export type RuntimeExecutorChoice={id:ChatExecutorSelection["executorId"];label:string};
+export type RuntimeModelChoice={modelServiceId:string;modelId:string;serviceLabel:string};

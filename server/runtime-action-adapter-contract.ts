@@ -1,3 +1,5 @@
+import type {ChatExecutorId} from "../src/domain/chat-executor-selection";
+import type {ModelRequirements,RuntimeModel} from "./runtime-model-catalog";
 import type {ChatModel} from "../src/domain/chat-model";
 import type {RuntimeActionReceipt} from "../src/domain/runtime-action";
 import type {RuntimeExecutorCapabilities} from "../src/domain/runtime-executor-capabilities";
@@ -17,10 +19,11 @@ export type RuntimeActionAdapterInput={binding:ExecutorBinding;context:RuntimeAc
 export type RuntimeActionStopResult={state:"stopped"|"not-running"|"unconfirmed";mode:"local-process-group"|"abort-http";supplierCancellation:"unconfirmed"};
 export type RuntimeActionAdapter={
  capabilities:RuntimeExecutorCapabilities;
+ selection?: {executorId:ChatExecutorId;requires:ModelRequirements};
  /** Select fresh runs only. Existing sessions resolve by pinned id/revision. */
  accepts(config:ChatModel):boolean;
  /** Safe local availability check; must not start an executor or request a model. */
- available():{available:boolean;reason?:string};
+ available(model?:RuntimeModel):{available:boolean;reason?:string};
  /** Immutable public version/config facts fixed before the original run starts. */
  bindingMetadata?(config:ChatModel):Record<string,string>;
  decide(input:RuntimeActionAdapterInput,signal:AbortSignal):Promise<RuntimeActionAdapterResult>;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readRuntimeExecutorProfiles,runtimeExecutorProfileForConfig,runtimeExecutorProfileForSelection,runtimeExecutorProfiles} from "./runtime-executor-client";
+import {readRuntimeExecutorProfiles,runtimeExecutorProfileForConfig,runtimeExecutorProfileForSelection,runtimeExecutorCatalog} from "./runtime-executor-client";
 import {validChatModel} from "./chat-model";
 import type {RuntimeExecutorProfile} from "./runtime-executor-capabilities";
 const flash:RuntimeExecutorProfile={id:"flash-structured",label:"OneEarth 内置执行器",selection:{executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"},config:{executor:"codex",provider:"deepseek",model:"deepseek-flash",adapterId:"flash-structured"},adapter:{id:"flash-structured",revision:"flash-structured.v3"},availability:{state:"available"},capabilities:["find_materials"],inputKinds:["query","authorized-history"],recoveryMode:"application-checkpoint-only",stopMode:"abort-http",usageSource:"provider-response"};
@@ -26,8 +26,8 @@ test("unavailable registered configurations retain explicit reasons and malforme
 });
 test("opening settings reads the local registry only and never lists or tests a model account",async t=>{
  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});const calls:unknown[][]=[];
- globalThis.fetch=(async(...args:Parameters<typeof fetch>)=>{calls.push(args);return new Response(JSON.stringify({profiles:[flash]}),{headers:{"Content-Type":"application/json"}});}) as typeof fetch;
- assert.equal((await runtimeExecutorProfiles())[0].id,flash.id);
+ globalThis.fetch=(async(...args:Parameters<typeof fetch>)=>{calls.push(args);return new Response(JSON.stringify({profiles:[flash],executors:[{id:"oneearth",label:"OneEarth"}],models:[{modelId:"deepseek-flash",modelServiceId:"deepseek",serviceLabel:"DeepSeek"}]}),{headers:{"Content-Type":"application/json"}});}) as typeof fetch;
+ assert.equal((await runtimeExecutorCatalog()).profiles[0].id,flash.id);
  assert.equal(calls.length,1);assert.equal(calls[0][0],"/api/runtime/executors");
  assert.equal((calls[0][1] as RequestInit).method,undefined);assert.equal((calls[0][1] as RequestInit).body,undefined);
 });

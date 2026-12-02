@@ -1,10 +1,12 @@
-import {readChatExecutorSelection, type ChatExecutorSelection} from "./chat-executor-selection";
+import {validModelServiceId, readChatExecutorSelection, type ChatExecutorSelection} from "./chat-executor-selection";
 
 export interface ChatModel {
   executor: "codex" | "claude";
   model: string;
   /** Registered product adapter/profile; omitted by archived pre-registry rounds. */
   adapterId?: string;
+  /** Public service identity resolved by the runtime for a registered selection. */
+  modelServiceId?: string;
   provider?: "native" | "deepseek" | "custom";
   endpoint?: string;
 }
@@ -21,6 +23,7 @@ export function resolvedChatModel(config: ChatModel): ChatModel {
 export function validChatModel(value: unknown): value is ChatModel {
   const v = value as Partial<ChatModel> | null;
   if (v?.adapterId!==undefined && (typeof v.adapterId!=="string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$/.test(v.adapterId))) return false;
+  if (v?.modelServiceId!==undefined && !validModelServiceId(v.modelServiceId)) return false;
   if (v?.provider && !["native","deepseek","custom"].includes(v.provider)) return false;
   if (v?.provider === "custom") {
     try {
@@ -52,7 +55,9 @@ export function readSavedChatExecutorSelection(): ChatExecutorSelection | undefi
 
 export function chatExecutorSubmission(resume: boolean): {config: ChatModel} | {executorSelection: ChatExecutorSelection} {
   const selection = !resume && readSavedChatExecutorSelection();
-  return selection ? {executorSelection: selection} : {config: readChatModel()};
+  if(selection)return {executorSelection:selection};
+  const {modelServiceId: _service, ...config}=readChatModel();
+  return {config};
 }
 
 export function rememberedModel(executor: ChatModel["executor"]): string {

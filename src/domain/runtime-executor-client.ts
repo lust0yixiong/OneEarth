@@ -1,18 +1,18 @@
 import {validChatModel,type ChatModel} from "./chat-model";
-import {readChatExecutorSelection,type ChatExecutorSelection} from "./chat-executor-selection";
-import type {RuntimeExecutorProfile} from "./runtime-executor-capabilities";
+import {chatExecutorLabels,validModelServiceId,validModelId,readChatExecutorSelection,type ChatExecutorSelection} from "./chat-executor-selection";
+import type {RuntimeExecutorProfile,RuntimeExecutorChoice,RuntimeModelChoice} from "./runtime-executor-capabilities";
 const actions=["find_materials","query_catalogue","adopt_research_range","clear_research_range","present_catalogue","navigate_map","read_observation","set_map_control","workspace_collection","research_web"];
 const inputs=["query","authorized-history","human-answer","selected-scope","case-observation","layer-observation","attachments"];
 const text=(v:unknown,max=200):v is string=>typeof v==="string"&&v.length>0&&v.length<=max&&!/[\u0000-\u001f]/u.test(v);
 /** Only server-published combinations are selectable. This does not discover CLI accounts. */
 export function readRuntimeExecutorProfiles(value:unknown):RuntimeExecutorProfile[]{
  const profiles=(value as {profiles?:unknown})?.profiles;
- if(!Array.isArray(profiles)||profiles.length>64)throw Error("执行器组合列表格式无效。");
+ if(!Array.isArray(profiles)||profiles.length>144)throw Error("执行器组合列表格式无效。");
  const seen=new Set<string>(),choices=new Set<string>();
  for(const p of profiles){
   const selection=readChatExecutorSelection(p?.selection);
   const choice=JSON.stringify(selection);
-  if(!p||!selection||!text(p.id,201)||seen.has(p.id)||choices.has(choice)||!text(p.label)||!validChatModel(p.config)||
+  if(!p||!selection||!text(p.id,201)||seen.has(p.id)||choices.has(choice)||!text(p.label)||(p.serviceLabel!==undefined&&!text(p.serviceLabel,100))||!validChatModel(p.config)||
    selection.modelId!==p.config.model||!p.adapter||!text(p.adapter.id,100)||p.config.adapterId!==p.adapter.id||!text(p.adapter.revision,100)||
    !p.availability||!["available","unavailable","unsupported"].includes(p.availability.state)||
    (p.availability.reason!==undefined&&!text(p.availability.reason,500))||
@@ -24,10 +24,23 @@ export function readRuntimeExecutorProfiles(value:unknown):RuntimeExecutorProfil
  }
  return profiles;
 }
-export async function runtimeExecutorProfiles(signal?:AbortSignal):Promise<RuntimeExecutorProfile[]>{
+export type RuntimeExecutorCatalog={executors:RuntimeExecutorChoice[];models:RuntimeModelChoice[];profiles:RuntimeExecutorProfile[]};
+export function readRuntimeExecutorCatalog(value:unknown):RuntimeExecutorCatalog{
+ const profiles=readRuntimeExecutorProfiles(value);
+ const {executors,models}=value as Partial<RuntimeExecutorCatalog>;
+ if(!Array.isArray(executors)||executors.length>3||!executors.every(row=>row&&Object.hasOwn(chatExecutorLabels,row.id)&&text(row.label))||
+    !Array.isArray(models)||models.length>49||!models.every(row=>row&&validModelServiceId(row.modelServiceId)&&validModelId(row.modelId)&&text(row.serviceLabel,100)))
+  throw Error("执行器或模型清单格式无效。");
+ const executorIds=new Set(executors.map(row=>row.id)),modelKeys=new Set(models.map(row=>JSON.stringify([row.modelServiceId,row.modelId])));
+ if(executorIds.size!==executors.length||modelKeys.size!==models.length||profiles.some(({selection})=>
+  !executorIds.has(selection.executorId)||!modelKeys.has(JSON.stringify([selection.modelServiceId,selection.modelId]))))
+  throw Error("执行器和模型清单与兼容组合不一致。");
+ return {executors,models,profiles};
+}
+export async function runtimeExecutorCatalog(signal?:AbortSignal):Promise<RuntimeExecutorCatalog>{
  const response=await fetch("/api/runtime/executors",{signal,cache:"no-store"});
- if(!response.ok)throw Error("执行器组合当前无法读取，请稍后重试。");
- return readRuntimeExecutorProfiles(await response.json());
+ if(!response.ok)throw Error("执行器和模型清单当前无法读取，请稍后重试。");
+ return readRuntimeExecutorCatalog(await response.json());
 }
 export function runtimeExecutorProfileForSelection(profiles:RuntimeExecutorProfile[],selection:ChatExecutorSelection){
  return profiles.find(({selection:row})=>row.executorId===selection.executorId&&row.modelServiceId===selection.modelServiceId&&row.modelId===selection.modelId);
@@ -38,7 +51,8 @@ export function runtimeExecutorProfileForConfig(profiles:RuntimeExecutorProfile[
   config.provider==="custom"&&config.endpoint==="https://api.deepseek.com");
  return profiles.find(profile=>(!config.adapterId||profile.adapter.id===config.adapterId)&&
   (flash ? profile.selection.executorId==="oneearth"&&profile.selection.modelServiceId==="deepseek"&&profile.selection.modelId===config.model
-   : profile.config.executor===config.executor&&(profile.config.provider??"native")===(config.provider??"native")&&
+   : profile.selection.modelServiceId===(config.modelServiceId??(config.executor==="codex"?"openai":"anthropic"))&&
+     profile.config.executor===config.executor&&(profile.config.provider??"native")===(config.provider??"native")&&
      profile.config.model===config.model&&profile.config.endpoint===config.endpoint));
 }
 

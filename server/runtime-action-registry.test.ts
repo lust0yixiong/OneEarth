@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
+import {createRuntimeModelCatalog,loadRuntimeModelCatalog,type RuntimeModel} from "./runtime-model-catalog";
 import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-action-registry";
 import {readRuntimeActionDecision} from "./runtime-action-executor";
 import {buildRuntimeActionPublicInput,publicRuntimeActionReceipt} from "./runtime-action-public-input";
@@ -15,24 +16,37 @@ test("registry resolves exact old Flash binding without confusing UI Codex with 
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters());assert.equal(registry.resolve({...binding,adapter:{kind:"codex",revision:"flash-structured.v2"}})?.capabilities.transport,"flash-structured");
  assert.equal(registry.resolve({...binding,adapter:{kind:"codex",id:"codex-native",revision:"flash-structured.v2"}}),undefined);
  const profile=registry.profiles()[0];assert.equal(profile.label,"OneEarth 内置执行器");assert.equal(profile.config.adapterId,profile.id);assert.doesNotMatch(JSON.stringify(profile),/endpoint|privatehash|binaryPath|binarySha/);
- assert.throws(()=>registry.select({executor:"codex",provider:"native",model:"unregistered"}),/未注册/);
- assert.throws(()=>registry.select({...binding.config,adapterId:"codex-native"}),/未注册/);
+ assert.throws(()=>registry.select({executor:"codex",provider:"native",model:"unregistered"}),{code:"EXECUTOR_COMBINATION_UNSUPPORTED"});
+ assert.throws(()=>registry.select({...binding.config,adapterId:"codex-native"}),{code:"EXECUTOR_COMBINATION_UNSUPPORTED"});
 });
-test("canonical selections bind the registered adapter and never cross model-service constraints",()=>{
- const flash=flashRuntimeActionAdapters().map(adapter=>({...adapter,available:()=>({available:true})}));
- const latest=flash.find(adapter=>adapter.capabilities.identity.revision==="flash-structured.v4")!;
- const codex:typeof latest={...latest,capabilities:{...latest.capabilities,identity:{id:"codex-native",revision:"codex-native.v1"},transport:"codex-app-server",models:["first","second"]},
-  accepts:config=>config.executor==="codex"&&config.provider==="native",available:()=>({available:true})};
- const registry=createRuntimeActionRegistry([...flash,codex]);
- const selection={executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"} as const;
- assert.equal(registry.select(registry.configForSelection(selection)),latest);
- assert.equal(registry.resolve(binding)?.capabilities.identity.revision,"flash-structured.v3");
- assert.deepEqual(registry.profiles().map(row=>row.selection.modelId),["deepseek-flash","first","second"]);
- const nativeConfig=registry.configForSelection({executorId:"codex",modelServiceId:"openai",modelId:"second"});
- assert.equal(nativeConfig.model,"second");assert.equal(registry.select(nativeConfig),codex);
- assert.throws(()=>registry.configForSelection({...selection,executorId:"codex"}),{code:"EXECUTOR_COMBINATION_UNSUPPORTED"});
- const unavailable=createRuntimeActionRegistry([{...latest,available:()=>({available:false,reason:"服务端未配置"})}]);
- assert.throws(()=>unavailable.configForSelection(selection),{code:"EXECUTOR_ADAPTER_UNAVAILABLE",message:"服务端未配置"});
+test("independent model directory routes across executors by protocol and capabilities",()=>{
+ const flashModel=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"}).models[0];
+ const model=(service:string,id:string,protocol:RuntimeModel["protocol"],capabilities:RuntimeModel["capabilities"]):RuntimeModel=>
+  ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
+ const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
+  model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
+ const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v4")[0];
+ const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
+  capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
+  selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
+  accepts:config=>config.executor===kind&&config.provider==="native"});
+ const codex=native("codex","responses"),claude=native("claude","messages"),registry=createRuntimeActionRegistry([flash,codex,claude],catalog);
+ const input=(executorId:"oneearth"|"codex"|"claude",modelServiceId:string,modelId:string)=>({executorId,modelServiceId,modelId});
+ const builtin=registry.configForSelection(input("oneearth","relay","both"));
+ assert.equal(builtin.provider,undefined);assert.equal(registry.select(builtin),flash);
+ assert.equal(registry.select(registry.configForSelection(input("codex","relay","both"))),codex);
+ const another=registry.configForSelection(input("codex","relay","another"));
+ assert.equal(another.model,"another");assert.equal(registry.select(another),codex);
+ assert.equal(registry.select(registry.configForSelection(input("claude","second-relay","both"))),claude);
+ for(const incompatible of [input("codex","second-relay","both"),input("oneearth","relay","another"),input("codex","relay","absent")])
+  assert.throws(()=>registry.configForSelection(incompatible),{code:"EXECUTOR_COMBINATION_UNSUPPORTED"});
+ const publicListing={models:registry.models(),profiles:registry.profiles(),executors:registry.executors()};
+ assert.equal(publicListing.models.length,4);assert.equal(publicListing.profiles.length,5);assert.equal(publicListing.executors.length,3);
+ assert.doesNotMatch(JSON.stringify(publicListing),/token|credentialEnv|api.deepseek.com|fixture-only/);
+ assert.equal(createRuntimeActionRegistry([codex]).executors()[0].id,"codex");
+ assert.deepEqual(createRuntimeActionRegistry([codex]).profiles(),[]);
+ const unavailable=createRuntimeActionRegistry([{...flash,available:()=>({available:false,reason:"服务端未配置"})}],catalog);
+ assert.throws(()=>unavailable.configForSelection(input("oneearth","deepseek","deepseek-flash")),{code:"EXECUTOR_ADAPTER_UNAVAILABLE",message:"服务端未配置"});
 });
 test("new internal read protocol cannot change old v2 decision parser",()=>{
  const raw=JSON.stringify({kind:"read_receipts",references:[{phase:1,operationIds:[receipt.operationId]}]});assert.throws(()=>readRuntimeActionDecision(raw));

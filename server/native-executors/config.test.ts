@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {nativeAvailability,nativePins,type NativeExecutorConfig} from "./config";
+import {nativeAvailability,nativeExecutorConfig,nativePins} from "./config";
 
-test("unverified model combinations are unavailable before native dispatch or capability admission",()=>{
+test("native executor config contains the installed CLI and its isolation only",()=>{
  for(const kind of ["codex","claude"] as const){
-  const config:NativeExecutorConfig={kind,...nativePins[kind],model:"unverified-arbitrary-model",timeoutMs:1000};
-  const result=nativeAvailability(config);assert.equal(result.available,false);assert.match(result.reason!,/尚未通过原生协议验证/);
+  const config=nativeExecutorConfig(kind);
+  assert.equal(config.version,nativePins[kind].version);
+  assert.ok(!("endpoint" in config||"token" in config||"model" in config));
+  if(process.platform==="darwin")assert.match(nativeAvailability({...config,stateRoot:undefined}).reason!,/隔离状态目录/);
  }
 });

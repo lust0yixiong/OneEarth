@@ -7,20 +7,21 @@ import {providerCliInstructions,projectProviderRequest} from "./provider-cli-req
 import {modelSafeText,assertModelContextSafe} from "./model-context-safety";
 import {ExecutorFailure,type ExecutorFailureKind} from "./executor-failure";
 import {modelUsage,type ReserveModelRequest,type ModelUsage} from "./runtime-model-budget";
+import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import type {ChatModel} from "../src/domain/chat-model";
 
 export function authorizedFlashApi(config:ChatModel){return config.model==="deepseek-flash"&&(config.provider==="deepseek"||config.provider==="custom"&&config.endpoint==="https://api.deepseek.com");}
-/** One HTTPS request, no CLI, provider tool, automatic retry, or fallback. */
-export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,options:{transport?:typeof https.request;reasoning?:ProviderReasoningSink;schema?:Record<string,unknown>;onOutputDelta?:(delta:string)=>void;reserveRequest?:ReserveModelRequest}={}){
+/** One request to the configured Responses endpoint, no CLI, provider tool, automatic retry, or fallback. */
+export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,options:{transport?:typeof https.request;reasoning?:ProviderReasoningSink;schema?:Record<string,unknown>;onOutputDelta?:(delta:string)=>void;reserveRequest?:ReserveModelRequest;model?:RuntimeModel}={}){
  let wire:Buffer,reservation:Awaited<ReturnType<ReserveModelRequest>>;
  try{
   signal.throwIfAborted();prompt=modelSafeText(prompt);assertModelContextSafe(prompt);
   if(options.schema)assertModelContextSafe(JSON.stringify(options.schema));
   if(!key)throw new ModelRequestNotSent("configuration","flash-api-key");
-  wire=projectProviderRequest(Buffer.from(JSON.stringify({model:"deepseek-flash",stream:true,store:false,tools:[],tool_choice:"none",input:[
+  wire=projectProviderRequest(Buffer.from(JSON.stringify({model:options.model?.modelId??"deepseek-flash",stream:true,store:false,tools:[],tool_choice:"none",input:[
    {type:"message",role:"developer",content:[{type:"input_text",text:providerCliInstructions}]},
    {type:"message",role:"user",content:[{type:"input_text",text:prompt}]},
-  ]})),undefined,prompt);
+  ]})),undefined,prompt,options.model?.modelId);
   assertModelContextSafe(wire.toString());
  }catch(error){if(error instanceof ModelRequestNotSent)throw error;throw new ModelRequestNotSent("input","flash-api-wire");}
  try{
@@ -30,11 +31,12 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
  let usage:ModelUsage|undefined;
  const started=Date.now(),deadline=AbortSignal.any([signal,AbortSignal.timeout(110000)]);
  const fail=(kind:ExecutorFailureKind)=>new ExecutorFailure({kind,exitCode:null,signal:null,elapsedMs:Date.now()-started,outputChars:0,diagnosticTailChars:0});
+ const endpoint=options.model?runtimeModelEndpoint(options.model):new URL("https://api.deepseek.com/responses");
  const observer=new ProviderReasoningObserver((options.reasoning?.taskId??"foreground")+":"+randomUUID(),value=>{if(!deadline.aborted)options.reasoning?.onSnapshot(value);});
  try{return await new Promise<string>((resolve,reject)=>{
   let completed=false,pending="",sequence=-1,size=0;const outputs=new Map<string,string>(),decoder=new StringDecoder("utf8");
   const transport=options.transport??https.request;
-  const request=transport({protocol:"https:",hostname:"api.deepseek.com",port:443,path:"/responses",method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json",accept:"text/event-stream","accept-encoding":"identity","content-length":wire.length},signal:deadline},response=>{
+  const request=transport({protocol:endpoint.protocol,hostname:endpoint.hostname,port:endpoint.port||(endpoint.protocol==="https:"?443:80),path:endpoint.pathname,method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json",accept:"text/event-stream","accept-encoding":"identity","content-length":wire.length},signal:deadline},response=>{
    if(response.statusCode!==200){response.resume();reject(fail(response.statusCode===401||response.statusCode===403?"authentication":response.statusCode===429?"rate-limit":"network"));return;}
    if(String(response.headers["content-type"]||"").split(";")[0].trim()!=="text/event-stream"||response.headers["content-encoding"]&&response.headers["content-encoding"]!=="identity"){
     response.destroy();reject(fail("network"));return;

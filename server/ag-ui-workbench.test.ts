@@ -66,7 +66,7 @@ test("native AG-UI normal HTTP + PG + pinned public Flash text: incremental, att
  assert.equal(seen[0].type,"RUN_STARTED");assert.equal(seen.at(-1).type,"RUN_FINISHED");assert.equal(seen.filter(e=>e.type==="TEXT_MESSAGE_START").length,1);assert.equal(seen.filter(e=>e.type==="TEXT_MESSAGE_END").length,1);
  const text=seen.filter(e=>e.type==="TEXT_MESSAGE_CONTENT").map(e=>e.delta).join("");const record=await (await fetch(base+"/api/tasks/"+plain.runId+"/record")).json();assert.equal(record.id,plain.runId);assert.equal(record.turnId,plain.messages[0].id);assert.equal(record.conversationId,thread);assert.equal(record.result.message,text);assert.equal(seen.at(-1).result.oneearth.response.message,text);assert.equal(seen.at(-1).result.oneearth.messageId,plain.runId);assert.doesNotMatch(JSON.stringify(seen),/NOT_A_PUBLIC_ANSWER|"decide"|CONTROLLED_NON_SECRET_KEY|skills_instructions|environment_context/);
  assert.deepEqual(JSON.parse((await tasks.get(plain.runId))!.body).config,
-  {executor:"codex",provider:"deepseek",model:"deepseek-flash",adapterId:"flash-structured"});
+  {executor:"codex",provider:"deepseek",model:"deepseek-flash",modelServiceId:"deepseek",adapterId:"flash-structured"});
  assert.equal((await post(plain)).status,409);assert.equal(calls,2);assert.equal((await post({...plain,messages:[{...plain.messages[0],content:"another input"}]})).status,409);
  const bad=input("invalid");bad.forwardedProps.oneearth.submission.context={} as any;assert.equal((await post(bad)).status,400);assert.equal(await tasks.get(bad.runId),undefined);assert.equal(calls,2);
  // Same backend, explicitly saved original source. No new reading or discovery.

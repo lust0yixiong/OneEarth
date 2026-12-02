@@ -93,7 +93,7 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     dispose.push(() => snapshots.close());
 
     const business = express.Router();
-    if(runtimeActions)business.get("/api/runtime/executors",(_req,res)=>res.set("Cache-Control","no-store").json({profiles:runtimeActions.profiles()}));
+    if(runtimeActions)business.get("/api/runtime/executors",(_req,res)=>res.set("Cache-Control","no-store").json({executors:runtimeActions.executors(),models:runtimeActions.models(),profiles:runtimeActions.profiles()}));
     // Coverage and feed routes own their streaming formats and body limits.
     business.use(queries.router);
     business.use("/api/results", snapshots.router);

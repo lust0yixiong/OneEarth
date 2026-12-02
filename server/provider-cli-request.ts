@@ -73,9 +73,9 @@ function cleanToolList(value:unknown) {
  * envelopes may be dropped, and the original prompt must be present exactly
  * once. Neither of the two optional CLI declarations is a tool authorization.
  */
-export function projectProviderRequest(bytes:Buffer,encoding:string|undefined,expectedPrompt:string):Buffer {
+export function projectProviderRequest(bytes:Buffer,encoding:string|undefined,expectedPrompt:string,expectedModel="deepseek-flash"):Buffer {
   const request=record(decodeProviderCliRequest(bytes,encoding));
-  if(!expectedPrompt||request.model!=="deepseek-flash"||request.stream!==true||
+  if(!expectedPrompt||request.model!==expectedModel||request.stream!==true||
     Object.keys(request).some(key=>!supportedKeys.has(key)))return reject();
   const input=messageTexts(request.input);
   const matching=input.filter(({role,text})=>role==="user"&&text===expectedPrompt);

@@ -4,29 +4,22 @@ export const chatExecutorLabels = {
   claude: "Claude Code",
 };
 
-export const chatModelServiceLabels = {
-  deepseek: "DeepSeek",
-  openai: "OpenAI",
-  anthropic: "Anthropic",
-};
-
 export type ChatExecutorId = keyof typeof chatExecutorLabels;
-export type ChatModelServiceId = keyof typeof chatModelServiceLabels;
-export type ChatExecutorSelection = {
-  executorId: ChatExecutorId;
-  modelServiceId: ChatModelServiceId;
-  modelId: string;
-};
+export type ChatModelServiceId = string;
+export type ChatModelSelection = {modelServiceId:ChatModelServiceId;modelId:string};
+export type ChatExecutorSelection = ChatModelSelection & {executorId:ChatExecutorId};
+
+export const validModelServiceId=(value:unknown):value is string=>typeof value==="string"&&/^[a-z][a-z0-9-]{0,39}$/u.test(value);
+export const validModelId=(value:unknown):value is string=>typeof value==="string"&&/^[a-zA-Z0-9][a-zA-Z0-9_./:\[\]-]{0,99}$/u.test(value);
 
 export function readChatExecutorSelection(value: unknown): ChatExecutorSelection | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3) return;
   const {executorId, modelServiceId, modelId} = value as Partial<ChatExecutorSelection>;
   if (typeof executorId !== "string" || !Object.hasOwn(chatExecutorLabels, executorId) ||
-      typeof modelServiceId !== "string" || !Object.hasOwn(chatModelServiceLabels, modelServiceId) ||
-      typeof modelId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_./:\[\]-]{0,99}$/.test(modelId)) return;
+      !validModelServiceId(modelServiceId) || !validModelId(modelId)) return;
   return {executorId, modelServiceId, modelId};
 }
 
-export function chatModelChoiceKey(selection: ChatExecutorSelection): string {
+export function chatModelChoiceKey(selection: ChatModelSelection): string {
   return selection.modelServiceId + ":" + selection.modelId;
 }
