@@ -4,7 +4,7 @@ import {createServer} from "node:http";
 import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {nativeProviderBridge,compactNativeHistory} from "./provider-bridge";
+import {nativeProviderBridge,compactNativeHistory,NativeBudgetRejected} from "./provider-bridge";
 import type {RuntimeModel} from "../runtime-model-catalog";
 test("native wire compacts only older original-session contexts using verified summaries",()=>{
  const old={session:{sessionId:"original"},phase:1,query:"question",receipts:[{operationId:"old-op",result:{full:"large-original-receipt"}}]},current={session:{sessionId:"original"},phase:2,receipts:[{operationId:"current-op",stepId:"current-step",result:{full:"complete-current-receipt"}}]},foreign={...old,session:{sessionId:"foreign"}},summary={phase:1,decisionSummary:{kind:"operations"},receiptSummaries:[{operationId:"old-op",stepId:"old-step",originalReference:{operationId:"old-op"}}]};
@@ -70,4 +70,148 @@ test("vendored OpenScience conversion preserves allowed namespaced tool identiti
   assert.equal((await post()).status,400);
   assert.equal(forwarded.length,2);
  }finally{await bridge.close();upstream.closeAllConnections();await new Promise<void>(resolve=>upstream.close(()=>resolve()));rmSync(directory,{recursive:true,force:true});}
+});
+
+test("native bridge rejects overlapping requests before reserving and blocks retries after supplier failure",{timeout:5000},async()=>{
+ let calls=0,reservations=0;
+ let markReserved!:()=>void,releaseReservation!:()=>void;
+ const firstReservation=new Promise<void>(resolve=>{markReserved=resolve;});
+ const reservationGate=new Promise<void>(resolve=>{releaseReservation=resolve;});
+ const upstream=createServer(async(req,res)=>{
+  for await(const _ of req){}
+  calls++;
+  res.writeHead(503,{"content-type":"application/json"}).end('{"error":"fixed failure"}');
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const {port}=upstream.address() as {port:number};
+ const directory=mkdtempSync(join(tmpdir(),"native-bridge-inflight-"));
+ const bridge=await nativeProviderBridge({protocol:"responses",modelId:"pinned",endpoint:`http://127.0.0.1:${port}/v1`} as RuntimeModel,
+  directory,new AbortController().signal,async()=>{
+   if(++reservations===1){
+    markReserved();
+    await reservationGate;
+   }
+   return undefined;
+  });
+ const post=()=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token},
+  body:JSON.stringify({model:"pinned",input:"fixed input"})});
+ const original=post();
+ try{
+  await firstReservation;
+  const overlapping=await post();
+  releaseReservation();
+  const failed=await original;
+  assert.equal(overlapping.status,400);
+  assert.equal(failed.status,503);
+  assert.equal((await post()).status,400);
+  assert.equal(calls,1);
+  assert.equal(reservations,1);
+  assert.equal(bridge.observations.length,1);
+  assert.equal(bridge.observations[0].status,503);
+ }finally{
+  releaseReservation();
+  await original.catch(()=>{});
+  await bridge.close();
+  upstream.closeAllConnections();
+  await new Promise<void>(resolve=>upstream.close(()=>resolve()));
+  rmSync(directory,{recursive:true,force:true});
+ }
+});
+
+test("native bridge can proceed after a local budget refusal and after a successful request",async()=>{
+ let calls=0,reservations=0;
+ const upstream=createServer(async(req,res)=>{
+  for await(const _ of req){}
+  calls++;
+  res.writeHead(200,{"content-type":"application/json"}).end('{"output":[]}');
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const {port}=upstream.address() as {port:number};
+ const directory=mkdtempSync(join(tmpdir(),"native-bridge-budget-"));
+ const bridge=await nativeProviderBridge({protocol:"responses",modelId:"pinned",endpoint:`http://127.0.0.1:${port}/v1`} as RuntimeModel,
+  directory,new AbortController().signal,async()=>{
+   if(++reservations===1)throw new NativeBudgetRejected();
+   return undefined;
+  });
+ const post=()=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token},
+  body:JSON.stringify({model:"pinned",input:"fixed input"})});
+ try{
+  assert.equal((await post()).status,400);
+  assert.equal(calls,0);
+  assert.equal(bridge.observations.length,0);
+  assert.equal(bridge.blockedBudgetRequests,1);
+  assert.equal((await post()).status,200);
+  assert.equal((await post()).status,200);
+  assert.equal(calls,2);
+  assert.equal(reservations,3);
+  assert.deepEqual(bridge.observations.map(({ordinal,outcome})=>({ordinal,outcome})),
+   [{ordinal:1,outcome:"complete"},{ordinal:2,outcome:"complete"}]);
+ }finally{
+  await bridge.close();
+  upstream.closeAllConnections();
+  await new Promise<void>(resolve=>upstream.close(()=>resolve()));
+  rmSync(directory,{recursive:true,force:true});
+ }
+});
+
+test("personal native bridges require confirmed protocol completion before another supplier request",async t=>{
+ const sse=(type:string,data:unknown)=>`event: ${type}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`;
+ const usage={input_tokens:2,output_tokens:3};
+ const responseSuccess={object:"response",status:"completed",output:[{type:"message",content:[{type:"output_text",text:"literal response.failed"}]}],usage};
+ const completed={type:"response.completed",response:responseSuccess};
+ const failed={type:"response.failed",response:{...responseSuccess,status:"failed",error:{code:"server_error",message:"fixed failure"}}};
+ const messageStart={type:"message_start",message:{id:"msg_fixture",type:"message",stop_reason:null,usage:{input_tokens:2}}};
+ const messageDelta={type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:3}};
+ const messageStop={type:"message_stop"};
+ const messageError={type:"error",error:{type:"overloaded_error",message:"fixed failure"}};
+ const rows=[
+  {protocol:"responses",name:"typed failure",wire:sse(failed.type,failed),success:false,usage:true},
+  {protocol:"responses",name:"incomplete",wire:sse("response.incomplete",{type:"response.incomplete",response:{status:"incomplete"}}),success:false},
+  {protocol:"responses",name:"no terminal",wire:sse("response.output_text.done",{type:"response.output_text.done",text:"literal response.completed"}),success:false},
+  {protocol:"responses",name:"success followed by error",wire:sse(completed.type,completed)+sse("error",{type:"error",code:"server_error"}),success:false,usage:true},
+  {protocol:"responses",name:"stream success",wire:`data:${JSON.stringify(completed)}\n\n`,success:true,usage:true},
+  {protocol:"responses",name:"JSON success",wire:JSON.stringify(responseSuccess),success:true,json:true,usage:true},
+  {protocol:"messages",name:"typed error",wire:sse(messageStart.type,messageStart)+sse(messageError.type,messageError),success:false},
+  {protocol:"messages",name:"closed before stop",wire:sse(messageStart.type,messageStart)+sse(messageDelta.type,messageDelta),success:false,usage:true},
+  {protocol:"messages",name:"unfinished stop frame",wire:sse(messageStart.type,messageStart)+sse(messageDelta.type,messageDelta)+sse(messageStop.type,messageStop).slice(0,-2),success:false,usage:true},
+  {protocol:"messages",name:"stream success",wire:sse(messageStart.type,messageStart)+sse("content_block_delta",{type:"content_block_delta",delta:{text:"literal overloaded_error"}})+sse(messageDelta.type,messageDelta)+sse(messageStop.type,messageStop),success:true,usage:true},
+  {protocol:"messages",name:"JSON success",wire:JSON.stringify({type:"message",stop_reason:"tool_use",content:[],usage}),success:true,json:true,usage:true},
+  {protocol:"messages",name:"JSON error",wire:JSON.stringify(messageError),success:false,json:true},
+ ] as const;
+ let calls=0,contentType="",wire="";
+ const upstream=createServer(async(req,res)=>{
+  for await(const _ of req){}
+  calls++;
+  res.writeHead(200,{"content-type":contentType}).end(wire);
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const {port}=upstream.address() as {port:number};
+ try{
+  for(const fixture of rows)await t.test(fixture.protocol+" "+fixture.name,async()=>{
+   const directory=mkdtempSync(join(tmpdir(),"native-terminal-"));
+   const priorCalls=calls,recorded:Array<{inputTokens:number;outputTokens:number}>=[];
+   wire=fixture.wire;
+   contentType="json" in fixture?"application/json":"text/event-stream";
+   const bridge=await nativeProviderBridge({protocol:fixture.protocol,modelId:"pinned",endpoint:`http://127.0.0.1:${port}`,
+    personal:true,allowedLocal:true} as RuntimeModel,directory,new AbortController().signal,async()=>({
+     async recordUsage(value){recorded.push(value);}
+    }));
+   const path=fixture.protocol==="messages"?"/v1/messages":"/responses";
+   const request=()=>fetch(bridge.endpoint+path,{method:"POST",headers:{authorization:"Bearer "+bridge.token},body:JSON.stringify({model:"pinned"})});
+   try{
+    const first=await request();
+    assert.equal(first.status,200);
+    assert.equal(await first.text(),wire);
+    assert.deepEqual({status:(await request()).status,calls:calls-priorCalls,outcome:bridge.observations[0].outcome},
+     {status:fixture.success?200:400,calls:fixture.success?2:1,outcome:fixture.success?"complete":"unknown"});
+    if("usage" in fixture)assert.deepEqual(recorded[0],{inputTokens:2,outputTokens:3});
+   }finally{
+    await bridge.close();
+    rmSync(directory,{recursive:true,force:true});
+   }
+  });
+ }finally{
+  upstream.closeAllConnections();
+  await new Promise<void>(resolve=>upstream.close(()=>resolve()));
+ }
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readRuntimeExecutorProfiles,runtimeExecutorProfileForConfig,runtimeExecutorProfileForSelection,runtimeExecutorCatalog} from "./runtime-executor-client";
+import {readRuntimeExecutorCatalog,readRuntimeExecutorProfiles,runtimeExecutorProfileForConfig,runtimeExecutorProfileForSelection,runtimeExecutorCatalog} from "./runtime-executor-client";
 import {validChatModel} from "./chat-model";
 import type {RuntimeExecutorProfile} from "./runtime-executor-capabilities";
 const flash:RuntimeExecutorProfile={id:"flash-structured",label:"OneEarth 内置执行器",selection:{executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"},config:{executor:"codex",provider:"deepseek",model:"deepseek-flash",adapterId:"flash-structured"},adapter:{id:"flash-structured",revision:"flash-structured.v3"},availability:{state:"available"},capabilities:["find_materials"],inputKinds:["query","authorized-history"],recoveryMode:"application-checkpoint-only",stopMode:"abort-http",usageSource:"provider-response"};
@@ -23,6 +23,14 @@ test("unavailable registered configurations retain explicit reasons and malforme
  const profile={...flash,availability:{state:"unavailable",reason:"此部署未配置固定样本执行器。"}};
  assert.equal(readRuntimeExecutorProfiles({profiles:[profile]})[0].availability.reason,profile.availability.reason);
  for(const profiles of [[flash,flash],[flash,{...flash,id:"duplicate-combination"}],[{...flash,selection:{...flash.selection,modelId:"mismatch"}}],[{...flash,config:{...flash.config,adapterId:"another"}}],[{...flash,inputKinds:["arbitrary-file"]}],[{...flash,recoveryMode:"resume-and-retry"}]])assert.throws(()=>readRuntimeExecutorProfiles({profiles}));
+});
+test("executor availability is independent of preset model availability",()=>{
+ const unavailable={state:"unavailable",reason:"本机执行器不可用。"};
+ const payload={profiles:[],executors:[{id:"codex",label:"Codex",availability:unavailable}],models:[]};
+ assert.deepEqual(readRuntimeExecutorCatalog(payload).executors[0].availability,unavailable);
+ assert.throws(()=>readRuntimeExecutorCatalog({...payload,executors:[
+  {...payload.executors[0],availability:{state:"unsupported"}},
+ ]}));
 });
 test("opening settings reads the local registry only and never lists or tests a model account",async t=>{
  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});const calls:unknown[][]=[];

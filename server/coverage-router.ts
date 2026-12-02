@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { assetById } from "../src/domain/datasets";
 import { catalogGrid } from "../src/domain/results";
 import { backgroundCoverageProduct, productKey, regionRecords } from "../src/domain/product-distribution";
-import { gridSpec } from "../src/domain/spatial";
+import { cellAt, gridSpec } from "../src/domain/spatial";
 import { validContext } from "./validation";
 import { coverageGeometryKey, coverageScope, coverageCounter, coverageProducts, type coverageIndex } from "./coverage-index";
 import type { CandidateSet, Filters, GridSpec, Selection } from "../src/domain/types";
@@ -134,8 +134,10 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
     const batchSelection = requestedBatch?.selection ?? null;
     const selection: Selection | null = req.body?.selection ?? batchSelection;
     if (!validBatch(requestedBatch) || !validContext(context(requestedFilters, requestedBatch)) ||
-        !validContext(context(requestedFilters, requestedBatch, selection)) || selection?.simulated ||
-        (selection && !grids.some(grid => grid.key === selection.grid.key && grid.system === selection.grid.system && grid.n === selection.grid.n)) ||
+        !validContext(context(requestedFilters, requestedBatch, selection)) ||
+        [selection, batchSelection].some(pick => pick && (pick.simulated ||
+          !grids.some(grid => grid.key === pick.grid.key && grid.system === pick.grid.system && grid.n === pick.grid.n) ||
+          cellAt(pick.point, pick.grid) !== pick.id)) ||
         (batchSelection && selection && (batchSelection.id !== selection.id || batchSelection.grid.key !== selection.grid.key)) ||
         (expected !== undefined && (typeof expected !== "string" || !/^[0-9a-f]{64}$/.test(expected)))) {
       res.status(400).json({error:"网格查询条件无效。"});return;

@@ -13,7 +13,7 @@ export type RuntimeNativeCallMetadata={sessionId:string;threadId?:string;turnId?
 export type RuntimeExecutorUsage={source:"fixed-loopback"|"provider-response"|"cli-observed";
  invocationCount:number;requestCount?:number;inputBytes:number;inputTokens?:number;outputTokens?:number};
 export type RuntimeActionAdapterResult={decision:RuntimeActionDecision;native?:RuntimeNativeCallMetadata;usage?:RuntimeExecutorUsage};
-export type RuntimeActionPriorCall={phase:number;input:unknown;decision:RuntimeActionDecision;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
+export type RuntimeActionPriorCall={phase:number;input:unknown;decision:RuntimeActionDecision|null;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
 export type RuntimeActionAdapterInput={binding:ExecutorBinding;context:RuntimeActionContext;phase:number;callId:string;
  receipts:RuntimeActionReceipt[];prior:RuntimeActionPriorCall[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown};
 export type RuntimeActionStopResult={state:"stopped"|"not-running"|"unconfirmed";mode:"local-process-group"|"abort-http";supplierCancellation:"unconfirmed"};
@@ -42,4 +42,16 @@ export class RuntimeActionExecutionStopped extends Error {
  constructor(readonly code:"MODEL_BUDGET_EXCEEDED",readonly facts:RuntimeActionExecutionStopFacts){
   super("原执行器已因累计模型预算停止；原请求与操作记录已保留。");
  }
+}
+
+const runtimeActionDecisionIssueMessages={
+ "invalid-json":"执行器没有返回可读取的 JSON 决策。",
+ "invalid-shape":"执行器返回的决策字段或内容不符合格式。",
+ "unsupported-capability":"执行器提出了本轮未启用的能力。",
+ "invalid-operation-policy":"执行器提出的动作数量或完成方式不符合本轮规则。",
+} as const;
+export type RuntimeActionDecisionIssue=keyof typeof runtimeActionDecisionIssueMessages;
+export function runtimeActionDecisionIssueMessage(reason:unknown){
+ if(typeof reason==="string"&&Object.hasOwn(runtimeActionDecisionIssueMessages,reason))
+  return runtimeActionDecisionIssueMessages[reason as RuntimeActionDecisionIssue];
 }

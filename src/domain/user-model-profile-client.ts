@@ -1,8 +1,17 @@
 import {modelProfileAccessHeader,readModelProfileDraft,userModelServiceId,type ModelProfileDraft,type SavedModelProfile} from "./user-model-profile";
 import type {ChatExecutorId} from "./chat-executor-selection";
+import {ChatResponseError} from "./chat-response";
 
 const profilesKey="oneearth.model-profiles.v1",ownerKey=profilesKey+".owner";
+export const modelProfileSecureAccessMessage="请通过 HTTPS 或本机回环地址使用个人模型服务。";
+
+export function allowsPersonalModelProfiles(address:Pick<Location,"protocol"|"hostname">|undefined=globalThis.location){
+ return address?.protocol==="https:" || address?.protocol==="http:" &&
+  ["localhost","127.0.0.1","[::1]"].includes(address.hostname);
+}
+
 export function modelProfileOwner(create=false){
+ if(!allowsPersonalModelProfiles())return;
  let key=localStorage.getItem(ownerKey)??undefined;
  if(!key&&create){
   key=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,"0")).join("");
@@ -10,6 +19,14 @@ export function modelProfileOwner(create=false){
  }
  return typeof key==="string"&&/^[a-f0-9]{64}$/u.test(key)?key:undefined;
 }
+
+export function chatModelProfileOwner(modelServiceId:unknown){
+ if(!userModelServiceId(modelServiceId))return;
+ if(!allowsPersonalModelProfiles())
+  throw new ChatResponseError(modelProfileSecureAccessMessage,"MODEL_SETTINGS_SECURE_ACCESS");
+ return modelProfileOwner();
+}
+
 export function localModelProfiles():SavedModelProfile[]{
  try {
   const all:unknown=JSON.parse(localStorage.getItem(profilesKey)??"[]");
@@ -23,11 +40,12 @@ export function rememberModelProfile(profile:SavedModelProfile,previousId?:strin
  return next;
 }
 export async function submitModelProfile(action:"test"|"save",profile:ModelProfileDraft,executor:ChatExecutorId){
+ if(!allowsPersonalModelProfiles())throw Error(modelProfileSecureAccessMessage);
  const owner=modelProfileOwner(true);
  if(!owner)throw Error("当前浏览器无法保存模型服务授权。");
  const response=await fetch("/api/runtime/model-profiles/"+action,{
   method:"POST",headers:{"content-type":"application/json",[modelProfileAccessHeader]:owner},
-  body:JSON.stringify({profile,executor}),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
+  body:JSON.stringify({profile,executor}),mode:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
  });
  const result=await response.json().catch(()=>undefined);
  if(!response.ok)throw Error(result?.error??"无法配置模型服务。");

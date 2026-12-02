@@ -1,6 +1,6 @@
 import {Router,json} from "express";
-import {modelProfileAccessHeader,readModelProfileDraft} from "../src/domain/user-model-profile";
-import {chatExecutorLabels} from "../src/domain/chat-executor-selection";
+import {modelCredentialIssue,modelProfileAccessHeader,readModelProfileDraft} from "../src/domain/user-model-profile";
+import {chatExecutorLabels,type ChatExecutorId} from "../src/domain/chat-executor-selection";
 import {validModelProfileOwner,type userModelProfiles} from "./user-model-profiles";
 import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import {modelConnectionPolicy,modelEndpointFromBase,providerProbe} from "./user-model-transport";
@@ -28,6 +28,8 @@ export function userModelProfileRoutes(store:ReturnType<typeof userModelProfiles
     if(executor==="claude"&&draft.protocol!=="messages")throw new AgUiInputError("Claude Code 需要 Messages 接口。该模型服务仍可保存。",422,"MODEL_PROTOCOL_UNAVAILABLE");
     if(executor==="codex"&&!bridge&&draft.protocol!=="responses")throw new AgUiInputError("Codex 需要 Responses 或 Chat Completions 接口。该模型服务仍可保存。",422,"MODEL_PROTOCOL_UNAVAILABLE");
     if(executor==="oneearth"&&draft.protocol!=="responses")throw new AgUiInputError("OneEarth 内置执行器需要 Responses 接口。该模型服务仍可保存。",422,"MODEL_PROTOCOL_UNAVAILABLE");
+    const issue=modelCredentialIssue(executor as ChatExecutorId,!!token,allowedLocal);
+    if(issue)throw new AgUiInputError(issue,422,"EXECUTOR_ADAPTER_UNAVAILABLE");
     await providerProbe(draft,token,allowedLocal,bridge);
     res.json({ok:true,protocol:draft.protocol,bridged:bridge});return;
    }

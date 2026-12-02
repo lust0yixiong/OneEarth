@@ -2,14 +2,23 @@ import {TaskConflict} from "./task-store";
 import {ModelRequestNotSent} from "./model-request-delivery";
 import {createModelExecutor} from "./executor";
 import {readProductExecutorDecision} from "./product-executor";
-import {readRuntimeActionProposal,type RuntimeActionProposal,type RuntimeActionReceipt} from "../src/domain/runtime-action";
+import {readRuntimeActionProposal,type RuntimeActionCapability,type RuntimeActionProposal,type RuntimeActionReceipt} from "../src/domain/runtime-action";
 import type {ExecutorBinding,RuntimeActionContext} from "./runtime-action-domain";
 import type {ExecutorLoopAnswer,ExecutorLoopClarification} from "./executor-loop-contract";
 import {assertModelContextSafe,modelSafeValue} from "./model-context-safety";
+import {runtimeActionDecisionIssueMessage,type RuntimeActionDecisionIssue} from "./runtime-action-adapter-contract";
 
-export class RuntimeActionDecisionInvalid extends Error {}
+export class RuntimeActionDecisionInvalid extends Error {
+ readonly code="EXECUTOR_DECISION_INVALID";
+ constructor(message:string,readonly issue?:RuntimeActionDecisionIssue){super(message);}
+}
+function invalidDecision(issue:RuntimeActionDecisionIssue):never{
+ throw new RuntimeActionDecisionInvalid(runtimeActionDecisionIssueMessage(issue)!,issue);
+}
 export const runtimeActionAdapterRevision="flash-structured.v2";
 export const runtimeActionPhaseLimits={maxOperations:8,maxPresentCatalogue:1} as const;
+const coreActions:RuntimeActionCapability[]=["find_materials","query_catalogue","adopt_research_range","clear_research_range","present_catalogue"];
+export const flashActionCapabilities=(extended:boolean):RuntimeActionCapability[]=>extended?[...coreActions,"navigate_map","read_observation","set_map_control","workspace_collection","research_web"]:[...coreActions];
 export class RuntimeActionPhaseUnsupported extends TaskConflict {readonly code="EXECUTOR_PHASE_CAPABILITY_UNSUPPORTED";}
 export function assertRuntimeActionPhase(decision:RuntimeActionDecision){
  if(decision.kind==="operations"&&decision.operations.filter(op=>op.action.capability==="navigate_map").length>1)
@@ -22,19 +31,33 @@ export function assertRuntimeActionPhase(decision:RuntimeActionDecision){
 export type RuntimeReceiptRead={kind:"read_receipts";references:Array<{phase:number;operationIds:string[]}>};
 export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
 export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false):RuntimeActionDecision{
- const parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));
- if(allowReceiptRead&&parsed?.kind==="read_receipts"){
-  if(Object.keys(parsed).some(k=>!["kind","references"].includes(k))||!Array.isArray(parsed.references)||!parsed.references.length||parsed.references.length>16)throw Error("原回执引用无效。");
-  for(const r of parsed.references)if(!r||Object.keys(r).some(k=>!["phase","operationIds"].includes(k))||!Number.isSafeInteger(r.phase)||r.phase<0||!Array.isArray(r.operationIds)||!r.operationIds.length||r.operationIds.length>8||r.operationIds.some((id:unknown)=>typeof id!=="string"||!/^[a-f0-9-]{36}$/iu.test(id)))throw Error("原回执引用无效。");
+ let parsed;
+ try{parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
+ catch{invalidDecision("invalid-json");}
+ if(parsed?.kind==="read_receipts"){
+  if(!allowReceiptRead)invalidDecision("unsupported-capability");
+  if(Object.keys(parsed).some(k=>!["kind","references"].includes(k))||!Array.isArray(parsed.references)||!parsed.references.length||parsed.references.length>16)invalidDecision("invalid-shape");
+  for(const r of parsed.references)if(!r||Object.keys(r).some(k=>!["phase","operationIds"].includes(k))||!Number.isSafeInteger(r.phase)||r.phase<0||!Array.isArray(r.operationIds)||!r.operationIds.length||r.operationIds.length>8||r.operationIds.some((id:unknown)=>typeof id!=="string"||!/^[a-f0-9-]{36}$/iu.test(id)))invalidDecision("invalid-shape");
   return parsed as RuntimeReceiptRead;
  }
- if(parsed?.kind!=="operations")return readProductExecutorDecision(raw) as ExecutorLoopAnswer|ExecutorLoopClarification;
- if(Object.keys(parsed).some(k=>!["kind","operations"].includes(k))||!Array.isArray(parsed.operations)||!parsed.operations.length||parsed.operations.length>8)throw Error("执行器动作决策无效。");
+ if(parsed?.kind!=="operations"){
+  if(parsed?.kind!=="answer"&&parsed?.kind!=="clarify")invalidDecision("invalid-shape");
+  try{return readProductExecutorDecision(raw) as ExecutorLoopAnswer|ExecutorLoopClarification;}
+  catch{invalidDecision("invalid-shape");}
+ }
+ if(Object.keys(parsed).some(k=>!["kind","operations"].includes(k))||!Array.isArray(parsed.operations)||!parsed.operations.length)invalidDecision("invalid-shape");
+ if(parsed.operations.length>runtimeActionPhaseLimits.maxOperations)invalidDecision("invalid-operation-policy");
+ const supported=flashActionCapabilities(allowExtendedActions);
  const operations=parsed.operations.map((op:any)=>{
-  if(!op||Object.keys(op).some(k=>!["action","query","completion","cancelScope"].includes(k)))throw Error("执行器动作字段无效。");
-  const action=readRuntimeActionProposal(op.action??{capability:"find_materials",query:op.query}),completion=op.completion??"await-result",cancelScope=op.cancelScope??"run";
-  if(!action||(action.capability==="navigate_map"||action.capability==="read_observation"||action.capability==="set_map_control"||action.capability==="workspace_collection"||action.capability==="research_web")&&!allowExtendedActions||!["await-result","independent"].includes(completion)||!["run","independent"].includes(cancelScope)||
-   action.capability!=="find_materials"&&(completion!=="await-result"||cancelScope!=="run")||cancelScope==="independent"&&completion!=="independent")throw Error("执行器动作权限或完成语义无效。");
+  if(!op||Object.keys(op).some(k=>!["action","query","completion","cancelScope"].includes(k)))invalidDecision("invalid-shape");
+  const proposal=op.action??{capability:"find_materials",query:op.query},capability=proposal?.capability;
+  if(typeof capability!=="string")invalidDecision("invalid-shape");
+  if(!supported.includes(capability as RuntimeActionCapability))invalidDecision("unsupported-capability");
+  const action=readRuntimeActionProposal(proposal);
+  if(!action)invalidDecision("invalid-shape");
+  const completion=op.completion??"await-result",cancelScope=op.cancelScope??"run";
+  if(!["await-result","independent"].includes(completion)||!["run","independent"].includes(cancelScope)||
+   action.capability!=="find_materials"&&(completion!=="await-result"||cancelScope!=="run")||cancelScope==="independent"&&completion!=="independent")invalidDecision("invalid-operation-policy");
   return {action,completion,cancelScope};
  });
  return {kind:"operations",operations};
@@ -58,6 +81,6 @@ export function runtimeActionFlashExecutor(transport?:typeof import("node:https"
   prompt=runtimeActionInstructions+"\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(input);assertModelContextSafe(prompt);
   }catch{throw new ModelRequestNotSent("input","runtime-action-executor-input");}
   const raw=await model(binding.config,prompt,signal,{outputSchema:{type:"object",description:"OneEarth动作JSON决策，由服务端验证"},directFlash:true,singleRequest:true});
-  try{return readRuntimeActionDecision(raw);}catch{throw new RuntimeActionDecisionInvalid("执行器返回的动作决策未通过格式或能力校验。");}
+  return readRuntimeActionDecision(raw);
  }};
 }

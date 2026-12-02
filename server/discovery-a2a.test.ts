@@ -430,7 +430,9 @@ fs.appendFileSync(${JSON.stringify(runtimeModelLog)},JSON.stringify({initial,rev
 const stage=initial?${JSON.stringify({action:"search",goal:scopedQuestion,evidenceNeed:"discover",
   targets:["web:"+priorUrl],reason:"明确的海纳目录问题",clarification:null,researchIntent:intent,
   conversationContext:"海纳目录检索",evidenceGap:"海纳目录中有哪些对应资料"})}:review?
-  {action:'read',reason:'mistaken attempt to read a prior web citation',gap:'metadata',targets:['W1'],clarification:null}:
+  input.previousFailure
+    ? {action:'answer',reason:'The checked catalogue supports a limited answer.',gap:null,targets:[],clarification:null}
+    : {action:'read',reason:'mistaken attempt to read a prior web citation',gap:'metadata',targets:['W1'],clarification:null}:
   {message:'海纳目录返回 ERA5 候选 [S1]。',sections:[],limitation:'目录候选需按适用条件核对。',followUp:'',researchNotes:[],calculationRequests:[]};
 process.stdout.write(JSON.stringify(stage));
 `,{mode:0o700});
@@ -479,8 +481,13 @@ process.stdout.write(JSON.stringify(stage));
     }
     const prompts=readFileSync(runtimeModelLog,"utf8").trim().split("\n").map(line=>JSON.parse(line));
     assert.equal(prompts.filter(call=>call.initial).length,3);
-    assert.equal(prompts.filter(call=>call.review).length,1);
-    assert.deepEqual(prompts.find(call=>call.review).input.materials.exactReadTargets,[]);
+    const reviews=prompts.filter(call=>call.review).map(call=>call.input);
+    assert.equal(reviews.length,2);
+    assert.deepEqual(reviews[0].materials.exactReadTargets,[]);
+    assert.deepEqual(reviews[1].materials.exactReadTargets,[]);
+    assert.equal(reviews[1].previousFailure.category,"invalid-decision");
+    assert.equal(reviews[1].previousFailure.diagnostic.code,"action-not-allowed");
+    assert.equal(reviews[1].previousFailure.toolAttempted,false);
     const final=prompts.find(call=>!call.initial&&!call.review).input;
     assert.deepEqual(final.sourceConstraint.sources,["haina"]);
     assert.deepEqual(final.webResults,[]);

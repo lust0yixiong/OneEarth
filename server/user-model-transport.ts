@@ -52,9 +52,10 @@ export function modelConnectionPolicy(draft:ModelProfileDraft,token:string|undef
  return loopback;
 }
 
-export function configuredProviderRequest(target:URL,options:http.RequestOptions,personal:boolean,allowedLocal:boolean,callback:(reply:http.IncomingMessage)=>void){
+export function configuredProviderRequest(target:URL,options:http.RequestOptions,personal:boolean,allowedLocal:boolean,callback:(reply:http.IncomingMessage)=>void,onTransportEntered?:()=>void){
  const transport=target.protocol==="https:"?https.request:http.request;
  if(personal&&!allowedLocal&&target.protocol!=="https:")throw Error("Remote model address must be HTTPS.");
+ onTransportEntered?.();
  return transport(target,{...options,...(personal&&!allowedLocal?{lookup:publicLookup}:{})},callback);
 }
 

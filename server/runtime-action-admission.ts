@@ -21,6 +21,7 @@ export const runtimeActionSchema=`
  CREATE TABLE IF NOT EXISTS runtime_action_sessions(session_id uuid PRIMARY KEY,binding jsonb NOT NULL,context jsonb NOT NULL,active_run_id uuid NOT NULL,active_turn_id uuid NOT NULL);
  CREATE TABLE IF NOT EXISTS runtime_action_calls(session_id uuid NOT NULL REFERENCES runtime_action_sessions(session_id),phase integer NOT NULL,input jsonb NOT NULL,state text NOT NULL DEFAULT 'started',decision jsonb,error jsonb,ready boolean NOT NULL DEFAULT false,PRIMARY KEY(session_id,phase));
  ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS error jsonb;
+ ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS admission_recovery_deadline bigint;
  CREATE TABLE IF NOT EXISTS runtime_action_admissions(identity text PRIMARY KEY,conversation_id uuid NOT NULL,operation_id uuid UNIQUE NOT NULL REFERENCES runtime_operations(operation_id),digest text NOT NULL,request_digest text NOT NULL,action jsonb NOT NULL,context jsonb NOT NULL,preparation jsonb NOT NULL,confirmation jsonb NOT NULL);
  CREATE INDEX IF NOT EXISTS runtime_action_admissions_session ON runtime_action_admissions((context#>>'{executorBinding,sessionId}'));
  CREATE INDEX IF NOT EXISTS runtime_agui_interrupts_consumed_child ON runtime_agui_interrupts(consumed_by) WHERE consumed_by IS NOT NULL;

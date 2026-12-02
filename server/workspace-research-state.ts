@@ -79,6 +79,11 @@ export async function lockWorkspaceResearchState(db:PoolClient,conversationId:st
   return readWorkspaceResearchStateInTransaction(db,conversationId);
 }
 
+export class WorkspaceResearchCoverageStale extends Error {
+  readonly code="WORKSPACE_COVERAGE_STALE";
+  constructor(){super(messages.WORKSPACE_COVERAGE_STALE);}
+}
+
 export class WorkspaceResearchConflict extends Error {
   readonly code="WORKSPACE_REVISION_CONFLICT";
   constructor(readonly state:WorkspaceResearchState){super(messages.WORKSPACE_REVISION_CONFLICT);}

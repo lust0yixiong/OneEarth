@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createServer,type Server} from "node:http";
+import express from "express";
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {readModelProfileDraft,type ModelProfileDraft} from "../src/domain/user-model-profile";
+import {modelProfileAccessHeader,readModelProfileDraft,type ModelProfileDraft} from "../src/domain/user-model-profile";
 import {userModelProfiles} from "./user-model-profiles";
 import {modelConnectionPolicy,modelEndpointFromBase} from "./user-model-transport";
-import {acceptsRuntimeModel,loadRuntimeModelCatalog} from "./runtime-model-catalog";
+import {acceptsRuntimeModel,createRuntimeModelCatalog,loadRuntimeModelCatalog,type RuntimeModel} from "./runtime-model-catalog";
+
+import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-action-registry";
+import {userModelProfileRoutes} from "./user-model-profile-routes";
 
 const draft:ModelProfileDraft={label:"独立模型服务",baseUrl:"https://models.example/api/paas/v4",modelId:"glm-user-name",protocol:"chat-completions",apiKey:"fixture-gateway-key"};
 test("model service credentials and revisions are bound to the original owner and endpoint",t=>{
@@ -46,4 +51,57 @@ test("provider endpoints preserve a custom path and reject unauthorised private 
   assert.throws(()=>modelConnectionPolicy({...draft,baseUrl},draft.apiKey,false),{code:"MODEL_ADDRESS_BLOCKED"});
  assert.equal(readModelProfileDraft({...draft,baseUrl:"https://key@models.example/v1"}),undefined);
  assert.equal(readModelProfileDraft({...draft,baseUrl:"https://models.example/v1?secret=1"}),undefined);
+});
+
+test("profile test and admission agree on the built-in key requirement without changing inventory storage",async t=>{
+ const root=mkdtempSync(join(tmpdir(),"oneearth-model-profile-ready-"));
+ const store=userModelProfiles(root),owner="a".repeat(64),calls:string[]=[];
+ const servers:Server[]=[];
+ t.after(async()=>{
+  for(const server of servers.reverse()){
+   server.closeAllConnections();
+   await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+  rmSync(root,{recursive:true,force:true});
+ });
+ async function listen(server:Server){
+  servers.push(server);
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  return "http://127.0.0.1:"+(server.address() as {port:number}).port;
+ }
+ const upstream=await listen(createServer(async(req,res)=>{
+  for await(const _ of req){}
+  calls.push(req.headers.authorization??"anonymous");
+  res.writeHead(200,{"Content-Type":"application/json"}).end('{"output":[{"type":"message"}]}');
+ }));
+ const model:RuntimeModel={...loadRuntimeModelCatalog({}).models[0],endpoint:upstream+"/v1"};
+ const catalog=createRuntimeModelCatalog([model],store);
+ const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(undefined,catalog),catalog);
+ const app=express().use("/api/runtime/model-profiles",userModelProfileRoutes(store,[model]));
+ const api=await listen(createServer(app));
+ const profile:ModelProfileDraft={...draft,baseUrl:model.endpoint,protocol:"responses",apiKey:undefined};
+ async function post(action:"test"|"save",executor:string,input=profile){
+  const response=await fetch(api+"/api/runtime/model-profiles/"+action,{method:"POST",
+   headers:{"Content-Type":"application/json",[modelProfileAccessHeader]:owner},body:JSON.stringify({executor,profile:input})});
+  return {status:response.status,body:await response.json()};
+ }
+ const result=await post("test","oneearth");
+ assert.equal(result.status,422);
+ assert.equal(result.body.code,"EXECUTOR_ADAPTER_UNAVAILABLE");
+ assert.equal(calls.length,0);
+ const saved=await post("save","oneearth");
+ assert.equal(saved.status,200);
+ assert.equal(saved.body.profile.hasKey,false);
+ const select=(serviceId:string)=>({executorId:"oneearth" as const,modelServiceId:serviceId,modelId:profile.modelId});
+ assert.throws(()=>registry.configForSelection(select(saved.body.profile.id),owner),
+  {code:result.body.code,message:result.body.error});
+ assert.equal((await post("test","codex")).status,200);
+ assert.equal((await post("test","claude")).body.code,"MODEL_PROTOCOL_UNAVAILABLE");
+ assert.equal((await post("save","claude")).status,200);
+ assert.equal((await post("test","oneearth",{...profile,apiKey:"FIXTURE_KEY"})).status,200);
+ const keyed=await post("save","oneearth",{...profile,apiKey:"FIXTURE_KEY"});
+ const chosen=registry.configForSelection(select(keyed.body.profile.id),owner);
+ assert.equal(chosen.adapterId,"flash-structured");
+ assert.equal(chosen.modelServiceId,keyed.body.profile.id);
+ assert.deepEqual(calls,["anonymous","Bearer FIXTURE_KEY"]);
 });

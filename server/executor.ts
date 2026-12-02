@@ -35,8 +35,7 @@ export function createModelExecutor(configure = configureService,providerTranspo
   return async(config:ChatModel,prompt:string,signal:AbortSignal,options?:ExecutorOptions)=>{
     let transportEntered=false;
     const actual=providerTransport??(options?.directModel?.endpoint.startsWith("http:")?http.request:https.request);
-    const witnessed=((...args:Parameters<typeof https.request>)=>{transportEntered=true;return actual(...args);}) as typeof https.request;
-    try{return await executeModel(config,prompt,signal,options,configure,slots,witnessed);}
+    try{return await executeModel(config,prompt,signal,options,configure,slots,actual,()=>{transportEntered=true;});}
     catch(error){
       if((options?.directModel||options?.directFlash&&authorizedFlashApi(config))&&!transportEntered&&!(error instanceof ModelCapacityUnavailable)&&!(error instanceof ModelRequestNotSent))
         throw new ModelRequestNotSent("preparation","model-executor-before-transport");
@@ -48,7 +47,7 @@ export function createModelExecutor(configure = configureService,providerTranspo
 export const runExecutor = createModelExecutor();
 
 async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,options:ExecutorOptions|undefined,
-  configure:typeof configureService,slots:{active:number},providerTransport:typeof https.request) {
+  configure:typeof configureService,slots:{active:number},providerTransport:typeof https.request,onTransportEntered:()=>void) {
   if(options?.webSearch && (config.executor!=="codex" || (config.provider && config.provider!=="native")))
     throw Error("当前执行器未接入原生联网检索。");
   prompt=modelSafeText(prompt);
@@ -74,7 +73,8 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
     signal.throwIfAborted();
     assertRuntimeModelRequestSize(body.length);
     const reservation=await resource?.reserveRequest(body,kind);
-    signal.throwIfAborted();
+    // Direct Responses owns the post-reservation abort witness in its ledger.
+    if(kind!=="responses-api")signal.throwIfAborted();
     return reservation;
   }:undefined;
   let dir:string|undefined;
@@ -87,7 +87,7 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
       const key=target?target.token:env.ONEEARTH_EXECUTOR_KEY||env.ANTHROPIC_API_KEY;
       if(!key)throw new ModelRequestNotSent("configuration","model-executor-key");
       timing.transport="api";
-      const value=await runFlashApi(prompt,key,signal,{transport:providerTransport,reasoning:options?.providerReasoning,schema:options?.outputSchema,onOutputDelta:options?.publicText?.onDelta,reserveRequest,model:target});
+      const value=await runFlashApi(prompt,key,signal,{transport:providerTransport,reasoning:options?.providerReasoning,schema:options?.outputSchema,onOutputDelta:options?.publicText?.onDelta,reserveRequest,model:target,onTransportEntered});
       timing.outputBytes=Buffer.byteLength(value);return value;
     }
     timing.transport="cli";

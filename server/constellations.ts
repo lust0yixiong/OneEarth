@@ -179,13 +179,32 @@ export function constellationService(filename: string, sources: PushSources) {
     if (db) return db;
     if (filename !== ":memory:")
       mkdirSync(dirname(filename), { recursive: true });
-    db = new DatabaseSync(filename);
-    db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
-    CREATE TABLE IF NOT EXISTS observations (key TEXT PRIMARY KEY, source TEXT NOT NULL, collection TEXT NOT NULL,
+    const connection = new DatabaseSync(filename);
+    try {
+      connection.exec("PRAGMA busy_timeout=3000");
+      // Simultaneous first opens can return SQLITE_BUSY on the WAL transition
+      // without invoking SQLite's busy handler. No observation has been read yet.
+      const deadline = Date.now() + 3000;
+      const wait = new Int32Array(new SharedArrayBuffer(4));
+      for (;;) {
+        try {
+          connection.exec("PRAGMA journal_mode=WAL");
+          break;
+        } catch (error) {
+          if (!(error instanceof Error) || !("errcode" in error) || error.errcode !== 5 || Date.now() >= deadline) throw error;
+          Atomics.wait(wait, 0, 0, 25);
+        }
+      }
+      connection.exec(`CREATE TABLE IF NOT EXISTS observations (key TEXT PRIMARY KEY, source TEXT NOT NULL, collection TEXT NOT NULL,
       scene TEXT NOT NULL, rev INTEGER NOT NULL, observed TEXT NOT NULL, hash TEXT NOT NULL, payload TEXT NOT NULL, file BLOB,
       UNIQUE(source,collection,scene,rev));
     CREATE INDEX IF NOT EXISTS obs_observed_key ON observations(observed DESC, key);
     CREATE INDEX IF NOT EXISTS obs_satellite_time ON observations(json_extract(payload, '$.satellite') COLLATE NOCASE, observed DESC, key);`);
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+    db = connection;
     return db;
   }
   function satellites(): string[] {

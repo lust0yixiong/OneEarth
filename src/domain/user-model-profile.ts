@@ -1,4 +1,4 @@
-import {validModelId} from "./chat-executor-selection";
+import {validModelId,type ChatExecutorId} from "./chat-executor-selection";
 
 export const modelProfileAccessHeader="X-OneEarth-Model-Profile-Key";
 export const userModelServiceId=(value:unknown):value is string=>typeof value==="string"&&/^user-[a-f\d]{32}$/u.test(value);
@@ -6,6 +6,11 @@ export type ModelApiFormat="responses"|"chat-completions"|"messages";
 export const modelApiFormats:ModelApiFormat[]=["responses","chat-completions","messages"];
 export type ModelProfileDraft={label:string;baseUrl:string;modelId:string;protocol:ModelApiFormat;apiKey?:string;previousId?:string};
 export type SavedModelProfile=Omit<ModelProfileDraft,"apiKey"|"previousId">&{id:string;hasKey:boolean};
+export const modelCredentialUnavailable="所选模型服务尚未配置运行时凭据。";
+export function modelCredentialIssue(executor:ChatExecutorId|undefined,hasKey:boolean,allowsAnonymous:boolean){
+ if(!hasKey&&(!allowsAnonymous||executor==="oneearth"))return modelCredentialUnavailable;
+}
+
 
 export function readModelProfileDraft(raw:unknown):ModelProfileDraft|undefined {
  if(!raw||typeof raw!=="object"||Array.isArray(raw))return;

@@ -90,6 +90,17 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     throw new Error("Coverage didn't finish");
   }
   try {
+    for (const system of ["h3", "s2"] as const) {
+      const grid = gridSpec(system, 4);
+      const point: Coordinate = [179.98, 36];
+      const selected = {grid, point, id: cellAt(point, grid)};
+      const misplaced = {...selected, point: [0, 0]};
+      assert.equal((await request("scopes", {filters, selection:misplaced})).status, 400);
+      assert.equal((await request("scopes", {filters, selection:selected,
+        batch:{ids:[], caseId:null, layer:"all", selection:misplaced}})).status, 400);
+      // A valid selection reaches the unavailable-publication check during cold start.
+      assert.equal((await request("scopes", {filters, selection:selected})).status, 503);
+    }
     const coldStart = await request("scopes", {filters, selection});
     assert.equal(coldStart.status,503);
     assert.equal(coldStart.body.code,"coverage_unavailable");

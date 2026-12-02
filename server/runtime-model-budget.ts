@@ -11,7 +11,10 @@ const requestCount=4+1+1+8+1+3+2;
 export const runtimeModelBudgetLimits={requestBytes,requestCount,totalBytes:requestCount*requestBytes};
 export type ModelRequestKind="responses-api"|"responses-relay"|"cli-visible-input";
 export type ModelUsage={inputTokens:number;outputTokens:number};
-export type ModelRequestReservation={recordUsage:(usage:ModelUsage)=>Promise<void>};
+export type ModelHttpDelivery={state:"not-sent"}|{state:"unconfirmed"}|
+ {state:"http-response";status:number;outcome:"rejected"|"incomplete"|"completed"};
+export type ModelRequestReservation={recordUsage:(usage:ModelUsage)=>Promise<void>;
+ recordHttpDelivery?:(delivery:ModelHttpDelivery,usage?:ModelUsage)=>Promise<void>};
 export type ReserveModelRequest=(body:Buffer,kind:ModelRequestKind)=>Promise<ModelRequestReservation|undefined>;
 
 export function modelUsage(value:unknown):ModelUsage|undefined {
@@ -46,6 +49,7 @@ export const runtimeModelBudgetSchema=runtimeModelBudgetOwnersSchema+`
     provider_input_tokens bigint, provider_output_tokens bigint, UNIQUE(task_id,ordinal)
   );
   ALTER TABLE runtime_model_request_receipts ADD COLUMN IF NOT EXISTS execution_task_id uuid;
+  ALTER TABLE runtime_model_request_receipts ADD COLUMN IF NOT EXISTS http_delivery jsonb;
 `;
 
 /** Attach an admitted operation task or continuation before it can dispatch.
@@ -82,8 +86,15 @@ export async function reserveRuntimeModelRequest(pool:Pick<Pool,"query">,taskId:
     SELECT $5,task_id,requests,$6,$2,$7,$1 FROM reserved`,
     [taskId,body.length,runtimeModelBudgetLimits.requestCount,runtimeModelBudgetLimits.totalBytes,id,kind,hash,lease.slot,lease.owner]);
   if(!saved.rowCount)throw Error("本轮累计模型预算不足或执行名额已失效，未发送请求。");
-  return {async recordUsage(usage){
-    await pool.query(`UPDATE runtime_model_request_receipts SET provider_input_tokens=$2,provider_output_tokens=$3
-      WHERE id=$1 AND provider_input_tokens IS NULL`,[id,usage.inputTokens,usage.outputTokens]);
-  }};
+  return {
+    async recordUsage(usage){
+      await pool.query(`UPDATE runtime_model_request_receipts SET provider_input_tokens=$2,provider_output_tokens=$3
+        WHERE id=$1 AND provider_input_tokens IS NULL`,[id,usage.inputTokens,usage.outputTokens]);
+    },
+    async recordHttpDelivery(delivery,usage){
+      await pool.query(`UPDATE runtime_model_request_receipts SET http_delivery=$2,
+        provider_input_tokens=COALESCE(provider_input_tokens,$3),provider_output_tokens=COALESCE(provider_output_tokens,$4)
+        WHERE id=$1 AND http_delivery IS NULL`,[id,delivery,usage?.inputTokens??null,usage?.outputTokens??null]);
+    },
+  };
 }

@@ -3,8 +3,8 @@ import {SlidersHorizontal} from "lucide-react";
 import {chatModelChoiceKey,type ChatExecutorId} from "../domain/chat-executor-selection";
 import {readChatModel,readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
 import {runtimeExecutorProfileForConfig,runtimeExecutorCatalog,type RuntimeExecutorCatalog} from "../domain/runtime-executor-client";
-import {localModelProfiles,rememberModelProfile,submitModelProfile} from "../domain/user-model-profile-client";
-import {readModelProfileDraft,type ModelApiFormat,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
+import {allowsPersonalModelProfiles,localModelProfiles,modelProfileSecureAccessMessage,rememberModelProfile,submitModelProfile} from "../domain/user-model-profile-client";
+import {modelCredentialIssue,readModelProfileDraft,type ModelApiFormat,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
 
 const emptyDraft:ModelProfileDraft={label:"",baseUrl:"",modelId:"",protocol:"responses"};
 const protocolNames:Record<ModelApiFormat,string>={responses:"Responses",messages:"Messages","chat-completions":"Chat Completions"};
@@ -40,8 +40,13 @@ export function RuntimeExecutorSettings(){
 
  const selected=profiles.find(row=>row.id+":"+row.modelId===connection);
  const preset=catalog.profiles.find(row=>row.selection.executorId===executor&&chatModelChoiceKey(row.selection)===connection);
- const issue=selected?routeIssue(executor,selected.protocol):connection&&!preset?"所选模型服务未为当前执行器提供所需接口。":preset?.availability.reason;
- const canApply=!!selected&&!issue||preset?.availability.state==="available";
+ const personalModelAccess=allowsPersonalModelProfiles();
+ const executorStatus=catalog.executors.find(row=>row.id===executor)?.availability;
+ const issue=selected?routeIssue(executor,selected.protocol)??modelCredentialIssue(executor,selected.hasKey,true)??
+  (executorStatus?.state==="available"?undefined:executorStatus?.reason??
+   (executorStatus?"当前执行器不可用。":"当前执行器可用状态尚未确认。")):
+  connection&&!preset?"所选模型服务未为当前执行器提供所需接口。":preset?.availability.reason;
+ const canApply=selected?personalModelAccess&&!issue:preset?.availability.state==="available";
  const edit=(row:SavedModelProfile)=>setDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,previousId:row.id});
  async function submitProfile(action:"test"|"save"){
   const value=readModelProfileDraft(draft);
@@ -54,7 +59,7 @@ export function RuntimeExecutorSettings(){
     const activeId=readSavedChatExecutorSelection()?.modelServiceId;
     setProfiles(rememberModelProfile(saved,activeId===value.previousId?undefined:value.previousId));
     setConnection(saved.id+":"+saved.modelId);
-    setDraft(null);setNotice("模型服务已保存。点击「应用对话设置」后用于新轮。");
+    setDraft(null);setNotice("模型服务已保存。");
    }else setNotice("连接测试通过。");
   }catch(reason){setError(reason instanceof Error?reason.message:"无法配置模型服务。");}
   finally{setBusy(false);}
@@ -78,17 +83,18 @@ export function RuntimeExecutorSettings(){
   </select></label>
   <label>模型服务<select value={connection} disabled={loading||busy} onChange={event=>{setConnection(event.target.value);setNotice("");setDraft(null);}}>
    <option value="">选择已配置的连接</option>
-   {profiles.map(row=><option key={row.id} value={row.id+":"+row.modelId}>{row.label} · {row.modelId}</option>)}
+   {profiles.map(row=><option key={row.id} disabled={!personalModelAccess} value={row.id+":"+row.modelId}>{row.label} · {row.modelId}</option>)}
    {catalog.models.map(row=><option key={chatModelChoiceKey(row)} value={chatModelChoiceKey(row)}>{row.serviceLabel} · {row.modelId}（部署预设）</option>)}
   </select></label>
   {selected&&<p><code>{selected.baseUrl}</code> · {protocolNames[selected.protocol]}</p>}
   {issue&&<p role="status">{issue}</p>}
+  {!personalModelAccess&&<p>{modelProfileSecureAccessMessage}</p>}
   <div className="provider-settings-buttons">
-   <button type="button" disabled={busy} onClick={()=>{setDraft({...emptyDraft});setNotice("");setError("");}}>添加模型服务</button>
-   {selected&&<button type="button" disabled={busy} onClick={()=>{edit(selected);setError("");setNotice("");}}>编辑模型服务</button>}
+   <button type="button" disabled={busy||!personalModelAccess} onClick={()=>{setDraft({...emptyDraft});setNotice("");setError("");}}>添加模型服务</button>
+   {selected&&<button type="button" disabled={busy||!personalModelAccess} onClick={()=>{edit(selected);setError("");setNotice("");}}>编辑模型服务</button>}
    <button type="button" className="settings-save" disabled={loading||busy||!canApply} onClick={apply}>应用对话设置</button>
   </div>
-  {draft&&<form aria-label="配置模型服务" onSubmit={event=>{event.preventDefault();void submitProfile("save");}}>
+  {personalModelAccess&&draft&&<form aria-label="配置模型服务" onSubmit={event=>{event.preventDefault();void submitProfile("save");}}>
    <label>服务名称<input required maxLength={80} disabled={busy} value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
    <label>Base URL<input required type="url" autoCapitalize="none" spellCheck={false} placeholder="https://gateway.example/v1" disabled={busy} value={draft.baseUrl} onChange={e=>setDraft({...draft,baseUrl:e.target.value,apiKey:""})}/></label>
    <label>API 格式<select disabled={busy} value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value as ModelApiFormat,apiKey:""})}>

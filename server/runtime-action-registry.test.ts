@@ -46,6 +46,8 @@ test("independent model directory routes across executors by protocol and capabi
  assert.equal(createRuntimeActionRegistry([codex]).executors()[0].id,"codex");
  assert.deepEqual(createRuntimeActionRegistry([codex]).profiles(),[]);
  const unavailable=createRuntimeActionRegistry([{...flash,available:()=>({available:false,reason:"服务端未配置"})}],catalog);
+ assert.deepEqual(unavailable.executors()[0].availability,{state:"unavailable",reason:"服务端未配置"});
+ assert.deepEqual(createRuntimeActionRegistry([codex]).executors()[0].availability,{state:"available"});
  assert.throws(()=>unavailable.configForSelection(input("oneearth","deepseek","deepseek-flash")),{code:"EXECUTOR_ADAPTER_UNAVAILABLE",message:"服务端未配置"});
 });
 test("new internal read protocol cannot change old v2 decision parser",()=>{
@@ -60,6 +62,13 @@ test("current receipts retain source/version/full fact while older phases have e
  assert.equal(value.targets.catalogueQueries["scope:original"].scope.coverageScope.id,undefined);
  assert.doesNotMatch(JSON.stringify(value),/privatehash|private.example|protected-scope-handle|binaryPath|private\/secret/);
  assert.equal(original.context.catalogueQueryTargets!["scope:original"].scope.coverageScope.id,"protected-scope-handle");
+});
+test("unknown historical decisions are projected as unknown without losing original receipts",()=>{
+ const original=input();
+ const projection=buildRuntimeActionPublicInput({...original,prior:[{...original.prior[0],decision:null}]});
+ assert.equal(projection.prior[0].decisionSummary,null);
+ assert.equal(projection.prior[0].receiptSummaries[0].originalReference?.operationId,receipt.operationId);
+ assert.deepEqual(projection.receipts,[receipt]);
 });
 test("authorized old receipt read is exact, local and rejects forged session/current/future refs",()=>{
  const original=input(),refs=[{phase:1,operationIds:[receipt.operationId]}];

@@ -15,7 +15,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict,TaskParked,type Payload} from "./task-store";
 import {applyWorkspaceResearchActionInTransaction,lockWorkspaceResearchState,previousWorkspaceResearchAction,
  readWorkspaceResearchCoverage,workspaceResearchActionDigest,workspaceResearchRejected,workspaceResearchSchema,
- WorkspaceResearchConflict,type WorkspaceResearchDecision} from "./workspace-research-state";
+ WorkspaceResearchConflict,WorkspaceResearchCoverageStale,type WorkspaceResearchDecision} from "./workspace-research-state";
 
 export const workspaceResearchOperationKind="workspace-research-range";
 export type WorkspaceRangeTarget={capability:"adopt_research_range"|"clear_research_range";range?:ResearchRangeInput;
@@ -58,8 +58,8 @@ function rangeAction(context:RuntimeActionContext,action:RuntimeAction){
 export async function preflightWorkspaceRangeAction(action:RuntimeAction,coverage=spatialCoverageClient(),signal=new AbortController().signal){
  if(action.capability!=="adopt_research_range")return;
  const checked=await readWorkspaceResearchCoverage(action.range.scope,coverage,signal);
- if(checked.status!=="ready"||!checked.summary)throw Object.assign(Error("时空服务未确认原范围覆盖。"),{
-  code:checked.status==="unknown"&&checked.reason==="expired"?"WORKSPACE_COVERAGE_STALE":"WORKSPACE_COVERAGE_UNAVAILABLE"});
+ if(checked.status==="unknown"&&checked.reason==="expired")throw new WorkspaceResearchCoverageStale();
+ if(checked.status!=="ready"||!checked.summary)throw Object.assign(Error("时空服务未确认原范围覆盖。"),{code:"WORKSPACE_COVERAGE_UNAVAILABLE"});
 }
 function rangeLabel(range:ResearchRangeInput|null){
  if(!range)return "尚未采用研究范围";

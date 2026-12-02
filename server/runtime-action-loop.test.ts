@@ -24,12 +24,20 @@ test("v2 original decision, first admission recovery, actual receipt gate and in
  const tasks=await postgresTaskStore("runtime"),other=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture}),research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
  let calls=0;
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
-  const input=JSON.parse(wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n")[1]);calls++;
+  const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
+  const input=JSON.parse(visibleInput);calls++;
+  assert.match(instructions,/authorized\.researchState/u);
+  assert.match(instructions,/材料不足时可用 answer/u);
+  assert.match(instructions,/相同检索已返回无结果或渠道不可用时，不重复相同操作/u);
+  assert.equal(input.targets.catalogueQueries!==undefined,true);
   if(input.session.query==="unknown"){res.writeHead(429).end();return;}
   const decision=input.session.query==="multi-present"?{kind:"operations",operations:[{query:"不应先受理的公开查找"},{action:{capability:"present_catalogue",targetRef:"one"}},{action:{capability:"present_catalogue",targetRef:"two"}}]}:input.session.query==="clarify-late"&&input.phase===1?{kind:"clarify",message:"回执后选择资料方向",options:["原始方向","另一个方向"]}:input.session.query==="local-rejection"?{kind:"operations",operations:[{action:{capability:"query_catalogue",targetRef:"scope:local"}}]}:input.session.query==="invalid-decision"?{kind:"operations",operations:[{action:{capability:"present_catalogue",target:{unsafe:true}}}]}:input.session.query==="clarify"?(input.phase===0?{kind:"clarify",message:"选择资料方向",options:["原始方向","另一个方向"]}:(assert.equal(input.humanAnswer?.optionId,"option-1"),{kind:"answer",message:"已经读到当前补答"})):input.phase===0?{kind:"operations",operations:[{query:"原问题一",...(input.session.query==="independent"?{completion:"independent",cancelScope:"independent"}:{})},{query:"原问题二",...(input.session.query==="independent"?{completion:"independent",cancelScope:"independent"}:{})}]}:{kind:"answer",message:"已读取原始两份真实回执"};
   if(input.session.query==="clarify-late"&&input.phase===2)assert.equal(input.humanAnswer?.optionId,"option-1");
   if(input.phase===1&&input.session.query!=="clarify"){assert.equal(input.receipts.length,2);assert.ok(input.receipts.every((r:any)=>r.result?.items[0]?.title==="固定资料"));}
-  res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"one",output_index:0,content_index:0,text:JSON.stringify(decision)})+"\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+  const raw=input.session.query==="invalid-json"?"{RAW_PRIVATE_MARKER":input.session.query==="unavailable-capability"?
+   JSON.stringify({kind:"operations",operations:[{action:{capability:"RAW_PRIVATE_MARKER"}}]}):input.session.query==="approved-evidence-gap"?
+   JSON.stringify({kind:"answer",message:"现有目录缺实际记录。需要原始记录的时间戳和观测值才能继续比对。"}):JSON.stringify(decision);
+  res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"one",output_index:0,content_index:0,text:raw})+"\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
  });server.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");
  const transport=((options:any,callback:any)=>http.request({...options,protocol:"http:",hostname:"127.0.0.1",port:address.port},callback)) as typeof https.request;
  const grid=gridSpec("h3",2),point:[number,number]=[105,25],selection={id:cellAt(point,grid),grid,point},summary={selection,filters:emptyFilters(),caseId:null,layer:"all" as const,metric:"products" as const,candidateCount:null,candidateIdentity:null};
@@ -100,7 +108,27 @@ test("v2 original decision, first admission recovery, actual receipt gate and in
  assert.ok(childTask?.lease);const activeChild=childTask;
  const clarifiedAnswer=await runtimeTaskLease.run(activeChild.lease,()=>modelExecutionContext.run({role:"background",taskId:childId,tasks},()=>loop.run(childId,activeChild.body,1,new AbortController().signal)));
  assert.equal((clarifiedAnswer as any).result.message,"已经读到当前补答");assert.equal(calls,beforeClarify+1);await runtimeTaskLease.run(activeChild.lease,()=>tasks.finish(childId,"complete",clarifiedAnswer as any));
- const invalid=await start("invalid-decision");assert.equal((await tasks.chat.terminal(invalid.id))?.code,"EXECUTOR_DECISION_INVALID");
+ for(const [query,reason,notice] of [["invalid-decision","invalid-shape",/字段或内容不符合格式/u],
+  ["invalid-json","invalid-json",/没有返回可读取的 JSON/u],
+  ["unavailable-capability","unsupported-capability",/本轮未启用的能力/u]] as const){
+  const before:number=calls,invalid=await start(query);
+  assert.equal(calls,before+1);
+  const diagnostic={stage:"structured-decision",phase:0,reason};
+  const terminal=await tasks.chat.terminal(invalid.id);
+  assert.equal(terminal?.code,"EXECUTOR_DECISION_INVALID");
+  assert.deepEqual(terminal?.decisionDiagnostic,diagnostic);
+  assert.equal((terminal?.result as {message:string}).message,"本轮未受理资料或工作台操作。");
+  assert.deepEqual(await tasks.operations.listForRun(invalid.id),[]);
+  const stored=(await db.query("SELECT state,decision,error FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[invalid.id])).rows[0];
+  assert.equal(stored.state,"complete");assert.equal(stored.decision,null);assert.deepEqual(stored.error.decisionDiagnostic,diagnostic);
+  const errors=(await tasks.chat.agUiEvents(invalid.id)).filter(row=>row.event.type==="RUN_ERROR");
+  assert.equal(errors.length,1);assert.match(String(errors[0].event.message),notice);
+  assert.match(String(errors[0].event.message),/未受理资料或工作台操作/u);
+  assert.doesNotMatch(JSON.stringify({terminal,stored,errors}),/RAW_PRIVATE_MARKER/u);
+ }
+ const approved=await start("approved-evidence-gap");
+ assert.match(String(((await tasks.chat.terminal(approved.id))?.result as {message?:string})?.message),/缺实际记录/u);
+ assert.deepEqual(await tasks.operations.listForRun(approved.id),[]);
  const unknown=await start("unknown"),unknownCalls=calls;
  assert.equal((await tasks.operations.listForRun(unknown.id)).length,0);assert.equal((await tasks.chat.get(unknown.id))?.status,"running");
  tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,unknownCalls);
@@ -123,7 +151,11 @@ test("v2 original decision, first admission recovery, actual receipt gate and in
  assert.equal(localFailure.code,"EXECUTOR_REQUEST_NOT_SENT");assert.equal(localFailure.modelDelivery.state,"not-sent");assert.equal(localFailure.result.catalogueResults.length,1);assert.equal(calls,beforeLocal+1,"phase1 local rejection must not enter transport");
  const localCall=(await db.query("SELECT state,error FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[local.id])).rows[0];assert.equal(localCall.state,"complete");assert.equal(localCall.error.modelDelivery.state,"not-sent");
  const cancelled=await start("unknown");await tasks.finish(cancelled.id,"cancelled",{error:"cancelled original",code:"cancelled"});const cancelledBefore=await tasks.terminal(cancelled.id);
- await assert.rejects(modelExecutionContext.run({role:"foreground",taskId:cancelled.id,tasks},()=>loop.run(cancelled.id,cancelled.body,1,new AbortController().signal)));
+ const callsBeforeCancelledResume=calls;
+ const cancelledResume=await modelExecutionContext.run({role:"foreground",taskId:cancelled.id,tasks},()=>loop.run(cancelled.id,cancelled.body,1,new AbortController().signal));
+ assert.ok("error" in cancelledResume);
+ assert.equal(cancelledResume.code,"EXECUTOR_RESUME_BINDING_INVALID");
+ assert.equal(calls,callsBeforeCancelledResume,"cancelled original cannot dispatch the next model call");
  assert.deepEqual(await tasks.terminal(cancelled.id),cancelledBefore,"cancelled original ending cannot be overwritten by a later not-sent path");
  const before=calls;tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,before);
  assert.equal((await db.query("SELECT count(*) n FROM runtime_agui_events WHERE run_id=$1 AND event->>'type' IN ('RUN_FINISHED','RUN_ERROR')",[run.id])).rows[0].n,"1");

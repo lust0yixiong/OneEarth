@@ -1,5 +1,5 @@
-import {modelProfileAccessHeader,userModelServiceId} from "./user-model-profile";
-import {modelProfileOwner} from "./user-model-profile-client";
+import {modelProfileAccessHeader} from "./user-model-profile";
+import {chatModelProfileOwner} from "./user-model-profile-client";
 import {workspaceCollectionSnapshotPath} from "./workspace-collection-action";
 import {fitNativeChatWorkspaceContext} from "./native-chat-request-size";
 import {HttpAgent, type AgentSubscriber} from "@ag-ui/client";
@@ -86,6 +86,8 @@ export async function submitNativeChat<T extends object>(
   abortController: AbortController, progress: ChatProgress, accessKey:string, resume?: ResumeEntry,
   toolMessages:AgUiMessage[]=[], workspacePageToken?:string,
 ): Promise<CompletedChat | ResumeConflict | WorkspaceConflict | undefined> {
+  const selected=(submission as {executorSelection?:{modelServiceId?:string}}).executorSelection;
+  const profileOwner=chatModelProfileOwner(selected?.modelServiceId);
   const forwardedProps: OneEarthAgUiForwardedProps<T> = {oneearth: {version: oneEarthAgUiVersion,
     submission:workspacePageToken ? {...submission,workspacePage:{token:workspacePageToken}} : submission}};
   const url = new URL(nativeAgUiPath, location.origin).href;
@@ -117,11 +119,7 @@ export async function submitNativeChat<T extends object>(
       posted = true;
       const headers = new Headers(options.headers);
       headers.set(workspaceDiscoveryAccessHeader,accessKey);
-      const selected=(submission as {executorSelection?:{modelServiceId?:string}}).executorSelection;
-      if(userModelServiceId(selected?.modelServiceId)){
-        const owner=modelProfileOwner();
-        if(owner)headers.set(modelProfileAccessHeader,owner);
-      }
+      if(profileOwner)headers.set(modelProfileAccessHeader,profileOwner);
       let body=options.body;
       if(typeof body==="string"){
         try{

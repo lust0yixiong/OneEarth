@@ -28,7 +28,9 @@ export type RuntimeExecutorCatalog={executors:RuntimeExecutorChoice[];models:Run
 export function readRuntimeExecutorCatalog(value:unknown):RuntimeExecutorCatalog{
  const profiles=readRuntimeExecutorProfiles(value);
  const {executors,models}=value as Partial<RuntimeExecutorCatalog>;
- if(!Array.isArray(executors)||executors.length>3||!executors.every(row=>row&&Object.hasOwn(chatExecutorLabels,row.id)&&text(row.label))||
+ if(!Array.isArray(executors)||executors.length>3||!executors.every(row=>row&&Object.hasOwn(chatExecutorLabels,row.id)&&text(row.label)&&
+    (row.availability===undefined||row.availability&&["available","unavailable"].includes(row.availability.state)&&
+     (row.availability.reason===undefined||text(row.availability.reason,500))))||
     !Array.isArray(models)||models.length>49||!models.every(row=>row&&validModelServiceId(row.modelServiceId)&&validModelId(row.modelId)&&text(row.serviceLabel,100)))
   throw Error("执行器或模型清单格式无效。");
  const executorIds=new Set(executors.map(row=>row.id)),modelKeys=new Set(models.map(row=>JSON.stringify([row.modelServiceId,row.modelId])));

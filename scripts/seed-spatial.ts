@@ -6,18 +6,21 @@ import type { RainCatalog, RainManifest } from "../src/domain/rainfall";
 const sourceRoot=path.resolve(process.env.ONEEARTH_DATA_DIR || ".local/globe-data");
 const index=await spatialStore();
 const objects=layerObjects();
-const queue:Chunk[]=[];
+const layers = new Map<string, {layer:Layer; chunks:Chunk[]}>();
 let count=0;
 async function indexFile(layer:Layer, route:string, media:string, bytes:Buffer,
     starts:string|null=null, ends:string|null=null, level:number|null=null,bounds:Bounds|null=null) {
-  queue.push({route,media,starts,ends,level,bounds,layer_id:layer.id,...await objects.put(bytes)});
+  let entry = layers.get(layer.id);
+  if (!entry) {
+    entry = {layer, chunks:[]};
+    layers.set(layer.id, entry);
+  }
+  entry.chunks.push({route,media,starts,ends,level,bounds,layer_id:layer.id,...await objects.put(bytes)});
   count++;
-  if(queue.length>=240)await index.writeChunks(queue.splice(0));
 }
 
 try {
   const rainInfo:Layer={id:"imerg",entity_id:"nasa:imerg-monthly",version:"V07B",title:"NASA GPM IMERG 月降水",source:"https://gpm.nasa.gov/data/imerg"};
-  await index.writeLayer(rainInfo);
   const rainDir=path.join(sourceRoot,"imerg");
   const original:RainCatalog=JSON.parse(await readFile(path.join(rainDir,"catalog.json"),"utf8"));
   const selected=(process.env.ONEEARTH_IMERG_YEARS || "2023,2024").split(",").map(Number);
@@ -53,7 +56,6 @@ try {
     const bytes=await readFile(path.join(dir,"manifest.json"));
     const data=JSON.parse(bytes.toString());
     const layer:Layer={id:String(id),entity_id:"haina:"+id,version:String(data.version),title:data.name || "海纳 "+id,source:"https://cn.zero2x.org/data-hub/portal/dataset?id="+id};
-    await index.writeLayer(layer);
     for(const frame of data.frames ?? data.cities){
       const date=frame.date ?? data.date ?? null;
       await indexFile(layer,frame.image,"image/webp",await readFile(path.join(dir,path.basename(frame.image))),
@@ -61,6 +63,6 @@ try {
     }
     await indexFile(layer,base+"/manifest.json","application/json",bytes);
   }
-  if(queue.length)await index.writeChunks(queue);
+  await index.publishLayerSet([...layers.values()]);
   console.log(JSON.stringify({layers:(await index.layers()).length,objectsIndexed:count,engine:index.engine,postgis:await index.version(),objects:objects.backend}));
 } finally {await index.close();}

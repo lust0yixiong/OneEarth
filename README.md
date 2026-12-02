@@ -11,9 +11,9 @@ OneEarth 用于提出研究问题、核对数据和文献依据，以及在球�
 
 ## 当前工作台
 
-当前正式版为 [OneEarth v0.3.0](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.3.0)，运行于 Mac mini 的 5474 端口，支持本机和获准的局域网访问。工作台的「关于」和「设置」显示部署版本。
+本源码版本为 **0.3.1**，Mac mini 使用 5474 提供本机及获准局域网访问。可在工作台的「关于」和「设置」核对运行版本。[正式发布记录](https://github.com/lust0yixiong/OneEarth/releases/latest)
 
-在设置中先选执行器，再选该执行器支持的模型。模型下拉框显示服务名称和可用状态，运行时自动匹配适配器。默认使用 OneEarth 内置执行器和 DeepSeek Flash。Codex 与 Claude Code 由部署配置启用。用户可在 Chat 中发起资料发现，并回看已有查找记录。[新版验收](evidence/product/ACCEPTANCE.md#v030-执行器与模型设置) · [运行时接口](docs/运行时与执行器-接口.md)
+在设置中先选执行器，再选该执行器支持的模型。模型下拉框显示服务名称和可用状态，运行时自动匹配适配器。默认使用 OneEarth 内置执行器和 DeepSeek Flash。Codex 与 Claude Code 由部署配置启用。用户可在 Chat 中发起资料发现，并回看已有查找记录。[0.3.0 执行器设置验收](evidence/product/ACCEPTANCE.md#v030-执行器与模型设置) · [运行时接口](docs/运行时与执行器-接口.md)
 
 [![OneEarth 主架构图，点击查看大图](docs/diagrams/oneearth-public-architecture.png)](docs/diagrams/oneearth-public-architecture.png)
 

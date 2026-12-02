@@ -27,5 +27,5 @@ export type RuntimeExecutorProfile={id:string;label:string;serviceLabel?:string;
  recoveryMode:RuntimeExecutorCapabilities["recovery"];stopMode:RuntimeExecutorCapabilities["stop"];
  usageSource:RuntimeExecutorCapabilities["usage"];testScope?:string};
 
-export type RuntimeExecutorChoice={id:ChatExecutorSelection["executorId"];label:string};
+export type RuntimeExecutorChoice={id:ChatExecutorSelection["executorId"];label:string;availability?:{state:"available"|"unavailable";reason?:string}};
 export type RuntimeModelChoice={modelServiceId:string;modelId:string;serviceLabel:string};

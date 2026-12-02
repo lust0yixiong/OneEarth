@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import express from "express";
 import path from "node:path";
 import { coverageIndex, coverageScope } from "./coverage-index";
@@ -49,10 +50,13 @@ function date(value:unknown):value is string {
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
 }
 app.get("/api/spatial/layers/:layer/chunks", async (req,res) => {
-  const [w,s,e,n,...rest] = String(req.query.bbox || "").split(",").map(Number);
+  const parts = typeof req.query.bbox === "string" ? req.query.bbox.split(",") : [];
+  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  const [w,s,e,n] = parts.map(part => decimal.test(part.trim()) ? Number(part) : NaN);
   const {start,end} = req.query;
-  const level = Number(req.query.level);
-  if (!date(start) || !date(end) || start>end || ![0,1,2].includes(level) || rest.length ||
+  const level = typeof req.query.level === "string" && /^[012]$/.test(req.query.level) ? Number(req.query.level) : NaN;
+  if (!date(start) || !date(end) || start>end || !Number.isFinite(level) ||
+    parts.length !== 4 ||
     ![w,s,e,n].every(Number.isFinite) || w===e || Math.abs(w)>180 || Math.abs(e)>180 || s< -90 || n>90 || s>=n) {
     res.status(400).json({error:"图层查询需要有效的 bbox、时段与尺度。"}); return;
   }
@@ -65,11 +69,11 @@ app.get([/^\/precip-data\//,/^\/visualizations\/haina\/(?:1846764|1846639)\//,ha
   if (!row) {res.status(404).json({error:"图层对象不存在。"});return;}
   const etag='"'+row.hash+'"';
   const cached=!req.path.endsWith(".json");
-  res.set({ETag:etag,"Cache-Control":cached?"public, max-age=86400":"no-cache"});
-  if (req.headers["if-none-match"]===etag) {res.status(304).end();return;}
+  const headers = {ETag:etag,"Cache-Control":cached?"public, max-age=86400":"no-cache"};
+  if (req.headers["if-none-match"]===etag) {res.set(headers).status(304).end();return;}
   const bytes=await objects.read(row.hash);
-  if (bytes.length!==row.size) {res.status(502).json({error:"图层对象校验失败。"});return;}
-  res.type(row.media).set("Content-Length",String(bytes.length)).end(bytes);
+  if (bytes.length!==row.size || createHash("sha256").update(bytes).digest("hex")!==row.hash) {res.status(502).json({error:"图层对象校验失败。"});return;}
+  res.set(headers).type(row.media).set("Content-Length",String(bytes.length)).end(bytes);
 });
 app.use((_error:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{
   res.status(503).json({error:"图层索引或对象存储暂不可用。"});

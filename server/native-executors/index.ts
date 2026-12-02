@@ -77,7 +77,7 @@ export function createNativeRuntimeActionAdapters(operations:RuntimeOperationsSt
     }catch{throw new ModelRequestNotSent("input","native-runtime-public-input");}
     const existing=await checkpoints.inspect(input);if(existing?.result)return existing.result;
     if(existing)throw new TaskConflict("原生调用结果尚未确认；不会自动启动或续接模型。");
-    const knownHistory=await checkpoints.history(input),humanContinuation=input.humanAnswer!==undefined&&input.prior.at(-1)?.decision.kind==="clarify";
+    const knownHistory=await checkpoints.history(input),humanContinuation=input.humanAnswer!==undefined&&input.prior.at(-1)?.decision?.kind==="clarify";
     const root=realpathSync(config.stateRoot!);
     if(lstatSync(config.stateRoot!).isSymbolicLink())throw new ModelRequestNotSent("configuration","native-runtime-state-root");
     const runDirectory=join(root,input.binding.sessionId),directory=join(runDirectory,"phase-"+input.phase);

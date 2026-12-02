@@ -79,7 +79,9 @@ export async function runWorkspaceCatalogueQueryOperation(services:RuntimeServic
  const authorized=await operations.transaction(async db=>{const current=await operations.readInTransaction(db,op.operationId,true);return !!current&&await verify(db,current,{expectedStepId:input.stepId,allowedStates:["waiting"]});});
  if(!authorized)return new TaskParked();
  const dispatch=await operations.prepareDispatch(op.operationId,input.stepId);if(!dispatch)return new TaskParked();
- const coverage=await readWorkspaceResearchCoverage(input.scope,services.coverage,signal);
+ // An expired handle can be recreated from the frozen filters and publication
+ // only when the original selection is independent of a candidate batch.
+ const coverage=await readWorkspaceResearchCoverage(input.scope,services.coverage,signal,true);
  let catalogue:DiscoveryResponse;
  if(coverage.status!=="ready")catalogue={message:"原范围覆盖暂时无法核对，目录查询未取得可授权绘制的结果。",gridCoverage:coverage};
  else{

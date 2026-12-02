@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test,{type TestContext} from "node:test";
 import {execFileSync} from "node:child_process";
 import {mkdtempSync,rmSync} from "node:fs";
 import path from "node:path";
@@ -35,13 +35,27 @@ test("isolated PG runtime web receipts, authority, lifecycle and production-work
   const sql=new Pool({connectionString});closers.push(()=>sql.end());
   let now=Date.now();
   const authority=await runtimeWebToolStore({now:()=>now,ttlMs:1000,maxQueued:2,maxCallsPerGrant:128});closers.push(()=>authority.close());
-  async function parent(){const id=randomUUID();await tasks.submit(id,{query:"controlled",conversationId:randomUUID()});assert.equal((await tasks.claim())?.id,id);return id;}
+  const stopParent=(id:string)=>tasks.finish(id,"cancelled",{code:"cancelled"});
+  async function parent(testCase:TestContext){
+    const id=randomUUID();
+    await tasks.submit(id,{query:"controlled",conversationId:randomUUID()});
+    testCase.after(async()=>{await stopParent(id);});
+    assert.equal((await tasks.claim())?.id,id);
+    return id;
+  }
   function grantInput(researchTaskId:string,extra:Partial<WebGrantInput>={}):WebGrantInput{return {researchTaskId,messageId:randomUUID(),kind:"discovery",allowSearch:true,allowFetch:true,deepseekSearch:false,deepseekFetch:false,...extra};}
   const call=(g:WebGrantInput,taskId:string):WebToolCall=>({taskId,messageId:g.messageId,callId:randomUUID(),operation});
-  async function authorized(extra:Partial<WebGrantInput>={}){const g=grantInput(await parent(),extra),token=await authority.reserve(g),taskId=randomUUID();await authority.bind(token,taskId);return {g,token,taskId};}
+  async function boundGrant(researchTaskId:string,extra:Partial<WebGrantInput>={}){
+    const g=grantInput(researchTaskId,extra),token=await authority.reserve(g),taskId=randomUUID();
+    await authority.bind(token,taskId);
+    return {g,token,taskId};
+  }
+  async function authorized(testCase:TestContext,extra:Partial<WebGrantInput>={}){
+    return boundGrant(await parent(testCase),extra);
+  }
 
-  await t.test("unbound receipt is 425; task/message identity and supplier permissions are checked before admission",async()=>{
-    const g=grantInput(await parent()),token=await authority.reserve(g),taskId=randomUUID(),c=call(g,taskId);
+  await t.test("unbound receipt is 425; task/message identity and supplier permissions are checked before admission",async testCase=>{
+    const g=grantInput(await parent(testCase)),token=await authority.reserve(g),taskId=randomUUID(),c=call(g,taskId);
     await assert.rejects(authority.request(token,c),errorStatus(425));await authority.bind(token,taskId);
     await assert.rejects(authority.request("x".repeat(43),c),errorStatus(403));await assert.rejects(authority.request(token,{...c,taskId:randomUUID()}),errorStatus(403));
     await assert.rejects(authority.request(token,{...c,messageId:randomUUID()}),errorStatus(403));await assert.rejects(authority.request(token,{...c,operation:{...operation,provider:"DeepSeek Search"}}),errorStatus(403));
@@ -49,19 +63,22 @@ test("isolated PG runtime web receipts, authority, lifecycle and production-work
     await assert.rejects(authority.request(token,{...c,operation:{...operation,query:"different"}}),errorStatus(409));
     const persisted=(await sql.query("SELECT * FROM runtime_web_tool_grants WHERE digest=$1",[createHash("sha256").update(token).digest("hex")])).rows[0];assert.ok(persisted);assert.ok(!JSON.stringify(persisted).includes(token));await authority.revoke(token);
   });
-  await t.test("invalid queued calls are failed without execution and no longer occupy global budget after cancel or expiry",async()=>{
+  await t.test("invalid queued calls are failed without execution and no longer occupy global budget after cancel or expiry",async testCase=>{
     for(const ending of ["cancel","expiry"]){
-      const first=await authorized();await authority.request(first.token,call(first.g,first.taskId));await authority.request(first.token,call(first.g,first.taskId));
-      const second=await authorized();await assert.rejects(authority.request(second.token,call(second.g,second.taskId)),errorStatus(429));
+      const first=await authorized(testCase);await authority.request(first.token,call(first.g,first.taskId));await authority.request(first.token,call(first.g,first.taskId));
+      const second=await authorized(testCase);await assert.rejects(authority.request(second.token,call(second.g,second.taskId)),errorStatus(429));
       if(ending==="cancel")await tasks.finish(first.g.researchTaskId,"cancelled",{code:"cancelled"});else now+=1001;
-      // The second expiry grant must be recreated after the clock jump.
-      const next=ending==="cancel"?second:await authorized();assert.deepEqual(await authority.request(next.token,call(next.g,next.taskId)),{state:"pending"});
+      // Renew only the second grant. Both parents must still be live to test grant expiry.
+      const next=ending==="cancel"?second:await boundGrant(second.g.researchTaskId);
+      assert.deepEqual(await authority.request(next.token,call(next.g,next.taskId)),{state:"pending"});
       const rows=(await sql.query("SELECT state,receipt FROM runtime_web_tool_calls WHERE grant_digest=$1",[createHash("sha256").update(first.token).digest("hex")])).rows;
       assert.equal(rows.length,2);assert.ok(rows.every(r=>r.state==="failed"&&r.receipt.error.code==="WEB_TOOL_GRANT_ENDED"));await authority.revoke(next.token);await authority.revoke(second.token);
+      if(ending==="expiry")assert.equal((await tasks.get(first.g.researchTaskId))?.status,"running");
+      await stopParent(second.g.researchTaskId);
     }
   });
-  await t.test("an exact URL grant allows normal origin/PDF with switches off but denies Search, DeepSeek and unrelated sources",async()=>{
-    const f=await authorized({kind:"source-read",allowSearch:false,urls:["https://example.org/original.pdf"]});
+  await t.test("an exact URL grant allows normal origin/PDF with switches off but denies Search, DeepSeek and unrelated sources",async testCase=>{
+    const f=await authorized(testCase,{kind:"source-read",allowSearch:false,urls:["https://example.org/original.pdf"]});
     const base={kind:"fetch" as const,provider:"PDF 原文" as const,url:"https://example.org/original.pdf",hit:{url:"https://example.org/original.pdf",title:"Original",snippet:"Identity",doi:"10.1234/unapproved"}};
     const c={...call(f.g,f.taskId),operation:base};assert.deepEqual(await authority.request(f.token,c),{state:"pending"});
     const raw=(await sql.query("SELECT input FROM runtime_web_tool_calls WHERE call_id=$1",[c.callId])).rows[0].input;assert.equal(raw.operation.hit.doi,undefined);
@@ -69,15 +86,15 @@ test("isolated PG runtime web receipts, authority, lifecycle and production-work
     assert.deepEqual(await authority.request(f.token,scoped),{state:"pending"});
     const saved=(await sql.query("SELECT input FROM runtime_web_tool_calls WHERE call_id=$1",[scoped.callId])).rows[0].input;
     assert.deepEqual(saved.operation.locators,scoped.operation.locators);
-    const open=await authorized();
+    const open=await authorized(testCase);
     await assert.rejects(authority.request(open.token,{...call(open.g,open.taskId),operation:scoped.operation}),errorStatus(403));
     await authority.revoke(open.token);
     await assert.rejects(authority.request(f.token,{...c,callId:randomUUID(),operation}),errorStatus(403));await assert.rejects(authority.request(f.token,{...c,callId:randomUUID(),operation:{...base,provider:"DeepSeek Fetch"}}),errorStatus(403));
     await assert.rejects(authority.request(f.token,{...c,callId:randomUUID(),operation:{...base,provider:"Zenodo 索引"}}),errorStatus(403));
     await assert.rejects(authority.request(f.token,{...c,callId:randomUUID(),operation:{...base,url:"https://example.org/other.pdf"}}),errorStatus(403));await authority.revoke(f.token);
   });
-  await t.test("restart marks a claimed uncertain call failed and never runs it again; queued work still runs once",async()=>{
-    const f=await authorized(),c=call(f.g,f.taskId);await authority.request(f.token,c);const picked=await authority.claim();assert.equal(picked?.callId,c.callId);
+  await t.test("restart marks a claimed uncertain call failed and never runs it again; queued work still runs once",async testCase=>{
+    const f=await authorized(testCase),c=call(f.g,f.taskId);await authority.request(f.token,c);const picked=await authority.claim();assert.equal(picked?.callId,c.callId);
     const apiStore=await runtimeWebToolStore({now:()=>now,maxQueued:2});closers.push(()=>apiStore.close());let executed=0;
     const channel=await runtimeWebToolChannel(apiStore,{run:async()=>{executed++;return {hits:[]};},pollMs:10});
     try{const previous=await authority.request(f.token,c);assert.equal(previous.state,"failed");if(previous.state==="failed")assert.equal(previous.error.code,"WEB_TOOL_OUTCOME_UNKNOWN");
@@ -85,14 +102,14 @@ test("isolated PG runtime web receipts, authority, lifecycle and production-work
       await tasks.finish(f.g.researchTaskId,"complete",{result:{message:"completed"}});await assert.rejects(authority.request(f.token,next),errorStatus(403));
     }finally{await channel.close();await apiStore.close();closers.pop();}
   });
-  await t.test("API polling never duplicates external work, canceled late results are not adopted, and capacity is real",async()=>{
+  await t.test("API polling never duplicates external work, canceled late results are not adopted, and capacity is real",async testCase=>{
     const apiStore=await runtimeWebToolStore({now:()=>now});let executed=0,active=0,peak=0,release!:()=>void;
     const paused=new Promise<void>(r=>{release=r;});
     const channel=await runtimeWebToolChannel(apiStore,{capacity:1,pollMs:10,run:async(_op,signal)=>{executed++;active++;peak=Math.max(peak,active);
       await Promise.race([paused,new Promise<void>((_r,reject)=>signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true}))]);active--;return {hits:[{url:"https://example.org/source",title:"Saved",snippet:"actual"}]};}});
     const app=express();app.use(channel.router);const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const origin="http://127.0.0.1:"+address.port;
     async function post(token:string,c:WebToolCall){const response=await fetch(origin+webToolPath,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify(c)});return {status:response.status,value:await response.json() as WebToolReceipt};}
-    try{const f=await authorized(),c=call(f.g,f.taskId);assert.equal((await post(f.token,c)).status,202);await until(()=>executed===1);
+    try{const f=await authorized(testCase),c=call(f.g,f.taskId);assert.equal((await post(f.token,c)).status,202);await until(()=>executed===1);
       for(let i=0;i<4;i++)assert.equal((await post(f.token,c)).status,202);assert.equal(executed,1);
       await tasks.finish(f.g.researchTaskId,"cancelled",{code:"cancelled"});release();await until(async()=>!!(await sql.query("SELECT 1 FROM runtime_web_tool_calls WHERE call_id=$1 AND state='failed'",[c.callId])).rowCount);
       assert.equal((await post(f.token,c)).status,403);assert.equal(peak,1);const late=(await sql.query("SELECT receipt FROM runtime_web_tool_calls WHERE call_id=$1",[c.callId])).rows[0].receipt;assert.equal(late.state,"failed");assert.equal(late.value,undefined);

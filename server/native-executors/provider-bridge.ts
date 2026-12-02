@@ -34,15 +34,58 @@ export function compactNativeHistory(value:unknown,current?:NativePublicContinua
  if(Array.isArray(value))return value.map(item=>compactNativeHistory(item,current,knownHistory));
  if(value&&typeof value==="object")return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,compactNativeHistory(item,current,knownHistory)]));return value;
 }
+type ProviderPacket=Record<string,any>;
+function personalNativeReply(raw:string,contentType:string,messages:boolean):{packets:ProviderPacket[];complete:boolean}{
+ const body=raw.replace(/^\uFEFF/u,"");
+ if(body.trimStart().startsWith("{")){
+  const packet=JSON.parse(body) as ProviderPacket;
+  const complete=packet.error==null&&(messages
+   ?packet.type==="message"&&typeof packet.stop_reason==="string"&&packet.stop_reason.length>0&&Array.isArray(packet.content)
+   :packet.object==="response"&&packet.status==="completed"&&Array.isArray(packet.output));
+  return {packets:[packet],complete};
+ }
+ const packets:ProviderPacket[]=[];
+ if(contentType.split(";")[0].trim().toLowerCase()!=="text/event-stream")return {packets,complete:false};
+ const frames=body.replace(/\r\n?/gu,"\n").split("\n\n");
+ const trailing=frames.pop();
+ let valid=!trailing?.split("\n").some(line=>/^data(?::|$)/u.test(line));
+ for(const frame of frames){
+  let event:string|undefined;
+  const data:string[]=[];
+  for(const line of frame.split("\n")){
+   if(line.startsWith("event:"))event=line.slice(6).replace(/^ /u,"");
+   if(line.startsWith("data:"))data.push(line.slice(5).replace(/^ /u,""));
+  }
+  const payload=data.join("\n");
+  if(!payload||payload==="[DONE]")continue;
+  try{
+   const packet:ProviderPacket=JSON.parse(payload);
+   if(!packet||typeof packet.type!=="string"||event&&event!==packet.type){valid=false;continue;}
+   packets.push(packet);
+  }catch{valid=false;}
+ }
+ if(!valid||packets.some(packet=>packet.type==="error"))return {packets,complete:false};
+ if(messages){
+  const stops=packets.filter(packet=>packet.type==="message_stop");
+  const last=packets.filter(packet=>packet.type!=="ping").at(-1);
+  const complete=stops.length===1&&last===stops[0]&&packets.some(packet=>
+   packet.type==="message_delta"&&typeof packet.delta?.stop_reason==="string"&&packet.delta.stop_reason.length>0);
+  return {packets,complete};
+ }
+ const completions=packets.filter(packet=>packet.type==="response.completed");
+ const response=completions[0]?.response;
+ const failed=packets.some(packet=>packet.type==="response.failed"||packet.type==="response.incomplete");
+ return {packets,complete:!failed&&completions.length===1&&response?.status==="completed"&&response.error==null&&Array.isArray(response.output)};
+}
 /** Server-owned bridge. Native processes can contact only its loopback port,
  * never discover credentials or choose an upstream destination themselves. */
 export async function nativeProviderBridge(model:RuntimeModel,directory:string,signal:AbortSignal,reserve?:(body:Buffer)=>Promise<ModelRequestReservation|undefined>,grantedTools:string[]=[],privatePaths:string[]=[],continuation?:NativePublicContinuation,knownHistory:Array<{phase:number;input:unknown}>=[]){
- const endpoint=runtimeModelEndpoint(model),token=randomUUID(),observations:NativeProviderObservation[]=[],outgoing=new Set<ClientRequest>();let blockedBudgetRequests=0;
+ const endpoint=runtimeModelEndpoint(model),token=randomUUID(),observations:NativeProviderObservation[]=[],outgoing=new Set<ClientRequest>();let blockedBudgetRequests=0,reserving=false;
  const responsesToChat=model.protocol==="chat-completions"?createResponsesAdapter({maxResponseBytes:4*1024*1024}):undefined;
  const messages=model.protocol==="messages";
  const journal=(value:unknown)=>appendFileSync(join(directory,"provider.ndjson"),JSON.stringify({at:Date.now(),...value as object})+"\n",{mode:0o600});
  const server=createServer(async(req,res)=>{
-  let row:NativeProviderObservation|undefined,stage="input";
+  let row:NativeProviderObservation|undefined,stage="input",ownsReservation=false;
   try{
    // Claude's custom-endpoint liveness probe is local-only, never forwarded and
    // never counted as a model request.
@@ -74,15 +117,17 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
    const namespaced:ResponsesNamespacedTool[]=Array.isArray(sanitized.tools)?sanitized.tools.flatMap((tool:any)=>
     tool?.type==="namespace"&&typeof tool.name==="string"&&Array.isArray(tool.tools)?
      tool.tools.map((item:any)=>({...item,namespace:tool.name})):[]):[];
+   // Claim the phase synchronously. Once dispatch begins the observation
+   // blocks further requests until a successful supplier response is read.
+   stage="admission";
+   if(reserving||observations.some(r=>r.outcome!=="complete"||(r.status??0)<200||(r.status??500)>=300))
+    throw Error("Original native model request remains unconfirmed.");
+   reserving=true;ownsReservation=true;stage="input";
    const turn=responsesToChat?.prepare({body:sanitized,model:model.modelId,tools:namespaced,scope:continuation?.session.sessionId});
    const body=Buffer.from(JSON.stringify(turn?.request??sanitized));assertModelContextSafe(body.toString("utf8"));
    if(privatePaths.some(path=>path&&body.includes(path)))throw Error("Native model body contains a private state path.");
    if(body.includes(token)||model.token&&body.includes(model.token))throw Error("Native model body contains transport credentials.");
-   // CLI-internal retries cannot turn an unknown/failed request into a second
-   // supplier dispatch. The original uncertain reservation is retained.
-   if(observations.some(r=>r.outcome!=="complete"||(r.status??500)>=400))throw Error("Original native model request remains unconfirmed.");
    signal.throwIfAborted();stage="budget";const reservation=await reserve?.(body);signal.throwIfAborted();stage="dispatch";
-   row={ordinal:observations.length+1,requestId:randomUUID(),nativeInputBytes:nativeBody.length,inputBytes:body.length,inputSha256:createHash("sha256").update(body).digest("hex"),outcome:"started"};observations.push(row);journal(row);
    const target=new URL(endpoint);target.search=new URL(path,"http://127.0.0.1").search;
    const headers:Record<string,string>={"content-type":"application/json"};
    if(model.token){
@@ -103,8 +148,13 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
        bytes=Buffer.from(await converted.arrayBuffer());
        contentType=converted.headers.get("content-type")??"application/json";
       }
-      const raw=bytes.toString("utf8"),packets:unknown[]=[];
-      if(raw.trim().startsWith("{"))packets.push(JSON.parse(raw));
+      const raw=bytes.toString("utf8");
+      let packets:unknown[]=[],complete=true;
+      if(model.personal&&!turn&&status>=200&&status<300){
+       const reply=personalNativeReply(raw,contentType,messages);
+       packets=reply.packets;
+       complete=reply.complete;
+      }else if(raw.trim().startsWith("{"))packets.push(JSON.parse(raw));
       else for(const line of raw.split("\n"))if(line.startsWith("data: ")&&line!=="data: [DONE]"){try{packets.push(JSON.parse(line.slice(6)));}catch{}}
       const validateCalls=(value:any):void=>{
        if(!value||typeof value!=="object")return;
@@ -120,13 +170,20 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
       }
       if(reportedUsage.length)row!.reportedUsage=reportedUsage;
       if(inputTokens!==undefined&&outputTokens!==undefined&&inputTokens>=0&&outputTokens>=0){row!.inputTokens=inputTokens;row!.outputTokens=outputTokens;void reservation?.recordUsage({inputTokens,outputTokens}).catch(()=>{});}
-      row!.outcome="complete";journal(row);res.writeHead(status,{"content-type":contentType,"cache-control":"no-store"});res.end(bytes);
+      if(row!.outcome==="started")row!.outcome=complete?"complete":"unknown";
+      journal(row);res.writeHead(status,{"content-type":contentType,"cache-control":"no-store"});res.end(bytes);
      }catch{row!.outcome="unknown";journal(row);res.writeHead(502).end();}
     });
     response.once("error",()=>{row!.outcome="unknown";journal(row);res.destroy();});
+   },()=>{
+    const observation:NativeProviderObservation={ordinal:observations.length+1,requestId:randomUUID(),nativeInputBytes:nativeBody.length,inputBytes:body.length,
+     inputSha256:createHash("sha256").update(body).digest("hex"),outcome:"started"};
+    journal(observation);
+    row=observation;
+    observations.push(observation);
    });
    outgoing.add(upstream);upstream.once("close",()=>outgoing.delete(upstream));upstream.once("error",()=>{row!.outcome="unknown";journal(row);if(!res.headersSent)res.writeHead(502);res.end();});upstream.end(body);
-  }catch(error){if(error instanceof NativeBudgetRejected)blockedBudgetRequests++;if(row){row.outcome="unknown";journal(row);}else journal({event:"request-not-forwarded",stage,budgetRefused:error instanceof NativeBudgetRejected,phaseHadForward:observations.length>0});if(!res.headersSent)res.writeHead(400);res.end();}
+  }catch(error){if(error instanceof NativeBudgetRejected)blockedBudgetRequests++;if(row){row.outcome="unknown";journal(row);}else journal({event:"request-not-forwarded",stage,budgetRefused:error instanceof NativeBudgetRejected,phaseHadForward:observations.length>0});if(!res.headersSent)res.writeHead(400);res.end();}finally{if(ownsReservation)reserving=false;}
  });
  await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
  const address=server.address();if(!address||typeof address==="string")throw Error("Native provider bridge did not bind.");

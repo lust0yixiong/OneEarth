@@ -6,14 +6,14 @@ import {ProviderReasoningObserver,type ProviderReasoningSink} from "./provider-r
 import {providerCliInstructions,projectProviderRequest} from "./provider-cli-request";
 import {modelSafeText,assertModelContextSafe} from "./model-context-safety";
 import {ExecutorFailure,type ExecutorFailureKind} from "./executor-failure";
-import {modelUsage,type ReserveModelRequest,type ModelUsage} from "./runtime-model-budget";
+import {modelUsage,type ModelHttpDelivery,type ReserveModelRequest,type ModelUsage} from "./runtime-model-budget";
 import {configuredProviderRequest} from "./user-model-transport";
 import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import type {ChatModel} from "../src/domain/chat-model";
 
 export function authorizedFlashApi(config:ChatModel){return config.model==="deepseek-flash"&&(config.provider==="deepseek"||config.provider==="custom"&&config.endpoint==="https://api.deepseek.com");}
 /** One request to the configured Responses endpoint, no CLI, provider tool, automatic retry, or fallback. */
-export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,options:{transport?:typeof https.request;reasoning?:ProviderReasoningSink;schema?:Record<string,unknown>;onOutputDelta?:(delta:string)=>void;reserveRequest?:ReserveModelRequest;model?:RuntimeModel}={}){
+export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,options:{transport?:typeof https.request;reasoning?:ProviderReasoningSink;schema?:Record<string,unknown>;onOutputDelta?:(delta:string)=>void;reserveRequest?:ReserveModelRequest;model?:RuntimeModel;onTransportEntered?:()=>void}={}){
  let wire:Buffer,reservation:Awaited<ReturnType<ReserveModelRequest>>;
  try{
   signal.throwIfAborted();prompt=modelSafeText(prompt);assertModelContextSafe(prompt);
@@ -25,11 +25,21 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
   ]})),undefined,prompt,options.model?.modelId);
   assertModelContextSafe(wire.toString());
  }catch(error){if(error instanceof ModelRequestNotSent)throw error;throw new ModelRequestNotSent("input","flash-api-wire");}
- try{
-  reservation=await options.reserveRequest?.(wire,"responses-api");
-  signal.throwIfAborted();
- }catch{throw new ModelRequestNotSent(signal.aborted?"preparation":"budget",signal.aborted?"flash-api-before-transport-aborted":"flash-api-reservation");}
+ try{reservation=await options.reserveRequest?.(wire,"responses-api");}
+ catch{throw new ModelRequestNotSent(signal.aborted?"preparation":"budget",signal.aborted?"flash-api-before-transport-aborted":"flash-api-reservation");}
+ async function recordDelivery(delivery:ModelHttpDelivery,usage?:ModelUsage){
+  if(reservation?.recordHttpDelivery)await reservation.recordHttpDelivery(delivery,usage).catch(()=>{
+   console.error("OneEarth could not persist the model HTTP delivery receipt");
+  });
+  else if(usage)void reservation?.recordUsage(usage).catch(()=>{});
+ }
+ if(signal.aborted){
+  await recordDelivery({state:"not-sent"});
+  throw new ModelRequestNotSent("preparation","flash-api-before-transport-aborted");
+ }
  let usage:ModelUsage|undefined;
+ let delivery:ModelHttpDelivery={state:"not-sent"};
+ const enterTransport=()=>{delivery={state:"unconfirmed"};options.onTransportEntered?.();};
  const started=Date.now(),deadline=AbortSignal.any([signal,AbortSignal.timeout(110000)]);
  const fail=(kind:ExecutorFailureKind)=>new ExecutorFailure({kind,exitCode:null,signal:null,elapsedMs:Date.now()-started,outputChars:0,diagnosticTailChars:0});
  const endpoint=options.model?runtimeModelEndpoint(options.model):new URL("https://api.deepseek.com/responses");
@@ -39,6 +49,7 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
   const transport=options.transport??https.request;
   const requestOptions={protocol:endpoint.protocol,hostname:endpoint.hostname,port:endpoint.port||(endpoint.protocol==="https:"?443:80),path:endpoint.pathname,method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json",accept:"text/event-stream","accept-encoding":"identity","content-length":wire.length},signal:deadline};
   const receive=(response:import("node:http").IncomingMessage)=>{
+   if(response.statusCode!==undefined)delivery={state:"http-response",status:response.statusCode,outcome:response.statusCode===200?"incomplete":"rejected"};
    if(response.statusCode!==200){response.resume();reject(fail(response.statusCode===401||response.statusCode===403?"authentication":response.statusCode===429?"rate-limit":"network"));return;}
    if(String(response.headers["content-type"]||"").split(";")[0].trim()!=="text/event-stream"||response.headers["content-encoding"]&&response.headers["content-encoding"]!=="identity"){
     response.destroy();reject(fail("network"));return;
@@ -82,11 +93,21 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
     if(deadline.aborted){reject(fail(signal.aborted?"aborted":"timeout"));return;}
     if(!completed||!outputs.size){reject(fail("network"));return;}
     const joined=[...outputs.values()].join("\n"),text=options.onOutputDelta?joined:modelSafeText(joined).trim();
-    try{assertModelContextSafe(text);if(!text)throw fail("schema");resolve(text);}catch(error){reject(error);}
+    try{
+     assertModelContextSafe(text);if(!text)throw fail("schema");
+     delivery={state:"http-response",status:200,outcome:"completed"};resolve(text);
+    }catch(error){reject(error);}
    });
   };
-  const request=options.model?.personal?configuredProviderRequest(endpoint,requestOptions,true,!!options.model.allowedLocal,receive):transport(requestOptions,receive);
+  const personal=options.model?.personal;
+  if(!personal)enterTransport();
+  const request=personal
+   ?configuredProviderRequest(endpoint,requestOptions,true,!!options.model?.allowedLocal,receive,enterTransport)
+   :transport(requestOptions,receive);
   request.on("error",()=>reject(fail(deadline.aborted?(signal.aborted?"aborted":"timeout"):"network")));
   request.end(wire);
- });}finally{observer.close();if(usage)void reservation?.recordUsage(usage).catch(()=>{});}
+ });}finally{
+  observer.close();
+  await recordDelivery(delivery,usage);
+ }
 }

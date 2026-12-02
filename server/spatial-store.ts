@@ -64,7 +64,9 @@ export async function spatialStore() {
           await client.query(`UPDATE layer_chunks SET starts=NULL,ends=NULL,level=NULL,geom=NULL
             WHERE layer_id=$1 AND starts IS NOT NULL AND NOT (route=ANY($2::text[]))`,
             [layer.id,chunks.map(chunk=>chunk.route)]);
-          await writeChunks(chunks,client);
+          for (let start = 0; start < chunks.length; start += 240) {
+            await writeChunks(chunks.slice(start, start + 240), client);
+          }
         }
         await client.query("COMMIT");
       } catch (error) {
