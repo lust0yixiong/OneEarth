@@ -13,11 +13,11 @@ OneEarth 用于提出研究问题、核对数据和文献依据，以及在球�
 
 Mac mini 常驻 5474 运行 **v0.2.0-rc.15**（部署提交 `2665993`），设置页显示实际运行版本。工作台支持本机与获准的局域网访问。案例页提供四张使用统一球体缩略图尺寸的可视化卡片，科学问题案例区保持空白。[架构与访问范围](docs/架构与接口现状.md) · [rc.14 正式验收](evidence/product/ACCEPTANCE.md#mac-mini-统一执行器正式发布) · [GitHub 预发行 rc.15](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.2.0-rc.15)
 
-工作台与运行时 API 共用同源入口。Chat 以 AG-UI 1.0 提交运行并接收 SSE，断流后按原运行编号读取状态和归档。普通新轮由运行时受理，默认通过 Flash v4 适配器使用 DeepSeek Flash。运行时冻结原授权和范围，worker 按租约推进，原操作回执回到原执行器后继续。需要推理摘要时，可在设置中选择 Codex 原有服务下标有「思考摘要」的 `gpt-6.1-sol`。研究 worker 支持多实例，从同一队列按租约领取。工作台「查找资料」与 Chat 明确发起的资料发现共用运行时受理。[浏览器接口](docs/工作台-AG-UI.md) · [现行进程拓扑](docs/架构与接口现状.md#现行进程拓扑)
+工作台与运行时 API 共用同源入口。Chat 以 AG-UI 1.0 提交运行并接收 SSE，断流后按原运行编号读取状态和归档。普通新轮由运行时受理，默认通过 Flash v4 适配器使用 DeepSeek Flash。运行时冻结原授权和范围，worker 按租约推进，原操作回执回到原执行器后继续。设置中可选的执行组合及推理摘要能力由当前部署登记。研究 worker 支持多实例，从同一队列按租约领取。用户可在 Chat 中发起资料发现，已有查找记录仍可回看。[浏览器接口](docs/工作台-AG-UI.md) · [现行进程拓扑](docs/架构与接口现状.md#现行进程拓扑)
 
 [![OneEarth 主架构图，点击查看大图](docs/diagrams/oneearth-public-architecture.png)](docs/diagrams/oneearth-public-architecture.png)
 
-主图的实线展示正式 5474 的统一执行器链路，虚线标出预留接入。正常工作台将 Chat 和界面动作交运行时登记与核权，worker 领取已受理操作，实际回执回到原执行器。正式在运版本和验收见发布记录。[主图连线说明](docs/架构与接口现状.md#主图连线说明) · [规划图及其他版本](docs/diagrams/README.md)
+主图的实线展示正式 5474 的统一执行器链路，虚线标出预留接入。运行时 API 登记 Chat 原轮，执行器提案与界面明确动作进入同一操作受理。Worker 按租约推进已受理操作，实际回执随原操作持久化，Worker 可从检查点经原适配层续接原执行器。正式在运版本和验收见发布记录。[主图连线说明](docs/架构与接口现状.md#主图连线说明) · [规划图及其他版本](docs/diagrams/README.md)
 
 ## 从这里开始
 
