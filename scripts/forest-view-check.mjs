@@ -21,6 +21,27 @@ const browser = await chromium.launch({
   args: ["--enable-unsafe-swiftshader"],
 });
 
+async function archivedWorkspace(page, replacement = null) {
+  return page.evaluate(async replacement => {
+    const id = history.state.oneearthSession;
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("oneearth.sessions.v1");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("workspaces", replacement ? "readwrite" : "readonly");
+        const store = tx.objectStore("workspaces");
+        const request = replacement ? store.put(replacement, id) : store.get(id);
+        tx.oncomplete = () => resolve({id, workspace: request.result});
+        tx.onabort = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }, replacement);
+}
+
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   if (pilot) await context.route(canonical, route => route.fulfill({ json: manifest }));
@@ -97,8 +118,9 @@ try {
   const inspector = page.locator(".data-inspector");
   await inspector.waitFor();
   assert.match(await inspector.innerText(), /大兴安岭森林时空嵌入数据集/);
-  await page.getByLabel("关闭数据速览").click();
-  assert.match(await page.locator(".question-scope .scope-chip").innerText(), /大兴安岭森林时空嵌入数据集/);
+  await inspector.getByRole("button", { name: "用此数据集提问", exact: true }).click();
+  await inspector.waitFor({ state: "hidden" });
+  assert.match(await page.locator(".chat-compose .question-scope .scope-chip").innerText(), /大兴安岭森林时空嵌入数据集/);
   assert.equal(errors.length, 0, errors.join("；"));
 
   const railBox = await slider.boundingBox();
@@ -128,6 +150,8 @@ try {
       forestRequests.push(pathname);
   });
   await forestReady(nextFrame.date);
+  const older = await archivedWorkspace(page);
+  assert.equal(older.workspace.fieldLayer.date, nextFrame.date);
   await chooseDate(missing);
   await page.getByText("该日无数据", { exact: true }).waitFor();
   assert.equal(await currentDay.innerText(), missing);
@@ -138,9 +162,14 @@ try {
   assert.equal(await page.getByRole("button", { name: "播放图层", exact: true }).isDisabled(), true);
   if (evidence) await page.screenshot({path:join(evidence,"desktop-missing-date.png")});
 
+  // Reproduce an earlier workspace snapshot without timing the browser's storage write.
+  await archivedWorkspace(page, older.workspace);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByText("该日无数据", { exact: true }).waitFor();
   assert.equal(await currentDay.innerText(), missing);
+  assert.equal(new URL(page.url()).searchParams.get("forestDate"), missing);
+  assert.equal(await page.evaluate(() => history.state.oneearthSession), older.id);
+  assert.equal(await page.locator(".chat-compose").isVisible(), true);
   assert.deepEqual(forestRequests, [], "缺日深链不请求图层，也不替换成相邻日期");
   await slider.press("ArrowRight");
   await forestReady(nearestNext.date);
@@ -148,6 +177,95 @@ try {
   assert.deepEqual(forestRequests,[nearestNext.image]);
   await slider.press("ArrowLeft");
   await forestReady(frames.findLast(frame => frame.date < missing).date);
+
+  const stacked = await context.newPage();
+  const stackLink = new URL(base);
+  const forestId = "haina:1846764", cityId = "haina:1846639";
+  const wire = [1, forestId, [
+    ["field", true, {id:"forest", frame:0, date:missing}],
+    ["field", false, {id:"c40", frame:0, city:"beijing-chn"}],
+  ], [123.06,49.95,8]];
+  stackLink.search = new URLSearchParams({viz:"forest",forestDate:nextFrame.date,globeLayers:JSON.stringify(wire)});
+  const stackedFrames = [];
+  stacked.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/visualizations\/haina\/(?:1846764|1846639)\/.*\.webp$/u.test(path)) stackedFrames.push(path);
+  });
+  await stacked.goto(stackLink.href,{waitUntil:"domcontentloaded"});
+  await stacked.getByText("该日无数据",{exact:true}).waitFor();
+  const stackArchive = await archivedWorkspace(stacked);
+  const c40 = stackArchive.workspace.globeLayers.find(layer => layer.id === cityId);
+  assert.ok(c40);
+  await archivedWorkspace(stacked,{...stackArchive.workspace,globeLayers:[{...c40,visible:true}],
+    globeLayerFocus:cityId,fieldLayer:c40.selection});
+  await stacked.reload({waitUntil:"domcontentloaded"});
+  await stacked.getByText("该日无数据",{exact:true}).waitFor();
+  assert.equal(await stacked.locator(".forest-time-label b").innerText(),missing);
+  const stack = JSON.parse(new URL(stacked.url()).searchParams.get("globeLayers"));
+  assert.equal(stack[1],forestId);
+  assert.deepEqual(stack[2],wire[2]);
+  assert.deepEqual(stackedFrames,[],"隐藏城市及缺日森林均不请求图像");
+
+  const {globeLayers: _layers, globeLayerFocus: _focus, ...legacy} = older.workspace;
+  await archivedWorkspace(stacked,legacy);
+  await stacked.evaluate(() => {
+    const url = "?viz=forest";
+    history.replaceState({...history.state,oneearthPath:location.pathname+url},"",url);
+  });
+  await stacked.reload({waitUntil:"domcontentloaded"});
+  await stacked.locator(`[data-forest-frame="${nextFrame.date}"][data-image-status="loaded"]`).waitFor();
+  assert.equal(await stacked.evaluate(() => history.state.oneearthSession),stackArchive.id);
+  assert.equal(await stacked.locator(".forest-time-label b").innerText(),nextFrame.date);
+  await stacked.close();
+
+  const city = await context.newPage();
+  const cityCatalog = await fetch(base+"/visualizations/haina/1846639/manifest.json").then(response=>{
+    assert.ok(response.ok);return response.json();
+  });
+  const waitForCity = (id) => city.waitForFunction(center => {
+    const coord = document.querySelector(".geographic-context > small")?.textContent;
+    return !!coord?.includes(Math.abs(center[0]).toFixed(2)+"°"+(center[0]<0?"W":"E")) &&
+      coord.includes(Math.abs(center[1]).toFixed(2)+"°"+(center[1]<0?"S":"N"));
+  }, cityCatalog.cities.find(item=>item.id===id).center);
+  await city.goto(base+"/?viz=c40&city=beijing-chn",{waitUntil:"domcontentloaded"});
+  const cityPicker = city.getByLabel("C40 城市",{exact:true});
+  await cityPicker.waitFor();
+  await waitForCity("beijing-chn");
+  const oldCity = await archivedWorkspace(city);
+  await cityPicker.selectOption("guangzhou-chn");
+  await city.waitForURL(url => url.searchParams.get("city")==="guangzhou-chn");
+  await waitForCity("guangzhou-chn");
+  await archivedWorkspace(city,oldCity.workspace);
+  await city.reload({waitUntil:"domcontentloaded"});
+  await cityPicker.waitFor();
+  await waitForCity("guangzhou-chn");
+  assert.equal(await cityPicker.inputValue(),"guangzhou-chn");
+  assert.equal(new URL(city.url()).searchParams.get("city"),"guangzhou-chn");
+  await city.close();
+
+  const rainCatalog = await fetch(base+"/precip-data/catalog.json").then(response=>{
+    assert.ok(response.ok);return response.json();
+  });
+  const [earlierRain, laterRain] = [rainCatalog.years[0],rainCatalog.years.at(-1)];
+  assert.notEqual(earlierRain.year,laterRain.year);
+  const [earlierMonth,laterMonth] = [earlierRain.months[0],laterRain.months.at(-1)];
+  assert.notEqual(earlierMonth,laterMonth);
+  const rain = await context.newPage();
+  await rain.goto(base+`/?viz=rain&rainYear=${earlierRain.year}&rainMonth=${earlierMonth}`,{waitUntil:"domcontentloaded"});
+  const rainYear = rain.getByLabel("降水年份",{exact:true});
+  await rainYear.waitFor();
+  const oldRain = await archivedWorkspace(rain);
+  await rainYear.selectOption(String(laterRain.year));
+  const rainMonth = rain.getByRole("button",{name:`查看 ${laterMonth} 月降水`,exact:true});
+  await rainMonth.click();
+  await rain.waitForURL(url => url.searchParams.get("rainYear")===String(laterRain.year)&&url.searchParams.get("rainMonth")===String(laterMonth));
+  await archivedWorkspace(rain,oldRain.workspace);
+  await rain.reload({waitUntil:"domcontentloaded"});
+  await rainYear.waitFor();
+  assert.equal(await rainYear.inputValue(),String(laterRain.year));
+  assert.equal(await rainMonth.getAttribute("aria-pressed"),"true");
+  await rain.close();
+  console.log("PASS Older local workspace cannot replace current forest, C40, rainfall or combined links; legacy archive restores its original date");
 
   const mobile = await context.newPage();
   mobile.on("pageerror", error => errors.push(error.message));

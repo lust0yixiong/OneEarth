@@ -20,9 +20,9 @@ import {createRuntimeActionRegistry,flashRuntimeActionAdapters,type RuntimeActio
 import type {RuntimeActionAdapterInput,RuntimeActionAdapterResult,RuntimeActionPriorCall} from "./runtime-action-adapter-contract";
 import {verifyRuntimeExecutorSelectedContext,validateRuntimeExecutorInputs} from "./runtime-executor-input";
 import {spatialCoverageClient} from "./spatial-coverage-client";
-import {bindRuntimeDatasets,datasetFactReference} from "./runtime-dataset-input";
+import {bindRuntimeDatasets,datasetFactReference,readRuntimePaperTableCitation} from "./runtime-dataset-input";
 import {buildObservationTargets,workspaceObservationReference,assertObservationContextGranted,ObservationAuthorizationChanged,bindObservationHistory,workspaceObservationHistoryReference} from "./workspace-observation-action";
-import {bindAnswerReferences} from "./executor-answer-references";
+import {bindAnswerReferences,readPriorCatalogueSources} from "./executor-answer-references";
 import {hasReadWebExcerpt} from "../src/domain/web-preview";
 import type {AnswerNotes,AnswerReference,AnswerReferenceFact,DiscoveryResponse} from "../src/domain/types";
 import type {CaseObservationBinding} from "./runtime-case-observation";
@@ -151,9 +151,10 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   return deliver(context,all,all.length?"可查看原执行器会话的操作记录及已有结果。":"本轮未受理资料或工作台操作。",{...failure,runtimeActionOperationHistory});
  }
  function withCitationReferences(context:RuntimeActionContext,all:RuntimeOperation[],originalCall?:Call):RuntimeActionContext{
+  const saved=(originalCall?.input as {context?:RuntimeActionContext}|undefined)?.context;
+  if(saved?.webTargets)context={...context,webTargets:saved.webTargets};
   if(!context.body?.serverExecutorInput?.selectedContext?.answerReferences?.length&&!context.body?.serverExecutorInput?.selectedContext?.datasets?.length&&!context.observationHistory?.length&&!all.some(op=>workspaceObservationReference(op)||op.kind==="research-web"&&op.result?.webResearch))return context;
   if(originalCall){
-   const saved=(originalCall.input as {context?:RuntimeActionContext}).context;
    return saved?.citationReferences?{...context,citationReferences:saved.citationReferences,...(saved.webCitationFacts?{webCitationFacts:saved.webCitationFacts}:{})}:context;
   }
   const result=finalPayload(context,all,"原出处。").result as DiscoveryResponse;
@@ -386,7 +387,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const answerReferences=quotes.length||sources?.answerReferenceSources
    ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
   const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt);
-  const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference});
+  const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
+   paperCitation:readRuntimePaperTableCitation(body.context.citation)});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),
    ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{})};
   if(authorized.protectedObservationParent&&sources?.discoveryRunReference&&!adapter.capabilities.actions.includes("read_observation"))throw new AgUiInputError("当前执行器版本未注册受保护观测读据复用能力。",422,"EXECUTOR_OBSERVATION_HISTORY_UNSUPPORTED");
@@ -398,6 +400,15 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    throw new AgUiInputError("此浏览器无法核验原观测轮的模型读取授权。原档仍可查看，请重新附加原观测文件和版本后提问。",422,"EXECUTOR_OBSERVATION_REATTACH_REQUIRED");
   const observationHistory=adapter.capabilities.actions.includes("read_observation")?await bindObservationHistory(operations,tasks,body,sources?.discoveryRunReference):[];
   body.serverExecutorInput.selectedContext=await verifyRuntimeExecutorSelectedContext(body,{...selected,observationAuthorized,datasets,answerReferences:answerReferences.map(binding=>binding.fact),researchRevision:state.revision,frozenScope:body.serverWorkspaceResearch?state.range?.scope:undefined,coverage:spatialCoverageClient()});
+  const parent=sources?.discoveryRunReference,range=body.serverWorkspaceResearch;
+  const scope=body.serverExecutorInput.selectedContext.selectedScope;
+  if(parent&&parent.runId===body.previousTaskId&&range&&scope?.source==="server-frozen-research"&&
+   !authorized.protectedObservationParent&&!sources?.discoveryReference&&!body.context.citation&&
+   (body.context.attachedScope??[]).every(item=>item.kind==="grid")&&
+   await tasks.chat.latestCompleted(body.conversationId)===parent.runId){
+   const prior=await operations.transaction(db=>readPriorCatalogueSources(db,body.conversationId,parent,range,scope.coverageRevision));
+   if(prior.length)body.serverExecutorInput.priorCatalogueSources=prior;
+  }
   if(observationHistory.length)body.serverExecutorInput.selectedContext.observationHistory=observationHistory.map(({sourceRunId,sourceTurnId,operationId,stepId,evidence})=>({sourceRunId,sourceTurnId,...(operationId?{operationId}:{}),...(stepId?{stepId}:{}),evidence:modelObservationEvidence(evidence)}));
   validateRuntimeExecutorInputs(body,adapter.capabilities);
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};

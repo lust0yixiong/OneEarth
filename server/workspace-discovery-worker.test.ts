@@ -18,8 +18,14 @@ const active="TASK_STATE_WORKING",done="TASK_STATE_COMPLETED",stopped="TASK_STAT
 const acceptedUrl="https://archive.example.test/datasets/source";
 const signedUrl="https://archive.example.test/datasets/source?token=workspace-private-fixture";
 const dataset=(id:string,url:string)=>({id,source:"海纳",title:"控制资料 "+id,kind:"dataset",url});
-const result={plan:{},papers:[],haina:[dataset("original-dataset",acceptedUrl),dataset("signed-dataset",signedUrl)],searches:[],
-  sourceStatus:[{source:"海纳",status:"done",count:2}],issues:[]};
+const paperId="earthnano:"+"b".repeat(64);
+const paper={id:paperId,paperTitle:"固定来源论文",studyContext:"研究废水处理过程中的溶解氧变化。",
+  need:{source:"文献资料",type:"现场监测",paperSource:{url:"https://archive.example.test/article"},
+    profile:{coverage:"两个处理池",years:[2021,2022]},
+    tabs:[{label:"数据集时空元数据",rows:[["数据集版次","2.1"]]},
+      {label:"论文用法（本页）",columns:["角色与用途","变量"],rows:[["研究测量","溶解氧（mg/L）"]]}]}};
+const result={plan:{},papers:[paper],haina:[dataset("original-dataset",acceptedUrl),dataset("signed-dataset",signedUrl)],searches:[],
+  sourceStatus:[{source:"文献资料",status:"done",count:1},{source:"海纳",status:"done",count:2}],issues:[]};
 
 async function waitFor<T>(read:()=>Promise<T|undefined>){
   const end=Date.now()+8000;
@@ -119,9 +125,12 @@ test("workspace discovery worker recovers a lost A2A receipt and owns cancellati
   assert.deepEqual(lookups,[messageId]);
   assert.equal(state?.state,"received");
   assert.equal((state?.receipt?.payload.binding as any)?.discoveryId,adapters.get(messageId)?.id);
-  assert.deepEqual(persisted.result,{result:{batchId:recovered.operationId,query:"recover discovery",complete:true,items:[
-    {kind:"dataset",id:"original-dataset",title:"控制资料 original-dataset",source:"海纳",url:acceptedUrl},
-    {kind:"dataset",id:"signed-dataset",title:"控制资料 signed-dataset",source:"海纳"},
+  assert.deepEqual(persisted.result,{result:{batchId:recovered.operationId,query:"recover discovery",complete:true,channels:[{source:"文献资料",status:"done",count:1},{source:"海纳",status:"done",count:2}],items:[
+    {kind:"paper",id:paperId,title:"固定来源论文",source:"文献资料",url:"https://archive.example.test/article",
+      catalogue:{level:"literature-index",description:"研究废水处理过程中的溶解氧变化。",
+        version:"2.1",resourceType:"现场监测",studyVariables:"溶解氧（mg/L）",reportedCoverage:"两个处理池",reportedYears:[2021,2022]}},
+    {kind:"dataset",id:"original-dataset",title:"控制资料 original-dataset",source:"海纳",url:acceptedUrl,catalogue:{level:"catalogue-metadata"}},
+    {kind:"dataset",id:"signed-dataset",title:"控制资料 signed-dataset",source:"海纳",catalogue:{level:"catalogue-metadata"}},
   ]}});
 
   const interrupt=await submit("needs input");

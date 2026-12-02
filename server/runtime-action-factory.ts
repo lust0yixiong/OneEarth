@@ -1,6 +1,6 @@
 import type {RuntimeModelCatalog} from "./runtime-model-catalog";
 import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
-import {buildRuntimeWebTargets,workspaceWebResearchDomain} from "./workspace-web-research";
+import {buildRuntimeWebTargets,confirmedWorkspaceWebFallback,workspaceWebResearchDomain} from "./workspace-web-research";
 import {workspaceCollectionActionDomain} from "./workspace-collection-operation";
 import {workspaceControlActionDomain} from "./workspace-control-action";
 import {explicitMapNavigation} from "./navigation-command-grant";
@@ -35,14 +35,6 @@ export async function deriveRuntimeActionPhaseContext(operations:RuntimeOperatio
    .sort((a,b)=>Number(a.input.executorCycle)-Number(b.input.executorCycle)||Number(a.input.executorCallOrder)-Number(b.input.executorCallOrder)).at(-1);
   return operations.transaction(async db=>{
    let derived=context,hasOwnRange:boolean|undefined;
-   if(context.webTargets&&context.body){
-    const web=all.filter(op=>Number(op.input.executorCycle)<phase).flatMap(op=>{
-     const receipt=workspaceWebResearchDomain().receipt(op);
-     return receipt?.capability==="research_web"&&receipt.result?[receipt.result]:[];
-    });
-    const webTargets=buildRuntimeWebTargets(context.body,web);
-    derived={...derived,webTargets:webTargets&&context.independentDiscoveryBlocked?{...webTargets,search:false}:webTargets};
-   }
    if(latest){
     const state=await readOwnResearchRangeState(db,context,latest);if(!state)throw Error("原范围业务回执无法核对。");
     hasOwnRange=!!state.range;
@@ -50,6 +42,14 @@ export async function deriveRuntimeActionPhaseContext(operations:RuntimeOperatio
     const frozen={researchRevision:state.revision,...(state.range?{scope:state.range.scope}:{})};
     derived={...derived,frozen,rangeTargets,catalogueQueryTargets:buildCatalogueQueryTargets({...context,frozen}),
      body:{...context.body!,serverExecutorInput:{...context.body!.serverExecutorInput!,researchRevision:state.revision,...(state.range?{scope:state.range.scope}:{scope:undefined})}}};
+   }
+   if(derived.webTargets&&derived.body){
+    const web=all.filter(op=>Number(op.input.executorCycle)<phase).flatMap(op=>{
+     const receipt=workspaceWebResearchDomain().receipt(op);
+     return receipt?.capability==="research_web"&&receipt.result?[receipt.result]:[];
+    });
+    const webTargets=buildRuntimeWebTargets(derived.body,web,confirmedWorkspaceWebFallback(derived,all,phase));
+    derived={...derived,webTargets:webTargets&&derived.independentDiscoveryBlocked?{...webTargets,search:false}:webTargets};
    }
    const rangeView=(view:import("../src/domain/workspace-view-context").WorkspaceViewContext|undefined)=>hasOwnRange===undefined?view:canonicalResearchRangeControl(view,hasOwnRange);
    if(hasOwnRange!==undefined&&derived.body)derived={...derived,body:{...derived.body,context:{...derived.body.context,workspaceView:rangeView(derived.body.context.workspaceView)}}};

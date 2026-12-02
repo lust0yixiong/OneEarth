@@ -6,9 +6,11 @@ import {validConversationReferences} from "../src/domain/reference-memory";
 import type {AnswerReference,AnswerReferenceFact,DiscoveryResponse,WebHit} from "../src/domain/types";
 import {hasReadWebExcerpt,webUrl} from "../src/domain/web-preview";
 import type {WorkspaceDiscoveryRunReference} from "../src/domain/workspace-discovery";
+import type {WorkspaceResearchReference} from "../src/domain/workspace-research-state";
 import {AgUiInputError} from "./ag-ui-input";
 import {equalExecutorKey,readExecutorAuthority} from "./executor-run-authority";
 import {modelSafeValue} from "./model-context-safety";
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {isWorkspaceDiscoveryArchiveResult} from "./workspace-discovery-archive";
 import {runtimeOperationTransactions} from "./runtime-operations";
@@ -16,6 +18,12 @@ import {readCatalogueOperationSource} from "./workspace-catalogue-query-operatio
 
 export type AnswerReferenceSource={runId:string;accessKey?:string};
 export type AnswerReferenceBinding={fact:AnswerReferenceFact;sourceAccessHash?:string;sourceRestricted?:true};
+export type PriorCatalogueSource={
+ parentCitationNumber:number;
+ origin:{sourceRunId:string;sourceTurnId:string;number:number};
+ reference:Extract<AnswerReference,{kind:"asset"}>;
+ publishedVersion?:string;
+};
 type QuotedReference=Extract<ScopeItem,{kind:"reference"}>;
 
 async function originalAnswer(db:PoolClient,runId:string,conversationId:string){
@@ -25,7 +33,7 @@ async function originalAnswer(db:PoolClient,runId:string,conversationId:string){
   "SELECT body,status FROM runtime_tasks WHERE id=$1 FOR SHARE",[runId])).rows[0];
  const original=task??message;
  if(original?.status!=="complete")return;
- const body=JSON.parse(original.body);
+ const body=JSON.parse(original.body) as RuntimeTurnInput;
  if(body.conversationId!==conversationId||typeof body.turnId!=="string"||!taskIdPattern.test(body.turnId))return;
  const native=(await db.query<{thread_id:string;turn_id:string}>(
   "SELECT thread_id,turn_id FROM runtime_agui_runs WHERE id=$1",[runId])).rows[0];
@@ -35,7 +43,7 @@ async function originalAnswer(db:PoolClient,runId:string,conversationId:string){
     AND NOT(payload ? 'remoteStop' AND NOT(payload ? 'error' OR payload ? 'result')) ORDER BY seq DESC LIMIT 1`,[runId])).rows[0]?.payload:undefined;
  const result=(stored??message?.terminal)?.result;
  if(!result||typeof result.message!=="string")return;
- return {turnId:body.turnId as string,query:typeof body.query==="string"?body.query:"",result,discoveryHandoff:message?.handoff?.kind==="workspace-discovery"};
+ return {turnId:body.turnId,query:typeof body.query==="string"?body.query:"",body,result,discoveryHandoff:message?.handoff?.kind==="workspace-discovery"};
 }
 
 function referenceAt(result:DiscoveryResponse,number:number){
@@ -138,6 +146,36 @@ async function referenceWithOrigin(db:PoolClient,conversationId:string,sourceRun
   !isDeepStrictEqual(fact.batch,inherited.batch)||fact.publishedVersion!==inherited.publishedVersion||
   !isDeepStrictEqual(fact.savedSource,inherited.savedSource)||!isDeepStrictEqual(fact.datasetMetadata,inherited.datasetMetadata))return;
  return {...fact,sourceRunId,sourceTurnId:answer.turnId,number,origin};
+}
+
+/** History includes only catalogue facts that the completed parent itself
+ * received and delivered. It creates neither a citation nor an action grant. */
+export async function readPriorCatalogueSources(db:PoolClient,conversationId:string,parent:WorkspaceDiscoveryRunReference,
+ range:WorkspaceResearchReference,coverageRevision:string):Promise<PriorCatalogueSource[]>{
+ if(!taskIdPattern.test(parent.runId))return [];
+ const authority=await readExecutorAuthority(db,parent.runId);
+ if(authority?.conversation_id!==conversationId||!equalExecutorKey(authority.access_hash,parent.accessKey))return [];
+ const answer=await originalAnswer(db,parent.runId,conversationId);
+ const input=answer?.body.serverExecutorInput;
+ if(!answer||authority.turn_id!==answer.turnId||!isDeepStrictEqual(answer.body.serverWorkspaceResearch,range)||
+  input?.researchRevision!==range.revision||input.selectedContext?.selectedScope?.source!=="server-frozen-research"||
+  input.selectedContext.selectedScope.coverageRevision!==coverageRevision)return [];
+ const selected=input.selectedContext.answerReferences??[];
+ if(!selected.length||selected.length>8)return [];
+ const sources:PriorCatalogueSource[]=[];
+ for(const prior of selected){
+  const number=prior.citationNumber;
+  if(prior.reference.kind!=="asset"||prior.reference.evidenceLevel!=="catalogue-record"||
+   isProtectedObservationReference(prior.reference)||prior.batch?.coverageRevision!==coverageRevision)continue;
+  const delivered=answer.result.answerReferenceFacts?.filter(fact=>fact.citationNumber===number);
+  if(delivered?.length!==1||!isDeepStrictEqual(delivered[0],prior))continue;
+  const fact=await referenceWithOrigin(db,conversationId,parent.runId,answer,number,number);
+  if(fact?.origin&&fact.reference.kind==="asset"){
+   sources.push({parentCitationNumber:number,origin:fact.origin,reference:fact.reference,
+    ...(fact.publishedVersion?{publishedVersion:fact.publishedVersion}:{})});
+  }
+ }
+ return modelSafeValue(sources);
 }
 
 async function referenceRestricted(db:PoolClient,conversationId:string,original:NonNullable<Awaited<ReturnType<typeof originalAnswer>>>,fact:AnswerReferenceFact){

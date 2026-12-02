@@ -1,16 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {geoDistance} from "d3-geo";
-import {answerEvidence,answerFilters,answerMapBatch,evidenceSelection,geometryCamera,gridCamera,evidenceCamera,initialAnswerCamera,evidenceAction,coverageTimeNote} from "./answer-map";
+import {randomUUID} from "node:crypto";
+import {answerEvidence,answerFilters,answerMapBatch,answerPinReference,evidenceSelection,geometryCamera,gridCamera,evidenceCamera,initialAnswerCamera,evidenceAction,coverageTimeNote} from "./answer-map";
 import {flightCamera} from "./camera-flight";
 import {assetById,registerPapers} from "./datasets";
 import {emptyFilters,cellAt,gridSpec,cellShape} from "./spatial";
 import {visualizationEntities} from "./entity-visualization";
 import {snapshotResult,validResultSnapshot} from "./result-snapshot";
 import {catalogGrid,selectedDistribution} from "./results";
-import type {CandidateSet,Message} from "./types";
+import type {AnswerReference,CandidateSet,Message} from "./types";
 import type {PaperRecord} from "./paper-record";
 const batch=(ids:string[]):CandidateSet=>({title:"研究资料",ids,caseId:null,filters:emptyFilters(),selection:null,gridSystem:"h3",layer:"all",camera:{center:[105,25],zoom:1,reason:"原视角"}});
+
+test("a painted catalogue operation uses the numbered source in its actual Chat archive",()=>{
+ const id="haina:42",sourceRunId=randomUUID(),sourceTurnId=randomUUID(),operationId=randomUUID(),batchId=randomUUID(),conversationId=randomUUID();
+ const ref={kind:"asset",id,title:"固定目录原条目",source:"原目录",evidenceLevel:"catalogue-record"} satisfies AnswerReference;
+ const notes=(references:AnswerReference[])=>({sources:[],limitation:"",followUp:"",reviewed:1,elapsedMs:0,executor:"fixture",references});
+ const resultBatch={taskId:operationId,turnId:sourceTurnId,batchId,conversationId,kind:"catalogue" as const,status:"complete" as const,
+  query:"读取原目录",channels:[],itemIds:[id]};
+ const candidates={...batch([id]),resultBatch};
+ const painted:Message={id:operationId,role:"assistant",replyTo:sourceTurnId,text:"绘制代理",time:1,candidates,answerNotes:notes([ref])};
+ const origin:Message={...painted,id:sourceRunId,text:"可读的真实答复",catalogueSource:{operationId,accessRunId:sourceRunId},
+  answerNotes:notes([{kind:"web",title:"另一份资料",url:"https://example.invalid/source"},ref])};
+ const later:Message={...origin,id:randomUUID(),replyTo:randomUUID(),text:"随后同一批的答复"};
+ const unrelated:Message={...later,id:randomUUID(),candidates:{...candidates,resultBatch:{...resultBatch,batchId:randomUUID()}}};
+ const pin={assetId:id,number:1};
+ assert.deepEqual(answerPinReference(painted,[unrelated,later,origin],pin),{kind:"reference",messageId:sourceRunId,number:2,reference:ref});
+ assert.equal(answerPinReference(painted,[unrelated],pin),undefined);
+ assert.equal(answerPinReference(painted,[{...origin,failed:true}],pin),undefined);
+ assert.equal(answerPinReference(painted,[{...origin,catalogueSource:undefined}],pin),undefined);
+ assert.equal(answerPinReference(painted,[origin],{...pin,assetId:"haina:99"}),undefined);
+ const direct={...origin,catalogueSource:undefined,candidates:{...candidates,resultBatch:{...resultBatch,taskId:sourceRunId}}};
+ assert.deepEqual(answerPinReference(direct,[direct],{...pin,number:2}),{kind:"reference",messageId:sourceRunId,number:2,reference:ref});
+});
 
 test("answer conditions retain the request scope and explicit clearing independently of catalogue coverage",()=>{
   const request={...emptyFilters(),period:[2020,2023] as [number,number],place:"长江中下游"};

@@ -10,7 +10,7 @@ export function WorkspaceDiscoveryMaterials({result}:{result:WorkspaceDiscoveryR
     {!result.items.length&&<p>没有返回资料条目。</p>}
     {!!result.items.length&&<ul>{result.items.map(item=><li key={item.kind+":"+item.id}>
       {item.url?<a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>:<strong>{item.title}</strong>}
-      <small>{item.kind==="paper"?"论文":"数据集"} · {item.source}</small>
+      <small>{item.catalogue?.level==="literature-index"?"论文索引":item.catalogue?.level==="catalogue-metadata"?"目录元数据":item.kind==="paper"?"论文":"数据集"} · {item.source}{item.catalogue?.version? " · "+item.catalogue.version:null}</small>
       {item.excerpt&&<p>{item.excerpt}</p>}
     </li>)}</ul>}
   </div>;

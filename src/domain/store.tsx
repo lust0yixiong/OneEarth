@@ -322,7 +322,20 @@ const defaultCamera: Camera = {
   reason: "全球 H3 R2 总览。缩放可观察更细层级的数据聚集。",
 };
 const storageKey = "oneearth.workspace.v1";
-function initial(sessionId: string, url = new URL(location.href), saved: Record<string, any> = {}): State {
+const cityIdPattern = /^[a-z0-9][a-z0-9-]{0,79}$/u;
+function readWorkspaceLayerLink(url:URL) {
+  const params=url.searchParams;
+  const visualization=params.get("viz"),date=params.get("forestDate"),city=params.get("city");
+  const year=Number(params.get("rainYear")),month=Number(params.get("rainMonth"));
+  const field:Partial<FieldLayerSelection>=visualization==="forest"&&isForestDate(date)?{date}
+    :visualization==="c40"&&city&&cityIdPattern.test(city)?{city}
+    :visualization==="rain"?{...(isRainYear(year)?{year}:{}),...(Number.isInteger(month)&&month>=1&&month<=12?{frame:month-1}:{})}:{};
+  const publicId=Number(params.get("hainaLayer"));
+  const publicView=params.get("hainaView"),publicMonth=params.get("hainaMonth");
+  const published={...(validPublicViewId(publicView)?{view:publicView}:{}),...(publicId===1846104&&validHainaMonth(publicMonth)?{month:publicMonth}:{})};
+  return {field,publicId,published,combination:decodeGlobeLayers(params.get("globeLayers"))};
+}
+function initial(sessionId: string, url = new URL(location.href), saved: Record<string, any> = {}, link=readWorkspaceLayerLink(url)): State {
   const requested =
     url.searchParams.get("task") ||
     url.searchParams.get("case") ||
@@ -397,20 +410,18 @@ function initial(sessionId: string, url = new URL(location.href), saved: Record<
   const fieldId=requestedLayer && Object.hasOwn(globeCases,requestedLayer) ? requestedLayer as RegionalId : undefined;
   const fieldLayer=fieldId && view==="earth" ? {id:fieldId,frame:restore && saved.fieldLayer?.id===fieldId && Number.isInteger(saved.fieldLayer.frame) && saved.fieldLayer.frame>=0 && saved.fieldLayer.frame<layerFrameCount(fieldId)?saved.fieldLayer.frame:globeCases[fieldId].month} : null;
   if(fieldLayer?.id==="forest"){
-    const date=url.searchParams.get("forestDate") || (restore ? saved.fieldLayer?.date : undefined);
+    const date=link.field.date ?? (restore ? saved.fieldLayer?.date : undefined);
     if(isForestDate(date)) Object.assign(fieldLayer,{date});
   }
   if(fieldLayer?.id==="c40"){
-    const city=url.searchParams.get("city") ?? (restore ? saved.fieldLayer?.city : undefined);
-    if(typeof city==="string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(city))Object.assign(fieldLayer,{city});
+    const city=link.field.city ?? (restore ? saved.fieldLayer?.city : undefined);
+    if(typeof city==="string" && cityIdPattern.test(city))Object.assign(fieldLayer,{city});
   }
   if(fieldLayer?.id==="rain"){
-    const requested=Number(url.searchParams.get("rainYear"));
     const savedYear=restore?saved.fieldLayer?.year:undefined;
-    const year=isRainYear(requested)?requested:isRainYear(savedYear)?savedYear:undefined;
+    const year=link.field.year??(isRainYear(savedYear)?savedYear:undefined);
     if(year!==undefined)Object.assign(fieldLayer,{year});
-    const month=Number(url.searchParams.get("rainMonth"));
-    if(Number.isInteger(month)&&month>=1&&month<=12)fieldLayer.frame=month-1;
+    if(link.field.frame!==undefined)fieldLayer.frame=link.field.frame;
   }
   const dataParam = url.searchParams.get("data");
   const openPushGlobe = view==="earth" && !caseId && url.searchParams.get("source")==="constellation";
@@ -421,18 +432,14 @@ function initial(sessionId: string, url = new URL(location.href), saved: Record<
       : caseId === "Q20" && dataParam === "front"
         ? createDataView(caseId, 1, filters)
         : null;
-  const publicId=Number(url.searchParams.get("hainaLayer"));
-  const publicView=url.searchParams.get("hainaView");
-  const publicMonth=url.searchParams.get("hainaMonth");
-  const publicLayer=view==="earth"&&!caseId&&!fieldLayer&&!visualization&&!dataView&&!openPushGlobe&&isPublicLayerId(publicId)
-    ? {id:publicId,...(validPublicViewId(publicView)?{view:publicView}:{}),
-      ...(publicId===1846104&&validHainaMonth(publicMonth)?{month:publicMonth}:{})} : null;
+  const publicLayer=view==="earth"&&!caseId&&!fieldLayer&&!visualization&&!dataView&&!openPushGlobe&&isPublicLayerId(link.publicId)
+    ? {id:link.publicId,...link.published} : null;
   if (dataView) {
     filters.need = dataView.kind === "ctd" ? 4 : 1;
     filters.type = "";
     filters.source = "";
   }
-  const linkedLayers=decodeGlobeLayers(url.searchParams.get("globeLayers"));
+  const linkedLayers=link.combination;
   const legacyLayer=datasetLayerFromView({publicLayer,fieldLayer,visualization,dataView,caseId,filters,selection:null});
   const focused=linkedLayers?.focus ?? (linkedLayers ? null : legacyLayer);
   const state:State = {
@@ -548,6 +555,36 @@ function restoreGlobeState(state:State, workspace:Partial<WorkspaceSnapshot>) {
     state.globeLayerFit=null;
   }
 }
+function restoreExplicitLayerLink(state:State,incoming:State,link:ReturnType<typeof readWorkspaceLayerLink>) {
+  if(incoming.view!=="earth")return;
+  const savedLayers=state.globeLayers??[];
+  const savedLayer=(id:string)=>savedLayers.find(layer=>layer.id===id);
+  let layers:GlobeDatasetLayer[];
+  if(link.combination){
+    layers=link.combination.layers.map(layer=>{
+      const saved=savedLayer(layer.id);
+      // The combined URL carries drawing controls. The browser retains its own research filters and grid choice.
+      return layer.kind==="data"&&saved?.kind==="data"?{...layer,filters:saved.filters,gridSelection:saved.gridSelection}:layer;
+    });
+  }else{
+    const layer=incoming.globeLayers[0],saved=layer&&savedLayer(layer.id);
+    if(layer?.kind==="field"&&Object.keys(link.field).length){
+      layers=[{...layer,selection:{...layer.selection,...(saved?.kind==="field"?saved.selection:{}),...link.field}}];
+    }else if(layer?.kind==="public"&&Object.keys(link.published).length){
+      layers=[{...layer,selection:{...layer.selection,...(saved?.kind==="public"?saved.selection:{}),...link.published}}];
+    }else return;
+  }
+  const focus=layers.find(layer=>layer.id===incoming.globeLayerFocus)??null,focusId=focus?.id??null;
+  const sameFocus=state.view==="earth"&&state.globeLayerFocus===focusId;
+  const refit=!link.combination&&(
+    focus?.kind==="field"&&focus.selection.id==="c40"&&(!sameFocus||focus.selection.city!==state.fieldLayer?.city)||
+    focus?.kind==="public"&&(!sameFocus||focus.selection.view!==state.publicLayer?.view)
+  );
+  Object.assign(state,sameFocus?focusedDatasetLayer(focus):focusProjection(focus),{
+    view:"earth",globeLayers:layers,globeLayerFocus:focusId,globeLayerFit:refit?focusId:null,mesh:false,
+    camera:link.combination?.camera??(sameFocus?state.camera:incoming.camera),
+  });
+}
 const sessionFailure = "浏览器未能保存会话。请检查本地存储空间或权限，保留此标签页以便重试。";
 function observationFields(response:DiscoveryResponse|undefined):Partial<Message> {
   const caseObservation=readCaseObservation(response?.caseObservation);
@@ -608,9 +645,10 @@ function archivedChatMessages(saved:ResearchRecord,runTrace?:Message["runTrace"]
 
 async function loadInitialSession(): Promise<State> {
   const url = new URL(location.href);
+  const layerLink=readWorkspaceLayerLink(url);
   const entry = history.state;
   const remembered = entry?.oneearthPath === url.pathname + url.search ? entry.oneearthSession : null;
-  let state = initial(remembered || randomId(), url);
+  let state = initial(remembered || randomId(), url,{},layerLink);
   try {
     let raw: string | null = null;
     try { raw = localStorage.getItem(storageKey); } catch { /* IndexedDB may still be available. */ }
@@ -641,8 +679,11 @@ async function loadInitialSession(): Promise<State> {
       state.legacyResearchRange=record.legacyResearchRange;
       const { resultId, ...workspace } = record.workspace;
       if (!url.searchParams.has("result") || (remembered && resultId === url.searchParams.get("result"))) {
-        Object.assign(state, workspace);
+        const incoming=state;
+        state={...state,...workspace};
         restoreGlobeState(state,workspace);
+        // History already reflects the selected controls even if a tab reload interrupted the IndexedDB write.
+        if(!url.searchParams.has("result"))restoreExplicitLayerLink(state,incoming,layerLink);
         if (remembered) state.readerPosition = restoreReaderCheckpoint(state.sessionId, state.evidence, state.readerPosition);
         state.resumeLinkedWorkspace = !!resultId && state.linkStatus === "loading";
       }
@@ -3608,10 +3649,6 @@ function useWorkspaceValue(initialState: State) {
     const layerObservationRef=pickedLayer && layerObservationMatchesView(pickedLayer,workspaceView)
       ? pickedLayer : undefined;
     const draft=discoveryTurn ? [] : s.draftScope ?? [];
-    const focus=s.mapFocus;
-    const pinnedCatalogue=focus?.locked && draft.some(item=>item.kind==="reference" &&
-      item.messageId===focus.answerId && item.reference.kind==="asset" &&
-      item.reference.id===focus.assetId && item.reference.evidenceLevel==="catalogue-record");
     const adopt=!discoveryTurn && authorizesResearchRangeAdoption(q),clear=!discoveryTurn && authorizesResearchRangeClear(q);
     let authority=s;
     let workspaceResearchAction:WorkspaceResearchObservation|undefined;
@@ -3643,7 +3680,7 @@ function useWorkspaceValue(initialState: State) {
         preparingResearchTurn.current.delete(s.sessionId);
       }
     }
-    const boundRange=!discoveryIntent && !workspaceResearchAction && !hasExplicitTurnRange(draft) && !pinnedCatalogue &&
+    const boundRange=!discoveryIntent && !workspaceResearchAction && !hasExplicitTurnRange(draft) &&
       authority.researchRangeActionId ? authority.researchRange : null;
     const items=boundRange ? mergeScope(draft,[boundRange.scope]) : draft;
     if(items.length>10){patch({error:"一次最多引用 10 个对象，请先移除一项。"});return;}

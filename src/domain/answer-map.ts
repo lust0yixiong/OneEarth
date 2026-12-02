@@ -7,12 +7,34 @@ import {lookupInPeriod} from "./results";
 import {resolution} from "../data/evidence/globe-navigation.mjs";
 import type {Camera,CandidateSet,Coordinate,Filters,GridSystem,Message,Selection} from "./types";
 import type {Asset} from "./datasets";
+import type {ScopeItem} from "./question-scope";
 
 export type MappedEvidence={kind:"local"|"global"|"range"|"unlocated";geometries:Geometry[];coverageGeometries?:Geometry[];coverageTime?:"unverified"|"outside"};
 /** Research conditions come from the response or the original request snapshot,
  * never a catalogue candidate's availability period. Preserve explicit nulls. */
 export function answerFilters(request:Filters,response?:Filters,source?:Filters["source"]):Filters {
   return structuredClone({...request,...response,...(source?{source}:{})});
+}
+
+/** A presentation can paint a catalogue operation's batch without creating a
+ * Chat archive at that operation ID. Cite the actual answer's numbered source. */
+export function answerPinReference(rendered:Message,messages:readonly Message[],pin:{assetId:string;number:number}):Extract<ScopeItem,{kind:"reference"}>|undefined{
+ const batch=rendered.candidates?.resultBatch,source=rendered.answerNotes?.references?.[pin.number-1];
+ if(!batch||source?.kind!=="asset"||source.id!==pin.assetId||!batch.itemIds.includes(source.id))return;
+ const candidates=messages.flatMap(message=>{
+  const original=message.candidates?.resultBatch;
+  if(message.role!=="assistant"||message.failed||!message.replyTo||!original||
+   original.taskId!==batch.taskId||original.batchId!==batch.batchId||original.turnId!==batch.turnId||original.conversationId!==batch.conversationId)return [];
+  const ownBatch=message.id===batch.taskId&&message.replyTo===batch.turnId;
+  if(!ownBatch&&message.catalogueSource?.operationId!==batch.taskId)return [];
+  const references=message.answerNotes?.references??[];
+  const number=references.findIndex(ref=>ref.kind==="asset"&&ref.id===source.id&&ref.title===source.title&&
+   ref.source===source.source&&ref.evidenceLevel===source.evidenceLevel)+1;
+  if(!number)return [];
+  return [{message,number,reference:references[number-1],owner:ownBatch||message.id===message.catalogueSource?.accessRunId}];
+ });
+ const match=candidates.find(candidate=>candidate.owner)??candidates.find(candidate=>candidate.message.id===rendered.id)??candidates[0];
+ if(match)return {kind:"reference",messageId:match.message.id,number:match.number,reference:match.reference};
 }
 /** A catalogue footprint can be known even when its temporal applicability is not.
  * This is only an outline for an explicitly cited asset, never observed cells. */

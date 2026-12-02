@@ -10,7 +10,7 @@ import type {RuntimeExecutorCapabilities,RuntimeExecutorInputKind} from "../src/
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 import type {spatialCoverageClient} from "./spatial-coverage-client";
 import {modelSafeValue} from "./model-context-safety";
-import type {RuntimeDatasetFact} from "./runtime-dataset-input";
+import {readRuntimePaperTableCitation,runtimeDatasetInputs,type RuntimeDatasetFact} from "./runtime-dataset-input";
 import type {AnswerReferenceFact} from "../src/domain/types";
 
 /** Public model context. Coverage handles are internal authorization, never model input. */
@@ -50,7 +50,7 @@ export async function verifyRuntimeExecutorSelectedContext(body:RuntimeTurnInput
  const attachments=body.context.attachedScope??[];
  if(attachments.some(item=>!["grid","time","reference","dataset"].includes(item.kind)&&(item.kind!=="observation"||!options.observationAuthorized)))
   refused("当前组合尚未获准读取这类附件；请使用已授权的原资料批次引用。","EXECUTOR_ATTACHMENT_AUTHORITY_UNSUPPORTED");
- const datasets=attachments.filter(item=>item.kind==="dataset"),verifiedDatasets=options.datasets??[];
+ const datasets=runtimeDatasetInputs(attachments.filter(item=>item.kind==="dataset"),readRuntimePaperTableCitation(body.context.citation)),verifiedDatasets=options.datasets??[];
  if(datasets.length!==verifiedDatasets.length||datasets.some((item,index)=>item.id!==verifiedDatasets[index]?.id||item.version!==verifiedDatasets[index]?.publishedVersion))
   refused("所选数据集没有原发布记录的核验结果。","EXECUTOR_DATASET_AUTHORITY_UNCONFIRMED");
  if(verifiedDatasets.length)result.datasets=verifiedDatasets;
@@ -91,12 +91,12 @@ export async function verifyRuntimeExecutorSelectedContext(body:RuntimeTurnInput
 
 export function runtimeExecutorInputKinds(body:RuntimeTurnInput):RuntimeExecutorInputKind[]{
  const kinds=new Set<RuntimeExecutorInputKind>(["query"]),input=body.serverExecutorInput,selected=input?.selectedContext;
- if(input?.history?.length||input?.workspaceHistory?.length||input?.materials.length||selected?.answerReferences?.length||selected?.observationHistory?.length)kinds.add("authorized-history");
+ if(input?.history?.length||input?.workspaceHistory?.length||input?.priorCatalogueSources?.length||input?.materials.length||selected?.answerReferences?.length||selected?.observationHistory?.length)kinds.add("authorized-history");
  if(body.serverRuntimeAction?.humanAnswer!==undefined||body.clarificationAnswer!==undefined)kinds.add("human-answer");
  if(selected?.selectedScope||input?.scope)kinds.add("selected-scope");
  if(selected?.caseObservation||body.context.caseObservationRef!==undefined)kinds.add("case-observation");
  if(selected?.layerObservation||body.context.layerObservationRef!==undefined)kinds.add("layer-observation");
- if(body.context.attachedScope?.some(item=>item.kind!=="grid"&&item.kind!=="reference"))kinds.add("attachments");
+ if(selected?.datasets?.length||body.context.attachedScope?.some(item=>item.kind!=="grid"&&item.kind!=="reference"))kinds.add("attachments");
  return [...kinds];
 }
 export function validateRuntimeExecutorInputs(body:RuntimeTurnInput,capabilities:Pick<RuntimeExecutorCapabilities,"inputs">):void{

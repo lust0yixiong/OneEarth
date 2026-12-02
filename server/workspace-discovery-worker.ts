@@ -1,11 +1,15 @@
 import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
+import {authorizedDiscoveryDelegationQuery} from "./workspace-discovery-action-domain";
+import {explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {createHash} from "node:crypto";
 import type {PoolClient} from "pg";
 import {toolsOff} from "../src/domain/deepseek-tools";
 import {paperId} from "../src/domain/paper-record";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import {readResearchRangeScope} from "../src/domain/research-range";
-import {readWorkspaceDiscoveryResult,workspaceDiscoveryQuery,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+import {readWorkspaceDiscoveryResult,workspaceDiscoveryQuery,workspaceCatalogueTextLimits,type WorkspaceDiscoveryCatalogue,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+import type {SourceProfile} from "../src/domain/types";
+import {assertPublicAnswerSafe} from "./public-answer-stream";
 import type {DataSearchResult} from "./data-search";
 import {discoverThroughA2A,DiscoveryA2AError,type DiscoveryBinding,type DiscoveryBusinessInput} from "./discovery-a2a-client";
 import {publicPage} from "./fetch-pages";
@@ -13,7 +17,7 @@ import {modelSafeText,modelUrlLocator} from "./model-context-safety";
 import type {RuntimeOperation,RuntimeOperationsStore} from "./runtime-operations";
 import {workspaceDiscoveryStepKind,type WorkspaceDiscoveryStepState} from "./runtime-step";
 import type {RuntimeServices} from "./runtime-turn";
-import {TaskParked} from "./task-store";
+import {TaskConflict,TaskParked} from "./task-store";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 
 const pollMs=1000, waitMs=5*60*1000;
@@ -23,6 +27,7 @@ const interruptedLimitation="发现服务等待补充或授权。此操作保存
 const partialLimitation="发现未覆盖全部渠道，以下是本轮已经取得的资料。";
 const failedLimitation="发现服务未能完成本次操作。";
 const scopeLimitation="原研究范围的覆盖修订无法核实，未向发现服务委托。";
+const channelLimitation="无法核对原委托的发现渠道，未继续发送。";
 const sizeLimitation="发现材料超出本次操作的恢复记录上限，已保留可展示的部分。";
 const timeoutLimitation="在原操作等待期限内未取得完整发现结果。";
 
@@ -35,6 +40,27 @@ type DiscoveryCheckpoint=WorkspaceDiscoveryStepState & {
 export type WorkspaceDiscoveryProjection=(db:PoolClient,runId:string,status:"complete"|"failed",result?:WorkspaceDiscoveryResult,operationId?:string)=>Promise<boolean>;
 
 type Item=WorkspaceDiscoveryResult["items"][number];
+
+async function discoveryDelegationQuery(operations:RuntimeOperationsStore,operation:RuntimeOperation,proposal:string){
+ const saved=operation.input.delegationQuery;
+ if(saved!==undefined){
+  if(typeof saved!=="string"||saved.length>4000||modelSafeText(saved)!==saved||!explicitDiscoverySourcePolicy(saved))
+   throw new TaskConflict(channelLimitation);
+  return saved;
+ }
+ if(!operation.input.executorSessionId&&!operation.input.executorCallId)return proposal;
+ // Old queued calls did not carry an override. Reuse only server-held original
+ // authority. A previously started incompatible envelope must never be replayed.
+ const original=await operations.transaction(async db=>{
+  if(operation.input.executorSessionId)return (await db.query<{question:string|null}>(
+   "SELECT context#>>'{body,query}' AS question FROM runtime_action_admissions WHERE operation_id=$1",[operation.operationId])).rows[0]?.question;
+  return (await db.query<{question:string|null}>(`SELECT m.body::jsonb->>'query' AS question FROM runtime_chat_messages m
+   JOIN runtime_agui_runs a ON a.id=m.id WHERE m.id=$1 AND a.thread_id=$2 AND a.turn_id=$3`,
+   [operation.runId,operation.conversationId,operation.turnId])).rows[0]?.question;
+ });
+ return authorizedDiscoveryDelegationQuery(original,proposal);
+}
+
 function text(value:unknown,limit:number){
   return typeof value==="string"?modelSafeText(value).replace(/[\x00-\x1f\x7f]+/gu," ").trim().slice(0,limit):"";
 }
@@ -44,6 +70,24 @@ function resultItem(kind:Item["kind"],id:unknown,title:unknown,source:unknown,ur
   if(!titleText||!sourceText)return;
   const locator=typeof url==="string"&&url===modelUrlLocator(url)?publicPage(url):undefined;
   return {kind,id,title:titleText,source:sourceText,...(locator&&locator.length<=1200?{url:locator}:{})};
+}
+
+function catalogueFacts(level:WorkspaceDiscoveryCatalogue["level"],details:Partial<Record<keyof typeof workspaceCatalogueTextLimits,unknown>>,
+  profile?:SourceProfile):WorkspaceDiscoveryCatalogue{
+  const evidence:WorkspaceDiscoveryCatalogue={level};
+  for(const key of Object.keys(workspaceCatalogueTextLimits) as (keyof typeof workspaceCatalogueTextLimits)[]){
+    const value=text(details[key],workspaceCatalogueTextLimits[key]);
+    if(!value)continue;
+    try {assertPublicAnswerSafe(value); evidence[key]=value;} catch {/* Do not project private locators from a source description. */}
+  }
+  for(const [key,years] of [["reportedYears",profile?.years],["catalogueYears",profile?.catalogYears]] as const){
+    if(Array.isArray(years)&&years.length===2&&Number.isSafeInteger(years[0])&&
+      (years[1]===null||Number.isSafeInteger(years[1])&&years[1]>=years[0]))evidence[key]=[years[0],years[1]];
+  }
+  const window=profile?.utcWindow;
+  if(Array.isArray(window)&&window.length===2&&window.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<=8.64e15)&&window[0]<window[1])
+    evidence.reportedUtcWindow=[window[0],window[1]];
+  return evidence;
 }
 
 function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchResult,limited?:string):WorkspaceDiscoveryResult {
@@ -59,16 +103,47 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
   for(const paper of material?.papers??[]){
     if(typeof paper?.id!=="string"||!paperId(paper.id))continue;
     const metadata=paper.assertionCatalogKind==="metadata-only";
-    add(resultItem(metadata?"dataset":"paper",paper.id,metadata?paper.need?.product:paper.paperTitle,
-      paper.need?.source,metadata?paper.need?.url:paper.need?.paperSource?.url));
+    const item=resultItem(metadata?"dataset":"paper",paper.id,metadata?paper.need?.product:paper.paperTitle,
+      paper.need?.source,metadata?paper.need?.url:paper.need?.paperSource?.url);
+    if(item){
+      const profile=paper.need?.profile,tabs=Array.isArray(paper.need?.tabs)?paper.need.tabs:[];
+      const metadataRows=tabs.find(tab=>tab?.label==="数据集时空元数据")?.rows;
+      const version=Array.isArray(metadataRows)?metadataRows.find(row=>Array.isArray(row)&&row[0]==="数据集版次")?.[1]:undefined;
+      const usage=tabs.find(tab=>tab?.label==="论文用法（本页）");
+      const variableColumn=Array.isArray(usage?.columns)?usage.columns.indexOf("变量"):-1;
+      const variables=variableColumn>=0&&Array.isArray(usage?.rows)
+        ?usage.rows.filter(Array.isArray).map(row=>text(row[variableColumn],120)).filter(Boolean).join("；"):undefined;
+      const catalogue=catalogueFacts(metadata?"catalogue-metadata":"literature-index",{
+        description:metadata?paper.need?.detail:paper.studyContext||paper.need?.paperSource?.abstract||paper.need?.detail,
+        version:version==="未提供"?undefined:version,studyVariables:variables,
+        resourceType:paper.need?.type,reportedCoverage:profile?.coverage,
+      },profile);
+      add({...item,catalogue});
+    }
   }
+  const hainaRecords=new Map((Array.isArray(material?.hainaRecords)?material.hainaRecords:[])
+    .filter(record=>Number.isSafeInteger(record?.id)).map(record=>["haina:"+record.id,record]));
   for(const dataset of material?.haina??[]){
-    if(dataset?.kind==="dataset")add(resultItem("dataset",dataset.id,dataset.title,dataset.source,dataset.url));
+    if(dataset?.kind!=="dataset")continue;
+    const item=resultItem("dataset",dataset.id,dataset.title,dataset.source,dataset.url);
+    if(!item)continue;
+    const record=hainaRecords.get(dataset.id);
+    const catalogue=catalogueFacts("catalogue-metadata",{
+      description:record?.description||dataset.description,version:record?.version||dataset.version,
+      resourceType:dataset.type,reportedCoverage:dataset.profile?.coverage,
+    },dataset.profile);
+    add({...item,catalogue});
   }
+  const channels=(material?.sourceStatus??[]).flatMap(channel=>{
+    if(!channel||!["done","partial","failed","not_requested"].includes(channel.status)||
+      !Number.isSafeInteger(channel.count)||channel.count<0)return [];
+    const source=text(channel.source,100);
+    return source?[{source,status:channel.status,count:channel.count}]:[];
+  }).slice(0,8);
   const requested=material?.sourceStatus.filter(channel=>channel?.status!=="not_requested")??[];
   const complete=!limited&&!truncated&&!!requested.length&&requested.every(channel=>channel?.status==="done")&&!material?.issues.length&&
     !material?.clarification&&!material?.questionCheck&&!material?.searches.some(search=>!!search?.hits?.length);
-  const result=readWorkspaceDiscoveryResult({batchId:operation.operationId,query,items:[...items.values()],complete,
+  const result=readWorkspaceDiscoveryResult({batchId:operation.operationId,query,items:[...items.values()],complete,...(channels.length?{channels}:{}),
     ...(!complete?{limitation:limited??(truncated?"本次记录保留了前 24 项资料。":partialLimitation)}:{})});
   if(!result)throw Error("发现资料未通过公共结果校验。");
   return result;
@@ -130,11 +205,18 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
     // Discovery uses the selected cells and filters for planning. Only the coverage client uses the
     // opaque handle, so a same-publication rebind verifies authority without changing the frozen A2A input.
     const {filters,selection,caseId,citation,attachedScope}=scopedQuestionContext(scope?[scope]:[],null);
-    const input:DiscoveryBusinessInput={query:modelSafeText(query),history:[],references:[],currentDatasets:[],deepseekTools:toolsOff,
+    let delegationQuery:string;
+    try{delegationQuery=await discoveryDelegationQuery(operations,operation,query);}
+    catch(error){
+      if(!(error instanceof TaskConflict))throw error;
+      await finish("failed",resultFor(operation,query,undefined,channelLimitation));
+      return new TaskParked();
+    }
+    const input:DiscoveryBusinessInput={query:modelSafeText(delegationQuery),history:[],references:[],currentDatasets:[],deepseekTools:toolsOff,
       scope:{filters,selection,caseId,citation,attachedScope}};
     const inputHash=createHash("sha256").update(JSON.stringify(input)).digest("hex");
     if(prior&&(prior.delegation?.messageId!==dispatch.requestId||prior.delegation.inputHash!==inputHash)){
-      await finish("failed",resultFor(operation,query,undefined,failedLimitation));
+      await finish("failed",resultFor(operation,query,undefined,channelLimitation));
       return new TaskParked();
     }
     const saved:DiscoveryCheckpoint=prior??{kind:workspaceDiscoveryStepKind,phase:"discover",stepId,deadline,

@@ -1,7 +1,9 @@
 import {createHash} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
 import {scopedQuestionContext} from "../src/domain/question-scope";
-import {explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
+import {discoverySourceNames,explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {readResearchRangeScope} from "../src/domain/research-range";
+import {readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {SearchRun,WebHit} from "../src/domain/types";
 import type {RuntimeWebResearchProposal,RuntimeWebResearchResult} from "../src/domain/runtime-web-research";
 import {discoverThroughA2A,readSourcesThroughA2A,DiscoveryA2AError,type DiscoveryA2AOptions,type DiscoveryBusinessInput} from "./discovery-a2a-client";
@@ -18,21 +20,53 @@ import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {researchEvidenceAuthority} from "./research-evidence";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 
-export type RuntimeWebTargets={search:boolean;sources:{url:string;title:string}[]};
+export type RuntimeWebTargets={search:boolean;sources:{url:string;title:string}[];confirmedFallback?:true};
 type WebOperationInput={
  proposal:RuntimeWebResearchProposal;urls:string[];question:string;config:NonNullable<RuntimeActionContext["body"]>["config"];
- tools:NonNullable<RuntimeActionContext["body"]>["deepseekTools"];scope:RuntimeActionContext["frozen"]["scope"];
+ tools:NonNullable<RuntimeActionContext["body"]>["deepseekTools"];scope:RuntimeActionContext["frozen"]["scope"];confirmedFallback?:true;
 };
 
 function allowsWeb(question:string){
  const policy=explicitDiscoverySourcePolicy(question);
  return policy?.mode!=="restricted"||policy.sources.includes("web");
 }
+function webFallbackPredecessors(question:string){
+ const policy=explicitDiscoverySourcePolicy(question);
+ if(policy?.mode!=="restricted"||policy.fallback!=="no_match")return [];
+ const index=policy.sources.indexOf("web");
+ return index>0?policy.sources.slice(0,index):[];
+}
+function webFallbackAllowed(question:string,confirmed=false){
+ return !webFallbackPredecessors(question).length||confirmed;
+}
+export function confirmedWorkspaceWebFallback(context:RuntimeActionContext,all:RuntimeOperation[],phase:number){
+ const question=context.body?.query,binding=context.executorBinding;
+ if(!question||!binding)return false;
+ const predecessors=webFallbackPredecessors(question);
+ if(!predecessors.length||predecessors.includes("constellation"))return false;
+ const original=modelSafeText(question).trim();
+ return all.some(op=>{
+  if(op.kind!=="discover-materials"||op.status!=="complete"||op.runId!==binding.originRunId||op.turnId!==binding.originTurnId||
+    op.conversationId!==context.conversationId||op.input.executorSessionId!==binding.sessionId||!(Number(op.input.executorCycle)<phase)||
+    op.input.researchRevision!==context.frozen.researchRevision||!isDeepStrictEqual(op.input.scope,context.frozen.scope)||
+    (op.input.delegationQuery??op.input.query)!==original)return false;
+  const result=readWorkspaceDiscoveryResult(op.result?.result);
+  if(result?.batchId!==op.operationId||!result.channels)return false;
+  const receipts=new Map(result.channels.map(channel=>[channel.source,channel]));
+  if(receipts.size!==result.channels.length)return false;
+  const web=receipts.get(discoverySourceNames.web);
+  return !!web&&web.status!=="not_requested"&&predecessors.every(source=>{
+   const prior=source==="constellation"?undefined:receipts.get(discoverySourceNames[source]);
+   return prior?.status==="done"&&prior.count===0;
+  });
+ });
+}
 export function allowsIndependentResearch(question:string){
  return researchEvidenceAuthority(question,{action:"read",targets:[]}).allowDiscovery;
 }
-export function buildRuntimeWebTargets(body:NonNullable<RuntimeActionContext["body"]>,receipts:RuntimeWebResearchResult[]=[]):RuntimeWebTargets|undefined{
+export function buildRuntimeWebTargets(body:NonNullable<RuntimeActionContext["body"]>,receipts:RuntimeWebResearchResult[]=[],confirmedFallback=false):RuntimeWebTargets|undefined{
  if(!allowsWeb(body.query))return;
+ if(!webFallbackAllowed(body.query,confirmedFallback))return {search:false,sources:[]};
  const sources=new Map<string,string>();
  const add=(raw:string,title:string)=>{
   const url=publicPage(raw);if(url&&sources.size<24&&!sources.has(url))sources.set(url,modelSafeText(title).slice(0,240));
@@ -41,10 +75,15 @@ export function buildRuntimeWebTargets(body:NonNullable<RuntimeActionContext["bo
  for(const item of body.serverExecutorInput?.selectedContext?.answerReferences??[])
   if(item.reference.kind==="web")add(item.reference.url,item.reference.title);
  for(const receipt of receipts)for(const hit of receipt.searches.flatMap(run=>run.hits))add(hit.url,hit.title);
- return {search:allowsIndependentResearch(body.query),sources:Array.from(sources,([url,title])=>({url,title}))};
+ return {search:allowsIndependentResearch(body.query),sources:Array.from(sources,([url,title])=>({url,title})),...(confirmedFallback?{confirmedFallback:true}:{})};
 }
 
 export function verifyRuntimeWebProposal(proposal:RuntimeWebResearchProposal,targets:RuntimeWebTargets|undefined,question:string){
+ return webFallbackAllowed(question,targets?.confirmedFallback===true)&&verifySavedRuntimeWebBinding(proposal,targets,question);
+}
+/** A pre-upgrade admission can still be locked for failure and grant revocation.
+ * The worker separately enforces the frozen fallback confirmation before dispatch. */
+export function verifySavedRuntimeWebBinding(proposal:RuntimeWebResearchProposal,targets:RuntimeWebTargets|undefined,question:string){
  if(!targets||!allowsWeb(question))return false;
  if(proposal.mode==="search")return targets.search&&modelSafeText(proposal.query)===proposal.query;
  const urls=proposal.sources.map(source=>publicPage(source.url));
@@ -59,7 +98,8 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
    throw new TaskConflict("网页取证未获原用户范围或原来源授权。");
   const body=context.body,now=Date.now(),expiresAt=now+180000;
   const input:WebOperationInput={proposal:action.proposal,question:body.query,config:body.config,tools:body.deepseekTools,
-   urls:action.proposal.mode==="read"?action.proposal.sources.map(source=>source.url):[],scope:context.frozen.scope};
+   urls:action.proposal.mode==="read"?action.proposal.sources.map(source=>source.url):[],scope:context.frozen.scope,
+   ...(context.webTargets?.confirmedFallback===true?{confirmedFallback:true}:{})};
   return {kind:"research-web",input:{webResearch:input},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
    request:{capability:"research_web",mode:action.proposal.mode},expiresAt},wakeAt:now};
  },receipt(op){
@@ -113,10 +153,14 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
   await operations.finishInTransaction(db,op.operationId,status,saved?{webResearch:saved}:undefined);
  });
  if(!await operations.transaction(db=>locked(db,["waiting"])))return new TaskParked();
- if(!services.webTools||!allowsWeb(input.question)){await finish("failed");return new TaskParked();}
  const deadline=step.expiresAt??Date.now();
  const prior=op.checkpoint?.kind===workspaceDiscoveryStepKind?op.checkpoint as Checkpoint:undefined;
  const authority=services.webTools;
+ if(!authority||!allowsWeb(input.question)||!webFallbackAllowed(input.question,input.confirmedFallback===true)){
+  if(prior?.delegation.grant)await authority?.revoke(prior.delegation.grant).catch(()=>{});
+  await finish("failed",prior?.webResearch);
+  return new TaskParked();
+ }
  if(deadline<=Date.now()){
   if(prior?.delegation.grant)await authority.revoke(prior.delegation.grant).catch(()=>{});
   await finish("failed",prior?.webResearch);

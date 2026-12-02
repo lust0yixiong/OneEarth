@@ -51,6 +51,13 @@ test("registry phases keep full current receipts, read exact old facts locally, 
   });
  }
  return result;}
+ async function restartApi() {
+  tasks.chat.release();
+  // Connection destruction is asynchronous. Model a replacement API that
+  // starts after PostgreSQL has actually closed the preceding owner's session.
+  await db.query("SELECT pg_advisory_xact_lock(7142531)");
+  await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
+ }
  const result=await drain();
  assert.equal(result?.result.message,"original older and current facts read");assert.equal(dispatches,4);assert.equal((await tasks.operations.listForRun(run.id)).length,2);
  assert.deepEqual((await db.query("SELECT phase,ready FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[run.id])).rows.map(r=>r.phase),[0,1,2,3]);
@@ -59,9 +66,9 @@ test("registry phases keep full current receipts, read exact old facts locally, 
  assert.equal(stoppedResult.code,"MODEL_BUDGET_EXCEEDED");assert.equal((await tasks.get(stopped.id))?.status,"failed");assert.equal(stoppedResult.executionStop.phaseOutcome,"unknown");assert.equal(stoppedResult.result.workspaceDiscoveries.length,1);assert.equal((await tasks.operations.listForRun(stopped.id)).length,1);
  const stoppedCall=(await db.query("SELECT state,error,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[stopped.id])).rows[0];assert.equal(stoppedCall.state,"stopped");assert.equal(stoppedCall.decision,null);assert.equal(stoppedCall.metadata.executionStop.forwardedRequests,1);
  const gap=await start("checkpoint"),before=dispatches;assert.equal((await tasks.operations.listForRun(gap.id)).length,0);
- tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
+ await restartApi();
  assert.equal(dispatches,before);assert.ok(recoveries>0);assert.equal((await tasks.operations.listForRun(gap.id)).length,1);assert.equal((await db.query("SELECT ready FROM runtime_action_calls WHERE session_id=$1",[gap.id])).rows[0].ready,true);
  await tasks.finish(gap.id,"cancelled",{error:"fixture done",code:"cancelled"});
- const stoppedGap=await start("stop-checkpoint"),beforeStopRecovery=dispatches;tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
+ const stoppedGap=await start("stop-checkpoint"),beforeStopRecovery=dispatches;await restartApi();
  assert.equal(dispatches,beforeStopRecovery);assert.equal((await tasks.get(stoppedGap.id))?.status,"failed");assert.equal((await db.query("SELECT error->>'code' code FROM runtime_action_calls WHERE session_id=$1",[stoppedGap.id])).rows[0].code,"MODEL_BUDGET_EXCEEDED");assert.equal((await tasks.operations.listForRun(stoppedGap.id)).length,0);
 });

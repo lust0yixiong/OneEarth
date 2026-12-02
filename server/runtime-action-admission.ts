@@ -1,4 +1,4 @@
-import {allowsIndependentResearch,verifyRuntimeWebProposal} from "./workspace-web-research";
+import {allowsIndependentResearch,verifyRuntimeWebProposal,verifySavedRuntimeWebBinding} from "./workspace-web-research";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {resolveWorkspaceCollectionTarget} from "../src/domain/workspace-collection-action";
 import {hasMapControlGrant,mapControlAllowed} from "./workspace-control-action";
@@ -96,7 +96,7 @@ export async function lockVerifiedActionInTransaction(db:PoolClient,operation:Ru
   row.context.operationId!==operation.operationId||Object.entries(row.preparation.input).some(([k,v])=>!isDeepStrictEqual(operation.input[k],v))||operation.input.runtimeActionDigest!==row.digest||!isDeepStrictEqual(operation.input.runtimeAction,row.action))return false;
  if(row.confirmation.kind==="explicit-ui"||row.confirmation.kind==="explicit-user"){
   if(row.confirmation.actionDigest!==row.digest||row.confirmation.requestDigest!==row.request_digest)return false;
-  if(row.action.capability==="research_web")return verifyRuntimeWebProposal(row.action.proposal,row.context.webTargets,row.context.body?.query??"");
+  if(row.action.capability==="research_web")return verifySavedRuntimeWebBinding(row.action.proposal,row.context.webTargets,row.context.body?.query??"");
   if(row.action.capability==="read_observation"){
    if(!isDeepStrictEqual(row.context.observationTargets?.[row.action.targetRef],row.action.target)||
     !row.context.body?.context.attachedScope?.some(item=>item.kind==="observation"&&item.artifactId===(row.action as Extract<RuntimeAction,{capability:"read_observation"}>).target.artifactId&&item.version===(row.action as Extract<RuntimeAction,{capability:"read_observation"}>).target.version))return false;

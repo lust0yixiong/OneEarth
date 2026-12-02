@@ -17,11 +17,11 @@ try{
   const page=await browser.newPage({viewport:{width:1440,height:900},locale:"en-US"});
   const errors=[];const loaded=new Set();
   page.on("pageerror",e=>errors.push(e.message));
-  page.on("console",m=>{if(m.type()==="error")errors.push(m.text())});
+  page.on("console",m=>{if(m.type()==="error")errors.push([m.text(),m.location().url].join(" "));});
   page.on("response",r=>{
     if(/\/visualizations\/haina\/1846639\/.*\.webp$/.test(r.url())&&r.ok())loaded.add(new URL(r.url()).pathname);
   });
-  await page.goto(base+"/?viz=c40",{waitUntil:"networkidle",timeout:90000});
+  await page.goto(base+"/?viz=c40",{waitUntil:"domcontentloaded",timeout:90000});
   await page.locator(".c40-legend-bar").waitFor();
   await page.locator("canvas[data-painted]").waitFor();
   await page.waitForTimeout(1500);
@@ -56,9 +56,6 @@ try{
 
   assert.equal(await page.locator(".chat-panel").count(),1);
   assert(await page.getByLabel("向 OneEarth 提问",{exact:true}).isVisible(),"Chat 保持展开");
-  const scope=page.locator(".question-scope .scope-chip");
-  assert.equal(await scope.count(),1,"默认引用 C40 数据集");
-  assert.match(await scope.innerText(),/C40 landuse 嵌入数据集/);
 
   await page.getByRole("button",{name:"数据速览"}).click();
   const inspector=page.locator(".data-inspector");
@@ -67,8 +64,11 @@ try{
   assert.match(description,/同批资料（1）/);
   assert.match(description,/基于CityFlow-Urban C40 城市数据集/);
   assert.match(description,/1 项资料/);
-  await page.getByLabel("关闭数据速览").click();
+  await inspector.getByRole("button",{name:"用此数据集提问",exact:true}).click();
   await inspector.waitFor({state:"detached"});
+  const scope=page.locator(".chat-compose .question-scope .scope-chip");
+  assert.equal(await scope.count(),1,"明确选择 C40 数据集后才附加资料");
+  assert.match(await scope.innerText(),/C40 landuse 嵌入数据集/);
 
   const canvas=page.locator("canvas[data-painted]");
   assert.ok(Number(await canvas.getAttribute("data-focus-width"))>100,"相机定位到城市");
@@ -76,7 +76,7 @@ try{
   assert.equal(new URL(page.url()).searchParams.get("city"),guangzhou.id);
 
   const mobile=await browser.newPage({viewport:{width:430,height:900},locale:"en-US"});
-  await mobile.goto(base+"/?viz=c40",{waitUntil:"networkidle",timeout:90000});
+  await mobile.goto(base+"/?viz=c40",{waitUntil:"domcontentloaded",timeout:90000});
   await mobile.locator(".c40-legend-bar").waitFor();
   const box=await mobile.locator(".c40-legend-bar").boundingBox();
   assert.ok(box.width<=430,"窄屏图例行不超出视口");
@@ -84,7 +84,7 @@ try{
   assert.equal(await mobile.locator(".c40-count").isVisible(),false,"窄屏收起计数");
   assert.equal(await mobile.locator(".c40-snapshot").isVisible(),true,"窄屏保留快照日期");
   await mobile.close();
-  console.log("PASS C40 按城市加载：真实下拉切换、图例、数据速览、默认引用、Chat 保持、窄屏");
+  console.log("PASS C40 按城市加载：真实下拉切换、图例、数据速览、显式引用、Chat 保持、窄屏");
 }finally{
   await browser.close();
 }

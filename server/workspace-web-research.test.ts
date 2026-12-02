@@ -23,6 +23,21 @@ test("approved public source keeps the original URL and rejects invented targets
  assert.equal(buildRuntimeWebTargets(body("只用论文库，不用公开网页："+url)),undefined);
 });
 
+test("conditional web tools require a confirmed fallback while web-first and preferred remain available",()=>{
+ const question="先查海纳，找不到再查网络。原发布地址 "+url;
+ const search={mode:"search" as const,query:"example publication"};
+ const legacyTargets={search:true,sources:[{url,title:"Previously offered"}]};
+ assert.deepEqual(buildRuntimeWebTargets(body(question)),{search:false,sources:[]});
+ assert.equal(verifyRuntimeWebProposal(search,legacyTargets,question),false);
+ assert.equal(verifyRuntimeWebProposal(read,legacyTargets,question),false);
+ const confirmed=buildRuntimeWebTargets(body(question),[],true);
+ assert.equal(verifyRuntimeWebProposal(search,confirmed,question),true);
+ assert.equal(verifyRuntimeWebProposal(read,confirmed,question),true);
+ for(const open of ["先查网络，找不到再查海纳。","优先查海纳。","请查公开气候资料。"]){
+  assert.equal(verifyRuntimeWebProposal(search,buildRuntimeWebTargets(body(open)),open),true);
+ }
+});
+
 test("verified original web receipt separates an actual excerpt from a bare search snippet",()=>{
  const receipt=workspaceWebResearchDomain().receipt({
   kind:"research-web",operationId:"fixture-op",currentStepId:"fixture-step",status:"complete",

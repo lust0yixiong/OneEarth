@@ -13,8 +13,20 @@ export type WorkspaceDiscoveryAction={
 export type WorkspaceDiscoveryReference={operationId:string;batchId:string;accessKey:string};
 export type WorkspaceDiscoveryRunReference={runId:string;accessKey:string};
 export type WorkspaceDiscoveryAccepted={operationId:string;actionId:string;conversationId:string;status:"queued"};
-export type WorkspaceDiscoveryItem={kind:"paper"|"dataset";id:string;title:string;source:string;url?:string;excerpt?:string};
-export type WorkspaceDiscoveryResult={batchId:string;query:string;items:WorkspaceDiscoveryItem[];complete:boolean;limitation?:string};
+export type WorkspaceDiscoveryCatalogue = {
+  level: "catalogue-metadata" | "literature-index";
+  description?: string;
+  version?: string;
+  resourceType?: string;
+  studyVariables?: string;
+  reportedCoverage?: string;
+  reportedYears?: [number, number | null];
+  catalogueYears?: [number, number | null];
+  reportedUtcWindow?: [number, number];
+};
+export type WorkspaceDiscoveryChannel = {source:string;status:"done"|"partial"|"failed"|"not_requested";count:number};
+export type WorkspaceDiscoveryItem={kind:"paper"|"dataset";id:string;title:string;source:string;url?:string;excerpt?:string;catalogue?:WorkspaceDiscoveryCatalogue};
+export type WorkspaceDiscoveryResult={batchId:string;query:string;items:WorkspaceDiscoveryItem[];complete:boolean;limitation?:string;channels?:WorkspaceDiscoveryChannel[]};
 export type WorkspaceDiscoveryBatch=WorkspaceDiscoveryResult&{operationId:string};
 export type WorkspaceDiscoveryView=Omit<WorkspaceDiscoveryAccepted,"status">&{
   version:1;
@@ -70,6 +82,43 @@ function publicUrl(value:unknown):value is string{
     return (url.protocol==="https:"||url.protocol==="http:")&&!url.username&&!url.password;
   }catch{return false;}
 }
+export const workspaceCatalogueTextLimits = {description:320,version:64,resourceType:72,studyVariables:120,reportedCoverage:160} as const;
+function readCatalogue(value:unknown):WorkspaceDiscoveryCatalogue|undefined{
+  if(!object(value)||(value.level!=="catalogue-metadata"&&value.level!=="literature-index"))return;
+  const catalogue:WorkspaceDiscoveryCatalogue={level:value.level};
+  for(const key of Object.keys(workspaceCatalogueTextLimits) as (keyof typeof workspaceCatalogueTextLimits)[]){
+    const field=value[key];
+    if(field!==undefined){
+      if(!text(field,workspaceCatalogueTextLimits[key]))return;
+      catalogue[key]=field;
+    }
+  }
+  for(const key of ["reportedYears","catalogueYears"] as const){
+    const field=value[key];
+    if(field!==undefined){
+      if(!Array.isArray(field)||field.length!==2||!Number.isSafeInteger(field[0])||
+        (field[1]!==null&&(!Number.isSafeInteger(field[1])||field[0]>field[1])))return;
+      catalogue[key]=[field[0],field[1]];
+    }
+  }
+  const window=value.reportedUtcWindow;
+  if(window!==undefined){
+    if(!Array.isArray(window)||window.length!==2||!window.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<=8.64e15)||window[0]>=window[1])return;
+    catalogue.reportedUtcWindow=[window[0],window[1]];
+  }
+  return catalogue;
+}
+function readChannels(value:unknown):WorkspaceDiscoveryChannel[]|undefined{
+  if(!Array.isArray(value)||value.length>8)return;
+  const channels:WorkspaceDiscoveryChannel[]=[];
+  for(const row of value){
+    if(!object(row)||!text(row.source,100)||!Number.isSafeInteger(row.count)||
+      typeof row.count!=="number"||row.count<0||
+      (row.status!=="done"&&row.status!=="partial"&&row.status!=="failed"&&row.status!=="not_requested"))return;
+    channels.push({source:row.source,status:row.status,count:row.count});
+  }
+  return channels;
+}
 export function readWorkspaceDiscoveryResult(value:unknown):WorkspaceDiscoveryResult|undefined{
   if(!object(value)||!id(value.batchId)||!text(value.query,800)||typeof value.complete!=="boolean"||
     !Array.isArray(value.items)||value.items.length>24||value.limitation!==undefined&&!text(value.limitation,800))return;
@@ -77,12 +126,16 @@ export function readWorkspaceDiscoveryResult(value:unknown):WorkspaceDiscoveryRe
   for(const item of value.items){
     if(!object(item)||(item.kind!=="paper"&&item.kind!=="dataset")||!text(item.id,450)||!text(item.title,300)||
       !text(item.source,160)||item.url!==undefined&&!publicUrl(item.url)||item.excerpt!==undefined&&!text(item.excerpt,800))return;
+    const catalogue = item.catalogue===undefined ? undefined : readCatalogue(item.catalogue);
+    if(item.catalogue!==undefined&&!catalogue)return;
     const identity=item.kind+":"+item.id;
     if(seen.has(identity))return;
     seen.add(identity);items.push({kind:item.kind,id:item.id,title:item.title,source:item.source,
-      ...(typeof item.url==="string"?{url:item.url}:{}),...(typeof item.excerpt==="string"?{excerpt:item.excerpt}:{})});
+      ...(typeof item.url==="string"?{url:item.url}:{}),...(typeof item.excerpt==="string"?{excerpt:item.excerpt}:{}),...(catalogue?{catalogue}:{})});
   }
-  return {batchId:value.batchId,query:value.query,items,complete:value.complete,
+  const channels=value.channels===undefined?undefined:readChannels(value.channels);
+  if(value.channels!==undefined&&!channels)return;
+  return {batchId:value.batchId,query:value.query,items,complete:value.complete,...(channels?{channels}:{}),
     ...(typeof value.limitation==="string"?{limitation:value.limitation}:{})};
 }
 export function readWorkspaceDiscoveryView(value:unknown):WorkspaceDiscoveryView|undefined{

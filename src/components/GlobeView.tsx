@@ -17,7 +17,7 @@ import {RainfallControls} from "./RainfallControls";
 import {publishedRainPeriod} from "../domain/rain-catalog";
 import {rainCoverageLabel, refreshRainCatalog, useRainCatalog} from "./use-rain-catalog";
 import {useCatalogRevision} from "./use-catalog-revision";
-import {answerEvidence} from "../domain/answer-map";
+import {answerEvidence,answerPinReference} from "../domain/answer-map";
 import {useFieldData} from "./use-field-data";
 import {useC40Layer} from "./use-c40-layer";
 import {useForestLayer} from "./use-forest-layer";
@@ -1278,13 +1278,10 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
         onFocus={()=>focusAnswerEvidence(activeAnswer,pin.assetId)} onBlur={()=>focusAnswerEvidence(activeAnswer,null)}
         onClick={()=>{
           focusAnswerEvidence(activeAnswer,pin.assetId,true);
-          const reference=activeAnswer.answerNotes?.references?.[pin.number-1];
-          const batch=activeAnswer.candidates?.resultBatch;
-          if (reference?.kind==="asset" && reference.id===pin.assetId && batch?.taskId===activeAnswer.id &&
-              batch.itemIds.includes(reference.id))
-            attachScope({kind:"reference",reference,number:pin.number,messageId:activeAnswer.id});
+          const reference=answerPinReference(activeAnswer,s.messages,pin);
+          if(reference)attachScope(reference);
           else patch({chatOpen:true});
-          document.querySelector(`[data-message-id="${CSS.escape(activeAnswer.id)}"] .answer-citation[data-asset-id="${CSS.escape(pin.assetId)}"]`)?.scrollIntoView({block:"nearest"});
+          document.querySelector(`[data-message-id="${CSS.escape(reference?.messageId??activeAnswer.id)}"] .answer-citation[data-asset-id="${CSS.escape(pin.assetId)}"]`)?.scrollIntoView({block:"nearest"});
         }}>{pin.kind==="range"?"范围 ":""}{pin.number}</button>)}
       {frame.productCell?.anchor && (
         <span className="product-cell-label" style={{ left: frame.productCell.anchor.x, top: frame.productCell.anchor.y }}>

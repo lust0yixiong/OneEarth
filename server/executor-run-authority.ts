@@ -8,14 +8,14 @@ import type {RuntimeOperation,RuntimeOperationsStore} from "./runtime-operations
 import type {TaskStore,Payload} from "./task-store";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
-import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource} from "./executor-answer-references";
+import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
 export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
 export type ExecutorRunAuthority={accessHash:string;sources:ExecutorSourceBinding[];parentRunId?:string;answerReferences?:AnswerReferenceBinding[]};
 export type ExecutorSourceRequest={discoveryReference?:WorkspaceDiscoveryReference;discoveryRunReference?:{runId:string;accessKey:string};answerReferenceSources?:AnswerReferenceSource[]};
 type WorkspaceHistoryReceipt=Extract<RuntimeActionReceipt,{capability:"workspace_collection"|"set_map_control"}>;
 type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:WorkspaceHistoryReceipt};
-export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:{role:"user"|"assistant";text:string}[]};
+export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:{role:"user"|"assistant";text:string}[]};
 export const executorAuthoritySchema=`
  CREATE TABLE IF NOT EXISTS runtime_executor_run_authority (
   run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,

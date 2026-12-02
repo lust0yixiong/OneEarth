@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
-import {bindRuntimeDatasets,datasetFactReference} from "./runtime-dataset-input";
+import {bindRuntimeDatasets,datasetFactReference,readRuntimePaperTableCitation} from "./runtime-dataset-input";
+import {citeMaterial} from "../src/domain/evidence-citation";
 import {assetById,registerHaina,activeHainaRecordVersion,type Asset} from "../src/domain/datasets";
 import {datasetScope,scopedQuestionContext,type ScopeItem} from "../src/domain/question-scope";
 import type {PaperRecord} from "../src/domain/paper-record";
 import type {HainaRecord} from "../src/domain/haina-record";
 import {AgUiInputError} from "./ag-ui-input";
-import {verifyRuntimeExecutorSelectedContext} from "./runtime-executor-input";
+import {runtimeExecutorInputKinds,verifyRuntimeExecutorSelectedContext} from "./runtime-executor-input";
 import {buildRuntimeActionPublicInput} from "./runtime-action-public-input";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 
@@ -87,6 +88,38 @@ test("paper current replacement, summary-only response, omissions and false vers
  for(const returned of [[paper("b")],[{...paper(),catalogSummary:true as const}],[]])
   await assert.rejects(bindRuntimeDatasets([paperAttachment()],{readPapers:async()=>returned}),code("EXECUTOR_DATASET_NOT_FOUND"));
  await assert.rejects(bindRuntimeDatasets([{...paperAttachment(),version:"false-publisher-version"}],{readPapers:async()=>[paper()]}),code("EXECUTOR_DATASET_CHANGED"));
+});
+
+test("a paper row quoted from the reader binds the published row and ignores browser prose and URL",async()=>{
+ const record=paper(),table=record.need.tabs[0];
+ table.columns=["论文","角色与用途","变量","研究背景","论文 ID","文内数据集 ID","论文 DOI"];
+ table.rows=[["未选的论文","use","x","","p1","d1","10.9999/not-selected"],
+  ["所引原论文题名","引用用法","字段","背景","p2","d2","10.9999/selected-paper"]];
+ const displayed={...table,rows:[table.rows[1]],rowNumbers:[2]};
+ const {excerpt:_,...citation}=citeMaterial({id:record.id,assetId:record.id,title:record.need.product,source:record.need.source,
+  scope:"固定公开目录",tabs:[displayed]},displayed,0);
+ citation.body="UNVERIFIED_BODY";citation.title="UNVERIFIED_TITLE";citation.url="https://example.invalid/UNVERIFIED_URL";
+ const paperCitation=readRuntimePaperTableCitation(citation);assert.ok(paperCitation);
+ const readPapers=async(ids:string[])=>{assert.deepEqual(ids,[record.id]);return [record];};
+ const datasets=await bindRuntimeDatasets([],{paperCitation,readPapers});
+ assert.deepEqual(datasets[0].metadata.citedTable,{table:table.label,columns:table.columns,rows:[{number:2,values:table.rows[1]}]});
+ assert.equal(datasets[0].metadata.datasetId,record.dsKey);
+ assert.doesNotMatch(JSON.stringify(datasets),/UNVERIFIED|not-selected/);
+ const same=await bindRuntimeDatasets([paperAttachment(record)],{paperCitation,readPapers});
+ assert.deepEqual(same,datasets);
+
+ const body:RuntimeTurnInput={query:"说明所引原行的来源",conversationId:randomUUID(),turnId:randomUUID(),history:[],
+  config:{executor:"codex",model:"fixture"},context:scopedQuestionContext([],citation)};
+ await assert.rejects(verifyRuntimeExecutorSelectedContext(body,{researchRevision:0}),code("EXECUTOR_DATASET_AUTHORITY_UNCONFIRMED"));
+ const selectedContext=await verifyRuntimeExecutorSelectedContext(body,{researchRevision:0,datasets});
+ body.serverExecutorInput={researchRevision:0,materials:[],materialContexts:[],selectedContext};
+ assert.deepEqual(selectedContext.datasets,datasets);
+ assert.ok(runtimeExecutorInputKinds(body).includes("attachments"));
+
+ await assert.rejects(bindRuntimeDatasets([],{paperCitation,readPapers,restrictToAuthorizedBatch:true}),code("EXECUTOR_DATASET_NOT_FOUND"));
+ assert.throws(()=>readRuntimePaperTableCitation({...citation,locator:{...citation.locator!,rows:[2,2]}}),code("EXECUTOR_DATASET_INPUT_INVALID"));
+ for(const changed of [{table:"不存在的原表"},{rows:[3]},{attachment:{...paperCitation.attachment,title:"不存在的原标题"}}])
+  await assert.rejects(bindRuntimeDatasets([],{paperCitation:{...paperCitation,...changed},readPapers}),code("EXECUTOR_DATASET_CHANGED"));
 });
 
 test("an original batch authorizes a pinned paper edition but cannot lend an edition to a stable ID",async()=>{

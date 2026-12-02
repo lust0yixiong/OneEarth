@@ -1,6 +1,6 @@
 import {RuntimeFreshAdmissionPaused} from "./runtime-fresh-admission";
 import {runtimeActionAdmission} from "./runtime-action-admission";
-import {discoveryActionDomain} from "./workspace-discovery-action-domain";
+import {authorizedDiscoveryDelegationQuery,discoveryActionDomain} from "./workspace-discovery-action-domain";
 import {authorizeExecutorAuthority,executorSourceBinding,executorAccessHash,readExecutorAuthority} from "./executor-run-authority";
 import {createHash,randomUUID,timingSafeEqual} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
@@ -127,8 +127,8 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
     return operations.transaction(async db=>{
       // Research mutations lock the conversation before the original run.
       await lockWorkspaceResearchState(db,conversationId);
-      const {rows:[original]}=await db.query<{status:string;terminal:boolean;handoff:unknown;research_revision:string|null}>(`
-        SELECT m.status,a.terminal,m.handoff,m.body::jsonb#>>'{serverWorkspaceResearch,revision}' AS research_revision
+      const {rows:[original]}=await db.query<{status:string;terminal:boolean;handoff:unknown;research_revision:string|null;question:string}>(`
+        SELECT m.status,a.terminal,m.handoff,m.body::jsonb#>>'{serverWorkspaceResearch,revision}' AS research_revision,m.body::jsonb->>'query' AS question
         FROM runtime_chat_messages m JOIN runtime_agui_runs a ON a.id=m.id
         WHERE m.id=$1 AND a.thread_id=$2 AND a.turn_id=$3
           AND m.body::jsonb->>'conversationId'=a.thread_id::text AND m.body::jsonb->>'turnId'=a.turn_id::text
@@ -150,7 +150,9 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
       if(original.status!=="planning"||original.terminal||original.handoff||
         original.research_revision!==null&&original.research_revision!==String(expectedRevision))
         throw new TaskConflict("原前台运行已停止受理这项工具调用。");
-      const {operationId}=await admitInTransaction(db,conversationId,action,accessKey,{runId,turnId},callId);
+      const delegationQuery=authorizedDiscoveryDelegationQuery(original.question,action.query);
+      const {operationId}=await admitInTransaction(db,conversationId,action,accessKey,{runId,turnId},callId,
+        delegationQuery!==action.query?{delegationQuery}:undefined);
       await chat.handoffWorkspaceDiscoveryInTransaction(db,runId,operationId,Date.now(),definition.executorLoop);
       return {operationId,callId};
     });
@@ -175,8 +177,8 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
       cancelScope==="independent"&&completion!=="independent")throw conflict();
     return operations.transaction(async db=>{
       const research=await lockWorkspaceResearchState(db,conversationId);
-      const {rows:[original]}=await db.query<{status:string;terminal:boolean;handoff:unknown;body:string}>(`
-        SELECT m.status,a.terminal,m.handoff,m.body FROM runtime_chat_messages m
+      const {rows:[original]}=await db.query<{status:string;terminal:boolean;handoff:unknown;body:string;question:string}>(`
+        SELECT m.status,a.terminal,m.handoff,m.body,m.body::jsonb->>'query' AS question FROM runtime_chat_messages m
         JOIN runtime_agui_runs a ON a.id=m.id WHERE m.id=$1 AND a.thread_id=$2 AND a.turn_id=$3
           AND m.body::jsonb->>'conversationId'=a.thread_id::text AND m.body::jsonb->>'turnId'=a.turn_id::text
           AND m.body::jsonb#>>'{config,executor}'=$4 FOR UPDATE OF m`,[runId,conversationId,turnId,adapter.kind]);
@@ -228,11 +230,13 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
       if(original.terminal||!(["planning","handed_off"].includes(original.status)))throw conflict();
       if(!background&&!recovering&&(cycleId!==0||!validWorkspaceDiscoveryKey(input.accessKey)||base&&!authorized(base,conversationId,input.accessKey)))throw missing();
       if(current?.ready)throw new TaskConflict("该执行器调用阶段已经停驻，不能追加操作。");
+      const delegationQuery=authorizedDiscoveryDelegationQuery(original.question,action.query);
       const frozen=base?{accessHash:String(base.input.accessHash),revision:Number(base.input.researchRevision),
         ...(base.input.scope!==undefined?{scope:base.input.scope}:{})}:firstFrozen;
       await db.query("INSERT INTO runtime_executor_loop_cycles(run_id,cycle_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[runId,cycleId]);
       const {operationId}=await admitInTransaction(db,conversationId,action,input.accessKey,{runId,turnId},callId,
-        {executorCycle:cycleId,executorCallOrder:all.filter(op=>op.input.executorCycle===cycleId).length,executorLoop:definition.executorLoop,executorCompletion:completion,executorCancelScope:cancelScope},frozen);
+        {executorCycle:cycleId,executorCallOrder:all.filter(op=>op.input.executorCycle===cycleId).length,executorLoop:definition.executorLoop,executorCompletion:completion,executorCancelScope:cancelScope,
+          ...(delegationQuery!==action.query?{delegationQuery}:{})},frozen);
       await chat.handoffExecutorCycleInTransaction(db,runId,{...definition,operationId},Date.now());
       return {operationId,callId};
     });

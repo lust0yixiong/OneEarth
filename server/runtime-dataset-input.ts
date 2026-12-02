@@ -1,10 +1,11 @@
 import {createHash} from "node:crypto";
 import {assets,type Asset} from "../src/domain/datasets";
+import {tablePageSize} from "../src/domain/evidence-citation";
 import type {ScopeItem} from "../src/domain/question-scope";
 import {paperId,validPaperRecord,type PaperRecord} from "../src/domain/paper-record";
 import {literatureText} from "../src/domain/literature-label";
 import type {WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
-import type {AnswerReference,DatasetMetadataFact,SourceProfile} from "../src/domain/types";
+import type {AnswerReference,Citation,DatasetMetadataFact,SourceProfile} from "../src/domain/types";
 import {validHainaRecord} from "../src/domain/haina-record";
 import {AgUiInputError} from "./ag-ui-input";
 import {queryPapers} from "./discovery-a2a-client";
@@ -12,6 +13,7 @@ import {readGridHainaRecords} from "./runtime-turn-haina";
 import {modelSafeValue} from "./model-context-safety";
 
 type DatasetAttachment=Extract<ScopeItem,{kind:"dataset"}>;
+type PaperTableCitation={attachment:DatasetAttachment;table:string;rows:number[]};
 /** A frozen published metadata receipt, not file-read or observation authority. */
 export type RuntimeDatasetFact=DatasetMetadataFact;
 type Candidate=Omit<RuntimeDatasetFact,"contentDigest"|"boundBatches">;
@@ -38,6 +40,38 @@ function checkDisplay(item:DatasetAttachment,candidate:Candidate){
  // Browser text is only a stale-display hint. Never use it as material content.
  if(item.title!==candidate.title||item.source!==candidate.source||item.version!==candidate.publishedVersion)stale();
 }
+export function readRuntimePaperTableCitation(citation:Citation|null|undefined):PaperTableCitation|undefined{
+ const locator=citation?.locator;
+ if(typeof locator?.documentId!=="string"||!paperId(locator.documentId)||locator.kind!=="table")return;
+ const {documentId,documentTitle,source,version,material,rows}=locator;
+ if(typeof documentTitle!=="string"||!documentTitle.trim()||documentTitle.length>1000||typeof source!=="string"||!source.trim()||source.length>1000||
+  version!==null&&typeof version!=="string"||typeof material!=="string"||!material.trim()||material.length>500||
+  !Array.isArray(rows)||!rows.length||rows.length>tablePageSize||new Set(rows).size!==rows.length||rows.some(row=>!Number.isSafeInteger(row)||row<=0))
+  return fail(422,"EXECUTOR_DATASET_INPUT_INVALID","所选论文表格缺少原表和原行号，请重新打开资料引用。");
+ return {attachment:{kind:"dataset",id:documentId,title:literatureText(documentTitle),source:literatureText(source),version},
+  table:literatureText(material),rows:[...rows]};
+}
+export function runtimeDatasetInputs(attachments:readonly DatasetAttachment[],citation?:PaperTableCitation):readonly DatasetAttachment[]{
+ const cited=citation?.attachment;
+ return cited&&!attachments.some(item=>item.id===cited.id)?[...attachments,cited]:attachments;
+}
+function citedPaperTable(record:PaperRecord,citation:PaperTableCitation){
+ const tables=record.need.tabs.filter(tab=>tab.kind==="table"&&literatureText(tab.label)===citation.table);
+ const [table]=tables;
+ if(tables.length!==1||!table?.rows?.length||!table.columns?.length||table.columns.length>16)return stale();
+ const rowNumbers=table.rowNumbers??table.rows.map((_row,index)=>index+1);
+ const rows=citation.rows.map(number=>{
+  const index=rowNumbers.indexOf(number);
+  const row=table.rows?.[index];
+  if(!Array.isArray(row)||index!==rowNumbers.lastIndexOf(number))return stale();
+  return {number,values:table.columns!.map((_column,column)=>{
+   const value=row[column];
+   if(typeof value==="string")return text(literatureText(value),1000);
+   return typeof value==="number"&&Number.isFinite(value)||typeof value==="boolean"?value:null;
+  })};
+ });
+ return {table:literatureText(table.label),columns:table.columns.map(column=>text(literatureText(column),160)),rows};
+}
 function paperCandidate(record:PaperRecord):Candidate{
  return {id:record.id,title:literatureText(record.need.product),source:literatureText(record.need.source),publishedVersion:null,
   origin:"published-paper",evidenceLevel:"catalogue-record",description:text(literatureText(record.need.detail)),
@@ -51,13 +85,15 @@ export function datasetFactReference(fact:RuntimeDatasetFact):Extract<AnswerRefe
 export async function bindRuntimeDatasets(attachments:readonly DatasetAttachment[],options:{
  signal?:AbortSignal;authorizedMaterials?:WorkspaceDiscoveryResult[];restrictToAuthorizedBatch?:boolean;
  readHaina?:typeof readGridHainaRecords;readPapers?:(ids:string[],signal:AbortSignal)=>Promise<PaperRecord[]>;
+ paperCitation?:PaperTableCitation;
 }={}):Promise<RuntimeDatasetFact[]>{
- if(!attachments.length)return [];
- if(attachments.length>10||new Set(attachments.map(item=>item.id)).size!==attachments.length)
+ const inputs=runtimeDatasetInputs(attachments,options.paperCitation);
+ if(!inputs.length)return [];
+ if(inputs.length>10||new Set(inputs.map(item=>item.id)).size!==inputs.length)
   fail(422,"EXECUTOR_DATASET_INPUT_INVALID","每轮最多引用十个不同数据集。");
  const signal=options.signal??AbortSignal.timeout(12000),facts:RuntimeDatasetFact[]=[];
  const allowed=options.authorizedMaterials??[];
- for(const item of attachments){
+ for(const item of inputs){
   signal.throwIfAborted();
   const matchingBatches=allowed.filter(batch=>batch.items.some(entry=>entry.id===item.id));
   // A content-addressed paper ID pins the full published record. Older batches
@@ -84,6 +120,11 @@ export async function bindRuntimeDatasets(attachments:readonly DatasetAttachment
     const records=await (options.readPapers??((ids,s)=>queryPapers({operation:"records",ids},s)))([item.id],signal);
     if(records.length!==1||records[0].id!==item.id||!validPaperRecord(records[0])||records[0].catalogSummary)missing();
     candidate=paperCandidate(records[0]);
+    const citation=options.paperCitation;
+    if(citation?.attachment.id===item.id){
+     checkDisplay(citation.attachment,candidate);
+     candidate.metadata.citedTable=citedPaperTable(records[0],citation);
+    }
    }
   }catch(error){
    signal.throwIfAborted();
