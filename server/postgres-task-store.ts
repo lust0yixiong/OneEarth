@@ -16,10 +16,14 @@ import {cataloguePresentationSchema,postgresCataloguePresentation,type Catalogue
 import {cancelWorkspaceEffect,postgresWorkspaceEffects,workspaceEffectsSchema,type WorkspaceEffectsStore} from "./postgres-workspace-effects";
 import {postgresRuntimeOperations,runtimeOperationsSchema,runtimeOperationTransactions,type RuntimeOperationsStore,type RuntimeOperationBody} from "./runtime-operations";
 import {runtimeModelBudgetSchema} from "./runtime-model-budget";
+import {runtimeActionCheckpointKind} from "./runtime-action-session";
 
 import {workspaceDiscoveryStepKind} from "./runtime-step";
 
 type StoreTask=Task&{task_type?:"run"|"operation"};
+function isRuntimeActionDiscoveryWait(checkpoint?:Payload|null){
+  return checkpoint?.kind===runtimeActionCheckpointKind&&checkpoint.waitingOnDiscovery===true;
+}
 
 export function postgresTaskStore(namespace:"runtime"):Promise<TaskStore & {chat:PostgresChatMessages;cataloguePresentation:CataloguePresentationStore;workspaceEffects:WorkspaceEffectsStore;operations:RuntimeOperationsStore}>;
 export function postgresTaskStore(namespace:"discovery"):Promise<TaskStore>;
@@ -121,6 +125,11 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
   async function owns(db:PoolClient,id:string,strict=false){
     const lease=runtimeTaskLease.getStore();if(namespace!=="runtime"||!lease||lease.id!==id)return !strict;
     return !!(await db.query("SELECT 1 FROM runtime_tasks WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4",[id,lease.owner,lease.fence,Date.now()])).rowCount;
+  }
+  async function lockRunningTaskWithCheckpoint(db:PoolClient,id:string){
+    const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">&{checkpoint:Payload|null}>(`SELECT t.task_type,s.checkpoint
+      FROM runtime_tasks t LEFT JOIN runtime_steps s ON s.id=t.id WHERE t.id=$1 AND t.status='running' FOR UPDATE OF t`,[id]);
+    return task;
   }
   async function submit(db:PoolClient,id:string,body:unknown,checkpoint?:Payload,options?:{created:number;handoff:true;workspaceEffectExpires?:number}){
     const raw=JSON.stringify(body), hash=submissionFingerprint(raw), now=Date.now();
@@ -282,8 +291,11 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
           const {rows:[operation]}=await db.query<{body:RuntimeOperationBody}>("UPDATE runtime_operations SET suspended=false WHERE operation_id=$1 RETURNING body",[selected.id]);
           if(!operation)throw Error("操作队列缺少原记录。");
           body=operation.body;
-        }else await write(db,selected.id,{...(selected.status==="queued"?{started:true,startedAt:now}:{}),runtimePhase:{phase:selected.status==="queued"?"executing":"resuming"}},now);
+        }
         const step=namespace==="runtime"?(await db.query<{checkpoint:Payload}>("UPDATE runtime_steps SET wake_at=NULL WHERE id=$1 RETURNING checkpoint",[selected.id])).rows[0]:undefined;
+        if(selected.task_type!=="operation"&&(selected.status==="queued"||!isRuntimeActionDiscoveryWait(step?.checkpoint))){
+          await write(db,selected.id,{...(selected.status==="queued"?{started:true,startedAt:now}:{}),runtimePhase:{phase:selected.status==="queued"?"executing":"resuming"}},now);
+        }
         return {id:selected.id,body,...(step?{checkpoint:step.checkpoint}:{}),...(lease?{lease}:{})};
       });
     },
@@ -336,10 +348,12 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         return !!(await db.query("DELETE FROM runtime_steps WHERE id=$1",[id])).rowCount;
       });},
       async saveStep(id:string,checkpoint:Payload,event?:Payload){return transaction(async db=>{
-        const {rows:[active]}=await db.query<Pick<StoreTask,"task_type">>("SELECT task_type FROM runtime_tasks WHERE id=$1 AND status='running' FOR UPDATE",[id]);
+        const active=await lockRunningTaskWithCheckpoint(db,id);
         if(!active||!await owns(db,id,active.task_type==="operation"))return false;
         await db.query("INSERT INTO runtime_steps VALUES($1,$2::jsonb,NULL) ON CONFLICT(id) DO UPDATE SET checkpoint=EXCLUDED.checkpoint",[id,JSON.stringify(checkpoint)]);
-        if(event)await write(db,id,event);return true;
+        const endedWait=isRuntimeActionDiscoveryWait(active.checkpoint)&&!isRuntimeActionDiscoveryWait(checkpoint);
+        const progress=event??(endedWait?{runtimePhase:{phase:"resuming"}}:undefined);
+        if(progress)await write(db,id,progress);return true;
       });},
       async cancelStep(id:string,cancellation:Payload,event?:Payload){return transaction(async db=>{
         const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">>(`SELECT t.task_type FROM runtime_tasks t JOIN runtime_steps s ON t.id=s.id
@@ -351,10 +365,18 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         if(event&&task.task_type!=="operation")await write(db,id,cancellationReceipt(event));return true;
       });},
       async park(id:string,checkpoint:Payload,wakeAt:number,event?:Payload){return transaction(async db=>{
-        const {rows:[active]}=await db.query<Pick<StoreTask,"task_type">>("SELECT task_type FROM runtime_tasks WHERE id=$1 AND status='running' FOR UPDATE",[id]);
+        const active=await lockRunningTaskWithCheckpoint(db,id);
         if(!active||!await owns(db,id,active.task_type==="operation"))return false;
         await db.query("INSERT INTO runtime_steps VALUES($1,$2::jsonb,$3) ON CONFLICT(id) DO UPDATE SET checkpoint=EXCLUDED.checkpoint,wake_at=EXCLUDED.wake_at",[id,JSON.stringify(checkpoint),wakeAt]);
-        const now=Date.now();await db.query("UPDATE runtime_tasks SET updated=$2,lease_owner=NULL,lease_until=NULL WHERE id=$1",[id,now]);if(event)await write(db,id,event,now);return true;
+        const now=Date.now();
+        await db.query("UPDATE runtime_tasks SET updated=$2,lease_owner=NULL,lease_until=NULL WHERE id=$1",[id,now]);
+        const wasWaiting=isRuntimeActionDiscoveryWait(active.checkpoint),waiting=isRuntimeActionDiscoveryWait(checkpoint);
+        // Claiming a parked action only rechecks its durable operations. Keep the same public step.
+        const enteredWait=waiting&&(!wasWaiting||active.checkpoint?.phase!==checkpoint.phase);
+        const endedWait=wasWaiting&&!waiting;
+        const progress=event??(enteredWait?{runtimePhase:{phase:"waiting-discovery",operation:"discover"}}
+          :endedWait?{runtimePhase:{phase:"resuming"}}:undefined);
+        if(progress)await write(db,id,progress,now);return true;
       });},
       async cancelledSteps(query?:CancelledStepQuery){const {rows}=await pool.query<{id:string;body:string;checkpoint:Payload}>(`SELECT t.id,t.body,s.checkpoint FROM runtime_steps s JOIN runtime_tasks t ON t.id=s.id
         WHERE t.status='cancelled' AND (t.task_type='run' OR s.checkpoint->>'kind'=$1)
@@ -377,7 +399,8 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
             if(item.checkpoint){
               await db.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL,recovered_fence=lease_fence WHERE id=$1",[item.id]);
               await db.query("UPDATE runtime_steps SET wake_at=LEAST(coalesce(wake_at,$2),$2) WHERE id=$1",[item.id,Date.now()]);
-              if(item.task_type!=="operation")await write(db,item.id,{stepRecovered:true,runtimePhase:{phase:"resuming"}});
+              if(item.task_type!=="operation")await write(db,item.id,{stepRecovered:true,
+                ...(!isRuntimeActionDiscoveryWait(item.checkpoint)?{runtimePhase:{phase:"resuming"}}:{})});
             }else{
               const now=Date.now(),payload={error:"后台进程中断，原执行结果不确定；未重复启动。",code:"worker_interrupted",runtimePhase:{phase:"failed"}};
               await db.query("UPDATE runtime_tasks SET status='failed',updated=$2,lease_owner=NULL,lease_until=NULL WHERE id=$1",[item.id,now]);

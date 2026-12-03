@@ -410,9 +410,10 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   // Phase zero was prepared in the foreground from the saved origin itself.
   const baseContext=correction&&inputPhase===0&&id===data.binding.originRunId?session.context:await phaseContextFor(session.context,all,inputPhase);
   const durable=await readCall(data.binding.sessionId,phase),context=withCitationReferences(baseContext,all,correction?.original??durable);
-  const park=async(wakeAt=Date.now()+200,event?:Payload,retainedOps=all)=>{
+  const park=async(wakeAt=Date.now()+200,event?:Payload,retainedOps=all,waitingOnDiscovery=false)=>{
    const retained=finalPayload(context,retainedOps,retainedOps.length?"本轮已停止，保留原操作记录及已有资料。":"本轮已停止。").result;
-   await tasks.park?.(id,{kind:runtimeActionCheckpointKind,phase,cancelledResult:retained,failedResult:retained},wakeAt,event);
+   await tasks.park?.(id,{kind:runtimeActionCheckpointKind,phase,cancelledResult:retained,failedResult:retained,
+    ...(waitingOnDiscovery?{waitingOnDiscovery:true}:{})},wakeAt,event);
    return new TaskParked();
   };
   const receipts=phaseReceipts(all,inputPhase);if(!receipts)return park();
@@ -459,7 +460,11 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   }
   const dependent=current.filter(op=>op.input.executorCompletion!=="independent");
   if(!dependent.length)return deliver(context,accepted,"已受理"+current.length+"项独立资料查找，可在本会话资料记录查看进展和结果。");
-  if(dependent.some(op=>!["complete","failed","cancelled"].includes(op.status)))return park();
+  const pending=dependent.filter(op=>op.status==="queued"||op.status==="running");
+  if(pending.length){
+   const waitingOnDiscovery=pending.some(op=>op.kind==="discover-materials");
+   return park(undefined,undefined,accepted,waitingOnDiscovery);
+  }
   if(dependent.some(op=>op.status==="cancelled"))return deliver(context,accepted,"操作已取消，保留已经取得的资料。",{error:"本轮依赖的操作已取消。",code:"EXECUTOR_DEPENDENCY_CANCELLED"});
   // Save the next phase before dispatch. Restart reads the original ledger.
   if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();

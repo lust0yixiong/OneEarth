@@ -83,7 +83,7 @@ data: {"type":"RUN_FINISHED","threadId":"ebd75d0c-0e40-45e9-93bc-1864defb33d0","
 | --- | --- | --- |
 | `foreground` | 已受理，正在准备 | 原 Chat 受理事务已提交。 |
 | `preparing-model` | 正在准备或等待模型答复 | 此次原模型阶段已持久登记，开始准备调用。该状态本身不确认供应商已接收请求。 |
-| `discovery-wait` / `source-read-wait` | 等待资料发现 / 等待读取资料 | 原任务已经进入发现或来源读取等待。 |
+| `discovery-wait` / `source-read-wait` | 等待资料发现 / 等待读取资料 | 原任务已经进入发现或来源读取等待。执行器轮次依赖的已受理资料发现尚未终止时，会保持同一个发现等待步骤。 |
 | `finalizing-answer` | 正在整理答复 | 原执行器答复决策已保存，运行时正在校验和交付终稿。 |
 
 研究运行还可收到如下 `STATE_SNAPSHOT`。只接受同一运行、更新的 `revision`。研究动作、交付质量与正文有各自字段。收到正常业务终态后，仍需查看 `response.answerDelivery` 的 `partial` 或 `unavailable`，以及终稿所附的来源引用。

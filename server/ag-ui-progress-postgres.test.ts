@@ -10,6 +10,7 @@ import {postgresTaskStore} from "./postgres-task-store";
 import {productDatabase} from "./product-database";
 import {taskStatusRoutes,TaskParked,type Payload} from "./task-store";
 import {createRuntimeStep} from "./runtime-step";
+import {runtimeActionCheckpointKind} from "./runtime-action-session";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {readResearchProgressState} from "../src/domain/native-agui-research-progress";
@@ -99,6 +100,43 @@ test("native HTTP streams only persisted lifecycle steps across park, recovery a
  const starts=first.stream.frames.filter(frame=>frame.type==="STEP_STARTED").map(frame=>frame.stepName);assert.deepEqual(starts,["foreground","research-queued","research-executing","discovery-wait","research-resuming","source-read-wait","research-resuming","discovery-wait","research-resuming"]);
  assert.deepEqual((await tasks.terminal(first.id))?.result,result);assert.equal(await tasks.chat.latestCompleted(first.threadId),first.id);const archive=await(await fetch(origin+"/api/tasks/"+first.id+"/record")).json();assert.equal(archive.id,first.id);assert.equal(archive.turnId,first.turnId);assert.deepEqual(archive.result,result);assert.deepEqual(archive.researchProgress,research);
  assert.equal((await db.query("SELECT public_step FROM runtime_agui_runs WHERE id=$1",[first.id])).rows[0].public_step,null);const settled=(await tasks.chat.agUiEvents(first.id)).length;await tasks.append(first.id,{runtimePhase:{phase:"executing"},researchProgressFact:{id:"late",area:"synthesis",status:"done"}});await tasks.chat.append(first.id,{chatPhase:"foreground"});assert.equal(await tasks.finish(first.id,"failed",{error:"PRIVATE_LATE"}),false);assert.equal((await tasks.chat.agUiEvents(first.id)).length,settled);
+ // An executor waiting for dependent discovery gives up its lease, while tailing
+ // clients and GET keep one discovery step across routine claims and takeover.
+ const discovery=await begin();await queued(discovery);let discoveryClaim=await claim(discovery.id);
+ const executorStep={kind:runtimeActionCheckpointKind,phase:0,waitingOnDiscovery:true};
+ const parkDiscovery=(checkpoint:Payload=executorStep)=>runtimeTaskLease.run(discoveryClaim.lease,()=>{
+  return tasks.park!(discovery.id,checkpoint,Date.now());
+ });
+ const discoveryPhase={phase:"waiting-discovery",operation:"discover"};
+ assert.equal(await parkDiscovery(),true);
+ await until(()=>discovery.stream.frames.at(-1)?.stepName==="discovery-wait");
+ for(let retry=0;retry<3;retry++){
+  discoveryClaim=await claim(discovery.id);
+  assert.deepEqual((await getProgress(discovery.id)).runtimePhase,discoveryPhase);
+  assert.equal(await parkDiscovery(),true);
+ }
+ discoveryClaim=await claim(discovery.id);
+ await db.query("UPDATE runtime_tasks SET lease_until=0 WHERE id=$1",[discovery.id]);
+ await other.recoverInterrupted();
+ assert.deepEqual((await getProgress(discovery.id)).runtimePhase,discoveryPhase);
+ assert.equal(await parkDiscovery(),false);
+ discoveryClaim=await claim(discovery.id);
+ assert.deepEqual((await db.query(`SELECT payload#>>'{runtimePhase,phase}' AS phase FROM runtime_events
+  WHERE id=$1 AND payload ? 'runtimePhase' ORDER BY seq`,[discovery.id])).rows.map(row=>row.phase),
+ ["queued","executing","waiting-discovery"]);
+ assert.equal(await parkDiscovery({kind:runtimeActionCheckpointKind,phase:0}),true);
+ assert.deepEqual((await getProgress(discovery.id)).runtimePhase,{phase:"resuming"});
+ discoveryClaim=await claim(discovery.id);
+ assert.equal(await parkDiscovery({...executorStep,phase:1}),true);
+ discoveryClaim=await claim(discovery.id);
+ await runtimeTaskLease.run(discoveryClaim.lease,async()=>{
+  assert.equal(await tasks.saveStep!(discovery.id,{kind:runtimeActionCheckpointKind,phase:2}),true);
+  assert.deepEqual((await getProgress(discovery.id)).runtimePhase,{phase:"resuming"});
+  assert.equal(await tasks.finish(discovery.id,"complete",{result}),true);
+ });
+ await discovery.stream.done;assertBalanced(discovery.stream.frames);
+ assert.deepEqual(discovery.stream.frames.filter(frame=>frame.type==="STEP_STARTED").map(frame=>frame.stepName),
+  ["foreground","research-queued","research-executing","discovery-wait","research-resuming","discovery-wait","research-resuming"]);
  // A synthesis timeout with one retained reference is a completed delivery
  // with a partial result; progress and the original archive agree with SSE.
  const partial=await begin();await queued(partial);const partialClaim=await claim(partial.id);
