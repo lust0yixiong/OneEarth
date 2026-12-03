@@ -20,11 +20,12 @@ import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
-import {compactResearchHandoffRevision,evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
+import {workspaceWebResearchDomain} from "./workspace-web-research";
+import {auditedMethodRevision,compactResearchHandoffRevision,evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
- const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED"];
+ const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED"];
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY",...reviewFlags].map(k=>[k,process.env[k]]));
  for(const flag of reviewFlags)delete process.env[flag];
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -53,10 +54,85 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const compactStep={purpose:"核验原件适用的分析粒度",work:"从发布方读取原件说明",deliverable:"原件字段核验表",readyWhen:"核定单位和粒度",gaps:[]};
  const compactHandoff=(sources:unknown)=>({kind:"handoff",message:compactMessage,firstAction:{...compactStep,sources}});
  const compactLegacy={kind:"handoff",message:compactMessage,firstAction:{...compactStep,evidence:[{ref:"C1",use:"定位发布方。",level:"locator"}]}};
+ const methodURL="https://public.example/r1-calibration.pdf";
+ const testDate="2026-01-08";
+ const verifiedRows=[{id:"K5",a:5,b:5.1},{id:"K6",a:6,b:6}].map(({id,a,b})=>{
+  const difference=Math.abs(a-b).toFixed(1);
+  return `R1 ${testDate} ${id} 配对 ${a.toFixed(1)} 与 ${b.toFixed(1)} mm，差 ${difference} mm，容差 0.2 mm，${Number(difference)<=0.2?"合格":"超差"}。`;
+ });
+ const unrelatedRow="R2 油介质 Z9 同日真实记录，未使用 R1 的水介质协议。";
+ const fixedMethodFrame=[
+  "ONEEARTH_METHOD_AUDIT","TARGET: 检查能否把合并修改后的提速单独归因于参数甲。","RELATION: necessary",
+  "CONDITION: 仅启用参数甲。","OBJECT: 参数甲开关，区别于同时改变两项。","MEASURE: 同一输入下完成同一工作的耗时。",
+  "FIXED: 使用同一输入与环境，固定参数乙；先在两个乙设置下各做一组单改对照。",
+  "CASE_1: present met | 例设仅甲有作用，打开甲即可出现原来的改善。",
+  "CASE_2: absent met | 例设仅乙有作用，保持甲关闭也会出现相同改善。",
+  "LIMITS: 原先只比较同时开启与同时关闭，缺同一乙设定下单独改变甲的实际测次。",
+  "WORK: 在相同输入和固定乙下各复跑甲开、关一轮。","DELIVERABLE: 同一输入下甲开关的成对计时表。",
+  "READY_WHEN: 记录固定乙的状态、耗时单位和两次输出一致性。",
+ ];
+ const subsetMethodFrame=[
+  "ONEEARTH_METHOD_AUDIT","TARGET: 生成 R1 协议下 K5 与 K6 的当日合格清单，另记录 30 mm 尚待核验。","RELATION: sufficient",
+  "CONDITION: 同版本两件标准件通过同日比对。","OBJECT: 协议规定的本批标准件及两个通道。",
+  "MEASURE: 同日原始配对差的绝对值是否不超过 0.2 mm。",
+  "FIXED: 固定 R1 协议、配对日期、测量单位和判定容差。",
+  "CASE_1: present not_met | 例设另一个尺寸因非线性产生超差，即使已测两件合格。",
+  "CASE_2: absent unknown | 缺同日配对原表时不能判定当前两件的差值。",
+  "LIMITS: 仅限 R1、2026-01-08 的 K5 和 K6；30 mm 尚无配对记录，其他介质和版本也需各自核查。",
+  "WORK: 逐项复算原回执中的同日差值并交付已有两件，单列 30 mm 补测。",
+  "DELIVERABLE: K5、K6 各一行的 R1 合格清单，注明日期、单位、差值、容差。",
+  "READY_WHEN: K5、K6 的日期、单位和 0.2 mm 容差可追溯；30 mm 须单独获得同协议配对记录。",
+ ];
+ const limitedMethodFrame=[
+  "ONEEARTH_LIMITED_AUDIT","TARGET: 按本轮原记录生成具名核对清单，并单列缺件。","STATE: ready",
+  "SCOPE: R1 协议下 2026-01-08 同日的 K5、K6。",
+  "LIMITS: 未测 30 mm，其他版本和介质也不沿用本次结果。",
+  "WORK: 逐行从原记录核对配对值和差值，分开登记未测件。","DELIVERABLE: 带日期、单位和容差的具名核对清单。",
+  "READY_WHEN: 按件号核准同日单位及容差，30 mm 单列补测。",
+ ];
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===auditedMethodRevision){
+   const scoped=input.session.query.includes(methodURL);
+   const limited=input.session.query.startsWith("method-limits");
+   const rewrite=input.session.query.endsWith("rewrite");
+   const followUp=input.session.query==="method-limits-follow-up";
+   let output:unknown;
+   if(instructions.includes("ONEEARTH_METHOD_AUDIT")){
+    assert.doesNotMatch(visibleInput,/review_research_answer|record_research_audit/u);
+    if(followUp){
+     assert.equal(input.authorized.researchContext.previousWorkPlan.readyWhen,"按件号核准同日单位及容差，30 mm 单列补测。");
+     assert.doesNotMatch(JSON.stringify(input.authorized.researchContext),/已证实甲有效|整批直接放行|所有尺寸可以放行/u);
+    }
+    if(scoped&&input.phase===0){
+     assert.equal(input.targets.webResearch.sources[0].url,methodURL);
+     output={kind:"operations",operations:[{action:{capability:"research_web",proposal:{mode:"read",sources:[{url:methodURL}]}}}]};
+    }else{
+     if(scoped)assert.ok(input.researchEvidence.some((item:{kind:string})=>item.kind==="web-excerpt"));
+     output=(limited?limitedMethodFrame:scoped?subsetMethodFrame:fixedMethodFrame).join("\n");
+    }
+   }else{
+    const ref=limited?"L1":"M1";
+    assert.ok(instructions.includes('"kind":"audited_method","ref":"'+ref+'"'));
+    assert.doesNotMatch(instructions,/"kind":"handoff"|"kind":"operations"/u);
+    assert.deepEqual(input.capabilities,[]);
+    assert.ok(input.prior.some((row:{decisionSummary?:{brief?:{method?:{kind:string}}}})=>
+     row.decisionSummary?.brief?.method?.kind===(limited?"limited_delivery":"intervention")));
+    const rows=input.session.query.startsWith("method-limits-unrelated")?[unrelatedRow]:verifiedRows;
+    const sources=scoped?rows.map(quote=>({ref:"W1",witness:{quote}})):[];
+    const selection={kind:"audited_method",ref,sources};
+    const unchecked=limited?{kind:"answer",message:"已证实甲有效，所有尺寸可以放行。"}:
+     {...selection,message:"已证实甲有效，所有尺寸可以放行。",firstAction:{readyWhen:"整批直接放行"}};
+    output={kind:"reviewed_answer",review:{method:"limited",evidence:scoped?"supported":"limited",context:"supported",action:"supported",check:"核过对照范围与已读记录。"},
+     answer:rewrite&&!correcting?unchecked:selection};
+   }
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"audited-method",output_index:0,content_index:0,text:typeof output==="string"?output:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(input.session.adapter.revision===compactResearchHandoffRevision){
    const query=input.session.query;
    const auditCase=query.startsWith("compact-audit-");
@@ -756,6 +832,89 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    assert.deepEqual(await tasks.operations.listForRun(pending.id),[]);
    if(status==="complete"&&decisions.some(decision=>decision===null))
     assert.equal(stored[1]?.metadata?.decisionShapeIssue,"decision-kind");
+  }
+ }
+
+ process.env.ONEEARTH_R2_AUDITED_METHOD_ENABLED="true";
+ const v16Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_AUDITED_METHOD_ENABLED;
+ const v16=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v16Registry);
+ let scopedParent:{conversationId:string;runId:string;key:string}|undefined;
+ const methodQueries=["method-fixed","method-rewrite","method-subset "+methodURL,"method-limits-rewrite",
+  "method-limits-unrelated "+methodURL,"method-limits-subset "+methodURL,"method-limits-follow-up"];
+ for(const query of methodQueries){
+  const before:number=calls;
+  const scoped=query.includes(methodURL),limited=query.startsWith("method-limits"),rewrite=query.endsWith("rewrite");
+  const pending=await start(query,undefined,undefined,v16,query==="method-limits-follow-up"?scopedParent:undefined);
+  assert.equal(pending.body.serverRuntimeAction?.binding.adapter.revision,auditedMethodRevision);
+  assert.equal(await tasks.terminal(pending.id),undefined);
+  for(let attempt=0;attempt<24&&!await tasks.terminal(pending.id);attempt++){
+   const task=await tasks.claim();
+   if(!task){await new Promise(resolve=>setTimeout(resolve,50));continue;}
+   assert.ok(task.lease);
+   await runtimeTaskLease.run(task.lease,async()=>{
+    if(task.body.type==="workspace-operation"){
+     const op=await tasks.operations.read(task.id);
+     if(op?.activeRunId===pending.id){
+      assert.equal(op.kind,"research-web");assert.ok(op.currentStepId);
+      const dispatch=await tasks.operations.prepareDispatch(op.operationId,op.currentStepId);
+      assert.ok(dispatch);
+      const webResearch={mode:"read",complete:true,searches:[{engine:"本地原件夹具",query:methodURL,status:"done",hits:[{
+       title:"同日配对记录 R1 及附录",url:methodURL,version:"R1",snippet:"本地构造原件",stage:"pdf-excerpt",readBy:"platform",pageExcerpt:[...verifiedRows,unrelatedRow].join("\n"),
+      }]}]};
+      await tasks.operations.transaction(async tx=>{
+       await tasks.operations.receiptInTransaction(tx,{operationId:op.operationId,stepId:op.currentStepId!,kind:"service",
+        requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{webResearch}},{requireLease:true});
+       await tasks.operations.finishInTransaction(tx,op.operationId,"complete",{webResearch});
+      });
+      return;
+     }
+    }
+    if(task.id!==pending.id){
+     await tasks.park!(task.id,task.checkpoint??{},Date.now()+60000);
+     return;
+    }
+    const payload=await modelExecutionContext.run({role:"background",taskId:pending.id,tasks},
+     ()=>v16.run(pending.id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
+    if(payload.constructor.name==="TaskParked")return;
+    assert.equal(await tasks.finish(pending.id,"complete",payload as import("./task-store").Payload),true);
+   });
+  }
+  const terminal=await tasks.terminal(pending.id);
+  assert.ok(terminal?.result);assert.equal(terminal.error,undefined);
+  const message=(terminal.result as {message:string}).message;
+  const events=await tasks.chat.agUiEvents(pending.id);
+  assert.doesNotMatch(JSON.stringify({terminal,events}),/已证实甲有效|整批直接放行|所有尺寸可以放行|ONEEARTH_METHOD_AUDIT/u);
+  if(!limited)assert.match(message,/检验推理的示例[^]*实测依据另列/u);
+  const {rows:[delivery]}=await db.query("SELECT items,work_plan FROM runtime_research_deliveries WHERE run_id=$1",[pending.id]);
+  assert.ok(delivery?.work_plan);assert.deepEqual(delivery.items,[]);
+  assert.doesNotMatch(JSON.stringify(delivery),/已证实甲有效|整批直接放行/u);
+  const {rows:stored}=await db.query("SELECT phase,decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[pending.id]);
+  const expected=scoped?["operations","record_research_audit","answer"]:rewrite?["record_research_audit",null,"answer"]:
+   ["record_research_audit","answer"];
+  assert.deepEqual(stored.map(row=>row.decision?.kind??null),expected);
+  assert.equal(calls,before+expected.length);
+  if(rewrite)assert.equal(stored[1].error?.code,"EXECUTOR_DECISION_INVALID");
+  if(scoped){
+   assert.match(message,limited?/可以整理下文实际列出的已核记录。其余任务仍须/u:/条件单独不足以放行/u);
+   if(query.startsWith("method-limits-unrelated")){
+    assert.ok(message.includes(unrelatedRow));
+    assert.equal([...message.matchAll(/已读依据/gu)].length,1);
+    for(const row of verifiedRows)assert.ok(!message.includes(row));
+   }else{
+    for(const row of verifiedRows)assert.ok(message.includes(row));
+    assert.equal([...message.matchAll(/已读依据/gu)].length,2);
+   }
+   assert.match(delivery.work_plan.readyWhen,limited?/30 mm 单列补测/u:/30 mm 须单独获得同协议配对记录/u);
+   if(query.startsWith("method-limits-subset"))scopedParent={conversationId:pending.body.conversationId,runId:pending.id,key:pending.key};
+  }else if(limited){
+   assert.match(message,/本轮无可验证的实测/u);
+   assert.doesNotMatch(message,/可以整理下文实际列出的已核记录|已读依据/u);
+  }else{
+   assert.match(message,/不能作为排除其他合格情形的必要门槛/u);
+   assert.match(delivery.work_plan.work,/固定乙/u);
+   assert.match(message,/本轮无可验证的实测/u);
+   assert.doesNotMatch(message,/已读依据/u);
   }
  }
 

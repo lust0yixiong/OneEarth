@@ -1,7 +1,8 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
-import {compactResearchHandoffRevision,supportsBlindResearchAudit,supportsResearchReview} from "./research-summary";
+import {auditedMethodRevision,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsResearchReview} from "./research-summary";
 import {compactOrdinaryAnswerEvidenceInstructions,compactResearchHandoffSchema} from "./research-handoff-skill";
+import {isLimitedMethodDelivery,isMethodIntervention,methodAuditInstructions,readMethodAuditFrame,type LimitedMethodDelivery,type MethodIntervention} from "./research-method-audit";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import type {RuntimeActionDecision} from "./runtime-action-executor";
@@ -19,7 +20,7 @@ export type HeldResearchAnswer={kind:"review_research_answer";draft:ExecutorLoop
 type AuditScenario={explanation:string;expectedOutcome:string};
 type AuditMethod={kind:"contrast";criterion:string;scenarios:[AuditScenario,AuditScenario];judgment:string}|{kind:"limits";judgment:string};
 export type ResearchAudit={kind:"record_research_audit";brief:{
- target:string;method:AuditMethod;evidence:{claims:string;limits:string};action:string
+ target:string;method:AuditMethod|MethodIntervention|LimitedMethodDelivery;evidence:{claims:string;limits:string};action:string
 }};
 export type ResearchReviewCheckpoint=HeldResearchAnswer|ResearchAudit;
 
@@ -30,12 +31,22 @@ export function isResearchReviewCheckpoint(decision:RuntimeActionDecision|null|u
 export function researchReviewStage(input:RuntimeActionAdapterInput){
  const revision=input.binding.adapter.revision;
  if(!supportsResearchReview(revision))return;
+ if(revision===auditedMethodRevision)return boundMethodAudit(input)?"review":"audit";
  const blind=supportsBlindResearchAudit(revision);
  const draft=input.prior.find(row=>row.decision?.kind==="review_research_answer"&&(!blind||row.ready===true)&&readBoundCataloguePriorInput(input,row));
  if(!draft)return "draft";
  if(!blind)return "review";
  return input.prior.some(row=>row.phase>draft.phase&&row.ready===true&&readResearchAudit(row.decision)&&readBoundCataloguePriorInput(input,row))
   ?"review":"audit";
+}
+
+export function boundMethodAudit(input:RuntimeActionAdapterInput){
+ if(input.binding.adapter.revision!==auditedMethodRevision)return;
+ for(const row of input.prior){
+  if(row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
+  const audit=readResearchAudit(row.decision,true);
+  if(audit)return audit;
+ }
 }
 
 const auditReadKinds=["read_receipts","read_research_history","calculate_example"];
@@ -45,7 +56,9 @@ export function isResearchAuditRead(kind:unknown){
 export const researchAuditReadLimit=2;
 export function researchAuditReadsRemaining(input:RuntimeActionAdapterInput){
  const draft=input.prior.find(row=>row.ready===true&&row.decision?.kind==="review_research_answer"&&readBoundCataloguePriorInput(input,row));
- return researchAuditReadLimit-(draft?input.prior.filter(row=>row.phase>draft.phase&&row.ready===true&&isResearchAuditRead(row.decision?.kind)&&readBoundCataloguePriorInput(input,row)).length:0);
+ const firstPhase=input.binding.adapter.revision===auditedMethodRevision?-1:draft?.phase;
+ return researchAuditReadLimit-(firstPhase===undefined?0:input.prior.filter(row=>row.phase>firstPhase&&row.ready===true&&
+  isResearchAuditRead(row.decision?.kind)&&readBoundCataloguePriorInput(input,row)).length);
 }
 function objectWithKeys(value:unknown,keys:string[]):value is Record<string,unknown>{
  return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
@@ -59,13 +72,25 @@ function auditMethod(value:unknown):value is AuditMethod{
   auditText(value.criterion)&&auditText(value.judgment)&&Array.isArray(value.scenarios)&&value.scenarios.length===2&&
   value.scenarios.every(scenario=>objectWithKeys(scenario,["explanation","expectedOutcome"])&&auditText(scenario.explanation)&&auditText(scenario.expectedOutcome));
 }
-export function readResearchAudit(value:unknown):ResearchAudit|undefined{
+export function readResearchAudit(value:unknown,methodOnly=false):ResearchAudit|undefined{
  if(!objectWithKeys(value,["kind","brief"])||value.kind!=="record_research_audit")return;
  const {brief}=value;
- if(!objectWithKeys(brief,["target","method","evidence","action"])||!auditText(brief.target)||!auditMethod(brief.method)||
+ if(!objectWithKeys(brief,["target","method","evidence","action"])||!auditText(brief.target)||
   !objectWithKeys(brief.evidence,["claims","limits"])||!auditText(brief.evidence.claims)||!auditText(brief.evidence.limits)||!auditText(brief.action))return;
- return {kind:"record_research_audit",brief:{target:brief.target,method:brief.method,
+ let method:ResearchAudit["brief"]["method"];
+ if(methodOnly){
+  if(!isMethodIntervention(brief.method)&&!isLimitedMethodDelivery(brief.method))return;
+  method=brief.method;
+ }else{
+  if(!auditMethod(brief.method))return;
+  method=brief.method;
+ }
+ return {kind:"record_research_audit",brief:{target:brief.target,method,
   evidence:{claims:brief.evidence.claims,limits:brief.evidence.limits},action:brief.action}};
+}
+
+export function readUnanchoredMethodAudit(raw:string){
+ return readResearchAudit(readMethodAuditFrame(raw),true);
 }
 
 export function readLabelledResearchAudit(raw:string):ResearchAudit|undefined{
@@ -95,9 +120,9 @@ export function parseResearchReviewOutput(raw:string):unknown{
 
 /** A model audit records which checks ran. Only the public answer and reusable
  * state go through the ordinary answer pipeline. */
-export function readResearchAnswerReview(raw:string):
+export function readResearchAnswerReview(raw:string,checkedMethod=false):
  {raw:string;review?:ResearchAnswerReview}|undefined{
- const value=parseResearchReviewOutput(raw) as {kind?:string;review?:ResearchAnswerReview;answer?:ExecutorLoopAnswer|{kind:"handoff"}}|null|undefined;
+ const value=parseResearchReviewOutput(raw) as {kind?:string;review?:ResearchAnswerReview;answer?:{kind:string}}|null|undefined;
  if(value?.kind!=="reviewed_answer"){
   // The reviewer may gather a needed receipt before committing an answer.
   if(["operations","read_receipts","read_research_history","calculate_example","clarify"].includes(value?.kind??""))return {raw};
@@ -107,7 +132,7 @@ export function readResearchAnswerReview(raw:string):
  if(Object.keys(value).length!==3||!review||typeof review!=="object"||Array.isArray(review)||
     Object.keys(review).length!==axes.length+1||!axes.every(axis=>outcomes.includes(review[axis]))||
     typeof review.check!=="string"||!review.check.trim()||Buffer.byteLength(review.check)>640||modelSafeText(review.check)!==review.check||
-    !answer||!["answer","handoff"].includes(answer.kind))return;
+    !answer||!(checkedMethod?answer.kind==="audited_method":["answer","handoff"].includes(answer.kind)))return;
  return {raw:JSON.stringify(answer),review};
 }
 
@@ -159,16 +184,24 @@ const compactFinalHandoffInstructions=compactOrdinaryAnswerEvidenceInstructions+
  "\n交接结构必须置于 reviewed_answer.answer 内。"+compactResearchHandoffSchema;
 const finalResearchStateInstructions=`可选的 retainedFindings 仅列授权的 active 判断 ID。只在需要补记或撤回时给 researchUpdate.changes。新增写 {kind:"upsert",category,anchor:{from:"answer",quote}}，category 取 goal、constraint、finding、exclusion 或 open-question。quote 逐字取正文唯一完整句，目标与约束也可使用本轮用户原话。撤回写 {kind:"retract",target,anchor:{from:"user",quote}}，逐字引本轮明确更正。
 `;
+const checkedMethodFinalInstructions=(ref:"M1"|"L1")=>`
+你现在负责提交本轮已核记录及证据。当前 record_research_audit 的编号为 ${ref}。运行时按所选记录装配适用范围、结论和首步。终稿只选择实际能支持本轮适用范围的原证据，省略无关条目、正文、放行条件和研究状态更新。
+{"kind":"reviewed_answer","review":{"method":"limited","evidence":"not_applicable","context":"supported","action":"supported","check":"原方法项及回执边界已逐一对照"},"answer":{"kind":"audited_method","ref":"${ref}","sources":[]}}
+sources 最多 6 项，字段只有 ref 和可选 witness。ref 取当前 researchEvidence。缺 witness 的来源只作定位。网页或 PDF 的实读给原回执存在的 {quote,locator?}，观测给 {field}，运行时绑定实际值。仅选在本题具体对象、版本、介质和日期范围内的记录。有合格子集时逐条选入，缺资料用空数组。review 的字段与原四项相同，check 不超过 640 UTF-8 字节。
+`;
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
  const remaining=researchAuditReadsRemaining(input);
- const compact=input.binding.adapter.revision===compactResearchHandoffRevision;
+ const v16=input.binding.adapter.revision===auditedMethodRevision;
+ const compact=supportsCompactResearchHandoff(input.binding.adapter.revision);
  const correction=input.decisionCorrection?
   compact&&stage==="audit"?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
    "\n上一阶段的回复格式未通过校验。只按当前阶段的格式重新提交一个 JSON 对象。\n":"";
  const handoffInstructions=compact?compactFinalHandoffInstructions:legacyFinalHandoffInstructions;
- const stageInstructions=stage==="audit"?(compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat):
-  blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
+ const sealed=boundMethodAudit(input);
+ const stageInstructions=stage==="audit"?(v16?methodAuditInstructions:compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat):
+  sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="intervention"?"M1":"L1"):
+   blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
  const reads=remaining>0?`
 仅当原输入不足以核关键判断时，可提交以下一种只读决定。回执、版本与段落编号取服务端已给出的原引用。
 {"kind":"read_receipts","references":[{"phase":0,"operationIds":["对应原回执的操作编号"]}]}
