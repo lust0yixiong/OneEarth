@@ -6,6 +6,7 @@ import {runtimeActionModelReceipt,runtimeActionPhaseLimits} from "./runtime-acti
 import type {RuntimeActionCapability,RuntimeActionReceipt} from "../src/domain/runtime-action";
 import {readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
+import {projectCatalogueFacts,readBoundCataloguePriorInput,type CatalogueFacts} from "./runtime-catalogue-facts";
 
 /** Remove authorization handles, while retaining source identities and revisions.
  * The original receipt remains durable for authorization and exact readback. */
@@ -32,6 +33,7 @@ export function runtimeReceiptSummary(receipt:RuntimeActionReceipt,savedPhase?:n
 }
 export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:string;sessionId:string;conversationId:string;query?:string;adapter:{id:string;revision:string};model:string};query?:string;
  authorized?:(Omit<import("./executor-run-authority").ExecutorAuthorizedContext,"scope">&{researchState:{revision:number;scope?:unknown}});phase:number;capabilities:RuntimeActionCapability[];limits:typeof runtimeActionPhaseLimits;
+ catalogueFacts?:CatalogueFacts;
  citationReferences?:import("./runtime-action-domain").RuntimeActionContext["citationReferences"];
  citationInstruction?:string;
  targets:{webResearch?:import("./workspace-web-research").RuntimeWebTargets;catalogueQueries:Record<string,unknown>;ranges:Record<string,unknown>;catalogues:Record<string,unknown>;navigation?:Record<string,unknown>;observations?:ReturnType<typeof publicObservationTargets>;collections?:{kinds:string[];candidates:{id:string;label:string}[]};mapControls?:import("../src/domain/workspace-view-context").WorkspaceViewContext["activeLayer"]};
@@ -40,14 +42,19 @@ export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:s
 export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):RuntimeActionPublicInput{
  const {binding,context}=input,authorized=context.body?.serverExecutorInput;
  const workspace=context.body?.context,collection=workspace?.workspaceCollection;
+ const catalogueFacts=projectCatalogueFacts(input);
+ const prior=binding.adapter.revision==="flash-structured.v8"
+  ?input.prior.filter(row=>readBoundCataloguePriorInput(input,row))
+  :input.prior;
  const projected=modelSafeValue(publicValue({session:{originRunId:binding.originRunId,originTurnId:binding.originTurnId,sessionId:binding.sessionId,conversationId:binding.conversationId,query:context.body?.query,
   adapter:{id:binding.adapter.id??"flash-structured",revision:binding.adapter.revision},model:binding.config.model},query:context.body?.query,
   authorized:authorized?{...authorized,scope:undefined,researchState:{revision:context.frozen.researchRevision,...(context.frozen.scope?{scope:context.frozen.scope}:{})}}:undefined,phase:input.phase,capabilities:binding.capabilities,limits:runtimeActionPhaseLimits,
+  ...(catalogueFacts?{catalogueFacts}:{}),
   ...(context.citationReferences?{citationReferences:context.citationReferences,citationInstruction:"使用 citationReferences 的本轮 number 写出处标记〔编号〕。answerReferences 的 number 属于被引用的原答复，citationNumber 才是该出处在本轮的编号。已保存节选是原材料记录。datasets 的 metadata.citedTable 是用户所引的原目录表及行号，只能作为已发布目录记录，不能当作已读取论文全文或观测原文件。"}:{}),
   targets:{...(context.webTargets?{webResearch:context.webTargets}:{}),...(binding.capabilities.includes("workspace_collection")&&collection&&context.pageHash?{collections:{kinds:collection.targets.map(target=>target.kind),candidates:workspace?.workspaceView?.candidateItems??[]}}:{}),...(binding.capabilities.includes("set_map_control")&&context.body?.context.workspaceView?.surface==="earth"&&context.body.context.workspaceView.activeLayer?{mapControls:context.body.context.workspaceView.activeLayer}:{}),...(context.observationTargets?{observations:publicObservationTargets(context.observationTargets)}:{}),...(context.navigationTargets?{navigation:context.navigationTargets}:{}),catalogueQueries:context.catalogueQueryTargets??{},ranges:context.rangeTargets??{},catalogues:Object.fromEntries(Object.entries(context.catalogueTargets??{}).map(([ref,t])=>[ref,{sourceRunId:t.sourceRunId,sourceTurnId:t.sourceTurnId,sourceBatchId:t.sourceBatchId}]))},
-  prior:input.prior.map(row=>{const old=row.input as {receipts?:RuntimeActionReceipt[];humanAnswer?:unknown};return {phase:row.phase,
+  prior:prior.map(row=>{const old=row.input as {receipts?:RuntimeActionReceipt[];humanAnswer?:unknown};return {phase:row.phase,
    decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision,
-   receiptSummaries:(old.receipts??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7"].includes(binding.adapter.revision)?row.phase:undefined)),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
+   receiptSummaries:(old.receipts??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8"].includes(binding.adapter.revision)?row.phase:undefined)),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
   receipts:input.receipts.map(publicRuntimeActionReceipt),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(publicRuntimeActionReceipt)}:{}),
   ...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));
  const text=JSON.stringify(projected);

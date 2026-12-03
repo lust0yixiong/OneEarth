@@ -28,7 +28,7 @@ test("independent model directory routes across executors by protocol and capabi
   ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
  const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
   model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
- const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v7")[0];
+ const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v8")[0];
  const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
   capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
   selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
@@ -79,9 +79,9 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const catalog=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"});
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,catalog),catalog);
  const config=registry.configForSelection({executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"});
- assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v7");
+ assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v8");
  const original=input();
- async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
+ async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
   fixedOutput=output;
   const binding={...original.binding,config,adapter:{kind:"codex" as const,id:"flash-structured",revision}};
   const adapter=registry.resolve(binding);
@@ -139,6 +139,23 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  assert.match(lastPrompt(),/上一阶段的回复格式未通过校验/u);
  assert.equal((await decide(v6,JSON.stringify(action),corrected)).kind,"operations");
  assert.doesNotMatch(lastPrompt(),/上一阶段的回复格式未通过校验/u);
+ const v8="flash-structured.v8";
+ assert.deepEqual(await decide(v8,JSON.stringify(draft)),{kind:"answer",message:"现有记录不足以配对。",researchSummary:summary});
+ assert.match(lastPrompt(),/按来源系统和原条目 ID 去重/u);
+ await assert.rejects(decide(v8,heading+"\n\n核对 [[来源:42]]"),{code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-message"});
+ assert.deepEqual(await decide(v7,heading+"\n\n[[来源:42]]"),{kind:"answer",message:"[[来源:42]]"});
+ const dataset={id:"haina:10",kind:"dataset",title:"首份原表目录",source:"原发布单位",url:"https://cn.zero2x.org/data-hub/portal/dataset?id=10&lang=zh",catalogue:{level:"catalogue-metadata",version:"7"}} as const;
+ original.receipts.push({capability:"find_materials",operationId:randomUUID(),stepId:randomUUID(),status:"complete",result:{batchId:randomUUID(),query:"查询两份资料",complete:true,items:[dataset]}});
+ const message="先取 [[来源:1]]，随后查单位。[[目录统计]]。";
+ for(const output of [JSON.stringify({kind:"answer",message}),heading+"\n\n"+message]){
+  const answer=await decide(v8,output);
+  assert.ok(answer.kind==="answer");
+  assert.match(answer.message,/首份原表目录.*haina:10.*目录版本 7/u);
+  assert.match(answer.message,/1 批目录记录，1 条次，按来源及条目 ID 去重后核定 1 项/u);
+  assert.doesNotMatch(answer.message,/\[\[目录|\[\[来源/u);
+  const deliveredInput=JSON.parse(lastPrompt().split("ONEEARTH_EXECUTOR_INPUT\n").at(-1)!);
+  assert.equal(deliveredInput.catalogueFacts.entries[0].catalogueVersion,"7");
+ }
  // V4 instructions captured from 284e3da through the same fixed Responses transport.
  assert.equal(createHash("sha256").update(prompts[2]).digest("hex"),"323026559b70d91e61f039ed3497a31d4e33a7f12a63fa1446664cc4a545ac9e");
 });

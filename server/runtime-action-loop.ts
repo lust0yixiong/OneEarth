@@ -48,7 +48,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
  metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown};state:string;admission_recovery_deadline:string|null};
-const acceptsDecisionCorrection=(binding:ExecutorBinding)=>binding.adapter.revision==="flash-structured.v7";
+const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8"].includes(binding.adapter.revision);
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
  if(call?.state!=="complete"||call.decision!==null||call.ready||call.error?.code!=="EXECUTOR_DECISION_INVALID")return;
@@ -265,8 +265,30 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,recovering);await db.query("UPDATE runtime_action_calls SET ready=true WHERE session_id=$1 AND phase=$2",[binding.sessionId,phase]);await queue(db,id,phase);});
  }
  const phaseContextFor=(context:RuntimeActionContext,all:RuntimeOperation[],phase:number)=>phaseContext?phaseContext(context,all,phase):Promise.resolve(context);
- const callInput=(binding:ExecutorBinding,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],humanAnswer:unknown,requestedReceipts?:RuntimeActionReceipt[],decisionCorrection?:RuntimeDecisionCorrection)=>
-  JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...(requestedReceipts?{requestedReceipts}:{}),...(decisionCorrection?{decisionCorrection}:{})}));
+ type AdditionalCallInput=Pick<RuntimeActionAdapterInput,"requestedReceipts"|"catalogueReceipts"|"decisionCorrection">;
+ const callInput=(binding:ExecutorBinding,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],humanAnswer:unknown,additional:AdditionalCallInput)=>
+  JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...additional}));
+
+ function catalogueReceiptsFor(binding:ExecutorBinding,context:RuntimeActionContext,phase:number,all:RuntimeOperation[],saved?:Call){
+  if(binding.adapter.revision!=="flash-structured.v8")return;
+  // Absence on an existing call is the original empty snapshot. Check only its
+  // members on replay, so late independent operations cannot change the input.
+  const frozen=(saved?.input as AdditionalCallInput|undefined)?.catalogueReceipts;
+  if(saved&&frozen===undefined)return;
+  if(frozen!==undefined&&!Array.isArray(frozen))throw new TaskConflict("原模型调用的独立目录回执无法核对。");
+  const receipts=all.flatMap(op=>{
+   const cycle=op.input.executorCycle;
+   if(op.kind!=="discover-materials"||op.status!=="complete"||op.runId!==binding.originRunId||op.turnId!==binding.originTurnId||
+    op.conversationId!==binding.conversationId||op.input.executorSessionId!==binding.sessionId||op.input.accessHash!==context.accessHash||
+    op.input.executorCompletion!=="independent"||typeof cycle!=="number"||!Number.isSafeInteger(cycle)||cycle<0||cycle>=phase||
+    frozen&&!frozen.some(receipt=>receipt.operationId===op.operationId))return [];
+   const receipt=admission.receipt(op);
+   return receipt?.capability==="find_materials"&&receipt.status==="complete"&&receipt.result?[receipt]:[];
+  });
+  if(!saved)return receipts.length?receipts:undefined;
+  if(!isDeepStrictEqual(frozen,JSON.parse(JSON.stringify(receipts))))throw new TaskConflict("原模型调用的独立目录回执无法核对。");
+  return frozen;
+ }
  async function priorCalls(sessionId:string,phase:number){return operations.transaction(async db=>(await db.query<RuntimeActionPriorCall>("SELECT phase,input,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase<$2 ORDER BY phase",[sessionId,phase])).rows);}
 
  async function requestedReceipts(binding:ExecutorBinding,phase:number,all:RuntimeOperation[],prior?:RuntimeActionPriorCall[]){
@@ -287,16 +309,18 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
  }
  async function decide(id:string,body:RuntimeTurnInput,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],signal:AbortSignal,allowDispatch:boolean,all:RuntimeOperation[]=[],correction?:{marker:RuntimeDecisionCorrection;original:Call}){
   const binding=body.serverRuntimeAction!.binding,prior=await priorCalls(binding.sessionId,phase);
-  const receiptPhase=correction?.marker.previousPhase??phase;
+  const existing=await readCall(binding.sessionId,phase),receiptPhase=correction?.marker.previousPhase??phase;
   const requested=await requestedReceipts(binding,receiptPhase,all,correction?prior.filter(row=>row.phase<receiptPhase):prior);
+  const catalogueReceipts=catalogueReceiptsFor(binding,context,receiptPhase,all,correction?.original??existing);
+  const originalReceipts={...(requested?{requestedReceipts:requested}:{}),...(catalogueReceipts?{catalogueReceipts}:{})};
   const humanAnswer=body.serverRuntimeAction?.humanAnswer;
-  if(correction&&!isDeepStrictEqual(correction.original.input,callInput(binding,receiptPhase,context,receipts,humanAnswer,requested)))
+  if(correction&&!isDeepStrictEqual(correction.original.input,callInput(binding,receiptPhase,context,receipts,humanAnswer,originalReceipts)))
    throw new TaskConflict("原格式纠正的冻结输入已改变。");
-  const input=callInput(binding,phase,context,receipts,humanAnswer,requested,correction?.marker);
+  const input=callInput(binding,phase,context,receipts,humanAnswer,{...originalReceipts,...(correction?{decisionCorrection:correction.marker}:{})});
   const adapter=registry.resolve(binding);if(!adapter)throw new TaskConflict("原执行器版本不可用。");
   await assertObservationContextGranted(context);
   const adapterInput:RuntimeActionAdapterInput={binding,context,phase,callId:"phase."+phase,receipts,prior,
-   ...(requested?{requestedReceipts:requested}:{}),...(humanAnswer!==undefined?{humanAnswer}:{}),
+   ...originalReceipts,...(humanAnswer!==undefined?{humanAnswer}:{}),
    ...(correction?{decisionCorrection:correction.marker}:{})};
   // Only the runtime's typed capability refusal is a known phase outcome.
   // Keep the exact original input and native facts; an ordinary adapter error
@@ -332,7 +356,6 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   });
   assertRuntimeActionPrivateInput(input,protectedHashes);
   assertRuntimeActionPrivateInput(adapterInput,protectedHashes);
-  const existing=await readCall(binding.sessionId,phase);
   if(existing){
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision)return existing.decision;
    const rejected=await saveDirectRejection();
@@ -500,7 +523,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const quotes=(body.context.attachedScope??[]).filter(item=>item.kind==="reference");
   const answerReferences=quotes.length||sources?.answerReferenceSources
    ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
-  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,["flash-structured.v6","flash-structured.v7"].includes(adapter.capabilities.identity.revision));
+  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,["flash-structured.v6","flash-structured.v7","flash-structured.v8"].includes(adapter.capabilities.identity.revision));
   const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
    paperCitation:readRuntimePaperTableCitation(body.context.citation)});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),
@@ -581,7 +604,13 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    try{
     context=withCitationReferences(await phaseContextFor(original.context,all,data.phase),all,call);
     const receipts=phaseReceipts(all,data.phase);
-    if(!receipts||call&&!isDeepStrictEqual(call.input,callInput(data.binding,data.phase,context,receipts,data.humanAnswer,await requestedReceipts(data.binding,data.phase,all))))throw new TaskConflict("原持久决策调用输入无法核对。");
+    if(!receipts)throw new TaskConflict("原持久决策调用输入无法核对。");
+    if(call){
+     const requestedReceiptsForCall=await requestedReceipts(data.binding,data.phase,all);
+     const catalogueReceipts=catalogueReceiptsFor(data.binding,context,data.phase,all,call);
+     if(!isDeepStrictEqual(call.input,callInput(data.binding,data.phase,context,receipts,data.humanAnswer,{requestedReceipts:requestedReceiptsForCall,catalogueReceipts})))
+      throw new TaskConflict("原持久决策调用输入无法核对。");
+    }
    }catch{
     await tasks.chat.finish(id,"failed",await deliverFailure(original.context,all,{error:"原持久决策的阶段上下文或回执无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"}));return true;
    }

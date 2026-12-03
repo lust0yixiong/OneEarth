@@ -16,7 +16,7 @@ export type RuntimeActionAdapterResult={decision:RuntimeActionDecision;native?:R
 export type RuntimeActionPriorCall={phase:number;input:unknown;decision:RuntimeActionDecision|null;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
 export type RuntimeDecisionCorrection={previousPhase:number;reason:"invalid-json"|"invalid-shape"};
 export type RuntimeActionAdapterInput={binding:ExecutorBinding;context:RuntimeActionContext;phase:number;callId:string;
- receipts:RuntimeActionReceipt[];prior:RuntimeActionPriorCall[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown;decisionCorrection?:RuntimeDecisionCorrection};
+ receipts:RuntimeActionReceipt[];prior:RuntimeActionPriorCall[];requestedReceipts?:RuntimeActionReceipt[];catalogueReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown;decisionCorrection?:RuntimeDecisionCorrection};
 export type RuntimeActionStopResult={state:"stopped"|"not-running"|"unconfirmed";mode:"local-process-group"|"abort-http";supplierCancellation:"unconfirmed"};
 export type RuntimeActionAdapter={
  capabilities:RuntimeExecutorCapabilities;

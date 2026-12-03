@@ -29,7 +29,7 @@ const answer={kind:"answer",message:"Verified fixed fixture answer."} as const;
 const completed={state:"http-response",status:200,outcome:"completed"};
 const hold=()=>{let release=()=>{};const wait=new Promise<void>(resolve=>{release=resolve;});return {wait,release};};
 
-test("Flash v7 corrects one confirmed bad format on a new durable phase under the original budget", {skip:!fixture,timeout:45000},async t=>{
+test("Flash v7 and v8 preserve the one confirmed format correction and its original budget and inputs", {skip:!fixture,timeout:60000},async t=>{
   assert.ok(fixture);
   const url=new URL(fixture);
   assert.equal(url.hostname,"127.0.0.1");
@@ -47,6 +47,15 @@ test("Flash v7 corrects one confirmed bad format on a new durable phase under th
   const requests=new Map<string,number[]>(),observed=new Map<string,RuntimeActionAdapterInput[]>();
   const cancellation=hold();
   let disconnectedCorrection=false;
+  const independentCases=new Set(["independent catalogue correction","independent catalogue replay"]);
+  const discoveryTasks=new Map<string,{query:string;complete:unknown;waiting:unknown}>();
+  const discoverSubmissions=new Map<string,number>();
+  const readyForLate=new Set<string>();
+  const independentActions=(query:string)=>({kind:"operations",operations:[
+    {action:{capability:"find_materials",query:query+" early"},completion:"independent",cancelScope:"independent"},
+    {action:{capability:"find_materials",query:query+" late"},completion:"independent",cancelScope:"independent"},
+    {action:{capability:"find_materials",query:query+" dependent"}},
+  ]});
   app.post("/responses",async(req,res)=>{
     assert.equal(req.get("authorization"),"Bearer DECISION_REPAIR_FIXTURE_ONLY");
     assert.deepEqual(req.body.tools,[]);
@@ -68,7 +77,17 @@ test("Flash v7 corrects one confirmed bad format on a new durable phase under th
       if(res.destroyed)return;
     }
     let text=JSON.stringify(answer);
-    if(query==="normal")text=JSON.stringify(answer);
+    if(independentCases.has(query)){
+      if(phase===0)text=JSON.stringify(independentActions(query));
+      if(phase>0){
+        assert.deepEqual(input.catalogueFacts?.entries.map(entry=>entry.entryId).sort(),["haina:31","haina:33"]);
+        assert.equal(input.catalogueFacts?.counts.batches,2);
+      }
+      if(phase===1){
+        if(query==="independent catalogue replay"){req.socket.destroy();return;}
+        text=invalidOutput;
+      }
+    }else if(query==="normal")text=JSON.stringify(answer);
     else if(query==="two bad shapes")text=JSON.stringify({kind:"answer",message:42});
     else if(query==="unsupported action")text=JSON.stringify({kind:"operations",operations:[{action:{capability:"fixture-unsupported"}}]});
     else if(query==="later format error")text=phase===1
@@ -89,11 +108,26 @@ test("Flash v7 corrects one confirmed bad format on a new durable phase under th
   });
   app.post("/message:send",(req,res)=>{
     const query=req.body.message.parts[0].data.input.query as string;
-    assert.match(query,/^Fixture source [01]$/u);
-    const taskId=randomUUID(),result={plan:{},papers:[],haina:[],searches:[],issues:[],
-      sourceStatus:[{source:"固定目录",status:"done",count:0,detail:""}]};
-    res.type("application/a2a+json").json({task:{id:taskId,contextId:taskId,status:{state:"TASK_STATE_COMPLETED"},
-      artifacts:[{artifactId:taskId+":1",parts:[{data:{kind:"oneearth.discovery.event.v1",event:{seq:1,result}}}]}]}});
+    const independent=[...independentCases].find(name=>query.startsWith(name+" "));
+    if(!independent)assert.match(query,/^Fixture source [01]$/u);
+    discoverSubmissions.set(query,(discoverSubmissions.get(query)??0)+1);
+    const taskId=randomUUID(),kind=query.split(" ").at(-1);
+    const item=kind==="early"?31:kind==="late"?32:33;
+    const haina=independent?[{id:"haina:"+item,kind:"dataset",title:query,source:"Catalogue fixture",version:"1"}]:[];
+    const result={plan:{},papers:[],haina,searches:[],issues:[],sourceStatus:[{source:"固定目录",status:"done",count:haina.length,detail:""}]};
+    const complete={id:taskId,contextId:taskId,status:{state:"TASK_STATE_COMPLETED"},
+      artifacts:[{artifactId:taskId+":1",parts:[{data:{kind:"oneearth.discovery.event.v1",event:{seq:1,result}}}]}]};
+    const waiting={id:taskId,contextId:taskId,status:{state:"TASK_STATE_WORKING"}};
+    if(independent)discoveryTasks.set(taskId,{query,complete,waiting});
+    res.type("application/a2a+json").json({task:independent&&kind!=="early"?waiting:complete});
+  });
+  app.get("/tasks/:id",async(req,res)=>{
+    const saved=discoveryTasks.get(String(req.params.id));
+    if(!saved){res.sendStatus(404);return;}
+    const name=[...independentCases].find(query=>saved.query.startsWith(query+" "))!;
+    const ready=saved.query.endsWith(" late")?readyForLate.has(name):
+      !!(await db.query("SELECT 1 FROM runtime_operations o JOIN runtime_tasks t ON o.operation_id=t.id WHERE o.body#>>'{input,query}'=$1 AND t.status='complete'",[name+" early"])).rowCount;
+    res.type("application/a2a+json").json(ready?saved.complete:saved.waiting);
   });
 
   const server=app.listen(0,"127.0.0.1");
@@ -107,7 +141,7 @@ test("Flash v7 corrects one confirmed bad format on a new durable phase under th
   const adapters=flashRuntimeActionAdapters(transport);
   // Exercise the real Responses transport/parser and a V7 capability binding.
   // The registry integration has separate checks for the production V7 prompt.
-  function pinned(revision:"flash-structured.v6"|"flash-structured.v7",id:string):RuntimeActionAdapter{
+  function pinned(revision:"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8",id:string):RuntimeActionAdapter{
     const adapter=adapters.find(value=>value.capabilities.identity.revision===revision);
     assert.ok(adapter);
     return {...adapter,capabilities:{...adapter.capabilities,identity:{id,revision}},accepts:config=>config.adapterId===id,
@@ -117,7 +151,7 @@ test("Flash v7 corrects one confirmed bad format on a new durable phase under th
         return adapter.decide(input,signal);
       }};
   }
-  const registry=createRuntimeActionRegistry([pinned("flash-structured.v7","repair-fixture-v7"),pinned("flash-structured.v6","repair-fixture-v6")]);
+  const registry=createRuntimeActionRegistry([pinned("flash-structured.v8","repair-fixture-v8"),pinned("flash-structured.v7","repair-fixture-v7"),pinned("flash-structured.v6","repair-fixture-v6")]);
   const makeLoop=(store:typeof api)=>runtimeActionLoop(store,[],async()=>({catalogueTargets:{}}),
     (context,operations,phase)=>deriveRuntimeActionPhaseContext(store.operations,context,operations,phase),transport,registry);
   const loop=await makeLoop(api),background=await makeLoop(worker);
@@ -257,6 +291,54 @@ test("Flash v7 corrects one confirmed bad format on a new durable phase under th
   assert.deepEqual(attempts[4].requestedReceipts,attempts[3].requestedReceipts);
   assert.deepEqual(attempts[4].receipts,attempts[3].receipts);
   assert.equal((await api.operations.listForRun(recovered.id)).length,2);
+
+  const fixedCatalogue=request("independent catalogue correction",8);
+  const lateCompleted=async(run:Original)=> (await api.operations.listForRun(run.id))
+    .some(op=>op.input.query===run.query+" late"&&op.status==="complete");
+  worker.saveStep=async(id,checkpoint,event)=>{
+    if(id===fixedCatalogue.id&&checkpoint.phase===2&&!await lateCompleted(fixedCatalogue)){
+      readyForLate.add(fixedCatalogue.query);
+      await worker.park!(id,{...checkpoint,phase:1},Date.now()+100);
+      return false;
+    }
+    return ordinarySave(id,checkpoint,event);
+  };
+  await ending(await fixedCatalogue.send(),"RUN_FINISHED");
+  worker.saveStep=ordinarySave;
+  await expectCompletedReceipts(fixedCatalogue,[0,1,2]);
+  assert.equal(await lateCompleted(fixedCatalogue),true);
+  const fixedOriginal=(await call(fixedCatalogue.id,1)).input;
+  const fixedCorrected=(await call(fixedCatalogue.id,2)).input;
+  assert.deepEqual(fixedCorrected.catalogueReceipts,fixedOriginal.catalogueReceipts);
+  assert.equal(fixedOriginal.catalogueReceipts.length,1);
+  assert.equal(fixedOriginal.catalogueReceipts[0].result.items[0].id,"haina:31");
+  assert.equal(fixedOriginal.receipts[0].result.items[0].id,"haina:33");
+  const fixedInputs=observed.get(fixedCatalogue.query)!;
+  assert.deepEqual(fixedInputs[2].catalogueReceipts,fixedInputs[1].catalogueReceipts);
+  assert.deepEqual(fixedInputs[2].decisionCorrection,{previousPhase:1,reason:"invalid-json"});
+  for(const suffix of [" early"," late"," dependent"])assert.equal(discoverSubmissions.get(fixedCatalogue.query+suffix),1);
+
+  const replay=request("independent catalogue replay",8),replayStream=await replay.send();
+  await until(async()=>(await ledger(replay.id))[1]?.http_delivery?.state==="unconfirmed");
+  const originalReplay=(await call(replay.id,1)).input;
+  assert.equal(originalReplay.catalogueReceipts.length,1);
+  assert.equal(originalReplay.catalogueReceipts[0].result.items[0].id,"haina:31");
+  readyForLate.add(replay.query);
+  await until(()=>lateCompleted(replay));
+  const beforeRestart=(await db.query("SELECT lease_fence FROM runtime_tasks WHERE id=$1",[replay.id])).rows[0].lease_fence;
+  await stopWorker();await startWorker();
+  await until(async()=>{
+    const {rows:[parked]}=await db.query(`SELECT t.lease_fence,t.lease_owner,t.status,s.checkpoint->>'phase' AS phase
+      FROM runtime_tasks t JOIN runtime_steps s ON s.id=t.id WHERE t.id=$1`,[replay.id]);
+    return Number(parked?.lease_fence)>Number(beforeRestart)&&parked.lease_owner===null&&parked.status==="running"&&parked.phase==="1";
+  });
+  assert.equal((await call(replay.id,1)).state,"started");
+  assert.deepEqual((await call(replay.id,1)).input,originalReplay);
+  assert.equal(await api.terminal(replay.id),undefined);
+  assert.deepEqual(requests.get(replay.query),[0,1]);
+  await cancel(replay);
+  assert.equal((await ending(replayStream,"RUN_FINISHED")).outcome.type,"cancelled");
+  for(const suffix of [" early"," late"," dependent"])assert.equal(discoverSubmissions.get(replay.query+suffix),1);
 
   const inFlight=request("cancel while correcting"),pending=await inFlight.send();
   await until(async()=>requests.get(inFlight.query)?.length===2);

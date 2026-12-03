@@ -8,7 +8,8 @@ import type {RuntimeActionAdapter,RuntimeActionAdapterInput} from "./runtime-act
 import type {ExecutorBinding} from "./runtime-action-domain";
 import {flashActionCapabilities,runtimeActionFlashExecutor,runtimeActionAdapterRevision,runtimeActionInstructions,runtimeDecisionAuthority,runtimeDecisionCapabilities,RuntimeActionDecisionInvalid,readRuntimeActionDecision} from "./runtime-action-executor";
 import {originalResearchEvidenceInstructions,runtimeResearchEvidenceInstructions} from "./runtime-research-evidence-instructions";
-import {buildRuntimeActionPublicInput} from "./runtime-action-public-input";
+import {buildRuntimeActionPublicInput,type RuntimeActionPublicInput} from "./runtime-action-public-input";
+import {renderResearchHandoff,researchHandoffInstructions} from "./research-handoff-answer";
 import {createModelExecutor} from "./executor";
 import {authorizedFlashApi} from "./flash-api";
 import {runtimeModelCredentialIssue} from "./model-service";
@@ -35,7 +36,8 @@ function stripAnswerHeader(message:string){
  return text;
 }
 const dialogueRevision="flash-structured.v6";
-const currentFlashRevision="flash-structured.v7";
+const correctionRevision="flash-structured.v7";
+const currentFlashRevision="flash-structured.v8";
 const decisionFormatRules=`
 整份输出使用一个完整 JSON 对象，只选择一种 kind。需要查资料时直接返回获准的 operations，待结果到达再回答。简短追问只写与判断有关的已知和未知；搜集目录后的交接优先列出会改变下一步的数据及入口，需要逐项清单时再列明其余条目。
 科学判断要经得起一个反例：同一个现象如果也能由另一种机制产生，写明仍需如何区分。具体算法的工作机制、年份或适用条件要能定位到对应版本的材料。当前证据只支持一般原理时，给出一般判断和下一步可核实的条件。`;
@@ -76,7 +78,7 @@ JSON 动作由应用审核，无需调用供应商工具。提出动作或读回
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
 export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog()):RuntimeActionAdapter[]{
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
- const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,currentFlashRevision].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
+ const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,currentFlashRevision].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
  const requires:ModelRequirements={protocol:"responses",capability:"structured-text"};
  const lookup=(choice:ChatModel)=>configuredModelFor(catalog,"oneearth",choice);
@@ -87,24 +89,27 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
   return {model:target.modelId,providerMode:"structured-responses",modelServiceId:target.modelServiceId,modelRevision:target.revision};
  };
  return [{capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
-  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,currentFlashRevision].map(revision=>({capabilities:capabilities(revision),
+  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,currentFlashRevision].map(revision=>({capabilities:capabilities(revision),
    ...(revision===currentFlashRevision?{selection:{executorId:"oneearth" as const,requires}}:{}),
    accepts:(choice:ChatModel)=>revision===currentFlashRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
    available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
-   const dialogue=revision===dialogueRevision || revision===currentFlashRevision;
+   const grounded=revision===currentFlashRevision;
+   const correctable=grounded||revision===correctionRevision;
+   const dialogue=correctable||revision===dialogueRevision;
    const acceptsMarkdown=dialogue || revision==="flash-structured.v5";
    const extended=acceptsMarkdown || revision==="flash-structured.v4";
    const instructions=acceptsMarkdown ? runtimeDecisionAuthority+"\n"+runtimeDecisionCapabilities : runtimeActionInstructions;
    const decisionContract=dialogue ? researchDialogueContract+"\n可用动作的格式示例："+flashActionExamplesAndRules : acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
    const researchInstructions=acceptsMarkdown ? runtimeResearchEvidenceInstructions : originalResearchEvidenceInstructions;
    const receiptRequest=acceptsMarkdown ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
-   let prompt:string;
+   let prompt:string,publicInput:RuntimeActionPublicInput;
    try{
-    const currentRules=revision===currentFlashRevision
+    publicInput=buildRuntimeActionPublicInput(input);
+    const currentRules=correctable
      ?decisionFormatRules+(input.decisionCorrection?decisionCorrectionInstructions:""):"";
-    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+
+    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded?researchHandoffInstructions:"")+
      "\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
-     "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(buildRuntimeActionPublicInput(input));
+     "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(publicInput);
    }
    catch{throw new ModelRequestNotSent("input","runtime-action-public-input");}
    const config=input.binding.config,target=config.modelServiceId?lookup(config):undefined;
@@ -117,13 +122,17 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
     const separator=raw.startsWith(markdownAnswerHeader+"\r\n\r\n") ? "\r\n\r\n" : "\n\n";
     const prefix=markdownAnswerHeader+separator;
     if(raw.startsWith(prefix)){
-     try{return {decision:executorAnswer(dialogue?stripAnswerHeader(raw.slice(prefix.length)):raw.slice(prefix.length))};}
+     try{
+      const answer=executorAnswer(dialogue?stripAnswerHeader(raw.slice(prefix.length)):raw.slice(prefix.length));
+      return {decision:grounded?renderResearchHandoff(answer,publicInput.catalogueFacts):answer};
+     }
      catch{throw new RuntimeActionDecisionInvalid("执行器返回的正文为空或超出限制。","invalid-shape","answer-message");}
     }
    }
    const decision=readRuntimeActionDecision(raw,true,extended,{allowResearchSummary:dialogue});
    if(dialogue&&decision.kind==="answer"){
     decision.message=stripAnswerHeader(decision.message);
+    if(grounded)return {decision:renderResearchHandoff(decision,publicInput.catalogueFacts)};
    }
    return {decision};
   }} satisfies RuntimeActionAdapter)))];

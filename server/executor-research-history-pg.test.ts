@@ -48,7 +48,8 @@ test("research summary validation bounds model notes and excludes opaque authori
  assert.equal(readResearchSummary({...initialSummary,constraints:Array(6).fill("x".repeat(500)),findings:Array(2).fill("y".repeat(500))}),undefined);
 });
 
-test("a live action admission projects the verified conversation branch into bounded research history",
+for(const revision of ["flash-structured.v6","flash-structured.v8"] as const)
+test(revision+" projects the verified conversation branch into bounded research history",
  {skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);
  const url=new URL(fixture);
@@ -65,7 +66,7 @@ test("a live action admission projects the verified conversation branch into bou
  });
  const inputs:RuntimeActionPublicInput[]=[];
  const adapter:RuntimeActionAdapter={
-  capabilities:{identity:{id:"research-history-fixture",revision:"flash-structured.v6"},executor:"codex",transport:"flash-structured",
+  capabilities:{identity:{id:"research-history-fixture",revision},executor:"codex",transport:"flash-structured",
    actions:[],inputs:["query","authorized-history"],tools:"structured-decision",continuation:"full-current-receipts",
    recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1},
   accepts:()=>true,available:()=>({available:true}),

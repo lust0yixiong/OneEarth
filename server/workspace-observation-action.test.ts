@@ -68,8 +68,8 @@ async function storeFixture(f:Awaited<ReturnType<typeof fixture>>,options:{befor
 
 test("v6 admits new observation rounds, exact v2 through v5 remain resolvable and native revision does not invent a tool",()=>{
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters());
- for(const revision of ["flash-structured.v2","flash-structured.v3","flash-structured.v4","flash-structured.v5","flash-structured.v6","flash-structured.v7"]){const adapter=registry.resolve({adapter:{id:"flash-structured",revision}} as any)!;assert.ok(adapter);assert.equal(adapter.capabilities.actions.includes("read_observation"),["flash-structured.v4","flash-structured.v5","flash-structured.v6","flash-structured.v7"].includes(revision));}
- assert.equal(registry.profiles().filter(p=>p.id==="flash-structured").length,1);assert.equal(registry.profiles()[0].adapter.revision,"flash-structured.v7");
+ for(const revision of ["flash-structured.v2","flash-structured.v3","flash-structured.v4","flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8"]){const adapter=registry.resolve({adapter:{id:"flash-structured",revision}} as any)!;assert.ok(adapter);assert.equal(adapter.capabilities.actions.includes("read_observation"),["flash-structured.v4","flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8"].includes(revision));}
+ assert.equal(registry.profiles().filter(p=>p.id==="flash-structured").length,1);assert.equal(registry.profiles()[0].adapter.revision,"flash-structured.v8");
  assert.equal(nativeTools({capabilities:["read_observation"]} as any,{observationTargets:{any:{}}} as any,false).some(tool=>tool.name==="read_observation"),false);
 });
 test("server binds original artifact, variable set and digest; changed model grant or expanded variables cannot reuse it",async t=>{
