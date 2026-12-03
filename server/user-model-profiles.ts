@@ -4,6 +4,7 @@ import {join} from "node:path";
 import {type ModelProfileDraft,type SavedModelProfile,userModelServiceId} from "../src/domain/user-model-profile";
 import type {RuntimeModel} from "./runtime-model-catalog";
 import {AgUiInputError} from "./ag-ui-input";
+import {approvedLanModelBase} from "./user-model-transport";
 
 type Record={view:SavedModelProfile;owner:string;allowedLocal:boolean;encrypted?:string};
 const ownerHash=(owner:string)=>createHash("sha256").update(owner).digest("hex");
@@ -50,7 +51,8 @@ export function userModelProfiles(stateDir:string){
  }
  function save(draft:ModelProfileDraft,owner:string,allowedLocal:boolean):SavedModelProfile {
   const token=credentials(draft,owner),key=vaultKey(true),id="user-"+randomBytes(16).toString("hex");
-  const view={id,label:draft.label,baseUrl:draft.baseUrl,modelId:draft.modelId,protocol:draft.protocol,hasKey:!!token};
+  const {label,baseUrl,modelId,protocol,lanAccess}=draft;
+  const view={id,label,baseUrl,modelId,protocol,hasKey:!!token,...(lanAccess?{lanAccess}:{})};
   let encrypted:string|undefined;
   if(token){
    const iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,iv);
@@ -65,6 +67,7 @@ export function userModelProfiles(stateDir:string){
  function get(id:string,modelId:string):RuntimeModel|undefined {
   const row=read(id);
   if(!row||row.view.modelId!==modelId)return;
+  if(row.view.lanAccess&&!approvedLanModelBase(row.view))return;
   const {baseUrl,protocol,label}=row.view,token=decrypt(row);
   return {modelId,modelServiceId:id,serviceLabel:label,endpoint:baseUrl,protocol,credentialEnv:"",
    personal:true,allowedLocal:row.allowedLocal,token,anonymous:!token,revision:id,

@@ -14,7 +14,7 @@ export function localModelProfiles():SavedModelProfile[]{
  try {
   const all:unknown=JSON.parse(localStorage.getItem(profilesKey)??"[]");
   return Array.isArray(all)?all.filter((row):row is SavedModelProfile=>!!row&&userModelServiceId(row.id)&&
-   typeof row.hasKey==="boolean"&&!!readModelProfileDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol})).slice(0,40):[];
+   typeof row.hasKey==="boolean"&&!!readModelProfileDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,lanAccess:row.lanAccess})).slice(0,40):[];
  }catch{return [];}
 }
 export function rememberModelProfile(profile:SavedModelProfile,previousId?:string){

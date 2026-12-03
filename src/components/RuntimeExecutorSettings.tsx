@@ -4,7 +4,7 @@ import {chatModelChoiceKey,type ChatExecutorId} from "../domain/chat-executor-se
 import {readChatModel,readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
 import {runtimeExecutorProfileForConfig,runtimeExecutorCatalog,type RuntimeExecutorCatalog} from "../domain/runtime-executor-client";
 import {localModelProfiles,rememberModelProfile,submitModelProfile} from "../domain/user-model-profile-client";
-import {readModelProfileDraft,type ModelApiFormat,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
+import {readModelProfileDraft,type ModelApiFormat,type ModelLanAccess,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
 
 const emptyDraft:ModelProfileDraft={label:"",baseUrl:"",modelId:"",protocol:"responses"};
 const protocolNames:Record<ModelApiFormat,string>={responses:"Responses",messages:"Messages","chat-completions":"Chat Completions"};
@@ -42,7 +42,11 @@ export function RuntimeExecutorSettings(){
  const preset=catalog.profiles.find(row=>row.selection.executorId===executor&&chatModelChoiceKey(row.selection)===connection);
  const issue=selected?routeIssue(executor,selected.protocol):connection&&!preset?"所选模型服务未为当前执行器提供所需接口。":preset?.availability.reason;
  const canApply=!!selected&&!issue||preset?.availability.state==="available";
- const edit=(row:SavedModelProfile)=>setDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,previousId:row.id});
+ const edit=(row:SavedModelProfile)=>setDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,lanAccess:row.lanAccess,previousId:row.id});
+ function changeLanAccess(mode:ModelLanAccess,checked:boolean){
+  setDraft(current=>current?{...current,lanAccess:checked?mode:undefined}:current);
+  setError("");setNotice("");
+ }
  async function submitProfile(action:"test"|"save"){
   const value=readModelProfileDraft(draft);
   setError("");setNotice("");
@@ -81,7 +85,7 @@ export function RuntimeExecutorSettings(){
    {profiles.map(row=><option key={row.id} value={row.id+":"+row.modelId}>{row.label} · {row.modelId}</option>)}
    {catalog.models.map(row=><option key={chatModelChoiceKey(row)} value={chatModelChoiceKey(row)}>{row.serviceLabel} · {row.modelId}（部署预设）</option>)}
   </select></label>
-  {selected&&<p><code>{selected.baseUrl}</code> · {protocolNames[selected.protocol]}</p>}
+  {selected&&<p><code>{selected.baseUrl}</code> · {protocolNames[selected.protocol]}{selected.lanAccess&&` · 局域网 ${selected.lanAccess.toUpperCase()}`}</p>}
   {issue&&<p role="status">{issue}</p>}
   <div className="provider-settings-buttons">
    <button type="button" disabled={busy} onClick={()=>{setDraft({...emptyDraft});setNotice("");setError("");}}>添加模型服务</button>
@@ -91,6 +95,13 @@ export function RuntimeExecutorSettings(){
   {draft&&<form aria-label="配置模型服务" onSubmit={event=>{event.preventDefault();void submitProfile("save");}}>
    <label>服务名称<input required maxLength={80} disabled={busy} value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
    <label>Base URL<input required type="url" autoCapitalize="none" spellCheck={false} placeholder="https://gateway.example/v1" disabled={busy} value={draft.baseUrl} onChange={e=>setDraft({...draft,baseUrl:e.target.value,apiKey:""})}/></label>
+   <fieldset className="model-lan-access" aria-describedby="model-lan-access-description">
+    <legend>局域网连接</legend>
+    <label><input type="checkbox" checked={draft.lanAccess==="https"} disabled={busy} onChange={e=>changeLanAccess("https",e.target.checked)}/>允许局域网 HTTPS</label>
+    <label><input type="checkbox" checked={draft.lanAccess==="http"} disabled={busy} onChange={e=>changeLanAccess("http",e.target.checked)}/>允许局域网 HTTP</label>
+    <small id="model-lan-access-description">Base URL 须由部署管理员登记，开关须与地址协议一致。</small>
+    {draft.lanAccess==="http"&&<small role="status">API Key 和模型请求将以明文发送，请仅用于可信网络内的服务。</small>}
+   </fieldset>
    <label>API 格式<select disabled={busy} value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value as ModelApiFormat,apiKey:""})}>
     {Object.entries(protocolNames).map(([id,name])=><option value={id} key={id}>{name}</option>)}
    </select></label>

@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {readModelProfileDraft,type ModelProfileDraft} from "../src/domain/user-model-profile";
 import {userModelProfiles} from "./user-model-profiles";
-import {modelConnectionPolicy,modelEndpointFromBase} from "./user-model-transport";
+import {approvedLanModelBase,configuredProviderRequest,modelConnectionPolicy,modelEndpointFromBase} from "./user-model-transport";
 import {acceptsRuntimeModel,loadRuntimeModelCatalog} from "./runtime-model-catalog";
 
 const draft:ModelProfileDraft={label:"独立模型服务",baseUrl:"https://models.example/api/paas/v4",modelId:"glm-user-name",protocol:"chat-completions",apiKey:"fixture-gateway-key"};
@@ -46,4 +46,36 @@ test("provider endpoints preserve a custom path and reject unauthorised private 
   assert.throws(()=>modelConnectionPolicy({...draft,baseUrl},draft.apiKey,false),{code:"MODEL_ADDRESS_BLOCKED"});
  assert.equal(readModelProfileDraft({...draft,baseUrl:"https://key@models.example/v1"}),undefined);
  assert.equal(readModelProfileDraft({...draft,baseUrl:"https://models.example/v1?secret=1"}),undefined);
+});
+
+test("personal LAN authorization requires the exact configured base and the selected scheme",t=>{
+ const https={...draft,baseUrl:"https://10.15.48.143:8443/v1",lanAccess:"https" as const};
+ const http={...draft,baseUrl:"http://10.15.48.143:8080/v1",lanAccess:"http" as const};
+ const previous=process.env.ONEEARTH_MODEL_LAN_BASE_URLS;
+ t.after(()=>{
+  if(previous===undefined)delete process.env.ONEEARTH_MODEL_LAN_BASE_URLS;
+  else process.env.ONEEARTH_MODEL_LAN_BASE_URLS=previous;
+ });
+ process.env.ONEEARTH_MODEL_LAN_BASE_URLS=https.baseUrl+"/,"+http.baseUrl;
+ for(const profile of [https,http]){
+  assert.equal(readModelProfileDraft(profile)?.lanAccess,profile.lanAccess);
+  assert.equal(modelConnectionPolicy(profile,profile.apiKey,false),true);
+  assert.throws(()=>modelConnectionPolicy({...profile,baseUrl:profile.baseUrl+"/other"},profile.apiKey,false),{code:"MODEL_LAN_SERVICE_UNAPPROVED"});
+ }
+ assert.throws(()=>modelConnectionPolicy({...https,lanAccess:undefined},https.apiKey,false),{code:"MODEL_ADDRESS_BLOCKED"});
+ assert.throws(()=>modelConnectionPolicy({...http,lanAccess:undefined},http.apiKey,false),{code:"MODEL_URL_SCHEME"});
+ assert.throws(()=>modelConnectionPolicy({...https,lanAccess:"http"},https.apiKey,false),{code:"MODEL_LAN_SERVICE_UNAPPROVED"});
+ assert.throws(()=>modelConnectionPolicy(https,undefined,false),{code:"MODEL_KEY_REQUIRED"});
+ const metadata={baseUrl:"http://169.254.169.254/v1",lanAccess:"http" as const};
+ assert.equal(approvedLanModelBase(metadata,metadata.baseUrl),false);
+ assert.throws(()=>configuredProviderRequest(new URL(metadata.baseUrl),{},true,true,()=>{}),{code:"MODEL_ADDRESS_BLOCKED"});
+
+ const root=mkdtempSync(join(tmpdir(),"oneearth-lan-model-profile-"));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const store=userModelProfiles(root),owner="a".repeat(64);
+ const profile=store.save(https,owner,true);
+ assert.equal(profile.lanAccess,"https");
+ assert.equal(userModelProfiles(root).get(profile.id,profile.modelId)?.allowedLocal,true);
+ process.env.ONEEARTH_MODEL_LAN_BASE_URLS=http.baseUrl;
+ assert.equal(userModelProfiles(root).get(profile.id,profile.modelId),undefined);
 });
