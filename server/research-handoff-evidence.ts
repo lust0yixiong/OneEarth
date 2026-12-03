@@ -155,6 +155,15 @@ function fieldWitness(value:unknown,evidence:Extract<NonNullable<EvidenceRecord[
  if(measured===value.value&&!(typeof measured==="string"&&redactedText.test(measured)))return {field:value.field,value:measured};
 }
 
+/** Product assertions must come from an exact same-record, versioned reading.
+ * An excerpt proves its actual text, not a broader explanation by the model. */
+export function matchesVersionedProductReading(records:Map<string,EvidenceRecord>,ref:string,product:unknown){
+ if(!researchDecisionObject(product)||Object.keys(product).length!==2||typeof product.title!=="string"||
+  typeof product.version!=="string"||!product.version.trim())return false;
+ const source=records.get(ref);
+ return !!source?.evidence&&source.prompt.title===product.title&&source.origin.version===product.version;
+}
+
 const sentenceTerminal=/[。！？.!?]$/u;
 const sentenceSegmenter=new Intl.Segmenter(undefined,{granularity:"sentence"});
 function completeClaim(message:string,claim:string){

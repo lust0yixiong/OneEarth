@@ -21,11 +21,11 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,compactResearchHandoffRevision,evidenceContinuityRevision,factorCheckRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
+import {auditedMethodRevision,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
- const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED","ONEEARTH_R2_FACTOR_CHECK_ENABLED"];
+ const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED","ONEEARTH_R2_FACTOR_CHECK_ENABLED","ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED"];
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY",...reviewFlags].map(k=>[k,process.env[k]]));
  for(const flag of reviewFlags)delete process.env[flag];
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -55,6 +55,8 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const compactHandoff=(sources:unknown)=>({kind:"handoff",message:compactMessage,firstAction:{...compactStep,sources}});
  const compactLegacy={kind:"handoff",message:compactMessage,firstAction:{...compactStep,evidence:[{ref:"C1",use:"定位发布方。",level:"locator"}]}};
  const methodURL="https://public.example/r1-calibration.pdf";
+ const productURL="https://public.example/same-name-device.pdf",productTitle="同名仪器原件说明";
+ const productQuote="R1：字段 researchEvidence 记录有符号净交换量，不能换算整栋耗电。";
  const testDate="2026-01-08";
  const verifiedRows=[{id:"K5",a:5,b:5.1},{id:"K6",a:6,b:6}].map(({id,a,b})=>{
   const difference=Math.abs(a-b).toFixed(1);
@@ -94,6 +96,42 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===evidenceBoundsRevision){
+   const query=input.session.query;
+   const factorTest=query==="bound-factor";
+   const productTest=query.includes(productURL);
+   let output:unknown;
+   if(instructions.includes('"kind":"audited_method","ref":"M1"')){
+    assert.match(instructions,/同一产品名称、同一版本的实际原件见证/u);
+    const wrongVersion=query.startsWith("bound-version-mismatch")&&!correcting;
+    const wrongMechanism=query.startsWith("bound-mechanism-mismatch")&&!correcting;
+    const product={title:productTitle,version:wrongVersion?"R2":"R1"};
+    const sources=productTest?[{ref:"W1",product,witness:{quote:wrongMechanism?"公共算法可复原总耗电并保证固定偏差。":productQuote}}]:[];
+    output={kind:"reviewed_answer",review:{method:"limited",evidence:"limited",context:"supported",action:"supported",check:"核对具体版本见证。"},
+     answer:{kind:"audited_method",ref:"M1",sources}};
+   }else if(factorTest){
+    if(input.phase===0)output={kind:"check_factor_transform",factor:"因素 X",transform:"scale",from:1,to:0.1};
+    else{
+     assert.match(instructions,/COMPARE: partition/u);
+     output=["ONEEARTH_FACTOR_AUDIT","TARGET: 判断所选因素的相对作用。",
+      "MEASURE: 对齐对象分组，注意 signal phase 和 receiver capabilities。（已记录的单因素核对：factor=X，status=plan_only）。",
+      "COMPARE: partition","LIMITS: 本轮仅依据 phase 2 输入判读；尚无 receiptSummaries、researchEvidence、materials/materialContexts、capabilities，且单因素核对仅为 plan_only。"].join("\n");
+    }
+   }else if(productTest&&input.phase===0){
+    output={kind:"operations",operations:[{action:{capability:"research_web",proposal:{mode:"read",sources:[{url:productURL}]}}}]};
+   }else{
+    assert.match(instructions,/CHOICE 中写一般物理或算法的假设情形/u);
+    output=["ONEEARTH_MECHANISM_AUDIT","TARGET: 核对同名设备在原任务的适用范围。","MEASURE: 同窗净交换量与总用电。",
+     "CHOICE_1: 单外部流项 || 其余流项为零 || 能量平衡允许恢复目标量 || 有未记录的内部发电时不可外推",
+     "CHOICE_2: 多能量流项 || 只有一个边界计量器 || 只约束合计净量 || 无原始计量口径时不能声称得到总量",
+     "LIMITS: 具体版本的算法、阈值和偏差符号需逐条从原件核验。","WORK: 核对单独版本下的符号、能量流项和同窗数据。",
+     "DELIVERABLE: 对应版本、数据窗口及可判定的目标量。","READY_WHEN: 证据指向同一版本、条件和变量。"].join("\n");
+   }
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"bounds",output_index:0,content_index:0,text:typeof output==="string"?output:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(input.session.adapter.revision===factorCheckRevision){
    const query=input.session.query;
    const factorFrame="ONEEARTH_FACTOR_AUDIT\nTARGET: 核查因素 X 对优先次序的影响，余项单列。\nMEASURE: 同一输入的排序。\nLIMITS: 原决策函数和完整记录尚待核实。";
@@ -996,6 +1034,69 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   }
   assert.equal(calls,before+stored.length);
   assert.deepEqual(await tasks.operations.listForRun(pending.id),[]);
+ }
+
+ process.env.ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED="true";
+ const v18Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED;
+ const v18=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v18Registry);
+ for(const query of ["bound-factor","bound-unwitnessed","bound-valid "+productURL,"bound-version-mismatch "+productURL,"bound-mechanism-mismatch "+productURL]){
+  const active=await start(query,undefined,undefined,v18);
+  assert.equal(active.body.serverRuntimeAction?.binding.adapter.revision,evidenceBoundsRevision);
+  for(let attempt=0;attempt<24&&!await tasks.terminal(active.id);attempt++){
+   const task=await tasks.claim();
+   if(!task){await new Promise(resolve=>setTimeout(resolve,50));continue;}
+   assert.ok(task.lease);
+   await runtimeTaskLease.run(task.lease,async()=>{
+    if(task.body.type==="workspace-operation"){
+     const op=await tasks.operations.read(task.id);
+     if(op?.activeRunId===active.id){
+      assert.equal(op.kind,"research-web");assert.ok(op.currentStepId);
+      const dispatch=await tasks.operations.prepareDispatch(op.operationId,op.currentStepId);
+      assert.ok(dispatch);
+      const webResearch={mode:"read",complete:true,searches:[{engine:"本地原件夹具",query:productURL,status:"done",hits:[{
+       title:productTitle,url:productURL,version:"R1",snippet:"原件夹具",stage:"pdf-excerpt",readBy:"platform",pageExcerpt:productQuote,
+      }]}]};
+      await tasks.operations.transaction(async tx=>{
+       await tasks.operations.receiptInTransaction(tx,{operationId:op.operationId,stepId:op.currentStepId!,kind:"service",
+        requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{webResearch}},{requireLease:true});
+       await tasks.operations.finishInTransaction(tx,op.operationId,"complete",{webResearch});
+      });
+      return;
+     }
+    }
+    if(task.id!==active.id){
+     await tasks.park!(task.id,task.checkpoint??{},Date.now()+60000);
+     return;
+    }
+    const payload=await modelExecutionContext.run({role:"background",taskId:active.id,tasks},
+     ()=>v18.run(active.id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
+    if(payload.constructor.name==="TaskParked")return;
+    assert.equal(await tasks.finish(active.id,"complete",payload as import("./task-store").Payload),true);
+   });
+  }
+  const terminal=await tasks.terminal(active.id);
+  assert.ok(terminal?.result);assert.equal(terminal.error,undefined);
+  const message=(terminal.result as {message:string}).message;
+  const {rows}=await db.query("SELECT phase,decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
+  const invalid=query.includes("mismatch");
+  if(query==="bound-factor"){
+   assert.deepEqual(rows.map(row=>row.decision?.kind),["check_factor_transform","record_research_audit","answer"]);
+   assert.match(message,/交叉表[^]*ARI[^]*相对主导/u);
+   assert.match(message,/signal phase 和 receiver capabilities/u);
+   assert.doesNotMatch(message,/phase 2 输入|receiptSummaries|researchEvidence|materialContexts|plan_only|status=/u);
+  }else if(query==="bound-unwitnessed"){
+   assert.deepEqual(rows.map(row=>row.decision?.kind),["record_research_audit","answer"]);
+   assert.match(message,/待核机制假设[^]*本轮无可验证的实测/u);
+   assert.doesNotMatch(message,/已读依据/u);
+  }else{
+   assert.deepEqual(rows.map(row=>row.decision?.kind??null),invalid?["operations","record_research_audit",null,"answer"]:
+    ["operations","record_research_audit","answer"]);
+   if(invalid)assert.equal(rows[2].error?.code,"EXECUTOR_DECISION_INVALID");
+   assert.match(message,/待核机制假设[^]*同名仪器原件说明[^]*版本 R1/u);
+   assert.ok(message.includes(productQuote),"exact quoted field is not scrubbed");
+   assert.doesNotMatch(message,/版本 R2|公共算法可复原总耗电/u);
+  }
  }
 
 });

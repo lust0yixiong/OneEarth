@@ -1,9 +1,9 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
 import {isDeepStrictEqual} from "node:util";
-import {factorCheckRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsResearchReview} from "./research-summary";
-import {factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
-import {isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
+import {evidenceBoundsRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsFactorCheck,supportsResearchReview} from "./research-summary";
+import {boundedFactorAuditFrameInstructions,factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
+import {boundedMechanismAuditInstructions,isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
 import {compactOrdinaryAnswerEvidenceInstructions,compactResearchHandoffSchema} from "./research-handoff-skill";
 import {isLimitedMethodDelivery,isMethodIntervention,methodAuditInstructions,readMethodAuditFrame,type LimitedMethodDelivery,type MethodIntervention} from "./research-method-audit";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
@@ -48,14 +48,14 @@ export function boundMethodAudit(input:RuntimeActionAdapterInput){
  if(!supportsAuditedResearchMethod(revision))return;
  for(const row of input.prior){
   if(row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
-  const audit=readResearchAudit(row.decision,true,revision===factorCheckRevision);
+  const audit=readResearchAudit(row.decision,true,supportsFactorCheck(revision));
   if(audit?.brief.method.kind==="factor_attribution"&&!isDeepStrictEqual(audit.brief.method.report,boundFactorCheck(input,row.phase)))continue;
   if(audit)return audit;
  }
 }
 
 export function boundFactorCheck(input:RuntimeActionAdapterInput,before=input.phase){
- if(input.binding.adapter.revision!==factorCheckRevision)return;
+ if(!supportsFactorCheck(input.binding.adapter.revision))return;
  for(const row of input.prior){
   if(row.phase>=before||row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
   const request=readFactorTransform(row.decision);
@@ -104,9 +104,9 @@ export function readResearchAudit(value:unknown,methodOnly=false,allowAdditional
 }
 
 export function readUnanchoredMethodAudit(raw:string,input:RuntimeActionAdapterInput){
- const extended=input.binding.adapter.revision===factorCheckRevision;
+ const extended=supportsFactorCheck(input.binding.adapter.revision);
  const report=boundFactorCheck(input);
- const additional=extended?readAdditionalAuditFrame(raw,report):undefined;
+ const additional=extended?readAdditionalAuditFrame(raw,report,input.binding.adapter.revision===evidenceBoundsRevision):undefined;
  return readResearchAudit(additional??(report?undefined:readMethodAuditFrame(raw)),true,extended);
 }
 
@@ -206,11 +206,15 @@ const checkedMethodFinalInstructions=(ref:"M1"|"L1")=>`
 {"kind":"reviewed_answer","review":{"method":"limited","evidence":"not_applicable","context":"supported","action":"supported","check":"原方法项及回执边界已逐一对照"},"answer":{"kind":"audited_method","ref":"${ref}","sources":[]}}
 sources 最多 6 项，字段只有 ref 和可选 witness。ref 取当前 researchEvidence。缺 witness 的来源只作定位。网页或 PDF 的实读给原回执存在的 {quote,locator?}，观测给 {field}，运行时绑定实际值。仅选在本题具体对象、版本、介质和日期范围内的记录。有合格子集时逐条选入，缺资料用空数组。review 的字段与原四项相同，check 不超过 640 UTF-8 字节。
 `;
+const versionedProductFinalInstructions=`
+涉及具体产品或版本自身的算法、阈值、误差方向或精度时，只可选择同一产品名称、同一版本的实际原件见证。sources 中用 {ref,product:{title,version},witness}，title 和 version 精确取自该条 researchEvidence，witness 要确实包含拟展示的原文或实测字段。只有定位线索、同名异版本、其它产品的机制或无确切见证时，省略这个产品项。通用机制仍作为条件性判断交付。运行时只装配原文原值和原版本，不能在字段中补写产品自己没有给出的结论。
+`;
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
  const remaining=researchAuditReadsRemaining(input);
  const auditedMethod=supportsAuditedResearchMethod(input.binding.adapter.revision);
- const extended=input.binding.adapter.revision===factorCheckRevision;
+ const revision=input.binding.adapter.revision;
+ const extended=supportsFactorCheck(revision),bounded=revision===evidenceBoundsRevision;
  const compact=supportsCompactResearchHandoff(input.binding.adapter.revision);
  const correction=input.decisionCorrection?
   compact&&stage==="audit"?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
@@ -218,11 +222,11 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
  const handoffInstructions=compact?compactFinalHandoffInstructions:legacyFinalHandoffInstructions;
  const sealed=boundMethodAudit(input);
  let stageInstructions;
- if(stage==="review")stageInstructions=sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="limited_delivery"?"L1":"M1"):
+ if(stage==="review")stageInstructions=sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="limited_delivery"?"L1":"M1")+(bounded?versionedProductFinalInstructions:""):
   blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
  else if(auditedMethod){
-  if(boundFactorCheck(input))stageInstructions=factorAuditFrameInstructions;
-  else stageInstructions=(extended?factorCheckInstructions+mechanismAuditInstructions:"")+methodAuditInstructions;
+  if(boundFactorCheck(input))stageInstructions=bounded?boundedFactorAuditFrameInstructions:factorAuditFrameInstructions;
+  else stageInstructions=(extended?factorCheckInstructions+(bounded?boundedMechanismAuditInstructions:mechanismAuditInstructions):"")+methodAuditInstructions;
  }else stageInstructions=compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat;
  const reads=remaining>0?`
 仅当原输入不足以核关键判断时，可提交以下一种只读决定。回执、版本与段落编号取服务端已给出的原引用。

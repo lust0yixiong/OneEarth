@@ -5,6 +5,8 @@ type FactorExample={algorithm:Algorithm;factors:string[];rows:number[][];weights
 export type FactorTransform={kind:"check_factor_transform";factor:string;transform:"scale"|"weight";from:number;to:number;example?:FactorExample};
 type Partition={left:number[];right:number[]}|null;
 type ExampleOutcome=Partition|number[];
+export const factorComparisonTargets=["partition","ranking","other"] as const;
+export type FactorComparisonTarget=typeof factorComparisonTargets[number];
 export type FactorCheckResult=Omit<FactorTransform,"example">&{status:"plan_only"|"example";algorithm?:Algorithm;
  comparison?:"same"|"different"|"ambiguous";baseline?:ExampleOutcome;alternative?:ExampleOutcome};
 
@@ -88,13 +90,20 @@ function weightedRank(rows:number[][],weights:number[]):number[]|null{
  return scores.map(row=>row.index+1);
 }
 
-export function factorPlan(result:FactorCheckResult){
+export function factorPlan(result:FactorCheckResult,target?:FactorComparisonTarget){
  const name=result.transform==="scale"?"数值比例或单位换算系数":"距离或计分权重";
- return {work:"复制同一批对象和原始设置，只将「"+result.factor+"」的"+name+"从 "+result.from+" 改为 "+result.to+
+ const base={work:"复制同一批对象和原始设置，只将「"+result.factor+"」的"+name+"从 "+result.from+" 改为 "+result.to+
   "。锁定其余列的原值、尺度和权重，并固定样本、缺失处理、距离或计分规则、算法及超参数。"+
   (result.transform==="scale"?"保留全部权重，不重新估计任何列的标准化参数。":"保留全部原始列值及尺度，不重新归一化权重。"),
   deliverable:"基线与单因素对照表，逐项记录两次设置、目标输出及差异；聚类比较按对象对齐，排除仅标签编号互换。",
   readyWhen:"逐项确认只有指定因素发生计划内变化，并核对目标输出。缺原矩阵、原决策函数或基线设置时先补齐，尚不能判定实际分类或排序是否改变。"};
+ if(!target)return base;
+ const measure=target==="partition"?"按对象键配对，做基线与变换后分组的交叉表，并报告调整兰德指数（ARI）或等价相似度；排除单纯改标签。":
+  target==="ranking"?"按同一对象键核对两次名次、换位对及关注的前列对象变化，说明并列规则。":
+  "先声明原任务的比较量与容差，按同一对象键比较，避免更换结果口径。";
+ return {work:base.work+" 预先选定至少两个有依据且可比的改幅和方向，适用时做双向对照；只有一个合理改幅时只报告该点。确定性算法核对复跑一致性；随机过程才用同样本、同种子或配对重采样，另估不改设置时的自然波动。对其它候选因素逐项施加可比的单因素改幅。",
+  deliverable:measure+" 交付各改幅、成对重复及其它因素的同口径变化表。",
+  readyWhen:base.readyWhen+" 单次变或不变只对应本组对象、算法、该方向与该改幅。只有在所测方向和改幅内，该因素的变化稳定超过基线波动，并持续大于其它候选的可比变化，才可称该范围内相对主导。"};
 }
 
 export function renderFactorResult(result:FactorCheckResult){
@@ -120,4 +129,12 @@ ONEEARTH_FACTOR_AUDIT
 TARGET: 完整用户目标及各子任务。
 MEASURE: 要比较的目标量或对象划分。
 LIMITS: 本轮判读范围、尚缺记录与待独立核查的子任务。
+`;
+export const boundedFactorAuditFrameInstructions=`单因素核对已记录。按下列固定字段说明核定范围：
+ONEEARTH_FACTOR_AUDIT
+TARGET: 本轮完整用户目标及各子任务。
+MEASURE: 原任务已有的目标量或对象划分。
+COMPARE: partition
+LIMITS: 尚缺的原始数据、原决策函数或待独立核查的子任务。
+COMPARE 只取 partition（对象分组相似度）、ranking（名次及换位）或 other（对照原任务目标和容差）。不在以上字段转述内部工具、状态或字段名。
 `;

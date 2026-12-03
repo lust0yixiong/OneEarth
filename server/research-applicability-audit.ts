@@ -1,12 +1,12 @@
-import {factorPlan,renderFactorResult,type FactorCheckResult} from "./research-factor-check";
+import {factorComparisonTargets,factorPlan,renderFactorResult,type FactorComparisonTarget,type FactorCheckResult} from "./research-factor-check";
 import {researchDecisionObject,researchDecisionText} from "./research-handoff-evidence";
 
 const factorMarker="ONEEARTH_FACTOR_AUDIT";
 const mechanismMarker="ONEEARTH_MECHANISM_AUDIT";
 type ActionPlan=ReturnType<typeof factorPlan>;
 type MechanismCase={object:string;usableWhen:string;mechanism:string;failsWhen:string};
-type FactorDelivery={kind:"factor_attribution";measure:string;report:FactorCheckResult;plan:ActionPlan};
-type MechanismDelivery={kind:"mechanism_applicability";measure:string;cases:MechanismCase[];plan:ActionPlan};
+type FactorDelivery={kind:"factor_attribution";measure:string;report:FactorCheckResult;plan:ActionPlan;comparisonTarget?:FactorComparisonTarget};
+type MechanismDelivery={kind:"mechanism_applicability";measure:string;cases:MechanismCase[];plan:ActionPlan;hypotheses?:true};
 export type AdditionalAuditMethod=FactorDelivery|MechanismDelivery;
 
 function text(value:unknown):value is string{
@@ -20,11 +20,13 @@ function actionPlan(value:unknown):value is ActionPlan{
  return researchDecisionObject(value)&&Object.keys(value).length===3&&text(value.work)&&text(value.deliverable)&&text(value.readyWhen);
 }
 export function isAdditionalAuditMethod(value:unknown):value is AdditionalAuditMethod{
- if(!researchDecisionObject(value)||Object.keys(value).length!==4||!text(value.measure)||!actionPlan(value.plan))return false;
+ if(!researchDecisionObject(value)||!text(value.measure)||!actionPlan(value.plan))return false;
  if(value.kind==="mechanism_applicability")
-  return Array.isArray(value.cases)&&(value.cases.length===2||value.cases.length===3)&&value.cases.every(compactCase)&&
+  return Object.keys(value).length===(value.hypotheses===true?5:4)&&Array.isArray(value.cases)&&(value.cases.length===2||value.cases.length===3)&&value.cases.every(compactCase)&&
    new Set(value.cases.map(row=>row.object)).size===value.cases.length;
  if(value.kind!=="factor_attribution"||!researchDecisionObject(value.report))return false;
+ if(Object.hasOwn(value,"comparisonTarget")?!factorComparisonTargets.some(target=>target===value.comparisonTarget)||Object.keys(value).length!==5:
+  Object.keys(value).length!==4)return false;
  const {factor,transform,from,to,status,algorithm,comparison,baseline,alternative}=value.report;
  const partition=(row:unknown)=>row===null||researchDecisionObject(row)&&[row.left,row.right].every(ids=>
   Array.isArray(ids)&&ids.length>0&&ids.length<=9&&ids.every(id=>Number.isSafeInteger(id)&&id>=1&&id<=10));
@@ -41,22 +43,27 @@ function buildAudit(target:string,limits:string,method:AdditionalAuditMethod){
   evidence:{claims:"实测依据仅从当前已核回执装配。",limits},action:method.plan.work}};
 }
 
-export function readAdditionalAuditFrame(raw:string,report?:FactorCheckResult){
+export function readAdditionalAuditFrame(raw:string,report?:FactorCheckResult,bounded=false){
  if(Buffer.byteLength(raw)>13_000)return;
  const [marker,...lines]=raw.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
  const factor=marker===factorMarker;
  if(marker!==(report?factorMarker:mechanismMarker))return;
  const contrasts=lines.length===9?["CHOICE_1","CHOICE_2","CHOICE_3"]:["CHOICE_1","CHOICE_2"];
- const keys=factor?["TARGET","MEASURE","LIMITS"]:["TARGET","MEASURE",...contrasts,"LIMITS","WORK","DELIVERABLE","READY_WHEN"];
+ const keys=factor?["TARGET","MEASURE",...(bounded?["COMPARE"]:[]),"LIMITS"]:["TARGET","MEASURE",...contrasts,"LIMITS","WORK","DELIVERABLE","READY_WHEN"];
  if(lines.length!==keys.length)return;
  const content=Object.fromEntries(keys.map((key,index)=>[key,new RegExp(`^${key}[:：][ \\t]*(.+)$`,"u").exec(lines[index])?.[1].trim()??""]));
  if(!text(content.TARGET)||!text(content.LIMITS)||!text(content.MEASURE))return;
- if(factor&&report)return buildAudit(content.TARGET,content.LIMITS,{kind:"factor_attribution",measure:content.MEASURE,report,plan:factorPlan(report)});
+ if(factor&&report){
+  const comparisonTarget=factorComparisonTargets.find(target=>target===content.COMPARE);
+  if(bounded&&!comparisonTarget)return;
+  return buildAudit(content.TARGET,content.LIMITS,{kind:"factor_attribution",measure:content.MEASURE,report,
+   ...(comparisonTarget?{comparisonTarget}:{}),plan:factorPlan(report,comparisonTarget)});
+ }
  const cases=contrasts.map(key=>{
   const [object,usableWhen,mechanism,failsWhen,...extra]=content[key].split(/\s*\|\|\s*/u);
   return extra.length?undefined:{object,usableWhen,mechanism,failsWhen};
  });
- const method={kind:"mechanism_applicability",measure:content.MEASURE,cases,
+ const method={kind:"mechanism_applicability",measure:content.MEASURE,cases,...(bounded?{hypotheses:true}:{}),
   plan:{work:content.WORK,deliverable:content.DELIVERABLE,readyWhen:content.READY_WHEN}};
  if(isAdditionalAuditMethod(method))return buildAudit(content.TARGET,content.LIMITS,method);
 }
@@ -69,6 +76,10 @@ export function renderAdditionalMethod(method:AdditionalAuditMethod,target:strin
    "**比较目标**　"+method.measure,renderFactorResult(method.report),scope,evidence].join("\n\n");
  }
  const cases=method.cases.map(row=>"- "+row.object+"。适用前提："+row.usableWhen+"。可检验机制："+row.mechanism+"。失效或需另核："+row.failsWhen+"。");
+ if(method.hypotheses)return ["**研究目标**　"+target,"**目标量**　"+method.measure,
+  "**待核机制假设**　以下是给定前提下的条件推断。产品名、阈值和偏差方向若出现在这里，仍只是待核条件或假设。\n"+cases.join("\n"),
+  "**产品与版本**　只以另列的同版本原文或字段确认具体算法、阈值或偏差符号。不得把多个产品或版本当作同一份证据。",
+  scope,evidence].join("\n\n");
  return [target,"**目标量**　"+method.measure,"**条件性机制判断**\n"+cases.join("\n"),
   "机制可以支持上述限定判断。具体产品版本的适用性与实测精度分别凭原件、同条件数据或校验记录核对。",scope,evidence].join("\n\n");
 }
@@ -86,4 +97,7 @@ WORK: 要检查的原件、版本、变量或条件。
 DELIVERABLE: 核对后实际交付的表或记录。
 READY_WHEN: 可执行的核验与继续条件。
 如另一个机制组合会改变结论，可在 CHOICE_2 和 LIMITS 间加一行同格式的 CHOICE_3。每个类别对应具体对象，避免只换名称。
+`;
+export const boundedMechanismAuditInstructions=mechanismAuditInstructions+`
+CHOICE 中写一般物理或算法的假设情形，限于该条件下可识别的目标量、可检验机制和失效条件。对具体产品或版本的实现机制、阈值、启停条件和偏差方向，留到有同一记录的原文或字段见证时单独交付。不能把这些事实写成一类产品共有的已核机制。首步写去哪里查哪个产品版本的算法、附表、适用条件或偏差定义。
 `;
