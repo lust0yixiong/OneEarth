@@ -12,8 +12,9 @@ export const runtimeModelBudgetLimits={requestBytes,requestCount,totalBytes:requ
 export type ModelRequestKind="responses-api"|"responses-relay"|"cli-visible-input";
 export type DirectActionPhase={sessionId:string;phase:number;budgetOwnerId:string};
 export type ModelUsage={inputTokens:number;outputTokens:number};
+export type ModelResponsesTerminalOutcome="provider-failed"|"provider-incomplete";
 export type ModelHttpDelivery={state:"not-sent"}|{state:"unconfirmed"}|
- {state:"http-response";status:number;outcome:"rejected"|"incomplete"|"completed"};
+ {state:"http-response";status:number;outcome:"rejected"|"incomplete"|"completed"|"completed-empty"|ModelResponsesTerminalOutcome};
 export type ModelRequestReservation={recordUsage:(usage:ModelUsage)=>Promise<void>;
  recordHttpDelivery?:(delivery:ModelHttpDelivery,usage?:ModelUsage)=>Promise<void>};
 export type ReserveModelRequest=(body:Buffer,kind:ModelRequestKind)=>Promise<ModelRequestReservation|undefined>;

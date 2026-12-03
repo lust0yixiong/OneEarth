@@ -1,3 +1,4 @@
+import {supportsBranchResearch} from "./research-summary";
 import {discoveryDelegationLookupPath,discoveryRequestFingerprint} from "./discovery-request-fingerprint";
 import {skillRequestKind,skillResultKind} from "./observation-check-contract";
 import {observationResearchKind} from "./observation-research-contract";
@@ -14,7 +15,7 @@ export type DiscoveryRecovery = {state:"accepted";taskId:string}|{state:"missing
 /** Fresh admissions use read-only recovery. Explicitly frozen historical
  * adapters continue using their saved protocol when they admit later phases. */
 export function discoveryRecoveryPolicy(adapterRevision?:string){
-  return adapterRevision===undefined||adapterRevision==="flash-structured.v10"?"lookup-only" as const:undefined;
+  return adapterRevision===undefined||supportsBranchResearch(adapterRevision)?"lookup-only" as const:undefined;
 }
 
 /** The original request can be audited after its checkpoint is removed.

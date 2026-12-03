@@ -26,7 +26,7 @@ test("fresh discovery and web admissions freeze lookup-only while historical ses
  const web=workspaceWebResearchDomain(),contact={query,context:scopedQuestionContext([],null)} as NonNullable<RuntimeActionContext["body"]>;
  const c={operationId:randomUUID(),stepId:randomUUID(),conversationId:randomUUID(),actionId:randomUUID(),accessHash:"fixture",
   confirmed:true,body:contact,frozen:{researchRevision:0},webTargets:buildRuntimeWebTargets(contact)};
- for(const revision of [undefined,"flash-structured.v9","flash-structured.v10"]){
+ for(const revision of [undefined,"flash-structured.v9","flash-structured.v10","flash-structured.v11"]){
   const context={...c,...(revision?{executorBinding:{adapter:{revision}} as RuntimeActionContext["executorBinding"]}:{})};
   const find=await discoveryActionDomain.prepare(null as never,context,{capability:"find_materials",query});
   const search=await web.prepare(null as never,context,{capability:"research_web",proposal:{mode:"search",query}});

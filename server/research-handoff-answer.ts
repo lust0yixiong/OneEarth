@@ -70,6 +70,9 @@ function renderAnswer(answer:ExecutorLoopAnswer,render:(text:string,withLink:boo
  let checked:ExecutorLoopAnswer;
  try{checked=executorAnswer(message);}catch{return invalidReference();}
  if(answer.researchUpdate)checked.researchUpdate=answer.researchUpdate;
+ const plan=answer.researchWorkPlan;
+ if(plan)checked.researchWorkPlan={purpose:render(plan.purpose,true).trim(),work:render(plan.work,true).trim(),
+  deliverable:render(plan.deliverable,true).trim(),readyWhen:render(plan.readyWhen,true).trim(),gaps:plan.gaps.map(gap=>render(gap,true))};
  if(answer.researchEvidence)checked.researchEvidence=answer.researchEvidence;
  const note=answer.researchSummary;
  if(!note)return checked;

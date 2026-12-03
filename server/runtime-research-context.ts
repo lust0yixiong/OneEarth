@@ -3,7 +3,8 @@ import type {PoolClient} from "pg";
 import type {DiscoveryResponse} from "../src/domain/types";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {assertModelContextSafe,modelSafeText} from "./model-context-safety";
-import {branchResearchRevision,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion} from "./research-summary";
+import {branchResearchRevisions,workPlanResearchRevision,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion} from "./research-summary";
+import {matchDeliveredWorkPlan,type DeliveredResearchWorkPlan} from "./research-work-plan";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict} from "./task-store";
@@ -12,8 +13,9 @@ export const researchDeliverySchema=`
  CREATE TABLE IF NOT EXISTS runtime_research_deliveries (
   run_id uuid PRIMARY KEY REFERENCES runtime_agui_runs(id),
   turn_id uuid NOT NULL, version text NOT NULL, parent_run_id uuid, parent_version text,
-  items jsonb NOT NULL
- );`;
+  items jsonb NOT NULL, work_plan jsonb
+ );
+ ALTER TABLE runtime_research_deliveries ADD COLUMN IF NOT EXISTS work_plan jsonb;`;
 
 const digest=(value:string)=>createHash("sha256").update(value).digest("hex");
 export const researchDeliveryVersion=(sourceRunId:string,sourceTurnId:string,message:string):ResearchContextVersion=>({
@@ -54,7 +56,7 @@ export function researchObservationHistory(saved:unknown,terminal:unknown){
 }
 
 type StoredResearchItem=ResearchContextItem&{contentHash:string};
-type ResearchDeliveryRow={version:string;turn_id:string;parent_run_id:string|null;parent_version:string|null;items:StoredResearchItem[]};
+type ResearchDeliveryRow={version:string;turn_id:string;parent_run_id:string|null;parent_version:string|null;items:StoredResearchItem[];work_plan?:DeliveredResearchWorkPlan|null};
 
 export function projectResearchContext(version:ResearchContextVersion,stored:ResearchDeliveryRow,safeOrigins:ReadonlyMap<string,string>):ResearchBranchContext{
  const items=stored.items.filter(item=>safeOrigins.get(item.source.sourceRunId)===item.source.version).map(({contentHash:_hash,...item})=>item);
@@ -190,8 +192,8 @@ export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:str
   ) prior_ending ON true
   CROSS JOIN LATERAL (SELECT COALESCE(prior_worker.body,prior_chat.body)::jsonb AS body) prior_body
   WHERE authority.run_id=$1 AND authority.turn_id=$2 AND authority.conversation_id=$3
-   AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}'=$4
- `,[runId,turnId,conversationId,branchResearchRevision]);
+   AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}'=ANY($4::text[])
+ `,[runId,turnId,conversationId,branchResearchRevisions]);
  if(!current||researchObservationHistory(current.body,response)||current.decision?.researchEvidence?.some(use=>use.origin.kind==="observation"))return;
  const version=researchDeliveryVersion(runId,turnId,response.message);
  const originalParent=current.body.previousTaskId===current.parent_run_id?current.parent_run_id:null;
@@ -218,6 +220,11 @@ export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:str
  });
  const items=applyResearchUpdate(inherited,version,modelSafeText(current.body.query),
   response.clarification?undefined:current.decision??undefined,response.message,[current.access_hash]);
- await db.query(`INSERT INTO runtime_research_deliveries(run_id,turn_id,version,parent_run_id,parent_version,items)
-  VALUES($1,$2,$3,$4,$5,$6)`,[runId,turnId,version.version,originalParent,priorVersion,JSON.stringify(items)]);
+ const decision=current.decision;
+ const workPlan=current.body.serverRuntimeAction?.binding.adapter.revision===workPlanResearchRevision&&
+  !response.clarification&&!response.clarificationPrompt&&decision?.researchWorkPlan?
+  matchDeliveredWorkPlan(decision.message,response.message,version,decision.researchWorkPlan):undefined;
+ await db.query(`INSERT INTO runtime_research_deliveries(run_id,turn_id,version,parent_run_id,parent_version,items,work_plan)
+  VALUES($1,$2,$3,$4,$5,$6,$7)`,[runId,turnId,version.version,originalParent,priorVersion,JSON.stringify(items),
+   workPlan&&safeResearchValue(workPlan,[current.access_hash])?JSON.stringify(workPlan):null]);
 }

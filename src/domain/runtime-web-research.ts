@@ -3,7 +3,7 @@ import type {SearchRun} from "./types";
 import type {ResearchReceiptChannel,ResearchReceiptDiagnostic} from "./research-receipt";
 
 export type RuntimeWebResearchProposal={mode:"search";query:string}|{mode:"read";sources:{url:string;locators?:SourceReadLocator[]}[]};
-export type RuntimeWebResearchResult={mode:RuntimeWebResearchProposal["mode"];searches:SearchRun[];complete:boolean;
+export type RuntimeWebResearchResult={searchCounts?:{recordedAttempts:number;distinctEngines:number;engines:{engine:string;attempts:number}[]};mode:RuntimeWebResearchProposal["mode"];searches:SearchRun[];complete:boolean;
  receiptVersion?:1;channels?:ResearchReceiptChannel[];diagnostic?:ResearchReceiptDiagnostic;truncated?:true};
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const text=(v:unknown,max:number):v is string=>typeof v==="string"&&v.trim().length>0&&v.length<=max&&!/[\u0000-\u001f\u007f]/u.test(v);

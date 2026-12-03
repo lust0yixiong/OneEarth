@@ -1,3 +1,4 @@
+import type {DeliveredResearchWorkPlan} from "./research-work-plan";
 import {assertModelContextSafe} from "./model-context-safety";
 
 export type ResearchSummary={
@@ -47,6 +48,11 @@ export function readResearchSummary(value:unknown):ResearchSummary|undefined{
 }
 
 export const branchResearchRevision="flash-structured.v10";
+export const workPlanResearchRevision="flash-structured.v11";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision] as const;
+export function supportsBranchResearch(revision:unknown):revision is typeof branchResearchRevisions[number]{
+ return revision===branchResearchRevision||revision===workPlanResearchRevision;
+}
 const categories=["goal","constraint","finding","exclusion","open-question"] as const;
 type ResearchCategory=typeof categories[number];
 type ResearchAnchor={from:"answer"|"user";quote:string};
@@ -76,7 +82,7 @@ function readAnchor(value:unknown):ResearchAnchor|undefined{
  if(quote&&Buffer.byteLength(quote,"utf8")>=12)return {from:raw.from,quote};
 }
 
-function readChange(value:unknown):ResearchChange|undefined{
+function readChange(value:unknown,allowAnchorOnly:boolean):ResearchChange|undefined{
  const raw=object(value),anchor=readAnchor(raw?.anchor);
  if(!raw||!anchor)return;
  if(raw.kind==="retract"){
@@ -84,7 +90,7 @@ function readChange(value:unknown):ResearchChange|undefined{
   return;
  }
  if(raw.kind!=="upsert"||!onlyFields(raw,["kind","category","text","anchor","replaces","dependsOn"]))return;
- const category=categories.find(value=>value===raw.category),note=readNote(raw.text);
+ const category=categories.find(value=>value===raw.category),note=allowAnchorOnly&&!Object.hasOwn(raw,"text")?anchor.quote:readNote(raw.text);
  if(!category||!note||anchor.quote!==note||anchor.from==="user"&&category!=="goal"&&category!=="constraint")return;
  const {replaces,dependsOn}=raw;
  if(replaces!==undefined&&!validId(replaces))return;
@@ -93,11 +99,11 @@ function readChange(value:unknown):ResearchChange|undefined{
 }
 
 /** A malformed optional change cannot discard independently usable changes. */
-export function readResearchUpdate(value:unknown):ResearchUpdate|undefined{
+export function readResearchUpdate(value:unknown,allowAnchorOnly=false):ResearchUpdate|undefined{
  const raw=object(value);
  if(!raw||!onlyFields(raw,["changes"])||!Array.isArray(raw.changes)||raw.changes.length>maximumChanges)return;
  const changes=raw.changes.flatMap(item=>{
-  const change=readChange(item);
+  const change=readChange(item,allowAnchorOnly);
   if(!change)return [];
   try{assertModelContextSafe(JSON.stringify(change));return [change];}
   catch{return [];}
@@ -118,4 +124,7 @@ export type ResearchBranchContext=ResearchContextVersion&{
  items:ResearchContextItem[];
  /** Present when the older turn has a readable ending but no V10 state. */
  recoveredDelivery?:string;
+ previousWorkPlan?:DeliveredResearchWorkPlan;
+ latestDelivery?:string;
+ branchOpeningQuestion?:{text:string;sourceRunId:string;sourceTurnId:string};
 };

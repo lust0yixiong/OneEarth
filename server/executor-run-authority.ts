@@ -1,3 +1,4 @@
+import {latestDeliveredExcerpt,matchDeliveredWorkPlan} from "./research-work-plan";
 import {AgUiInputError} from "./ag-ui-input";
 import {createHash,timingSafeEqual} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
@@ -9,7 +10,7 @@ import type {TaskStore,Task,Payload} from "./task-store";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
-import {branchResearchRevision,readResearchSummary,type ResearchBranchContext,type ResearchMemory} from "./research-summary";
+import {branchResearchRevisions,branchResearchRevision,supportsBranchResearch,workPlanResearchRevision,readResearchSummary,type ResearchBranchContext,type ResearchMemory} from "./research-summary";
 import {projectResearchContext,researchDeliveryVersion,researchObservationHistory,safeResearchValue} from "./runtime-research-context";
 import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
@@ -114,9 +115,10 @@ async function earlierUserQuestions(operations:RuntimeOperationsStore,tasks:Task
 }
 
 type ResearchHistoryRow={id:string;turn_id:string;access_hash:string;parent_run_id:string|null;depth:number;
- body:HistoryTurn;status:Task["status"];terminal:Payload|null;summary:unknown;delivery:Parameters<typeof projectResearchContext>[1]|null};
+ body:HistoryTurn;status:Task["status"];terminal:Payload|null;summary:unknown;rendered_v10_answer:string|null;delivery:Parameters<typeof projectResearchContext>[1]|null};
 
-async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:Task,body:HistoryTurn,parentRunId:string|null,hashes:string[],useBranchContext:boolean){
+async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:Task,body:HistoryTurn,parentRunId:string|null,hashes:string[],revision:boolean|typeof branchResearchRevisions[number]){
+ const useBranchContext=supportsBranchResearch(revision),useWorkPlan=revision===workPlanResearchRevision;
  // Match each recorded edge against the stored submission and terminal AG-UI
  // identity. Resume tasks may store their terminal payload in the worker log.
  const rows=await operations.transaction(async db=>(await db.query<ResearchHistoryRow>(`
@@ -136,7 +138,7 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
     AND COALESCE(worker.status,chat.status) IN ('complete','failed','cancelled')
     AND saved.body->>'conversationId'=source.conversation_id::text AND saved.body->>'turnId'=source.turn_id::text
   )
-  SELECT link.id,source.turn_id,source.access_hash,source.parent_run_id,link.depth,saved.body,COALESCE(worker.status,chat.status) AS status,ending.terminal,memory.summary,
+  SELECT link.id,source.turn_id,source.access_hash,source.parent_run_id,link.depth,saved.body,COALESCE(worker.status,chat.status) AS status,ending.terminal,memory.summary,memory.rendered_v10_answer,
    to_jsonb(delivery) AS delivery
   FROM ancestry link
   JOIN runtime_executor_run_authority source ON source.run_id=link.id AND source.conversation_id=$5::uuid
@@ -152,7 +154,11 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
   ) worker_end ON true
   CROSS JOIN LATERAL (SELECT COALESCE(worker_end.payload,chat.terminal) AS terminal) ending
   LEFT JOIN LATERAL (
-   SELECT latest.decision->'researchSummary' AS summary
+   SELECT CASE WHEN latest.decision->>'message'=ending.terminal#>>'{result,message}'
+    AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}' IN ('flash-structured.v6','flash-structured.v7','flash-structured.v8','flash-structured.v9')
+    THEN latest.decision->'researchSummary' END AS summary,
+    CASE WHEN $6 AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}'=$7
+    THEN latest.decision->>'message' END AS rendered_v10_answer
    FROM runtime_action_sessions session
    CROSS JOIN LATERAL (
     SELECT input,state,error,decision FROM runtime_action_calls WHERE session_id=session.session_id ORDER BY phase DESC LIMIT 1
@@ -161,14 +167,12 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
     AND session.session_id::text=saved.body#>>'{serverRuntimeAction,binding,sessionId}'
     AND session.binding=saved.body#>'{serverRuntimeAction,binding}'
     AND latest.input->'binding'=session.binding AND latest.state='complete' AND latest.error IS NULL
-    AND latest.decision->>'kind'='answer' AND latest.decision ? 'researchSummary'
-    AND latest.decision->>'message'=ending.terminal#>>'{result,message}'
+    AND latest.decision->>'kind'='answer'
   ) memory ON COALESCE(worker.status,chat.status)='complete'
-   AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}' IN ('flash-structured.v6','flash-structured.v7','flash-structured.v8','flash-structured.v9')
    AND ending.terminal->'runtimeActionSession'='true'::jsonb AND NOT(ending.terminal ? 'error')
    AND ending.terminal#>'{result,clarification}' IS DISTINCT FROM 'true'::jsonb
   WHERE saved.body->>'conversationId'=source.conversation_id::text AND saved.body->>'turnId'=source.turn_id::text
-  ORDER BY link.depth`,[parent.id,parentRunId,body.previousTaskId??null,parent.created,body.conversationId])).rows);
+  ORDER BY link.depth`,[parent.id,parentRunId,body.previousTaskId??null,parent.created,body.conversationId,useWorkPlan,branchResearchRevision])).rows);
 
  const branch:{row:ResearchHistoryRow;text:string}[]=[];
  for(const row of rows){
@@ -197,7 +201,8 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
  if(useBranchContext&&nearest&&typeof message==="string"&&!nearest.terminal?.error){
   const delivered=modelSafeText(message),version=researchDeliveryVersion(nearest.id,nearest.turn_id,delivered);
   const stored=nearest.delivery;
-  if(stored?.version===version.version&&stored.parent_run_id===(nearest.body.previousTaskId===nearest.parent_run_id?nearest.parent_run_id:null)){
+  const storedMatches=stored?.version===version.version&&stored.parent_run_id===(nearest.body.previousTaskId===nearest.parent_run_id?nearest.parent_run_id:null);
+  if(storedMatches){
    const verifiedOrigins=new Map(safeBranch.flatMap(({row})=>{
     const original=(row.terminal?.result as {message?:unknown}|undefined)?.message;
     return row.status==="complete"&&typeof original==="string"?
@@ -207,9 +212,25 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
   }else{
    // Legacy archives can supply the actual adjacent ending. A rejected draft
    // summary or an older summary cannot stand in for that ending.
-   const excerpt=Array.from(delivered).slice(0,1800).join("");
+   const excerpt=!useWorkPlan&&Array.from(delivered).slice(0,1800).join("");
    researchContext={...version,items:[],...(excerpt?{recoveredDelivery:excerpt}:{})};
   }
+  const ending=nearest.terminal?.result as {clarification?:boolean;clarificationPrompt?:unknown}|undefined;
+  if(useWorkPlan&&nearest.depth===0&&!ending?.clarification&&!ending?.clarificationPrompt){
+   const recorded=storedMatches?stored.work_plan:undefined;
+   const plan=recorded&&isDeepStrictEqual(recorded,matchDeliveredWorkPlan(delivered,delivered,version))?recorded:
+    storedMatches&&nearest.rendered_v10_answer?matchDeliveredWorkPlan(modelSafeText(nearest.rendered_v10_answer),delivered,version):undefined;
+   if(plan&&safeResearchValue(plan,accessHashes))researchContext.previousWorkPlan=plan;
+   else {
+    const excerpt=latestDeliveredExcerpt(delivered);
+    if(excerpt&&safeResearchValue(excerpt,accessHashes))researchContext.latestDelivery=excerpt;
+   }
+  }
+  const opening=safeBranch.at(-1);
+  if(useWorkPlan&&opening&&opening.row.parent_run_id===null&&!opening.row.body.previousTaskId&&
+   opening.text===opening.row.body.query&&Buffer.byteLength(opening.text,"utf8")<=2_400&&
+   !researchContext.items.some(item=>item.category==="goal"&&item.status==="active"))
+   researchContext.branchOpeningQuestion={text:opening.text,sourceRunId:opening.row.id,sourceTurnId:opening.row.turn_id};
   if(!safeResearchValue(researchContext,accessHashes))researchContext=undefined;
  }
  return {history:history.reverse(),researchMemory,researchContext};
@@ -218,7 +239,7 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
 /** Source capabilities are consumed before any model dispatch. The resulting
  * snapshot contains no raw key, and never rebinds old operations to this run. */
 export async function executorAuthorizedSources(operations:RuntimeOperationsStore,tasks:TaskStore,
- conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory:boolean|typeof branchResearchRevision=false){
+ conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory:boolean|typeof branchResearchRevisions[number]=false){
  const sources:ExecutorSourceBinding[]=[],history:ExecutorHistoryEntry[]=[],workspaceHistory:WorkspaceHistoryItem[]=[];
  let protectedObservationParent=false,researchMemory:ResearchMemory|undefined,researchContext:ResearchBranchContext|undefined;
  const add=async(operationId:string,expectedBatchId?:string,hash?:string)=>{
@@ -239,7 +260,12 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
   if(protectedObservationHistory(body,result))protectedObservationParent=true;
   else {
    if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
-   if(typeof result?.message==="string")history.push({role:"assistant",text:modelSafeText(result.message)});
+   if(typeof result?.message==="string"){
+    const message=modelSafeText(result.message);
+    const text=includeResearchMemory===workPlanResearchRevision?
+     (parent.status==="complete"&&!result.clarification&&!result.clarificationPrompt?latestDeliveredExcerpt(message):undefined):message;
+    if(text)history.push({role:"assistant",text});
+   }
   }
  }
  if(run){
@@ -291,7 +317,7 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
    if(authority&&previousTaskId===run.runId){
     if(includeResearchMemory){
      const research=await verifiedResearchHistory(operations,parent,body,authority.parent_run_id,[authority.access_hash,ownHash,...sources.map(source=>source.accessHash)],
-      includeResearchMemory===branchResearchRevision);
+      includeResearchMemory);
      history.push(...research.history);
      researchMemory=research.researchMemory;
      researchContext=research.researchContext;
@@ -300,7 +326,12 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
     }
    }
    if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
-   if(typeof result?.message==="string")history.push({role:"assistant",text:modelSafeText(result.message)});
+   if(typeof result?.message==="string"){
+    const message=modelSafeText(result.message);
+    const text=includeResearchMemory!==workPlanResearchRevision?message:
+     !previousTaskId&&parent.status==="complete"&&!terminal?.error&&!result.clarification&&!result.clarificationPrompt?latestDeliveredExcerpt(message):undefined;
+    if(text)history.push({role:"assistant",text});
+   }
   }
  }
  if(sources.length>16)throw Error("SOURCE_SNAPSHOT_LIMIT");

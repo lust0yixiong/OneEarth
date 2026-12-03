@@ -1,4 +1,4 @@
-import {ModelRequestNotSent} from "./model-request-delivery";
+import {ModelRequestNotSent,ModelResponsesTerminalFailure} from "./model-request-delivery";
 import test,{type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -13,7 +13,7 @@ import {createModelExecutor} from "./executor";
 import {createModelService} from "./model-service";
 import {modelExecutionContext} from "./model-execution-context";
 import {openTaskStore} from "./task-store";
-import {assertRuntimeModelRequestSize,runtimeModelBudgetLimits} from "./runtime-model-budget";
+import {assertRuntimeModelRequestSize,runtimeModelBudgetLimits,type ModelHttpDelivery,type ModelUsage} from "./runtime-model-budget";
 import type {ProviderReasoningSnapshot} from "../src/domain/types";
 const frame=(type:string,seq:number,fields:Record<string,unknown>={})=>"data: "+JSON.stringify({type,sequence_number:seq,item_id:"one",output_index:0,content_index:0,...fields})+"\n\n";
 async function upstream(t:TestContext,handler:http.RequestListener){const server=http.createServer(handler);server.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));});return ((options:any,callback:any)=>{assert.equal(options.protocol,"https:");assert.equal(options.hostname,"api.deepseek.com");assert.equal(options.path,"/responses");assert.equal(options.headers["accept-encoding"],"identity");return http.request({...options,protocol:"http:",hostname:"127.0.0.1",port:address.port},callback);}) as typeof https.request;}
@@ -31,6 +31,52 @@ test("server foreground Flash uses the pinned API with original prompt, public d
 for(const scenario of ["status","disconnect","tool","compressed","bad-delta"] as const)test("one API attempt fails without retry or CLI fallback: "+scenario,async t=>{
  let count=0;const transport=await upstream(t,async(req,res)=>{count++;for await(const _ of req){}if(scenario==="status"){res.writeHead(429).end('DO_NOT_LOG_PROVIDER_BODY');return;}res.writeHead(200,{"Content-Type":"text/event-stream",...(scenario==="compressed"?{"Content-Encoding":"gzip"}:{})});if(scenario==="disconnect"){res.end(frame("response.output_text.delta",0,{delta:"Partial"}));return;}if(scenario==="tool"){res.end(frame("response.function_call_arguments.delta",0,{delta:'{"path":"HIDDEN"}'})+success("bad"));return;}if(scenario==="bad-delta"){res.end(frame("response.output_text.delta",0,{delta:null})+frame("response.completed",1));return;}res.end(success("compressed"));});
  await assert.rejects(runFlashApi("Only the original authorized task.","CONTROLLED_KEY",AbortSignal.timeout(3000),{transport}),error=>!(error instanceof ModelRequestNotSent));assert.equal(count,1);
+});
+
+test("only a validated Responses terminal records supplier failure or a complete empty result",async t=>{
+ const id="resp_fixture_one",usage={input_tokens:9,output_tokens:3,total_tokens:12};
+ const created=frame("response.created",0,{response:{id,object:"response",status:"in_progress"}});
+ const failed=frame("response.failed",1,{response:{id,status:"failed",usage,error:{message:"PRIVATE SUPPLIER ERROR BODY"}}});
+ const incomplete=frame("response.incomplete",0,{response:{id,status:"incomplete",usage,incomplete_details:{reason:"PRIVATE SUPPLIER DETAIL"}}});
+ const empty=frame("response.completed",1,{response:{id,status:"completed",output:[],usage}});
+ const scenarios=[
+  {wire:created+failed,outcome:"provider-failed"},
+  {wire:incomplete,outcome:"provider-incomplete",hold:true},
+  {wire:created+empty,outcome:"completed-empty"},
+  {wire:frame("response.completed",0,{response:{status:"completed",output:[],usage}}),outcome:"completed-empty"},
+  {wire:created+frame("response.failed",1,{response:{id:"resp_fixture_other",status:"failed",usage}})},
+  {wire:created+frame("response.failed",1,{response:{status:"failed",usage}})},
+  {wire:created+frame("response.failed",1,{response:{id,status:"incomplete",usage}})},
+  {wire:created+"event: response.completed\n"+failed},
+  {wire:created+frame("response.failed",0,{response:{id,status:"failed",usage}})},
+  {wire:created+frame("error",1,{error:{message:"looks like response.failed"}})},
+  {wire:created+frame("response.output_text.done",1,{text:"Partial document."})},
+  {wire:created+frame("response.output_text.done",1,{text:""})+frame("response.completed",2,{
+   response:{id,status:"completed",output:[{type:"message",content:[{type:"output_text",text:"Contradictory text"}]}],usage}})},
+ ] as const;
+ let sends=0;
+ const transport=await upstream(t,async(req,res)=>{
+  for await(const _ of req){}
+  const scenario=scenarios[sends++];assert.ok(scenario);
+  res.writeHead(200,{"Content-Type":"text/event-stream"});
+  if("hold" in scenario)res.write(scenario.wire);else res.end(scenario.wire);
+ });
+ for(const scenario of scenarios){
+  const recorded:Array<{delivery:ModelHttpDelivery;usage?:ModelUsage}>=[];
+  const outcome="outcome" in scenario?scenario.outcome:"incomplete";
+  const reply=runFlashApi("Original request.","CONTROLLED_KEY",AbortSignal.timeout(3000),{transport,returnCompletedEmpty:true,
+   reserveRequest:async()=>({recordUsage:async()=>{},recordHttpDelivery:async(delivery,usage)=>{recorded.push({delivery,usage});}})});
+  if(outcome==="completed-empty")assert.equal(await reply,"");
+  else await assert.rejects(reply,(error:Error)=>{
+   assert.doesNotMatch(error.message,/PRIVATE SUPPLIER/u);
+   if(outcome==="incomplete")assert.ok(!(error instanceof ModelResponsesTerminalFailure));
+   else assert.ok(error instanceof ModelResponsesTerminalFailure&&error.outcome===outcome);
+   return true;
+  });
+  assert.deepEqual(recorded,[{delivery:{state:"http-response",status:200,outcome},
+   usage:outcome==="incomplete"?undefined:{inputTokens:9,outputTokens:3}}]);
+ }
+ assert.equal(sends,scenarios.length);
 });
 
 test("API cancellation cuts the current request and stops public display without retries",async t=>{

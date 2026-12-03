@@ -10,7 +10,7 @@ import {Pool} from "pg";
 import {emptyFilters} from "../src/domain/spatial";
 import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
 import {agUiWorkbench} from "./ag-ui-workbench";
-import {modelHttpRejectionCode,rejectedModelHttpStatus} from "./model-request-delivery";
+import {modelHttpRejectionCode,modelResponsesTerminalCode,modelResponsesTerminalMessage,rejectedModelHttpStatus} from "./model-request-delivery";
 import {postgresTaskStore} from "./postgres-task-store";
 import type {RuntimeActionAdapter} from "./runtime-action-adapter-contract";
 import {runtimeActionLoop} from "./runtime-action-loop";
@@ -25,6 +25,11 @@ import {workspaceResearchStateStore} from "./workspace-research-state";
 
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 const errorBody="PRIVATE SUPPLIER ERROR BODY";
+const outcomes={
+ "provider failed":"provider-failed","provider incomplete":"provider-incomplete","empty completed":"completed-empty",
+ "recover provider failed":"provider-failed","recover provider incomplete":"provider-incomplete","recover empty":"completed-empty",
+} as const;
+type FixedOutcome=typeof outcomes[keyof typeof outcomes];
 const nativeAdapter:RuntimeActionAdapter={
  capabilities:{identity:{id:"rejection-control",revision:"test.native"},executor:"codex",transport:"codex-app-server",
   actions:[],inputs:["query"],tools:"native-mcp",continuation:"full-current-receipts",recovery:"application-checkpoint-only",
@@ -41,7 +46,7 @@ test("only bounded final HTTP rejection headers qualify as a direct rejection",(
  assert.equal(rejectedModelHttpStatus({state:"http-response",status:503,outcome:"incomplete"}),undefined);
 });
 
-test("bound direct HTTP rejection settles the original AG-UI phase without redispatch",{skip:!fixture,timeout:30_000},async t=>{
+test("bound direct HTTP rejection and Responses terminal settle the original AG-UI phase without redispatch",{skip:!fixture,timeout:30_000},async t=>{
  assert.ok(fixture);
  const url=new URL(fixture);
  assert.equal(url.hostname,"127.0.0.1");assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -52,6 +57,10 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
  set("DEEPSEEK_API_KEY","FIXTURE_ONLY");
  const api=await postgresTaskStore("runtime"),worker=await postgresTaskStore("runtime"),replacement=await postgresTaskStore("runtime");
  const db=new Pool({connectionString:fixture}),research=await workspaceResearchStateStore();
+ // Keep all deliberately interrupted phases available to the same replacement
+ // API. The production foreground admission ceiling is separate from recovery.
+ const admit=api.chat.admit;
+ t.mock.method(api.chat,"admit",(...args:Parameters<typeof admit>)=>{args[2]=8;return admit(...args);});
  const app=express();app.use(express.json({type:["application/a2a+json","application/json"]}));
  const sends=new Map<string,number>();
  let releaseCancel=()=>{};
@@ -64,6 +73,16 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
   if(visible.query==="interrupted stream"){
    res.type("text/event-stream").end("data: "+JSON.stringify({type:"response.output_text.delta",sequence_number:0,item_id:"one",
     output_index:0,content_index:0,delta:"unfinished"})+"\n\n");return;
+  }
+  const outcome=outcomes[visible.query as keyof typeof outcomes];
+  if(outcome||visible.query==="mismatched terminal"){
+   const frame=(value:unknown)=>"data: "+JSON.stringify(value)+"\n\n";
+   const id="resp_fixture_original",status=outcome==="provider-incomplete"?"incomplete":outcome==="completed-empty"?"completed":"failed";
+   const first=frame({type:"response.created",sequence_number:0,response:{id,status:"in_progress"}});
+   const last=frame({type:"response."+status,sequence_number:1,response:{id:visible.query==="mismatched terminal"?"resp_fixture_foreign":id,
+    status,output:[],usage:{input_tokens:19,output_tokens:0,total_tokens:19},
+    ...(status==="failed"?{error:{message:errorBody}}:status==="incomplete"?{incomplete_details:{reason:errorBody}}:{})}});
+   res.type("text/event-stream").end(first+last);return;
   }
   if(visible.query==="cancel before response")await cancelGate;
   if(visible.query!=="parallel success"&&(!["later phase","clarify to reject"].includes(visible.query??"")||visible.phase===1)){
@@ -110,7 +129,8 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
  await db.query(`
   CREATE FUNCTION fixture_fail_phase_write() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
-   IF NEW.error->>'code'='EXECUTOR_HTTP_RESPONSE_REJECTED' AND OLD.input#>>'{context,body,query}' IN ('recover exact','legacy unbound')
+   IF NEW.error->>'code' IN ('EXECUTOR_HTTP_RESPONSE_REJECTED','EXECUTOR_RESPONSES_TERMINAL_FAILURE','EXECUTOR_DECISION_INVALID')
+    AND OLD.input#>>'{context,body,query}' IN ('recover exact','legacy unbound','recover provider failed','recover provider incomplete','recover empty')
     THEN RAISE EXCEPTION 'fixture interrupted phase write'; END IF;
    RETURN NEW;
   END $$;
@@ -169,6 +189,28 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
  assert.equal((await api.get(original.id))?.status,"complete");
  assert.equal((await phase(original.id)).decision.kind,"clarify");
 
+ const modelFailureCode=(outcome:FixedOutcome)=>outcome==="completed-empty"?"EXECUTOR_DECISION_INVALID":modelResponsesTerminalCode;
+ const modelFailureMessage=(outcome:FixedOutcome)=>outcome==="completed-empty"?"执行器没有返回可读取的 JSON 决策。":modelResponsesTerminalMessage(outcome);
+ const terminalDelivery=(outcome:FixedOutcome)=>({state:"http-response",status:200,outcome});
+ async function checkModelTerminal(run:Awaited<ReturnType<typeof submit>>,outcome:FixedOutcome,readStream=true){
+  if(readStream){
+   const text=await run.response.text();assert.doesNotMatch(text,new RegExp(errorBody,"u"));
+   assert.deepEqual(frames(text).filter(frame=>frame.type==="RUN_ERROR"||frame.type==="RUN_FINISHED"),
+    [{type:"RUN_ERROR",message:modelFailureMessage(outcome),code:modelFailureCode(outcome)}]);
+  }
+  assert.equal((await api.get(run.id))?.status,"failed");
+  const call=await phase(run.id);assert.equal(call.decision,null);
+  assert.equal(call.error.code,modelFailureCode(outcome));
+  assert.deepEqual(call.error.modelDelivery,terminalDelivery(outcome));
+  assert.doesNotMatch(JSON.stringify(call.error),/PRIVATE SUPPLIER|resp_fixture_original/u);
+  if(outcome==="completed-empty")assert.deepEqual(call.error.decisionDiagnostic,{stage:"structured-decision",phase:0,reason:"invalid-json"});
+  const ledger=await readLedger(run.id);
+  assert.equal(ledger.length,1);assert.deepEqual(ledger[0].http_delivery,terminalDelivery(outcome));
+  assert.equal(await phase(run.id,1),undefined);
+ }
+ for(const query of ["provider failed","provider incomplete","empty completed"] as const)
+  await checkModelTerminal(await submit(query),outcomes[query]);
+
  const cancelled=await submit("cancel before response");
  await waitFor(async()=>sends.get("cancel before response:0")===1);
  assert.equal((await fetch(origin+"/api/tasks/"+cancelled.id,{method:"DELETE"})).status,204);
@@ -184,14 +226,18 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
  await native.response.text();
 
  const recovery=await submit("recover exact"),legacy=await submit("legacy unbound"),
-  interrupted=await submit("interrupted stream"),unknown=await submit("unknown socket");
- for(const run of [recovery,legacy,interrupted,unknown]){
+  interrupted=await submit("interrupted stream"),unknown=await submit("unknown socket"),mismatched=await submit("mismatched terminal");
+ const resumedTerminals=await Promise.all((["recover provider failed","recover provider incomplete","recover empty"] as const)
+  .map(async query=>({run:await submit(query),outcome:outcomes[query]})));
+ const unresolved=[legacy,interrupted,unknown,mismatched];
+ for(const run of [recovery,...unresolved,...resumedTerminals.map(item=>item.run)]){
   await waitFor(async()=>!!(await readLedger(run.id))[0]?.http_delivery);
   await run.response.body?.cancel();
+  assert.equal((await phase(run.id)).error,null);
  }
  assert.equal((await readLedger(interrupted.id))[0].http_delivery.outcome,"incomplete");
+ assert.equal((await readLedger(mismatched.id))[0].http_delivery.outcome,"incomplete");
  assert.deepEqual((await readLedger(unknown.id))[0].http_delivery,{state:"unconfirmed"});
- for(const run of [recovery,legacy,interrupted,unknown])assert.equal((await phase(run.id)).error,null);
  await db.query("UPDATE runtime_model_request_receipts SET action_session_id=NULL,action_phase=NULL WHERE execution_task_id=$1",[legacy.id]);
  await db.query("DROP TRIGGER fixture_phase_write ON runtime_action_calls");
  await chat.close();api.chat.release();
@@ -201,7 +247,11 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
  await waitFor(async()=>(await api.get(recovery.id))?.status==="failed");
  assert.equal((await phase(recovery.id)).error.code,modelHttpRejectionCode);
  assert.equal((await readLedger(recovery.id)).length,1);
- for(const run of [legacy,interrupted,unknown]){
+ for(const {run,outcome} of resumedTerminals){
+  await waitFor(async()=>(await api.get(run.id))?.status==="failed");
+  await checkModelTerminal(run,outcome,false);
+ }
+ for(const run of unresolved){
   assert.equal((await api.get(run.id))?.status,"running");
   assert.equal((await phase(run.id)).error,null);
  }
@@ -210,5 +260,5 @@ test("bound direct HTTP rejection settles the original AG-UI phase without redis
  await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
  assert.deepEqual(sends,before);
  assert.ok([...sends.values()].every(count=>count===1),"each original direct phase sends exactly once");
- for(const run of [legacy,interrupted,unknown])assert.equal(await api.finish(run.id,"cancelled",{error:"Fixture cleanup",code:"cancelled"}),true);
+ for(const run of unresolved)assert.equal(await api.finish(run.id,"cancelled",{error:"Fixture cleanup",code:"cancelled"}),true);
 });

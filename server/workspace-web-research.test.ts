@@ -105,3 +105,14 @@ test("unversioned web receipts retain the exact legacy phase projection on rerea
  const receipt=workspaceWebResearchDomain().receipt(operation as never);
  assert.deepEqual(receipt,{capability:"research_web",operationId:"old",stepId:"original-step",status:"complete",result:oldResult});
 });
+
+test("reported search attempts and distinct engines have different receipt-level counts",()=>{
+ const searches=(["Bing","DataCite","DuckDuckGo","Bing","DataCite","DuckDuckGo"] as const).map(engine=>({
+  engine,query:"station metadata",status:"failed" as const,kind:"search" as const,hits:[],resultCount:0,
+  diagnostic:{stage:"search" as const,reason:"egress-denied" as const}}));
+ const receipt={operationId:"op",stepId:"step",capability:"research_web" as const,status:"complete" as const,
+  result:{receiptVersion:1 as const,mode:"search" as const,searches,complete:false}};
+ assert.deepEqual(runtimeReceiptSummary(receipt,1,true).facts?.searchCounts,{recordedAttempts:6,distinctEngines:3,
+  engines:[{engine:"Bing",attempts:2},{engine:"DataCite",attempts:2},{engine:"DuckDuckGo",attempts:2}]});
+ assert.equal(runtimeReceiptSummary(receipt,1).facts?.searchCounts,undefined);
+});

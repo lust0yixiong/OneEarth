@@ -74,6 +74,16 @@ function savedWebSource(result:DiscoveryResponse,reference:AnswerReference,exact
   ...(truncated!==undefined||excerpt.length>maxExcerpt?{previousExcerptTruncated:truncated===true||excerpt.length>maxExcerpt}:{})};
 }
 
+function matchesInheritedSavedSource(original:WebHit|undefined,inherited:WebHit|undefined){
+ if(!original||!inherited)return original===inherited;
+ // Old answer snapshots predate these two fields. Compare every field they
+ // actually saved and take the missing provenance only from the original run.
+ const comparable={...original};
+ if(!Object.hasOwn(inherited,"readBy"))delete comparable.readBy;
+ if(!Object.hasOwn(inherited,"version"))delete comparable.version;
+ return isDeepStrictEqual(comparable,inherited);
+}
+
 function isProtectedObservationReference(ref:AnswerReference|undefined){
  return ref?.kind==="asset"&&(ref.evidenceLevel==="observation-file"||!!ref.observationEvidence||typeof ref.id==="string"&&ref.id.startsWith("observation:"));
 }
@@ -146,7 +156,7 @@ async function referenceWithOrigin(db:PoolClient,conversationId:string,sourceRun
  const fact=await originalFact(db,conversationId,origin.sourceRunId,original.turnId,original.result,origin.number,citationNumber);
  if(!fact||!isDeepStrictEqual(fact.reference,direct.reference)||!isDeepStrictEqual(fact.reference,inherited.reference)||
   !isDeepStrictEqual(fact.batch,inherited.batch)||fact.publishedVersion!==inherited.publishedVersion||
-  !isDeepStrictEqual(fact.savedSource,inherited.savedSource)||!isDeepStrictEqual(fact.datasetMetadata,inherited.datasetMetadata))return;
+  !matchesInheritedSavedSource(fact.savedSource,inherited.savedSource)||!isDeepStrictEqual(fact.datasetMetadata,inherited.datasetMetadata))return;
  return {...fact,sourceRunId,sourceTurnId:answer.turnId,number,origin};
 }
 

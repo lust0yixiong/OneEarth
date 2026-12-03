@@ -28,7 +28,7 @@ test("independent model directory routes across executors by protocol and capabi
   ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
  const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
   model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
- const flash=flashRuntimeActionAdapters(undefined,catalog).find(adapter=>adapter.capabilities.identity.revision==="flash-structured.v10")!;
+ const flash=flashRuntimeActionAdapters(undefined,catalog).find(adapter=>adapter.capabilities.identity.revision==="flash-structured.v11")!;
  const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
   capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
   selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
@@ -79,9 +79,9 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const catalog=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"});
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,catalog),catalog);
  const config=registry.configForSelection({executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"});
- assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v10");
+ assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v11");
  const original=input();
- async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8"|"flash-structured.v9"|"flash-structured.v10",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
+ async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8"|"flash-structured.v9"|"flash-structured.v10"|"flash-structured.v11",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
   fixedOutput=output;
   const binding={...original.binding,config,adapter:{kind:"codex" as const,id:"flash-structured",revision}};
   const adapter=registry.resolve(binding);

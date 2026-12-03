@@ -1,3 +1,4 @@
+import {workPlanHeading} from "./research-work-plan";
 import {executorAnswer} from "./product-executor";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {handoffLiteral} from "./research-handoff-answer";
@@ -48,6 +49,16 @@ researchEvidence 是本阶段可核证据索引。按其中 ref 选 evidence，�
 交接格式示例：
 `+researchHandoffV10Example;
 
+export const researchHandoffV11Skill=researchHandoffV10Skill.replace(
+ 'text 与 quote 均复制同一完整句，保留否定、条件、对象和句末标点。',
+ '省略 text，只在 anchor.quote 复制唯一完整句，保留否定、条件、对象和句末标点。',
+).replace('"open-question",text,anchor:', '"open-question",anchor:')+`
+单份网页搜索回执的 searchCounts 只统计该回执已记录的检索尝试。recordedAttempts 是尝试条数，distinctEngines 是不同引擎数；实际取得结果、上游是否收到各自按回执状态说明。
+
+授权的 authorized.researchContext.previousWorkPlan 是原父轮交付的计划。用它判断下一步时先核当前目标和条件是否仍适用，并区分计划、待核缺口与已经得到的实际成果。用户明确改目标或条件时按本轮处理。latestDelivery 是原父轮已交付文字，内容仍需按实际回执核证。已有结构化交接会自动保留计划，不需要另写 researchUpdate 来重复步骤。
+authorized.researchContext.branchOpeningQuestion 是本分支起始问题的已核原话，供理解仍相关的目标和限定条件。先用当前请求、最后明确更正和已交付的有效目标判断哪些条件延续。交接时逐一核对仍有效的目标观测量或变量、可开始的具体取件对象和可辨认渠道、以及实际仍缺的材料。渠道没有核定时说明未定位，并给可识别的发布方、文档类型或记录标识及下一步确认方式。
+先按本轮目标观测量或变量、分析尺度或粒度、关键比较条件筛选候选。题名、系列标签和目录宣称不能单独确定原件的实际变量、细粒度记录、上游谱系或样本独立性。背景及方法来源可以帮助定义对照或定位原件，用于实证取数时要有适用的原件和可核字段。已有案例能解释方法时交代它与当前研究对象的差别。缺少合适原件，首步优先给能判定可继续与否的具体取件或核报告路径，指出发布方、待确认的版本、文档或字段，以及取到后用于作决定的核验条件。`;
+
 type EvidenceRecords=ReturnType<typeof projectResearchEvidence>["records"];
 
 // Evidence content is copied from receipts. Keep literal brackets out of the
@@ -79,7 +90,7 @@ export function attachResearchEvidence(answer:ExecutorLoopAnswer,evidence:unknow
  return {...answer,message,researchEvidence:rows.map(row=>row.use)};
 }
 
-export function readResearchHandoffV10(value:Record<string,unknown>,records:EvidenceRecords):ExecutorLoopAnswer{
+export function readResearchHandoffV10(value:Record<string,unknown>,records:EvidenceRecords,captureWorkPlan=false):ExecutorLoopAnswer{
  const step=value.firstAction;
  if(Object.keys(value).some(key=>!["kind","message","researchUpdate","firstAction"].includes(key))||
     !researchDecisionText(value.message,48_000)||!researchDecisionObject(step)||
@@ -88,12 +99,15 @@ export function readResearchHandoffV10(value:Record<string,unknown>,records:Evid
     !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400)||
     !Array.isArray(step.gaps)||step.gaps.length>6||!step.gaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence();
  const rows=readResearchEvidence(step.evidence,records);
- const parts=[value.message,"**首步目的**　"+step.purpose,"**先做什么**　"+step.work];
+ const gaps=step.gaps.map(gap=>gap.trim().replace(/\s+/gu," "));
+ const plan={purpose:step.purpose,work:step.work,deliverable:step.deliverable,readyWhen:step.readyWhen,gaps};
+ const parts=[value.message,workPlanHeading.purpose+plan.purpose,workPlanHeading.work+plan.work];
  if(rows.length)parts.push("**证据和用途**\n"+formatEvidence(rows).join("\n"));
- if(step.gaps.length)parts.push("**尚待取得或核对**\n"+step.gaps.map(gap=>"- "+gap.trim().replace(/\s+/gu," ")).join("\n"));
- parts.push("**应交付**　"+step.deliverable,"**继续条件**　"+step.readyWhen);
- const researchUpdate=readResearchUpdate(value.researchUpdate);
- return {kind:"answer",message:checkedResearchMessage(parts),...(researchUpdate?{researchUpdate}:{}),...(rows.length?{researchEvidence:rows.map(row=>row.use)}:{})};
+ if(gaps.length)parts.push(workPlanHeading.gaps+gaps.map(gap=>"- "+gap).join("\n"));
+ parts.push(workPlanHeading.deliverable+plan.deliverable,workPlanHeading.readyWhen+plan.readyWhen);
+ const researchUpdate=readResearchUpdate(value.researchUpdate,captureWorkPlan);
+ return {kind:"answer",message:checkedResearchMessage(parts),...(researchUpdate?{researchUpdate}:{}),
+  ...(captureWorkPlan?{researchWorkPlan:plan}:{}),...(rows.length?{researchEvidence:rows.map(row=>row.use)}:{})};
 }
 
 function checkedResearchMessage(parts:string[]){

@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
-test("Flash v10 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
+test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(k=>[k,process.env[k]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -44,7 +44,7 @@ test("Flash v10 delivery and recovery preserve v4 in-flight decisions, receipts 
    assert.doesNotMatch(instructions,/Content-Type: text\/markdown/u);
    assert.match(instructions,/每次只输出一个JSON/u);
   }else{
-   assert.equal(input.session.adapter.revision,"flash-structured.v10");
+   assert.equal(input.session.adapter.revision,"flash-structured.v11");
    assert.match(instructions,/authorized\.researchContext/u);
    assert.match(instructions,/普通答复用 \{"kind":"answer","message":"面向用户的答复"\}/u);
    assert.doesNotMatch(instructions,/每次只输出一个JSON/u);
@@ -63,7 +63,9 @@ test("Flash v10 delivery and recovery preserve v4 in-flight decisions, receipts 
   if(input.session.query.startsWith("read-recording-again")){
    const withSource=input.session.query.endsWith("with-source");
    assert.equal(input.authorized.materials.length,withSource?2:0);
-   assert.ok(input.authorized.history.some((entry:{role:string;text:string})=>entry.role==="assistant"&&entry.text===(withSource?groundedParentText:scientificText)));
+   const excerpt=input.authorized.researchContext?.latestDelivery;
+   assert.ok(excerpt&&(withSource?groundedParentText:scientificText).startsWith(excerpt));
+   assert.ok(!input.authorized.history.some((entry:{role:string})=>entry.role==="assistant"));
    assert.deepEqual(input.receipts,[]);
   }
   if(input.session.query==="unknown"){

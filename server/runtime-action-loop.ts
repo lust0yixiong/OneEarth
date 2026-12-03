@@ -1,16 +1,17 @@
-import {branchResearchRevision} from "./research-summary";
+import {branchResearchRevisions,supportsBranchResearch} from "./research-summary";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {buildRuntimeWebTargets} from "./workspace-web-research";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {hasMapControlGrant} from "./workspace-control-action";
-import {RuntimeActionExecutionStopped} from "./runtime-action-adapter-contract";
+import {RuntimeActionExecutionStopped,runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
 import {AgUiInputError} from "./ag-ui-input";
 import {readOriginalRuntimeReceipts} from "./runtime-action-receipt-read";
 import {discoveryActionDomain} from "./workspace-discovery-action-domain";
 import {readWorkspaceResearchObservation} from "../src/domain/workspace-research-state";
 import {modelObservationEvidence} from "./observation-research-contract";
-import {ModelHttpResponseRejected,ModelRequestNotSent,modelHttpRejectionCode,modelHttpRejectionMessage,rejectedModelHttpStatus} from "./model-request-delivery";
+import {ModelHttpResponseRejected,ModelRequestNotSent,ModelResponsesTerminalFailure,modelHttpRejectionCode,modelHttpRejectionMessage,
+ modelResponsesTerminalCode,modelResponsesTerminalMessage,readModelDirectTerminal} from "./model-request-delivery";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import {lockWorkspaceResearchState,WorkspaceResearchConflict,WorkspaceResearchCoverageStale} from "./workspace-research-state";
 import {randomUUID} from "node:crypto";
@@ -49,7 +50,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
  metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown};state:string;admission_recovery_deadline:string|null};
-const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9",branchResearchRevision].includes(binding.adapter.revision);
+const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision);
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
  if(call?.state!=="complete"||call.decision!==null||call.ready||call.error?.code!=="EXECUTOR_DECISION_INVALID")return;
@@ -271,7 +272,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...additional}));
 
  function catalogueReceiptsFor(binding:ExecutorBinding,context:RuntimeActionContext,phase:number,all:RuntimeOperation[],saved?:Call){
-  if(!["flash-structured.v8","flash-structured.v9",branchResearchRevision].includes(binding.adapter.revision))return;
+  if(!["flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision))return;
   // Absence on an existing call is the original empty snapshot. Check only its
   // members on replay, so late independent operations cannot change the input.
   const frozen=(saved?.input as AdditionalCallInput|undefined)?.catalogueReceipts;
@@ -332,23 +333,25 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
    await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND decision IS NULL AND error IS NULL AND input=$4::jsonb",[binding.sessionId,phase,{error:error.message,code:error.code},input]);
   });
-  const saveDirectRejection=async(expectedStatus?:number)=>{
+  const saveDirectFailure=async(expected?:Pick<NonNullable<ReturnType<typeof readModelDirectTerminal>>,"status"|"outcome">)=>{
    if(signal.aborted||adapter.capabilities.transport!=="flash-structured")return;
    return operations.transaction(async db=>{
     const {rows:[receipt]}=await db.query<{http_delivery:unknown}>(`
      SELECT http_delivery FROM runtime_model_request_receipts WHERE action_session_id=$1 AND action_phase=$2
       AND execution_task_id=$3 AND task_id=$4 AND transport='responses-api'`,[binding.sessionId,phase,id,binding.budgetOwnerId]);
-    const status=rejectedModelHttpStatus(receipt?.http_delivery);
-    if(status===undefined||expectedStatus!==undefined&&status!==expectedStatus||signal.aborted)return;
+    const modelDelivery=readModelDirectTerminal(receipt?.http_delivery);
+    if(!modelDelivery||expected&&(modelDelivery.status!==expected.status||modelDelivery.outcome!==expected.outcome)||signal.aborted)return;
     await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);
     const active=await actionSessionForRun(db,id);
     if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
-    const error=modelHttpRejectionMessage(status),failure={error,code:modelHttpRejectionCode,
-     modelDelivery:{state:"http-response",status,outcome:"rejected"}};
+    const failure=modelDelivery.outcome==="rejected"?{error:modelHttpRejectionMessage(modelDelivery.status),code:modelHttpRejectionCode,modelDelivery}:
+     modelDelivery.outcome==="completed-empty"?{error:runtimeActionDecisionIssueMessage("invalid-json")!,code:"EXECUTOR_DECISION_INVALID",
+      decisionDiagnostic:{stage:"structured-decision",phase,reason:"invalid-json"},modelDelivery}:
+      {error:modelResponsesTerminalMessage(modelDelivery.outcome),code:modelResponsesTerminalCode,modelDelivery};
     const saved=await db.query(`UPDATE runtime_action_calls SET state='complete',error=$3
      WHERE session_id=$1 AND phase=$2 AND state='started' AND decision IS NULL AND error IS NULL AND input=$4::jsonb`,
      [binding.sessionId,phase,failure,input]);
-    return saved.rowCount?error:undefined;
+    return saved.rowCount?failure.error:undefined;
    });
   };
   const protectedHashes=await operations.transaction(async db=>{
@@ -359,8 +362,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   assertRuntimeActionPrivateInput(adapterInput,protectedHashes);
   if(existing){
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision)return existing.decision;
-   const rejected=await saveDirectRejection();
-   if(rejected)throw new TaskConflict(rejected);
+   const failure=await saveDirectFailure();
+   if(failure)throw new TaskConflict(failure);
    let recovered:RuntimeActionAdapterResult|undefined;
    try{recovered=await adapter.recover?.(adapterInput);}catch(error){
     if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
@@ -383,10 +386,14 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    await assertObservationContextGranted(context);
    return decision;
   }catch(error){
-   if(error instanceof ModelHttpResponseRejected)await saveDirectRejection(error.status);
+   if(error instanceof ModelHttpResponseRejected)await saveDirectFailure({status:error.status,outcome:"rejected"});
+   if(error instanceof ModelResponsesTerminalFailure)await saveDirectFailure({status:200,outcome:error.outcome});
    if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
    if(error instanceof RuntimeActionExecutionStopped)await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='stopped',error=$3,metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('executionStop',$4::jsonb) WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,{error:error.message,code:error.code,executionStop:error.facts},JSON.stringify(error.facts)]);});
    if(error instanceof RuntimeActionDecisionInvalid||error instanceof ModelRequestNotSent){
+    // A transport-confirmed empty response still follows JSON parsing, but
+    // cannot release the repair reserved for a malformed nonempty response.
+    if(error instanceof RuntimeActionDecisionInvalid&&error.issue==="invalid-json"&&await saveDirectFailure({status:200,outcome:"completed-empty"}))throw error;
     const failure={error:error.message,code:error.code,...(error instanceof ModelRequestNotSent
      ?{modelDelivery:{state:"not-sent",reason:error.reason,stage:error.stage}}
      :error.issue?{decisionDiagnostic:{stage:"structured-decision",phase,reason:error.issue}}:{})};
@@ -526,7 +533,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
   const revision=adapter.capabilities.identity.revision;
   const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,
-   revision===branchResearchRevision?revision:["flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(revision));
+   supportsBranchResearch(revision)?revision:["flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(revision));
   const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
    paperCitation:readRuntimePaperTableCitation(body.context.citation)});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),

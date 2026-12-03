@@ -1,3 +1,4 @@
+import {branchResearchRevisions,supportsBranchResearch} from "./research-summary";
 import {paperId,validPaperRecord} from "../src/domain/paper-record";
 import {isDeepStrictEqual} from "node:util";
 import {validHainaRecord} from "../src/domain/haina-record";
@@ -192,7 +193,7 @@ function snapshots(input:RuntimeActionAdapterInput){
 /** V8's counts describe the authority available to this decision. The
  * bounded displayed rows are a projection of all counted entries. */
 export function projectCatalogueFacts(input:RuntimeActionAdapterInput):CatalogueFacts|undefined{
- if(!["flash-structured.v8","flash-structured.v9","flash-structured.v10"].includes(input.binding.adapter.revision))return;
+ if(!["flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(input.binding.adapter.revision))return;
  const batches=snapshots(input);
  if(!batches.size)return;
  const subjects=new Map<string,{identity:CatalogueIdentity;sourceReceipt:{operationId:string;batchId:string};snapshots:Map<string,CatalogueFactSnapshot>}>();
@@ -208,7 +209,7 @@ export function projectCatalogueFacts(input:RuntimeActionAdapterInput):Catalogue
    const [operationId,batchId]=JSON.parse(batchKey) as [string,string];
    const subject=subjects.get(key)??{identity:item.identity,sourceReceipt:{operationId,batchId},snapshots:new Map<string,CatalogueFactSnapshot>()};
    const snapshotKey=JSON.stringify(item.snapshot);
-   if(!subject.snapshots.has(snapshotKey))subject.snapshots.set(snapshotKey,input.binding.adapter.revision==="flash-structured.v10"?
+   if(!subject.snapshots.has(snapshotKey))subject.snapshots.set(snapshotKey,supportsBranchResearch(input.binding.adapter.revision)?
     {...item.snapshot,sourceReceipt:{operationId,batchId}}:item.snapshot);
    subjects.set(key,subject);
   }
@@ -228,7 +229,7 @@ export function projectCatalogueFacts(input:RuntimeActionAdapterInput):Catalogue
    return value!==undefined&&variants.every(item=>JSON.stringify(item[field])===JSON.stringify(value))?[[field,value]]:[];
   })) as CatalogueFactSnapshot;
   const entry:CatalogueFactEntry={ref:entries.length+1,...identity,versionStatus,...common,
-   ...(input.binding.adapter.revision==="flash-structured.v10"&&variants.length===1?{sourceReceipt}:{}),
+   ...(supportsBranchResearch(input.binding.adapter.revision)&&variants.length===1?{sourceReceipt}:{}),
    ...(variants.length>1?{variants:variants.slice(0,variantLimit)}:{}),
    ...(variants.length>variantLimit?{omittedVariants:variants.length-variantLimit}:{})};
   const size=Buffer.byteLength(JSON.stringify(entry),"utf8")+1;

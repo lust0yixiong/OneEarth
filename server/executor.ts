@@ -88,7 +88,7 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
       const key=target?target.token:env.ONEEARTH_EXECUTOR_KEY||env.ANTHROPIC_API_KEY;
       if(!key)throw new ModelRequestNotSent("configuration","model-executor-key");
       timing.transport="api";
-      const value=await runFlashApi(prompt,key,signal,{transport:providerTransport,reasoning:options?.providerReasoning,schema:options?.outputSchema,onOutputDelta:options?.publicText?.onDelta,reserveRequest,model:target,onTransportEntered});
+      const value=await runFlashApi(prompt,key,signal,{transport:providerTransport,reasoning:options?.providerReasoning,schema:options?.outputSchema,onOutputDelta:options?.publicText?.onDelta,reserveRequest,model:target,onTransportEntered,returnCompletedEmpty:!!options?.directActionPhase});
       timing.outputBytes=Buffer.byteLength(value);return value;
     }
     timing.transport="cli";

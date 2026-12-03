@@ -1,4 +1,5 @@
 import {ExecutorFailure,type ExecutorDiagnostic} from "./executor-failure";
+import type {ModelResponsesTerminalOutcome} from "./runtime-model-budget";
 
 /** A local witness, not an inference from provider error text. Callers may
  * construct this only before entering the provider transport factory. */
@@ -21,4 +22,28 @@ export const modelHttpRejectionMessage=(status:number)=>"模型服务返回 HTTP
 /** The direct Responses transport observed final response headers. */
 export class ModelHttpResponseRejected extends ExecutorFailure{
  constructor(readonly status:number,diagnostic:ExecutorDiagnostic){super(diagnostic);}
+}
+
+export const modelResponsesTerminalCode="EXECUTOR_RESPONSES_TERMINAL_FAILURE";
+export const modelResponsesTerminalMessage=(outcome:ModelResponsesTerminalOutcome)=>
+ outcome==="provider-failed"?"模型服务报告原请求失败。":"模型服务结束了原请求，回复未完成。";
+
+/** The direct transport validated a terminal frame on the original HTTP response. */
+export class ModelResponsesTerminalFailure extends ExecutorFailure{
+ override readonly code=modelResponsesTerminalCode;
+ constructor(readonly outcome:ModelResponsesTerminalOutcome,diagnostic:ExecutorDiagnostic){
+  super(diagnostic);
+  this.message=modelResponsesTerminalMessage(outcome);
+ }
+}
+
+type ModelDirectTerminal={state:"http-response";status:number;outcome:"rejected"}|
+ {state:"http-response";status:200;outcome:ModelResponsesTerminalOutcome|"completed-empty"};
+export function readModelDirectTerminal(delivery:unknown):ModelDirectTerminal|undefined{
+ const rejected=rejectedModelHttpStatus(delivery);
+ if(rejected!==undefined)return {state:"http-response",status:rejected,outcome:"rejected"};
+ if(!delivery||typeof delivery!=="object")return;
+ const {state,status,outcome}=delivery as Record<string,unknown>;
+ if(state==="http-response"&&status===200&&(outcome==="provider-failed"||outcome==="provider-incomplete"||outcome==="completed-empty"))
+  return {state,status,outcome};
 }

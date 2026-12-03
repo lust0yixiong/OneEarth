@@ -1,3 +1,4 @@
+import {branchResearchRevisions} from "./research-summary";
 import {isDeepStrictEqual} from "node:util";
 import {TaskConflict} from "./task-store";
 import type {ExecutorBinding} from "./runtime-action-domain";
@@ -15,7 +16,7 @@ export function savedReceipts(binding:ExecutorBinding,row:RuntimeActionPriorCall
  const saved=row.input as {binding?:ExecutorBinding;phase?:number;receipts?:RuntimeActionReceipt[];catalogueReceipts?:RuntimeActionReceipt[]}|undefined;
  if(!saved||!isDeepStrictEqual(saved.binding,binding))return;
  const receipts=saved.receipts??[];
- if(!["flash-structured.v9","flash-structured.v10"].includes(binding.adapter.revision))return receipts;
+ if(!["flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision))return receipts;
  if(saved.phase!==row.phase)return;
  const originals=new Map(receipts.map(receipt=>[receipt.operationId,receipt]));
  for(const receipt of saved.catalogueReceipts??[]){

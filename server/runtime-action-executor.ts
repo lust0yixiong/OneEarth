@@ -34,11 +34,12 @@ export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|R
 type AnswerReaders={
  allowResearchSummary?:boolean;
  allowResearchUpdate?:boolean;
+ allowAnchorOnlyResearchUpdate?:boolean;
  readAnswerEvidence?:(answer:ExecutorLoopAnswer,evidence:unknown)=>ExecutorLoopAnswer;
  readHandoff?:(value:Record<string,unknown>)=>ExecutorLoopAnswer;
 };
 export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{
- allowResearchSummary=false,allowResearchUpdate=false,readAnswerEvidence,readHandoff,
+ allowResearchSummary=false,allowResearchUpdate=false,allowAnchorOnlyResearchUpdate=false,readAnswerEvidence,readHandoff,
 }:AnswerReaders={}):RuntimeActionDecision{
  let parsed;
  try{parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
@@ -60,7 +61,7 @@ export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allo
    try{decision=executorAnswer(parsed.message);}
    catch{invalidDecision("invalid-shape","answer-message");}
    const summary=allowResearchSummary?readResearchSummary(parsed.researchSummary):undefined;
-   const update=allowResearchUpdate?readResearchUpdate(parsed.researchUpdate):undefined;
+   const update=allowResearchUpdate?readResearchUpdate(parsed.researchUpdate,allowAnchorOnlyResearchUpdate):undefined;
    if(summary)decision.researchSummary=summary;
    if(update)decision.researchUpdate=update;
    return readAnswerEvidence&&Object.hasOwn(parsed,"evidence")?readAnswerEvidence(decision,parsed.evidence):decision;
