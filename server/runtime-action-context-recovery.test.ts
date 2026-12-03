@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
+import {waitForReleasedChatOwner} from "./fixtures/released-chat-owner";
 import {Pool} from "pg";
 import {cellAt,emptyFilters,gridSpec} from "../src/domain/spatial";
 import {catalogueActionDomain} from "./runtime-map-operation";
@@ -66,7 +67,9 @@ test("synthetic historical phase-1 planning recovery rederives original range/qu
    const c={...derived,operationId:randomUUID(),stepId:randomUUID(),actionId:randomUUID(),request:action,originRunId:id,turnId,confirmed:false};
    await tasks.operations.transaction(tx=>admission.admit(tx,"executor:"+id+":1:flash.1.0",c,resolveRuntimeAction(action,derived),{executorSessionId:id,executorCycle:1,executorCallOrder:0,executorCompletion:"await-result",runtimeActionStepId:c.stepId}));
   }
-  tasks.chat.release();await tasks.chat.acquire((runId,input)=>loop.recoverPlanning(runId,input));
+  tasks.chat.release();
+  await waitForReleasedChatOwner(db);
+  await tasks.chat.acquire((runId,input)=>loop.recoverPlanning(runId,input));
   const status=await tasks.chat.get(id),ops=await tasks.operations.listForRun(id),saved=(await db.query("SELECT ready,decision FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[id])).rows[0];
   assert.deepEqual((await db.query("SELECT binding,context FROM runtime_action_sessions WHERE session_id=$1",[id])).rows[0],{binding:JSON.parse(JSON.stringify(binding)),context:JSON.parse(JSON.stringify(context))});
   if(mode==="unknown"){assert.equal(status?.status,"running");assert.equal(ops.length,1);assert.equal(saved.decision,null);}

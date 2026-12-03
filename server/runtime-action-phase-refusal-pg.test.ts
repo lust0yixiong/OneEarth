@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
+import {waitForReleasedChatOwner} from "./fixtures/released-chat-owner";
 import {Pool} from "pg";
 import {emptyFilters} from "../src/domain/spatial";
 import {postgresTaskStore} from "./postgres-task-store";
@@ -69,7 +70,9 @@ test("PG controlled adapter phase refusal is durable across original planning re
  const first=await start("first-refusal"),firstOutcome=await first.run();assert.equal(firstOutcome.kind,"reply");assert.equal((firstOutcome as any).payload.code,"EXECUTOR_PHASE_CAPABILITY_UNSUPPORTED");assert.equal((await tasks.operations.listForRun(first.id)).length,0);
  const firstCall=await call(first.id,0);assert.equal(firstCall.state,"complete");assert.equal(firstCall.error.code,"EXECUTOR_PHASE_CAPABILITY_UNSUPPORTED");assert.equal(firstCall.decision,null);
  // Simulate API loss after error commit but before terminal publication.
- loop=await makeLoop();tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
+ loop=await makeLoop();tasks.chat.release();
+ await waitForReleasedChatOwner(db);
+ await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
  assert.equal((await tasks.chat.terminal(first.id))?.code,"EXECUTOR_PHASE_CAPABILITY_UNSUPPORTED");assert.equal(dispatches.get(first.id),1);assert.equal(recoveries.get(first.id),undefined);assert.deepEqual(await call(first.id,0),firstCall);assert.equal(await endingCount(first.id),1);
 
  const next=await start("next-refusal");assert.equal((await next.run()).kind,"handed-off");
@@ -79,7 +82,9 @@ test("PG controlled adapter phase refusal is durable across original planning re
  loop=await makeLoop();const replay=await execute(next.id,()=>loop.run(next.id,next.body,1,new AbortController().signal)) as Payload;assert.equal(replay.code,nextTerminal.code);assert.deepEqual(replay.result,nextTerminal.result);assert.equal(dispatches.get(next.id),2);assert.equal(recoveries.get(next.id),undefined);assert.equal(await endingCount(next.id),1);
 
  const unknown=await start("unknown-conflict");assert.equal((await unknown.run()).kind,"handed-off");assert.equal((await call(unknown.id,0)).error,null);
- loop=await makeLoop();tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(dispatches.get(unknown.id),1);assert.equal(recoveries.get(unknown.id),1);assert.equal(await tasks.chat.terminal(unknown.id),undefined);assert.equal((await call(unknown.id,0)).state,"started");await tasks.finish(unknown.id,"cancelled",{error:"controlled cleanup",code:"cancelled"});
+ loop=await makeLoop();tasks.chat.release();
+ await waitForReleasedChatOwner(db);
+ await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(dispatches.get(unknown.id),1);assert.equal(recoveries.get(unknown.id),1);assert.equal(await tasks.chat.terminal(unknown.id),undefined);assert.equal((await call(unknown.id,0)).state,"started");await tasks.finish(unknown.id,"cancelled",{error:"controlled cleanup",code:"cancelled"});
 
  const unknownNext=await start("unknown-next");await unknownNext.run();await runWorkersUntil(unknownNext.id,async()=>!!await call(unknownNext.id,1));assert.equal((await call(unknownNext.id,1)).error,null);assert.equal(await tasks.terminal(unknownNext.id),undefined);
  await new Promise(r=>setTimeout(r,220));loop=await makeLoop();await runWorkersUntil(unknownNext.id,async()=>(recoveries.get(unknownNext.id)??0)>0);assert.equal(dispatches.get(unknownNext.id),2);assert.equal((await call(unknownNext.id,1)).state,"started");assert.equal((await tasks.operations.listForRun(unknownNext.id))[0].status,"complete");await tasks.finish(unknownNext.id,"cancelled",{error:"controlled cleanup",code:"cancelled"});

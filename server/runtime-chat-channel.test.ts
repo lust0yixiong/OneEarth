@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
 import test from "node:test";
+import {waitForReleasedChatOwner} from "./fixtures/released-chat-owner";
 import {setTimeout as delay} from "node:timers/promises";
 import express from "express";
 import {postgresTaskStore} from "./postgres-task-store";
@@ -244,6 +245,7 @@ test("Chat receipt and research handoff retain identity while the existing worke
   await chat.close();
   await tasks.chat.admit(interrupted, input("interrupted"), 4);
   tasks.chat.release();
+  await waitForReleasedChatOwner(audit);
   await tasks.chat.acquire();
   assert.equal((await tasks.get(interrupted))?.status, "failed");
   assert.equal((await tasks.terminal(interrupted))?.code, "chat_interrupted");

@@ -3,6 +3,7 @@ import {gridCatalogueBatch} from "./runtime-result-batch";
 import {gridSpec,cellAt} from "../src/domain/spatial";
 import assert from "node:assert/strict";
 import test from "node:test";
+import {waitForReleasedChatOwner} from "./fixtures/released-chat-owner";
 import {randomUUID,randomBytes} from "node:crypto";
 import {once} from "node:events";
 import http from "node:http";
@@ -132,7 +133,9 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  for(const count of [0,1]){
   const gap=await start("gap-"+count,count);const before:number=calls;
   assert.equal((await tasks.operations.listForRun(gap.id)).length,count);
-  tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
+  tasks.chat.release();
+  await waitForReleasedChatOwner(db);
+  await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
   assert.equal(calls,before);
   if(count===1){
    let claimed=await other.claim();
@@ -206,7 +209,9 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  assert.deepEqual(await tasks.operations.listForRun(approved.id),[]);
  const unknown=await start("unknown"),unknownCalls=calls;
  assert.equal((await tasks.operations.listForRun(unknown.id)).length,0);assert.equal((await tasks.chat.get(unknown.id))?.status,"running");
- tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,unknownCalls);
+ tasks.chat.release();
+ await waitForReleasedChatOwner(db);
+ await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,unknownCalls);
  await tasks.finish(unknown.id,"cancelled",{error:"cancel unknown",code:"cancelled"});
  const beforeLocal=calls,local=await start("local-rejection");let localFailure:any;
  for(let i=0;i<16&&!localFailure;i++){
@@ -232,7 +237,9 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  assert.equal(cancelledResume.code,"EXECUTOR_RESUME_BINDING_INVALID");
  assert.equal(calls,callsBeforeCancelledResume,"cancelled original cannot dispatch the next model call");
  assert.deepEqual(await tasks.terminal(cancelled.id),cancelledBefore,"cancelled original ending cannot be overwritten by a later not-sent path");
- const before=calls;tasks.chat.release();await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,before);
+ const before=calls;tasks.chat.release();
+ await waitForReleasedChatOwner(db);
+ await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,before);
  assert.equal((await db.query("SELECT count(*) n FROM runtime_agui_events WHERE run_id=$1 AND event->>'type' IN ('RUN_FINISHED','RUN_ERROR')",[run.id])).rows[0].n,"1");
  // Persist a run through the v4 admission path, then drain and resume through
  // the current registry. The original v4 phase 0 receives no extra dispatch.

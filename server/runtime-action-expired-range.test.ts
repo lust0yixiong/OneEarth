@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {setTimeout as pause} from "node:timers/promises";
 import test from "node:test";
+import {waitForReleasedChatOwner} from "./fixtures/released-chat-owner";
 import {Pool} from "pg";
 import {cellAt,emptyFilters,gridSpec} from "../src/domain/spatial";
 import type {DiscoveryResponse} from "../src/domain/types";
@@ -163,6 +164,7 @@ test("frozen coverage recovery handles outage, expiry, cancellation and unknown 
   assert.deepEqual(await endings(interrupted.id),[]);
 
   api.chat.release();
+  await waitForReleasedChatOwner(db);
   await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
   const terminal=await api.terminal(interrupted.id);
   assert.equal(terminal?.code,"WORKSPACE_COVERAGE_STALE");
@@ -173,6 +175,7 @@ test("frozen coverage recovery handles outage, expiry, cancellation and unknown 
   assert.deepEqual(coverageAttempts,["unavailable","expired","expired"]);
 
   api.chat.release();
+  await waitForReleasedChatOwner(db);
   await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
   assert.deepEqual(await api.terminal(interrupted.id),terminal);
   assert.deepEqual(await endings(interrupted.id),["RUN_ERROR"]);
@@ -183,6 +186,7 @@ test("frozen coverage recovery handles outage, expiry, cancellation and unknown 
   assert.equal(await worker.claim(),undefined);
   coverageState="unavailable";
   api.chat.release();
+  await waitForReleasedChatOwner(db);
   await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
   const readCall=async(id:string)=>(await db.query("SELECT decision,error,ready,admission_recovery_deadline FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[id])).rows[0];
   const pending=await readCall(recovered.id);
@@ -237,6 +241,7 @@ test("frozen coverage recovery handles outage, expiry, cancellation and unknown 
   const unknown=await start("供应商结果未知");
   assert.equal((await unknown.run()).kind,"handed-off");
   api.chat.release();
+  await waitForReleasedChatOwner(db);
   await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
   assert.equal(await worker.claim(),undefined);
   assert.deepEqual(await readCall(unknown.id),{decision:null,error:null,ready:false,admission_recovery_deadline:null});
