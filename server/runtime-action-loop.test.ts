@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
+import {auditedMethodRevision,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -98,12 +98,24 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const routedMetadata="Show the scoring weight table and its measurement units.";
  const partitionQuestion="Does changing the units of soil_depth affect the cluster result?";
  const compoundQuestion="Find the original calibration sheet first. Does changing the units of soil_depth affect the cluster result?";
+ const needsNoClarification="Does changing the units of AirTemp_C affect grouping?";
+ const unboundModelSelection="Would changing the weight of dwell_time affect ranking?";
  const continuationQuestion="What source fields are still missing before I can run it?";
  const routedQuota="If I reweight uptime, would the final ranking change? Verify the baseline sum first.";
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===groundedFactorRevision){
+   const query=input.session.query;
+   assert.ok([needsNoClarification,unboundModelSelection,routedUnclear,compoundQuestion].includes(query));
+   const output=query===unboundModelSelection?{kind:"check_factor_transform",factor:"initial_score",transform:"weight",from:1,to:2,
+    delivery:{kind:"method-only",comparison:"ranking"}}:{kind:"clarify_factor_transform"};
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"unnecessary-clarification",output_index:0,content_index:0,text:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if([researchWorkflowRevision,factorResultRevision].includes(input.session.adapter.revision)){
    const sealedResult=input.session.adapter.revision===factorResultRevision;
    const query=input.session.query;
@@ -504,11 +516,12 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  async function start(query:string,crashAfter?:number,givenKey?:string,runtime=loop,historySource?:{conversationId:string;runId:string;key:string}){const id=randomUUID(),conversationId=historySource?.conversationId??randomUUID(),turnId=randomUUID(),key=givenKey??randomBytes(32).toString("hex"),body:RuntimeTurnInput={query,conversationId,turnId,...(historySource?{previousTaskId:historySource.runId}:{}),history:[],config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:{filters:emptyFilters(),selection:null,caseId:null,citation:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"window-only"}}};
   const prepared=await runtime.prepare(id,body,key,research,historySource?{discoveryRunReference:{runId:historySource.runId,accessKey:historySource.key}}:undefined);assert.ok("kind" in prepared&&prepared.kind==="foreground");if(!("kind" in prepared)||prepared.kind!=="foreground")throw Error("prepare");
   await tasks.chat.admit(id,body,20,{threadId:conversationId,turnId,fingerprint:id},undefined,undefined,prepared.executorAuthority);
-  const originalCreate=tasks.operations.createInTransaction;let admitted=0;
-  if(crashAfter!==undefined)tasks.operations.createInTransaction=async(...args)=>{if(admitted++===crashAfter)throw Error("forced first/partial admission interruption");return originalCreate(...args);};
-  try{if(crashAfter===0)await assert.rejects(modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{})));
+  const originalCreate=tasks.operations.createInTransaction,originalHandoff=tasks.chat.handoffRuntimeActionInTransaction;let admitted=0;
+  if(crashAfter===-1)tasks.chat.handoffRuntimeActionInTransaction=async()=>{throw Error("forced before factor confirmation handoff");};
+  if(crashAfter!==undefined&&crashAfter>=0)tasks.operations.createInTransaction=async(...args)=>{if(admitted++===crashAfter)throw Error("forced first/partial admission interruption");return originalCreate(...args);};
+  try{if(crashAfter===0||crashAfter===-1)await assert.rejects(modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{})));
   else {const outcome=await modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{}));if(outcome.kind==="reply")await tasks.chat.finish(id,outcome.payload.error?"failed":"complete",outcome.payload);}}
-  finally{tasks.operations.createInTransaction=originalCreate;}
+  finally{tasks.operations.createInTransaction=originalCreate;tasks.chat.handoffRuntimeActionInTransaction=originalHandoff;}
   return {id,body,key};
  }
  await assert.rejects(start("a".repeat(64),undefined,"a".repeat(64)),/凭据/u);assert.equal(calls,0);
@@ -1175,7 +1188,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const v19Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
  delete process.env.ONEEARTH_R2_FACTOR_ROUTE_ENABLED;
  const v19=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v19Registry);
- async function driveRouted(id:string,runtime=v19){
+ async function driveRouted(id:string,runtime=v19,replay=false){
   for(let attempt=0;attempt<24&&!await tasks.terminal(id);attempt++){
    const task=await tasks.claim();
    if(!task){await new Promise(resolve=>setTimeout(resolve,50));continue;}
@@ -1205,6 +1218,11 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
      ()=>runtime.run(id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
     if(payload.constructor.name==="TaskParked")return;
     const outcome=payload as import("./task-store").Payload;
+    if(replay){
+     const resumed=await modelExecutionContext.run({role:"background",taskId:id,tasks},
+      ()=>runtime.run(id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
+     assert.deepEqual(resumed,payload);
+    }
     assert.equal(await tasks.finish(id,outcome.error?"failed":"complete",outcome),true);
    });
   }
@@ -1297,6 +1315,44 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    assert.ok(await driveRouted(continuation.id,v21));
   }
  }
+
+ process.env.ONEEARTH_R2_GROUNDED_FACTOR_ENABLED="true";
+ const v23Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_GROUNDED_FACTOR_ENABLED;
+ const v23=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v23Registry);
+ const recoveryStart:number=calls;
+ const interrupted=await start(needsNoClarification,-1,undefined,v23);
+ const beforeRecovery=(await db.query("SELECT ready,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[interrupted.id])).rows[0];
+ assert.equal(beforeRecovery.ready,false);
+ assert.equal(beforeRecovery.metadata.factorResolution.origin,"requested");
+ tasks.chat.release();
+ await waitForReleasedChatOwner(db);
+ await tasks.chat.acquire((id,body)=>v23.recoverPlanning(id,body));
+ assert.equal((await db.query("SELECT ready FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[interrupted.id])).rows[0].ready,true);
+ assert.ok(await driveRouted(interrupted.id,v23,true));
+ assert.equal(calls-recoveryStart,1);
+ for(const query of [needsNoClarification,unboundModelSelection,routedUnclear,compoundQuestion]){
+  const before:number=calls;
+  const active=await start(query,undefined,undefined,v23);
+  assert.equal(active.body.serverRuntimeAction?.binding.adapter.revision,groundedFactorRevision);
+  const hasStandalone=query===needsNoClarification||query===unboundModelSelection;
+  const terminal=hasStandalone?await driveRouted(active.id,v23,true):await tasks.terminal(active.id);
+  assert.ok(terminal?.result);
+  assert.equal(calls-before,1);
+  const {rows}=await db.query("SELECT decision,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
+  if(hasStandalone){
+   assert.deepEqual(rows.map(row=>row.decision.kind),["check_factor_transform","answer"]);
+   assert.deepEqual(rows[0].metadata.factorResolution,{schema:"standalone-factor.v1",origin:query===needsNoClarification?"requested":"unbound-factor"});
+   assert.equal(rows[0].decision.factor,query===needsNoClarification?"AirTemp_C":"dwell_time");
+   assert.equal(rows[1].metadata.factorResultPhase,0);
+   assert.match((terminal.result as {message:string}).message,/单因素对照[^]*相对主导/u);
+  }else{
+   assert.deepEqual(rows.map(row=>row.decision.kind),["clarify"]);
+   assert.equal(rows[0].metadata?.factorResolution,undefined);
+   assert.ok((await tasks.chat.agUiInterrupt(active.id))?.runtimeAction);
+  }
+ }
+
 
 
 });

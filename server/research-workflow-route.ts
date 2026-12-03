@@ -71,8 +71,52 @@ export function classifyResearchWorkflow(question:string):ResearchWorkflowRoute|
  return intentLanguage(question)?"factor-transform-required":undefined;
 }
 
-/** The delivery shortcut consumes one complete method question. For other
- * forms the action loop retains evidence acquisition and model synthesis. */
+export type StandaloneFactorQuestion={factor:string;transform:"scale"|"weight";comparison:Exclude<FactorComparisonTarget,"other">};
+
+/** Consume the complete method question before inferring any of its slots.
+ * Partial matches always leave the question in the model-and-evidence loop. */
+export function readStandaloneFactorQuestion(question:string):StandaloneFactorQuestion|undefined{
+ if(/[\r\n]/u.test(question))return;
+ const language=intentLanguage(question),text=question.normalize("NFKC").trim().replace(/\s+/gu," ").replace(/[。？！?!]+$/u,"");
+ let fields:Record<string,string>|undefined;
+ if(language==="zh"){
+  const aim="(?<output>分类|聚类|分组|划分|排名|排序|名次|先后次序)";
+  const unit="(?:量纲|单位|数值尺度|数量级|计分权重|权重)";
+  const term="(?<factor>[\\p{Script=Han}]{1,20}?)(?<intervention>(?:的)?"+unit+
+   "|(?:这个|这项|该)"+unit+"(?:相对|特别|较|很|过)?(?:大|小)的(?:变量|指标|特征|因素))";
+  const request="(?:请问\\s*)?(?:如何|怎样|怎么)(?:判断|发现|知道|检验|验证|确认)";
+  const result="(?:最后|最终|当前|这次|本次)?的?"+aim;
+  const clauses=text.split(/[，,]/u).map(clause=>clause.trim());
+  if(clauses.length>2)return;
+  if(clauses.length===2){
+   const subject=/^我(?:想|打算|准备|希望)(?:先)?(?:按指标)?(?:把|给|对)(?:同一批|一批|这些)?([\p{Script=Han}]{1,12}?)(?:分成(?:几|若干|多)类|分组|分类|排序|排个次序)$/u.exec(clauses[0])?.[1];
+   if(!subject||/(?:附件|材料|文件|原表|档案|实验|记录|手册|报告|论文)/u.test(subject)||
+      [...new Intl.Segmenter("zh",{granularity:"word"}).segment(subject)].filter(word=>word.isWordLike).length!==1)return;
+  }
+  const core=clauses.at(-1)!;
+  fields=new RegExp("^"+request+result+"(?:是否)?(?:主要)?(?:由|受)"+term+"(?:所)?(?:主导|决定|影响)$","u").exec(core)?.groups
+   ??new RegExp("^"+request+term+"(?:是否|会不会|能否)(?:主要|显著)?(?:影响|主导|改变|决定)"+result+"(?:结果)?$","u").exec(core)?.groups;
+ }else if(language==="en"){
+  const unit="(?<intervention>measurement units?|units?|numeric(?:al)? scale|scoring weight|weight)";
+  const aim="(?<output>cluster results?|clustering|grouping|partition|classification|ranking|ordering|rank positions)";
+  const request="(?:please tell me )?(?:(?:does|would|can|could|will)|how (?:can|could|do) i (?:tell|check|test) whether)";
+  fields=new RegExp("^"+request+" changing (?:the )?"+unit+" (?:of|for) (?<factor>[a-z][a-z0-9_-]*)"+
+   " (?:affect|change|influence|alter) (?:the )?(?:final |current )?"+aim+"$","iu").exec(text)?.groups;
+ }
+ if(!fields||!question.includes(fields.factor)||/[和与及或跟同并]/u.test(fields.factor)||
+    /^(?:it|this|that|they|these|those|former|latter|feature)$/iu.test(fields.factor)||
+    /^(?:其|它|这|那|该|此|前者|后者|上述|原有|所选|相关|某|任一|任意|一个|一种|其中)|(?:中的|里的|附件|来源|原表|记录|手册|报告|论文)/u.test(fields.factor)||
+    !groundedFactorName(fields.factor,question,undefined))return;
+ return {factor:fields.factor,transform:/权重|\bweight$/iu.test(fields.intervention)?"weight":"scale",
+  comparison:/^(?:分类|聚类|分组|划分|cluster|grouping|partition|classification)/iu.test(fields.output)?"partition":"ranking"};
+}
+
+export function groundedStandaloneFactorComparison(question:string,factor:string,transform:"scale"|"weight"):FactorComparisonTarget|undefined{
+ const matched=readStandaloneFactorQuestion(question);
+ if(matched?.factor===factor&&matched.transform===transform)return matched.comparison;
+}
+
+// Keep the V21 grammar for replaying existing V21 terminal checkpoints.
 export function methodOnlyFactorComparison(question:string,factor:string,transform:"scale"|"weight"):FactorComparisonTarget|undefined{
  if(/[\r\n]/u.test(question))return;
  const language=intentLanguage(question),text=normalized(question).replace(/[。？！?!]+$/u,"");

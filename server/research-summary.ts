@@ -58,9 +58,13 @@ export const factorCheckRevision="flash-structured.v17";
 export const evidenceBoundsRevision="flash-structured.v18";
 export const researchWorkflowRevision="flash-structured.v19";
 export const factorResultRevision="flash-structured.v21";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,factorResultRevision] as const;
+export const groundedFactorRevision="flash-structured.v23";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,factorResultRevision,groundedFactorRevision] as const;
+export function supportsFactorResult(revision:unknown){
+ return revision===factorResultRevision||revision===groundedFactorRevision;
+}
 export function supportsEvidenceBounds(revision:unknown){
- return revision===evidenceBoundsRevision||revision===researchWorkflowRevision||revision===factorResultRevision;
+ return revision===evidenceBoundsRevision||revision===researchWorkflowRevision||supportsFactorResult(revision);
 }
 export function supportsFactorCheck(revision:unknown){
  return revision===factorCheckRevision||supportsEvidenceBounds(revision);

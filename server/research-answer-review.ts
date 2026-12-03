@@ -1,7 +1,7 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
 import {isDeepStrictEqual} from "node:util";
-import {factorResultRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsEvidenceBounds,supportsFactorCheck,supportsResearchReview} from "./research-summary";
+import {supportsFactorResult,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsEvidenceBounds,supportsFactorCheck,supportsResearchReview} from "./research-summary";
 import {routedFactorEvidenceInstructions,routedFactorInstructions} from "./research-workflow-route";
 import {boundedFactorAuditFrameInstructions,factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
 import {boundedMechanismAuditInstructions,isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
@@ -66,13 +66,13 @@ export function boundFactorTransform(input:RuntimeActionAdapterInput,before=inpu
  if(!supportsFactorCheck(revision))return;
  for(const row of input.prior){
   if(row.phase>=before||row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
-  const request=readFactorTransform(row.decision,revision===factorResultRevision);
+  const request=readFactorTransform(row.decision,supportsFactorResult(revision));
   if(request)return {phase:row.phase,request};
  }
 }
 
 export function canAcquireAfterFactorCheck(input:RuntimeActionAdapterInput){
- if(input.binding.adapter.revision!==factorResultRevision||input.binding.researchWorkflow!=="factor-transform-required"||
+ if(!supportsFactorResult(input.binding.adapter.revision)||input.binding.researchWorkflow!=="factor-transform-required"||
     researchReviewStage(input)!=="audit")return false;
  const source=boundFactorTransform(input);
  return !!source&&!input.prior.some(row=>row.phase>source.phase&&row.ready===true&&row.decision?.kind==="operations"&&readBoundCataloguePriorInput(input,row));
@@ -238,7 +238,7 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
  const revision=input.binding.adapter.revision;
  const extended=supportsFactorCheck(revision),bounded=supportsEvidenceBounds(revision);
  const compact=supportsCompactResearchHandoff(input.binding.adapter.revision);
- const resultProposal=revision===factorResultRevision&&stage==="audit"&&
+ const resultProposal=supportsFactorResult(revision)&&stage==="audit"&&
   input.binding.researchWorkflow==="factor-transform-required"&&!boundFactorCheck(input);
  const correction=input.decisionCorrection?
   compact&&stage==="audit"&&!resultProposal?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
@@ -254,7 +254,7 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
     "\n若原问题还有明确的取证子任务，现可先提交一次获准且等待回执的 operations，收到回执后再填简报。"+routedFactorEvidenceInstructions:"");
   }
   else if(input.binding.researchWorkflow==="factor-transform-required"){
-   stageInstructions=routedFactorInstructions(revision===factorResultRevision);
+   stageInstructions=routedFactorInstructions(supportsFactorResult(revision));
   }
   else stageInstructions=(extended?factorCheckInstructions+(bounded?boundedMechanismAuditInstructions:mechanismAuditInstructions):"")+methodAuditInstructions;
  }else stageInstructions=compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat;

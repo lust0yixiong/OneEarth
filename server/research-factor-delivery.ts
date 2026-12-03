@@ -1,8 +1,8 @@
 import {boundFactorTransform} from "./research-answer-review";
-import {factorPlan,renderFactorResult,runFactorTransform} from "./research-factor-check";
+import {factorPlan,renderFactorResult,runFactorTransform,type FactorTransform} from "./research-factor-check";
 import {readCompactResearchHandoff} from "./research-handoff-skill";
-import {factorResultRevision} from "./research-summary";
-import {groundedFactorName,methodOnlyFactorComparison} from "./research-workflow-route";
+import {groundedFactorRevision,supportsFactorResult} from "./research-summary";
+import {groundedFactorName,groundedStandaloneFactorComparison,methodOnlyFactorComparison,readStandaloneFactorQuestion} from "./research-workflow-route";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 
 const comparisonNames={
@@ -13,19 +13,36 @@ const comparisonNames={
 const noOriginal="尚需原始对象与指标表、单位、进入决策前的变换顺序，以及可复跑的基线设置。";
 const factorLimit="单因素对照衡量指定改幅下的敏感性，不能从一次输出变化或不变推出相对主导。";
 
-export function runtimeFactorDelivery(input:RuntimeActionAdapterInput,hasOperations:boolean){
- if(input.binding.adapter.revision!==factorResultRevision||
-    input.binding.researchWorkflow!=="factor-transform-required"||input.decisionCorrection||hasOperations)return;
+function standaloneFactorBody(input:RuntimeActionAdapterInput,hasOperations:boolean){
+ if(!supportsFactorResult(input.binding.adapter.revision)||
+    input.binding.researchWorkflow!=="factor-transform-required"||input.humanAnswer!==undefined||hasOperations)return;
  const body=input.context.body,authorized=body?.serverExecutorInput;
- if(!body||input.humanAnswer!==undefined||
-    body.context.citation||body.context.attachedScope?.length||input.context.webTargets?.sources.length||
+ if(!body||body.context.citation||body.context.attachedScope?.length||input.context.webTargets?.sources.length||
     Object.keys(authorized?.selectedContext??{}).length||input.context.observationHistory?.length||
     authorized?.materials?.length||authorized?.priorCatalogueSources?.length||authorized?.researchContext)return;
+ return body;
+}
+
+export function resolveStandaloneFactorCheck(input:RuntimeActionAdapterInput,hasOperations:boolean):FactorTransform|undefined{
+ if(input.binding.adapter.revision!==groundedFactorRevision||boundFactorTransform(input))return;
+ const body=standaloneFactorBody(input,hasOperations);
+ const authorized=body?.serverExecutorInput;
+ if(!body||body.previousTaskId||authorized?.history?.length||authorized?.workspaceHistory?.length)return;
+ const request=readStandaloneFactorQuestion(body.query);
+ if(request)return {kind:"check_factor_transform",factor:request.factor,transform:request.transform,
+  from:1,to:0.5,delivery:{kind:"method-only",comparison:request.comparison}};
+}
+
+export function runtimeFactorDelivery(input:RuntimeActionAdapterInput,hasOperations:boolean){
+ if(input.decisionCorrection)return;
+ const body=standaloneFactorBody(input,hasOperations);
+ if(!body)return;
  const source=boundFactorTransform(input);
  const {request,phase}=source??{};
  if(phase!==input.phase-1||!request||request.delivery?.kind!=="method-only"||
     !groundedFactorName(request.factor,body.query,input.humanAnswer))return;
- const comparison=methodOnlyFactorComparison(body.query,request.factor,request.transform);
+ const verifyComparison=input.binding.adapter.revision===groundedFactorRevision?groundedStandaloneFactorComparison:methodOnlyFactorComparison;
+ const comparison=verifyComparison(body.query,request.factor,request.transform);
  if(!comparison||request.delivery.comparison!==comparison)return;
  const report=runFactorTransform(request);
  const plan=factorPlan(report,comparison);

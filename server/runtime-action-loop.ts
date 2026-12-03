@@ -1,6 +1,6 @@
-import {runtimeFactorDelivery} from "./research-factor-delivery";
+import {resolveStandaloneFactorCheck,runtimeFactorDelivery} from "./research-factor-delivery";
 import {boundFactorCheck,canAcquireAfterFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,factorResultRevision,researchWorkflowRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck} from "./research-summary";
+import {branchResearchRevisions,groundedFactorRevision,supportsFactorResult,researchWorkflowRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck} from "./research-summary";
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
@@ -23,7 +23,7 @@ import {isDeepStrictEqual} from "node:util";
 import type {RuntimeAction,RuntimeActionReceipt} from "../src/domain/runtime-action";
 import {validWorkspaceDiscoveryKey,readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import {createRuntimeActionRegistry,flashRuntimeActionAdapters,type RuntimeActionRegistry} from "./runtime-action-registry";
-import type {RuntimeActionAdapterInput,RuntimeActionAdapterResult,RuntimeActionPriorCall,RuntimeDecisionCorrection} from "./runtime-action-adapter-contract";
+import type {FactorClarificationOrigin,RuntimeActionAdapterInput,RuntimeActionAdapterResult,RuntimeActionPriorCall,RuntimeDecisionCorrection} from "./runtime-action-adapter-contract";
 import {verifyRuntimeExecutorSelectedContext,validateRuntimeExecutorInputs} from "./runtime-executor-input";
 import {spatialCoverageClient} from "./spatial-coverage-client";
 import {bindRuntimeDatasets,datasetFactReference,readRuntimePaperTableCitation} from "./runtime-dataset-input";
@@ -53,7 +53,14 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
- metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown};state:string;admission_recovery_deadline:string|null};
+ metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
+function assertFactorResolution(input:RuntimeActionAdapterInput,hasOperations:boolean,decision:RuntimeActionDecision,resolution:unknown){
+ if(resolution===undefined)return;
+ if(!resolution||typeof resolution!=="object"||!("schema" in resolution)||resolution.schema!=="standalone-factor.v1"||
+    !("origin" in resolution)||resolution.origin!=="requested"&&resolution.origin!=="unbound-factor"||
+    !isDeepStrictEqual(resolveStandaloneFactorCheck(input,hasOperations),decision))
+  throw new TaskConflict("已保存的因素识别无法按原问题复现。");
+}
 const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision);
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
@@ -314,7 +321,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const active=await actionSessionForRun(db,id);
    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))
     throw new TaskConflict("原执行器会话所有权已改变。");
-   const input={binding,context:active.context,phase,callId:"phase."+phase,receipts:[],prior};
+   const input={binding,context:active.context,phase,callId:"phase."+phase,receipts:[],prior,humanAnswer:body.serverRuntimeAction?.humanAnswer};
    const revision=binding.adapter.revision;
    if(isResearchReviewCheckpoint(decision)){
     const stage=researchReviewStage(input);
@@ -326,6 +333,12 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    }
    if(decision.kind==="check_factor_transform"&&(!supportsFactorCheck(revision)||researchReviewStage(input)!=="audit"||boundFactorCheck(input)))
     throw new TaskConflict("单因素检验与原核查阶段不符。");
+   if(decision.kind==="check_factor_transform"&&revision===groundedFactorRevision){
+    const {rows:[row]}=await db.query<{resolution:unknown}>(
+     "SELECT metadata->'factorResolution' AS resolution FROM runtime_action_calls WHERE session_id=$1 AND phase=$2 AND metadata ? 'factorResolution'",
+     [binding.sessionId,phase]);
+    assertFactorResolution(input,all.length>0,decision,row?.resolution);
+   }
    if(binding.researchWorkflow==="factor-transform-required"&&isResearchAuditRead(decision.kind)&&decision.kind!=="check_factor_transform"&&
       ordinaryResearchAuditReadsRemaining(input)===0)
     throw new TaskConflict("单因素必需的核对额度须保留。");
@@ -383,7 +396,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    }else if(decision.kind==="check_factor_transform"){
     if(supportsFactorCheck(revision)&&methodPlanning&&researchAuditReadsRemaining(adapterInput)>0&&
        (!routedFactor||groundedFactorName(decision.factor,originalQuestion,humanAnswer)&&
-        (revision!==factorResultRevision||decision.delivery)))return decision;
+        (!supportsFactorResult(revision)||decision.delivery)))return decision;
    }else if(decision.kind==="operations"&&canAcquireAfterFactorCheck(adapterInput)&&permittedFactorRouteOperations(decision)){
     return decision;
    }else if(methodPlanning&&routedFactor){
@@ -393,6 +406,16 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    }else if(!blind||reviewStage==="draft"||methodPlanning&&(decision.kind==="operations"||decision.kind==="clarify")||
      isResearchAuditRead(decision.kind)&&researchAuditReadsRemaining(adapterInput)>0)return decision;
    throw new RuntimeActionDecisionInvalid("科研复核决定不符合当前阶段或可用核对次数。","invalid-shape","decision-kind");
+  }
+  function adaptedDecision(result:RuntimeActionAdapterResult){
+   const decision=bindResearchReview(result.decision);
+   const origin=result.factorClarification;
+   const replacement=decision.kind==="clarify"&&(origin==="requested"||origin==="unbound-factor")?
+    resolveStandaloneFactorCheck(adapterInput,all.length>0):undefined;
+   return {
+    decision:replacement?bindResearchReview(replacement):decision,
+    metadata:{native:result.native,usage:result.usage,...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
+   };
   }
   // Only the runtime's typed capability refusal is a known phase outcome.
   // Keep the exact original input and native facts; an ordinary adapter error
@@ -455,6 +478,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(existing){
    if(Object.hasOwn(existing.metadata??{},"factorResultPhase"))throw new TaskConflict("原单因素答复的来源阶段已改变。");
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision){
+    assertFactorResolution(adapterInput,all.length>0,existing.decision,existing.metadata?.factorResolution);
     if(!isDeepStrictEqual(bindResearchReview(existing.decision),existing.decision))
      throw new TaskConflict("已保存的科研答复未通过复核阶段。");
     return existing.decision;
@@ -468,8 +492,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     throw error;
    }
    if(!recovered)return;
-   const decision=bindResearchReview(recovered.decision);
-   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,{native:recovered.native,usage:recovered.usage}]);});return decision;
+   const {decision,metadata}=adaptedDecision(recovered);
+   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,metadata]);});return decision;
   }
   if(!allowDispatch)return;
   const reserved=await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);const session=await actionSessionForRun(db,id);if(session?.session_id!==binding.sessionId)throw new TaskConflict("原模型会话已被领取。");return !!(await db.query("INSERT INTO runtime_action_calls(session_id,phase,input) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[binding.sessionId,phase,input])).rowCount;});
@@ -479,8 +503,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    await recordReplyStage(id,reviewStage&&reviewStage!=="draft"&&!methodPlanning?"finalizing-answer":"preparing-model");
    signal.throwIfAborted();
    const result=await adapter.decide(adapterInput,signal);signal.throwIfAborted();
-   const decision=bindResearchReview(result.decision);
-   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,{native:result.native,usage:result.usage}]);});
+   const {decision,metadata}=adaptedDecision(result);
+   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,metadata]);});
    await assertObservationContextGranted(context);
    return decision;
   }catch(error){
@@ -657,7 +681,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   }
   if(observationHistory.length)body.serverExecutorInput.selectedContext.observationHistory=observationHistory.map(({sourceRunId,sourceTurnId,operationId,stepId,evidence})=>({sourceRunId,sourceTurnId,...(operationId?{operationId}:{}),...(stepId?{stepId}:{}),evidence:modelObservationEvidence(evidence)}));
   validateRuntimeExecutorInputs(body,adapter.capabilities);
-  const workflow=revision===researchWorkflowRevision||revision===factorResultRevision?classifyResearchWorkflow(body.query):undefined;
+  const workflow=revision===researchWorkflowRevision||supportsFactorResult(revision)?classifyResearchWorkflow(body.query):undefined;
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
    ...(workflow?{researchWorkflow:workflow}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,methodOnlyFactorComparison,permittedFactorRouteOperations} from "./research-workflow-route";
+import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,groundedStandaloneFactorComparison,methodOnlyFactorComparison,permittedFactorRouteOperations,readStandaloneFactorQuestion} from "./research-workflow-route";
 
 test("numeric intervention and effect on the result route together without topic names",()=>{
  for(const question of [
@@ -102,4 +102,22 @@ test("pure method delivery consumes one complete question and fixes the requeste
   "如何判断坡度量纲是否主导分类，并给出校准历史？",
   "如何判断坡度量纲是否主导分类？附链接给我原参数表。",
  ])assert.equal(methodOnlyFactorComparison(question,"坡度","scale"),undefined,question);
+});
+
+
+test("standalone slots retain the original named factor, intervention and outcome",()=>{
+ assert.deepEqual(readStandaloneFactorQuestion("Would changing the units of AirTemp_C affect grouping?"),
+  {factor:"AirTemp_C",transform:"scale",comparison:"partition"});
+ assert.deepEqual(readStandaloneFactorQuestion("如何判断水温的计分权重是否主导分类？"),
+  {factor:"水温",transform:"weight",comparison:"partition"});
+ assert.equal(readStandaloneFactorQuestion("Would changing the units of it affect ranking?"),undefined);
+ for(const question of ["如何判断它的单位是否影响分组？","如何判断该指标的单位是否影响分组？",
+  "如何判断前者的权重是否影响排序？","如何判断附件中的水温单位是否影响分组？",
+  "如何判断某个指标的单位是否影响分组？","如何判断任一因素的单位是否影响分组？",
+  "如何判断某列的单位是否影响分组？"])
+  assert.equal(readStandaloneFactorQuestion(question),undefined,question);
+ const historical="Does changing the units of it affect ranking?";
+ assert.equal(methodOnlyFactorComparison(historical,"it","scale"),"ranking");
+ assert.equal(groundedStandaloneFactorComparison(historical,"it","scale"),undefined);
+ assert.equal(groundedStandaloneFactorComparison("Does changing the units of AirTemp_C affect ranking?","airtemp_c","scale"),undefined);
 });
