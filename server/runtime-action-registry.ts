@@ -35,6 +35,16 @@ function stripAnswerHeader(message:string){
  return text;
 }
 const dialogueRevision="flash-structured.v6";
+const currentFlashRevision="flash-structured.v7";
+const decisionFormatRules=`
+整份输出使用一个完整 JSON 对象，只选择一种 kind。需要查资料时直接返回获准的 operations，待结果到达再回答。简短追问只写与判断有关的已知和未知；搜集目录后的交接优先列出会改变下一步的数据及入口，需要逐项清单时再列明其余条目。
+科学判断要经得起一个反例：同一个现象如果也能由另一种机制产生，写明仍需如何区分。具体算法的工作机制、年份或适用条件要能定位到对应版本的材料。当前证据只支持一般原理时，给出一般判断和下一步可核实的条件。`;
+const decisionCorrectionInstructions=`
+上一阶段的回复格式未通过校验，该阶段没有受理任何操作。请依据当前问题、有效历史和已有回执重新选择下一步，只输出一个合法 JSON 对象。下面四种格式任选其一；示例文字和引用均应换成当前真实内容。需要实际寻源时提出相应操作，等待真实回执后再下结论。
+{"kind":"answer","message":"面向研究者的答复"}
+{"kind":"clarify","message":"要比较的是哪两个版本？"}
+{"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"本轮实际需要的公开材料"}}]}
+{"kind":"read_receipts","references":[{"phase":0,"operationIds":["00000000-0000-4000-8000-000000000001"]}]}`;
 const researchDialogueContract=`
 请作为持续参与本项研究的同事作答。根据本句要解决的问题选择直接回答、回查资料、比较或交接。用户改了条件时，指出哪项原判断随之改变，沿用仍然成立的约束。用户明确改做另一项研究时，另写新目标的笔记，剔除旧主题的判断；普通插问可以直接作答。authorized.researchMemory 是同分支先前答复的研究笔记，只供理解；给出来源、数字或实测结论仍须核原材料。发现冲突以最新用户更正和实际证据为准。
 简短确认先用一两句话直接作答，只补充会改变判断的依据或缺口。比较时围绕用户指定对象和维度；要求交接时归纳可用材料、已排除项及原因、关键缺口和可执行的下一步。把篇幅留给这次的问题。用户可见的正文使用来源名称和可理解的证据，不写执行器协议、内部批次编号或工具名。
@@ -66,7 +76,7 @@ JSON 动作由应用审核，无需调用供应商工具。提出动作或读回
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
 export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog()):RuntimeActionAdapter[]{
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
- const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(revision==="flash-structured.v4" || revision==="flash-structured.v5" || revision===dialogueRevision),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
+ const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,currentFlashRevision].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
  const requires:ModelRequirements={protocol:"responses",capability:"structured-text"};
  const lookup=(choice:ChatModel)=>configuredModelFor(catalog,"oneearth",choice);
@@ -77,11 +87,11 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
   return {model:target.modelId,providerMode:"structured-responses",modelServiceId:target.modelServiceId,modelRevision:target.revision};
  };
  return [{capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
-  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision].map(revision=>({capabilities:capabilities(revision),
-   ...(revision===dialogueRevision?{selection:{executorId:"oneearth" as const,requires}}:{}),
-   accepts:(choice:ChatModel)=>revision===dialogueRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
+  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,currentFlashRevision].map(revision=>({capabilities:capabilities(revision),
+   ...(revision===currentFlashRevision?{selection:{executorId:"oneearth" as const,requires}}:{}),
+   accepts:(choice:ChatModel)=>revision===currentFlashRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
    available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
-   const dialogue=revision===dialogueRevision;
+   const dialogue=revision===dialogueRevision || revision===currentFlashRevision;
    const acceptsMarkdown=dialogue || revision==="flash-structured.v5";
    const extended=acceptsMarkdown || revision==="flash-structured.v4";
    const instructions=acceptsMarkdown ? runtimeDecisionAuthority+"\n"+runtimeDecisionCapabilities : runtimeActionInstructions;
@@ -90,7 +100,9 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const receiptRequest=acceptsMarkdown ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
    let prompt:string;
    try{
-    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+
+    const currentRules=revision===currentFlashRevision
+     ?decisionFormatRules+(input.decisionCorrection?decisionCorrectionInstructions:""):"";
+    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+
      "\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
      "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(buildRuntimeActionPublicInput(input));
    }

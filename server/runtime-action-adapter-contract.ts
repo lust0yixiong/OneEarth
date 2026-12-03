@@ -14,8 +14,9 @@ export type RuntimeExecutorUsage={source:"fixed-loopback"|"provider-response"|"c
  invocationCount:number;requestCount?:number;inputBytes:number;inputTokens?:number;outputTokens?:number};
 export type RuntimeActionAdapterResult={decision:RuntimeActionDecision;native?:RuntimeNativeCallMetadata;usage?:RuntimeExecutorUsage};
 export type RuntimeActionPriorCall={phase:number;input:unknown;decision:RuntimeActionDecision|null;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
+export type RuntimeDecisionCorrection={previousPhase:number;reason:"invalid-json"|"invalid-shape"};
 export type RuntimeActionAdapterInput={binding:ExecutorBinding;context:RuntimeActionContext;phase:number;callId:string;
- receipts:RuntimeActionReceipt[];prior:RuntimeActionPriorCall[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown};
+ receipts:RuntimeActionReceipt[];prior:RuntimeActionPriorCall[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown;decisionCorrection?:RuntimeDecisionCorrection};
 export type RuntimeActionStopResult={state:"stopped"|"not-running"|"unconfirmed";mode:"local-process-group"|"abort-http";supplierCancellation:"unconfirmed"};
 export type RuntimeActionAdapter={
  capabilities:RuntimeExecutorCapabilities;

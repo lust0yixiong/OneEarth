@@ -39,3 +39,16 @@ test("the cancellation label reflects the observed remote outcome",()=>{
   assert.deepEqual(waiting,{runtimePhase:{phase:"waiting-executor"}});
   assert.deepEqual(mergeTaskLifecycle(waiting,{runtimePhase:{phase:"cancelled"}}),{runtimePhase:{phase:"cancelled"}});
  });
+
+
+test("new Chat wait stages restore from a confirmed task without reopening a terminal",()=>{
+  const waiting=readTaskLifecycle({runtimePhase:{phase:"preparing-model"}});
+  assert.deepEqual(waiting,{runtimePhase:{phase:"preparing-model"}});
+  const finalizing=readTaskLifecycle({runtimePhase:{phase:"finalizing-answer"}});
+  assert.deepEqual(finalizing,{runtimePhase:{phase:"finalizing-answer"}});
+  for(const phase of ["complete","failed","cancelled"] as const){
+    const finished={runtimePhase:{phase}};
+    assert.equal(mergeTaskLifecycle(finished,waiting!),finished);
+    assert.equal(mergeTaskLifecycle(finished,finalizing!),finished);
+  }
+});

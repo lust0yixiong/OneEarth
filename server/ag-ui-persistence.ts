@@ -55,6 +55,7 @@ export function agUiProgressStep(payload:Payload):NativeAgUiStep|undefined{
   if(name==="queued")return "research-queued";
   if(name==="executing")return "research-executing";
   if(name==="resuming")return "research-resuming";
+  if(name==="preparing-model"||name==="finalizing-answer")return name;
   if(name==="waiting-executor")return "executor-wait";
   if(name==="waiting-workspace")return "workspace-wait";
   if(name==="waiting-discovery")return operation==="read"?"source-read-wait":operation===undefined||operation==="discover"?"discovery-wait":undefined;

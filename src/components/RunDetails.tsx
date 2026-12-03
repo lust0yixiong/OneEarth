@@ -141,10 +141,12 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
     id:"search-"+i,kind:"tool" as const,name:r.engine+(r.cacheStoredAt?"（本地缓存）":""),input:r.query,status:r.status,error:r.error,
     output:r.status==="done"?JSON.stringify({returned:r.hits.length,total:r.total,hits:r.hits,warning:r.warning,cacheStoredAt:r.cacheStoredAt},null,2):undefined,
   }))];
-  const stages=trace?.stages?.length?trace.stages:stage && !researchProgress?[stage]:[];
+  const stages=trace?.stages?.length?trace.stages:stage && !researchProgress && !working?[stage]:[];
   const currentAction=working && !cancelling && researchProgress?.actions.slice().reverse().find(action=>action.status==="running");
   const elapsed=Math.max(0,Math.floor((now-(trace?.started||now))/1000));
-  if(!researchProgress && !working && !calls.length && !stages.length && !reasoning.length)return null;
+  if(!researchProgress && !calls.length && !stages.length && !reasoning.length && !trace?.findings?.length){
+    return working ? <><p className="oe-chat-wait-status" role="status">{processStatus ?? "正在处理本轮"}</p>{notices}</> : null;
+  }
   const findings=trace?.findings?.length ? <section className="oe-findings" aria-label="阶段发现" aria-live={working?"polite":"off"}>
     {trace.findings.map(f=><div key={f.id}>
       <p><strong>{f.source}</strong> · {f.summary}</p>
@@ -168,7 +170,7 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
     onOpenChange?.(expanded);
   }}>
     <summary><Clock3 size={14}/><span>{working || researchProgress ? "执行过程" : "思考过程"}</span>
-      {summary && <span className="oe-research-progress-summary" aria-live={currentAction?"off":undefined}>{summary}</span>}
+      {summary && <span className="oe-research-progress-summary" aria-live={working && !currentAction?"polite":undefined}>{summary}</span>}
       <ChevronDown size={13}/>
     </summary>
     {notices}

@@ -162,6 +162,25 @@ test("native HTTP streams only persisted lifecycle steps across park, recovery a
  const interrupted=await begin("no-checkpoint");await queued(interrupted);await claim(interrupted.id);await until(()=>interrupted.stream.frames.at(-1)?.stepName==="research-executing");await db.query("UPDATE runtime_tasks SET lease_until=0 WHERE id=$1",[interrupted.id]);await other.recoverInterrupted();await Promise.race([interrupted.stream.done,delay(1500).then(()=>assert.fail("failed original native stream remained open"))]);assertBalanced(interrupted.stream.frames);assert.equal(interrupted.stream.frames.at(-1).type,"RUN_ERROR");assert.equal(interrupted.stream.frames.at(-1).code,"worker_interrupted");assert.equal((await tasks.get(interrupted.id))?.status,"failed");assert.equal((await tasks.terminal(interrupted.id))?.code,"worker_interrupted");const ended=(await tasks.chat.agUiEvents(interrupted.id)).length;await other.recoverInterrupted();assert.equal((await tasks.chat.agUiEvents(interrupted.id)).length,ended);
  // Foreground-only replies retain the same native message and one closed STEP.
  const ordinary=await begin("reply");ordinary.control.release.resolve();await ordinary.stream.done;assertBalanced(ordinary.stream.frames);assert.ok(!ordinary.stream.frames.some(frame=>frame.type==="STATE_SNAPSHOT"));assert.equal((await getProgress(ordinary.id)).researchProgress,undefined);assert.deepEqual(ordinary.stream.frames.filter(frame=>frame.type.startsWith("STEP_")).map(frame=>[frame.type,frame.stepName]),[["STEP_STARTED","foreground"],["STEP_FINISHED","foreground"]]);
+ // New foreground stages are durable, survive status/replay, and close
+ // before a terminal. Using a waiting stage also must not resurrect a run.
+ const waiting=await begin("reply");
+ await tasks.chat.append(waiting.id,{runtimePhase:{phase:"preparing-model"}});
+ await tasks.chat.append(waiting.id,{runtimePhase:{phase:"preparing-model"},stage:"PRIVATE_WAIT"});
+ await until(()=>waiting.stream.frames.at(-1)?.stepName==="preparing-model");
+ assert.deepEqual((await getProgress(waiting.id)).runtimePhase,{phase:"preparing-model"});
+ await tasks.chat.append(waiting.id,{runtimePhase:{phase:"finalizing-answer"}});
+ await until(()=>waiting.stream.frames.at(-1)?.stepName==="finalizing-answer");
+ assert.deepEqual((await getProgress(waiting.id)).runtimePhase,{phase:"finalizing-answer"});
+ waiting.control.release.resolve();
+ await waiting.stream.done;
+ assertBalanced(waiting.stream.frames);
+ assert.deepEqual(waiting.stream.frames.filter(frame=>frame.type==="STEP_STARTED").map(frame=>frame.stepName),
+  ["foreground","preparing-model","finalizing-answer"]);
+ assert.deepEqual((await getProgress(waiting.id)).runtimePhase,{phase:"complete"});
+ const originalEnding=await tasks.chat.agUiEvents(waiting.id);
+ await tasks.chat.append(waiting.id,{runtimePhase:{phase:"preparing-model"}});
+ assert.deepEqual(await tasks.chat.agUiEvents(waiting.id),originalEnding);
  // Concurrent original runs retain independent phase slots and streams.
  const foreground=await begin("reply"),background=await begin();await queued(background);const parallel=await claim(background.id);await runtimeTaskLease.run(parallel.lease,()=>tasks.park!(background.id,{kind:"controlled-checkpoint"},Date.now()+10000,{runtimePhase:{phase:"waiting-discovery",operation:"read"}}));await until(()=>background.stream.frames.at(-1)?.stepName==="source-read-wait");assert.deepEqual(foreground.stream.frames.filter(frame=>frame.type.startsWith("STEP_")).map(frame=>[frame.type,frame.stepName]),[["STEP_STARTED","foreground"]]);foreground.control.release.resolve();await foreground.stream.done;await tasks.finish(background.id,"failed",{error:"PRIVATE_PARALLEL",code:"controlled_failure"});await background.stream.done;assertBalanced(foreground.stream.frames);assertBalanced(background.stream.frames);
  // Namespace compatibility: a legacy non-native task has no AG-UI run to
@@ -169,5 +188,5 @@ test("native HTTP streams only persisted lifecycle steps across park, recovery a
  const legacy=randomUUID();await tasks.submit(legacy,{query:"legacy controlled",conversationId:randomUUID(),turnId:randomUUID()});await claim(legacy);await tasks.finish(legacy,"complete",{result});assert.deepEqual(await tasks.chat.agUiEvents(legacy),[]);
  // Foreground interruption takes the original Chat finish transaction too.
  const interruptedChat=await begin("held");await native.close();await interruptedChat.stream.done;assertBalanced(interruptedChat.stream.frames);assert.equal(interruptedChat.stream.frames.at(-1).type,"RUN_ERROR");assert.equal((await tasks.get(interruptedChat.id))?.status,"failed");
- console.log(JSON.stringify({fixedSixNames:true,concurrentRunIsolation:true,foregroundInterruptionClosed:true,onlineParkedDiscoverAndRead:true,phaseDedupeAndReentry:true,sameRunAndTurn:true,expiredCheckpointResuming:true,staleFenceNoProgress:true,earlyInterruptionClosedStream:true,lateRemoteStopNoPublicFrames:true,businessLatestPreserved:true,models:0,externalRequests:0}));
+ console.log(JSON.stringify({fixedPublicNames:true,concurrentRunIsolation:true,foregroundInterruptionClosed:true,onlineParkedDiscoverAndRead:true,phaseDedupeAndReentry:true,sameRunAndTurn:true,expiredCheckpointResuming:true,staleFenceNoProgress:true,earlyInterruptionClosedStream:true,lateRemoteStopNoPublicFrames:true,businessLatestPreserved:true,models:0,externalRequests:0}));
 });

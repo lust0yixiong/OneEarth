@@ -504,6 +504,11 @@
   overflow-wrap: anywhere;
 }
 
+.oe-chat-wait-status {
+  margin:5px 0 10px;
+  color:var(--workbench-ink);
+  font-size:13px;
+}
 .oe-research-progress-summary {
   color:var(--workbench-secondary);
   font-size:11px;

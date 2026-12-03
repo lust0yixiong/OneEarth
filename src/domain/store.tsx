@@ -2528,7 +2528,7 @@ function useWorkspaceValue(initialState: State) {
         const progress = {
           onAccepted:()=>{
             if(!isCurrent() || entry.progress.accepted)return;
-            updateProgress({accepted:true,stage:"正在生成回答"});
+            updateProgress({accepted:true,stage:"已受理，正在准备"});
             workspaceAnchors.current.set(session,run.runId);
             if(!parentRun || !parentInterrupt || !resume)return;
             if(resume.status==="resolved" && !latest.current.messages.some(m=>m.id===run.turnId)){

@@ -41,6 +41,8 @@ type WorkspaceConflict = {workspaceConflict:true; pendingRuns:string[]};
 type PublicStepProgress = {phase:ChatPhase;runtimePhase:RuntimePhase};
 const publicStepProgress:Record<NativeAgUiStep,PublicStepProgress> = {
   foreground:{phase:"foreground",runtimePhase:{phase:"executing"}},
+  "preparing-model":{phase:"foreground",runtimePhase:{phase:"preparing-model"}},
+  "finalizing-answer":{phase:"foreground",runtimePhase:{phase:"finalizing-answer"}},
   "research-queued":{phase:"research",runtimePhase:{phase:"queued"}},
   "research-executing":{phase:"research",runtimePhase:{phase:"executing"}},
   "discovery-wait":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"discover"}},

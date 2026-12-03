@@ -1,3 +1,4 @@
+import {nativeAgUiStepLabels} from "../domain/native-agui-progress";
 import {CatalogueResultCard} from "./CatalogueResultCard";
 import {WorkspaceActionHistoryPanel} from "./WorkspaceActionHistoryPanel";
 import {answerDeliveryLabel} from "../domain/research-delivery";
@@ -188,7 +189,8 @@ function ResearchRows({ message }: { message: Message }) {
   return message.answerNotes ? <details className="chat-role"><summary>查看研究需求与候选资料 <ChevronDown size={12}/></summary>{content}</details> : content;
 }
 const runtimePhaseLabels={
-  queued:"等待执行",executing:"正在执行","waiting-discovery":"等待资料发现","waiting-workspace":"等待原页面确认","waiting-executor":"模型原结果待核实，可取消本轮",resuming:"接续执行",
+  queued:"等待执行",executing:"正在执行","preparing-model":nativeAgUiStepLabels["preparing-model"],
+  "finalizing-answer":nativeAgUiStepLabels["finalizing-answer"],"waiting-discovery":"等待资料发现","waiting-workspace":"等待原页面确认","waiting-executor":"模型原结果待核实，可取消本轮",resuming:"接续执行",
   "cancel-pending":"正在取消本地任务",complete:"本轮已完成",failed:"本轮执行未完成",cancelled:"本地任务已取消",
 } as const;
 function runtimePhaseLabel(phase:NonNullable<TaskLifecycle["runtimePhase"]>){
@@ -586,7 +588,9 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
     const question=s.messages.find(message=>message.id===chat.userMessageId);
     const phase=chat.taskLifecycle?.runtimePhase;
     const cancelling=chat.cancelling || phase?.phase==="cancel-pending";
-    const processStatus=cancelling ? "正在取消本轮" : phase ? runtimePhaseLabel(phase) : "等待执行";
+    const processStatus=cancelling ? "正在取消本轮"
+      : chat.accepted && (!phase || phase.phase==="executing" && chat.phase==="foreground") ? nativeAgUiStepLabels.foreground
+      : phase ? runtimePhaseLabel(phase) : "正在确认本轮状态";
     append(<article className="message chat-reply-pending" id={"message-"+chat.id} key={chat.id}
       data-chat-id={chat.id} data-chat-phase={chat.phase} data-runtime-phase={chat.taskLifecycle?.runtimePhase?.phase} data-reply-to={chat.userMessageId}>
       <small className="answer-author"><AnswerAuthor/></small>

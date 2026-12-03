@@ -1,6 +1,8 @@
 /** Stable names in the public AG-UI progress projection. */
 export const nativeAgUiStepLabels = {
-  foreground: "正在理解问题",
+  foreground: "已受理，正在准备",
+  "preparing-model": "正在准备或等待模型答复",
+  "finalizing-answer": "正在整理答复",
   "research-queued": "研究任务已排队",
   "research-executing": "正在执行研究",
   "discovery-wait": "正在等待发现服务",

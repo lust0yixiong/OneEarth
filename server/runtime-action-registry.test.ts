@@ -28,7 +28,7 @@ test("independent model directory routes across executors by protocol and capabi
   ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
  const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
   model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
- const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v6")[0];
+ const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v7")[0];
  const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
   capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
   selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
@@ -79,14 +79,14 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const catalog=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"});
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,catalog),catalog);
  const config=registry.configForSelection({executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"});
- assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v6");
+ assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v7");
  const original=input();
- async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6",output:string){
+ async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
   fixedOutput=output;
   const binding={...original.binding,config,adapter:{kind:"codex" as const,id:"flash-structured",revision}};
   const adapter=registry.resolve(binding);
   assert.ok(adapter);
-  const value=await adapter.decide({...original,binding:{...binding,adapter:{...binding.adapter,metadata:adapter.bindingMetadata?.(config)}}},AbortSignal.timeout(3000));
+  const value=await adapter.decide({...original,decisionCorrection,binding:{...binding,adapter:{...binding.adapter,metadata:adapter.bindingMetadata?.(config)}}},AbortSignal.timeout(3000));
   return value.decision;
  }
  const v4="flash-structured.v4",v5="flash-structured.v5";
@@ -126,6 +126,19 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  await assert.rejects(decide(v5,JSON.stringify(draft)),{code:"EXECUTOR_DECISION_INVALID"});
  await assert.rejects(decide(v6,JSON.stringify({...action,researchSummary:summary})),{code:"EXECUTOR_DECISION_INVALID"});
  assert.deepEqual(await decide(v6,heading+"\n\n"+example),{kind:"answer",message:example});
+ const v7="flash-structured.v7";
+ const corrected={previousPhase:1,reason:"invalid-json"} as const;
+ const lastPrompt=()=>{
+  const request=wires.at(-1);
+  assert.ok(request);
+  return request.input[1].content[0].text;
+ };
+ assert.deepEqual(await decide(v7,JSON.stringify(draft)),{kind:"answer",message:"现有记录不足以配对。",researchSummary:summary});
+ assert.doesNotMatch(lastPrompt(),/上一阶段的回复格式未通过校验/u);
+ assert.equal((await decide(v7,JSON.stringify(action),corrected)).kind,"operations");
+ assert.match(lastPrompt(),/上一阶段的回复格式未通过校验/u);
+ assert.equal((await decide(v6,JSON.stringify(action),corrected)).kind,"operations");
+ assert.doesNotMatch(lastPrompt(),/上一阶段的回复格式未通过校验/u);
  // V4 instructions captured from 284e3da through the same fixed Responses transport.
  assert.equal(createHash("sha256").update(prompts[2]).digest("hex"),"323026559b70d91e61f039ed3497a31d4e33a7f12a63fa1446664cc4a545ac9e");
 });

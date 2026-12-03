@@ -165,7 +165,7 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
     AND latest.decision->>'kind'='answer' AND latest.decision ? 'researchSummary'
     AND latest.decision->>'message'=ending.terminal#>>'{result,message}'
   ) memory ON COALESCE(worker.status,chat.status)='complete'
-   AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}'='flash-structured.v6'
+   AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}' IN ('flash-structured.v6','flash-structured.v7')
    AND ending.terminal->'runtimeActionSession'='true'::jsonb AND NOT(ending.terminal ? 'error')
    AND ending.terminal#>'{result,clarification}' IS DISTINCT FROM 'true'::jsonb
   WHERE saved.body->>'conversationId'=source.conversation_id::text AND saved.body->>'turnId'=source.turn_id::text

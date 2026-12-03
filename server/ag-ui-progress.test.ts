@@ -9,6 +9,8 @@ test("public progress accepts only original bounded lifecycle fields and fixed s
   [{chatPhase:"foreground"},"foreground"],
   [{runtimePhase:{phase:"queued"},chatPhase:"research"},"research-queued"],
   [{runtimePhase:{phase:"executing"}},"research-executing"],
+  [{runtimePhase:{phase:"preparing-model"}},"preparing-model"],
+  [{runtimePhase:{phase:"finalizing-answer"}},"finalizing-answer"],
   [{runtimePhase:{phase:"waiting-discovery"}},"discovery-wait"],
   [{runtimePhase:{phase:"waiting-discovery",operation:"discover"}},"discovery-wait"],
   [{runtimePhase:{phase:"waiting-discovery",operation:"read"}},"source-read-wait"],

@@ -77,7 +77,16 @@ data: {"type":"RUN_FINISHED","threadId":"ebd75d0c-0e40-45e9-93bc-1864defb33d0","
 
 先用 `RUN_STARTED` 绑定请求身份，再按同一 `messageId` 拼接正文 `delta`。正常完成时，`TEXT_MESSAGE_END` 闭合正文，`RUN_FINISHED.result.oneearth.response.message` 给出同字终稿。一部分进度和错误事件没有 `runId`，从已绑定的连接归属到原运行。部分模型和执行路径会在终结前一次性发正文。普通成功可省略 `outcome`。`cancelled`、`interrupt`，以及带待办地图工具的 `success` 以实际 `outcome` 区分。
 
-研究运行还可收到 `STEP_STARTED` / `STEP_FINISHED`，以及如下 `STATE_SNAPSHOT`。只接受同一运行、更新的 `revision`。研究动作、交付质量与正文有各自字段。收到正常业务终态后，仍需查看 `response.answerDelivery` 的 `partial` 或 `unavailable`，以及终稿所附的来源引用。
+普通 Chat 和研究运行都可收到 `STEP_STARTED` / `STEP_FINISHED`。Chat 按原运行持久保存的事实显示当前步骤。
+
+| 标准步骤 | 工作台提示 | 依据 |
+| --- | --- | --- |
+| `foreground` | 已受理，正在准备 | 原 Chat 受理事务已提交。 |
+| `preparing-model` | 正在准备或等待模型答复 | 此次原模型阶段已持久登记，开始准备调用。该状态本身不确认供应商已接收请求。 |
+| `discovery-wait` / `source-read-wait` | 等待资料发现 / 等待读取资料 | 原任务已经进入发现或来源读取等待。 |
+| `finalizing-answer` | 正在整理答复 | 原执行器答复决策已保存，运行时正在校验和交付终稿。 |
+
+研究运行还可收到如下 `STATE_SNAPSHOT`。只接受同一运行、更新的 `revision`。研究动作、交付质量与正文有各自字段。收到正常业务终态后，仍需查看 `response.answerDelivery` 的 `partial` 或 `unavailable`，以及终稿所附的来源引用。
 
 ```text
 data: {"type":"STATE_SNAPSHOT","snapshot":{"oneearth":{"researchProgress":{"version":1,"runId":"a6de3ccc-5532-43ca-a794-d62f99749cf5","revision":2,"actions":[{"id":"source-paper-1","order":1,"area":"literature","status":"running","topic":"地质填图"}]}}}}
@@ -88,7 +97,7 @@ data: {"type":"STATE_SNAPSHOT","snapshot":{"oneearth":{"researchProgress":{"vers
 
 ## 原任务恢复、取消和追问
 
-SSE 在收到终态之前断开时，按原 ID 读取状态。状态为 `queued` 或 `running` 时可继续查询。终态出现后读取原档，并核对 `id`、`conversationId`、`turnId`。归档只有在存在可交付的记录时才返回 200，失败或取消也可能只有状态而无归档。状态和归档都可能有顶层 `researchProgress`。断流或退出 `curl` 只结束当前连接，恢复流程使用 GET。明确取消才发送 DELETE，可从另一个终端执行，令 `base` 和 `run_id` 指向原运行。
+SSE 在收到终态之前断开时，按原 ID 读取状态。状态为 `queued` 或 `running` 时可继续查询，已保存的 `runtimePhase.phase` 用于恢复等待提示。其中 `waiting-executor` 表示原模型结果待核实，可以明确取消。已终止的运行直接按终态处理。终态出现后读取原档，并核对 `id`、`conversationId`、`turnId`。归档只有在存在可交付的记录时才返回 200，失败或取消也可能只有状态而无归档。状态和归档都可能有顶层 `researchProgress`。断流或退出 `curl` 只结束当前连接，恢复流程使用 GET。明确取消才发送 DELETE，可从另一个终端执行，令 `base` 和 `run_id` 指向原运行。
 
 ```sh
 curl -sS -i "$base/api/tasks/$run_id"
