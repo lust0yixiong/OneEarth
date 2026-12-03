@@ -1,7 +1,8 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
 import {isDeepStrictEqual} from "node:util";
-import {evidenceBoundsRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsFactorCheck,supportsResearchReview} from "./research-summary";
+import {supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsEvidenceBounds,supportsFactorCheck,supportsResearchReview} from "./research-summary";
+import {routedFactorInstructions} from "./research-workflow-route";
 import {boundedFactorAuditFrameInstructions,factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
 import {boundedMechanismAuditInstructions,isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
 import {compactOrdinaryAnswerEvidenceInstructions,compactResearchHandoffSchema} from "./research-handoff-skill";
@@ -49,6 +50,7 @@ export function boundMethodAudit(input:RuntimeActionAdapterInput){
  for(const row of input.prior){
   if(row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
   const audit=readResearchAudit(row.decision,true,supportsFactorCheck(revision));
+  if(input.binding.researchWorkflow==="factor-transform-required"&&audit?.brief.method.kind!=="factor_attribution")continue;
   if(audit?.brief.method.kind==="factor_attribution"&&!isDeepStrictEqual(audit.brief.method.report,boundFactorCheck(input,row.phase)))continue;
   if(audit)return audit;
  }
@@ -73,6 +75,11 @@ export function researchAuditReadsRemaining(input:RuntimeActionAdapterInput){
  const firstPhase=supportsAuditedResearchMethod(input.binding.adapter.revision)?-1:draft?.phase;
  return researchAuditReadLimit-(firstPhase===undefined?0:input.prior.filter(row=>row.phase>firstPhase&&row.ready===true&&
   isResearchAuditRead(row.decision?.kind)&&readBoundCataloguePriorInput(input,row)).length);
+}
+export function ordinaryResearchAuditReadsRemaining(input:RuntimeActionAdapterInput){
+ const remaining=researchAuditReadsRemaining(input);
+ const mustReserve=input.binding.researchWorkflow==="factor-transform-required"&&!boundFactorCheck(input);
+ return Math.max(0,remaining-(mustReserve?1:0));
 }
 function objectWithKeys(value:unknown,keys:string[]):value is Record<string,unknown>{
  return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
@@ -106,7 +113,8 @@ export function readResearchAudit(value:unknown,methodOnly=false,allowAdditional
 export function readUnanchoredMethodAudit(raw:string,input:RuntimeActionAdapterInput){
  const extended=supportsFactorCheck(input.binding.adapter.revision);
  const report=boundFactorCheck(input);
- const additional=extended?readAdditionalAuditFrame(raw,report,input.binding.adapter.revision===evidenceBoundsRevision):undefined;
+ if(input.binding.researchWorkflow==="factor-transform-required"&&!report)return;
+ const additional=extended?readAdditionalAuditFrame(raw,report,supportsEvidenceBounds(input.binding.adapter.revision)):undefined;
  return readResearchAudit(additional??(report?undefined:readMethodAuditFrame(raw)),true,extended);
 }
 
@@ -212,9 +220,10 @@ const versionedProductFinalInstructions=`
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
  const remaining=researchAuditReadsRemaining(input);
+ const ordinaryRemaining=ordinaryResearchAuditReadsRemaining(input);
  const auditedMethod=supportsAuditedResearchMethod(input.binding.adapter.revision);
  const revision=input.binding.adapter.revision;
- const extended=supportsFactorCheck(revision),bounded=revision===evidenceBoundsRevision;
+ const extended=supportsFactorCheck(revision),bounded=supportsEvidenceBounds(revision);
  const compact=supportsCompactResearchHandoff(input.binding.adapter.revision);
  const correction=input.decisionCorrection?
   compact&&stage==="audit"?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
@@ -226,16 +235,20 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
   blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
  else if(auditedMethod){
   if(boundFactorCheck(input))stageInstructions=bounded?boundedFactorAuditFrameInstructions:factorAuditFrameInstructions;
+  else if(input.binding.researchWorkflow==="factor-transform-required")stageInstructions=routedFactorInstructions;
   else stageInstructions=(extended?factorCheckInstructions+(bounded?boundedMechanismAuditInstructions:mechanismAuditInstructions):"")+methodAuditInstructions;
  }else stageInstructions=compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat;
- const reads=remaining>0?`
+ const reads=ordinaryRemaining>0?`
 仅当原输入不足以核关键判断时，可提交以下一种只读决定。回执、版本与段落编号取服务端已给出的原引用。
 {"kind":"read_receipts","references":[{"phase":0,"operationIds":["对应原回执的操作编号"]}]}
 {"kind":"read_research_history","version":"获准历史版本","paragraphs":[1]}
 {"kind":"calculate_example","operation":"arithmetic","arguments":"{\\"expression\\":\\"(2+4+9)/3\\"}"}
 回读原回执用 prior.receiptSummaries.originalReference，结果见 requestedReceipts。回读历史用 authorized.researchArchiveIndex，限两段。示例核算另支持 normalizeCompare、classify 和 rankReversalExample。历史和核算结果见 researchCheck；核算只说明示例。工具结果返回后继续当前阶段。
 `:"";
- return correction+stageInstructions+`当前共余 ${remaining} 次核对读取或核算。\n`+reads;
+ const quota=stage==="audit"&&input.binding.researchWorkflow==="factor-transform-required"&&!boundFactorCheck(input)?
+  `当前普通核对额度为 ${ordinaryRemaining} 次；另保留 1 次给本轮必需的单因素核对。\n`:
+  `当前共余 ${remaining} 次核对读取或核算。\n`;
+ return correction+stageInstructions+quota+reads;
 }
 
 export const finalReviewInstructions=`

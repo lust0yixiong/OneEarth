@@ -5,8 +5,9 @@ import type {ChatModel} from "../src/domain/chat-model";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import type {OperationWait,RuntimeOperation} from "./runtime-operations";
 import type {Payload} from "./task-store";
+import type {ResearchWorkflowRoute} from "./research-workflow-route";
 
-export type ExecutorBinding={version:2;originRunId:string;originTurnId:string;sessionId:string;conversationId:string;adapter:{kind:ChatModel["executor"];id?:string;revision:string;metadata?:Record<string,string>};config:ChatModel;budgetOwnerId:string;capabilities:RuntimeActionCapability[]};
+export type ExecutorBinding={version:2;originRunId:string;originTurnId:string;sessionId:string;conversationId:string;adapter:{kind:ChatModel["executor"];id?:string;revision:string;metadata?:Record<string,string>};config:ChatModel;budgetOwnerId:string;capabilities:RuntimeActionCapability[];researchWorkflow?:ResearchWorkflowRoute};
 export type RuntimeActionContext={operationId:string;stepId:string;conversationId:string;actionId:string;accessHash:string;request?:unknown;confirmed:boolean;
  originRunId?:string;turnId?:string;body?:RuntimeTurnInput;pageHash?:string;executorBinding?:ExecutorBinding;
  frozen:{researchRevision:number;scope?:unknown};

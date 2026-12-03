@@ -1,6 +1,6 @@
-import {blindResearchReviewPrompt,boundFactorCheck,boundMethodAudit,draftReviewInstructions,finalReviewInstructions,isResearchAuditRead,parseResearchReviewOutput,readLabelledResearchAudit,readResearchAnswerReview,readResearchAudit,readUnanchoredMethodAudit,researchReviewStage} from "./research-answer-review";
+import {blindResearchReviewPrompt,boundFactorCheck,boundMethodAudit,draftReviewInstructions,finalReviewInstructions,isResearchAuditRead,ordinaryResearchAuditReadsRemaining,parseResearchReviewOutput,readLabelledResearchAudit,readResearchAnswerReview,readResearchAudit,readUnanchoredMethodAudit,researchReviewStage} from "./research-answer-review";
 import {researchCheckInstructions} from "./runtime-research-check";
-import {executorAnswer} from "./product-executor";
+import {executorAnswer,readProductExecutorDecision} from "./product-executor";
 import {acceptsRuntimeModel,configuredModelFor,loadRuntimeModelCatalog,type ModelRequirements,type RuntimeModel,type RuntimeModelCatalog} from "./runtime-model-catalog";
 import {modelCredentialIssue,userModelServiceId} from "../src/domain/user-model-profile";
 import {chatExecutorLabels,type ChatExecutorSelection} from "../src/domain/chat-executor-selection";
@@ -13,11 +13,12 @@ import {originalResearchEvidenceInstructions,runtimeResearchEvidenceInstructions
 import {buildRuntimeActionPublicInput,type RuntimeActionPublicInput} from "./runtime-action-public-input";
 import {renderEvidenceHandoff,renderResearchHandoff,researchHandoffInstructions} from "./research-handoff-answer";
 import {attachResearchEvidence,compactResearchHandoffSkill,readCompactResearchHandoff,readResearchHandoff,readResearchHandoffV10,researchHandoffSkill,researchHandoffV10Skill,researchHandoffV11Skill,researchHandoffV12Skill,researchHandoffV10Example} from "./research-handoff-skill";
-import {auditedMethodRevision,branchResearchRevisions,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,researchBlindAuditRevision,researchReviewRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsEvidenceContinuity,supportsFactorCheck,supportsBranchResearch,workPlanResearchRevision} from "./research-summary";
+import {auditedMethodRevision,branchResearchRevisions,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsEvidenceBounds,supportsEvidenceContinuity,supportsFactorCheck,supportsBranchResearch,workPlanResearchRevision} from "./research-summary";
 import {readAuditedMethodSources,renderAuditedMethod} from "./research-method-audit";
 import {isAdditionalAuditMethod} from "./research-applicability-audit";
 import {matchesVersionedProductReading,projectResearchEvidence} from "./research-handoff-evidence";
 import {publicResearchLanguage} from "./public-research-language";
+import {factorClarificationQuestion,factorRouteCapabilities,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import {assertModelContextSafe} from "./model-context-safety";
 import {createModelExecutor} from "./executor";
 import {authorizedFlashApi} from "./flash-api";
@@ -93,8 +94,8 @@ JSON 动作由应用审核，无需调用供应商工具。提出动作或读回
 const methodPlanningInstructions=flashActionExamplesAndRules.replace("材料不足时可用 answer 交付已知事实、缺失字段、可查入口和当前能做的步骤。","")+
  extendedActionGuidance+"\n只有当前还需要且已授权的取材或澄清才提交对应 JSON 决定。现有回执足以核对或可界定缺口时，直接提交方法简报。";
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
-export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog(),reviewEnabled=process.env.ONEEARTH_R2_REVIEW_ENABLED==="true",blindAuditEnabled=process.env.ONEEARTH_R2_BLIND_AUDIT_ENABLED==="true",compactHandoffEnabled=process.env.ONEEARTH_R2_COMPACT_HANDOFF_ENABLED==="true",auditedMethodEnabled=process.env.ONEEARTH_R2_AUDITED_METHOD_ENABLED==="true",factorCheckEnabled=process.env.ONEEARTH_R2_FACTOR_CHECK_ENABLED==="true",evidenceBoundsEnabled=process.env.ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED==="true"):RuntimeActionAdapter[]{
- const currentFlashRevision=evidenceBoundsEnabled?evidenceBoundsRevision:factorCheckEnabled?factorCheckRevision:auditedMethodEnabled?auditedMethodRevision:compactHandoffEnabled?compactResearchHandoffRevision:
+export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog(),reviewEnabled=process.env.ONEEARTH_R2_REVIEW_ENABLED==="true",blindAuditEnabled=process.env.ONEEARTH_R2_BLIND_AUDIT_ENABLED==="true",compactHandoffEnabled=process.env.ONEEARTH_R2_COMPACT_HANDOFF_ENABLED==="true",auditedMethodEnabled=process.env.ONEEARTH_R2_AUDITED_METHOD_ENABLED==="true",factorCheckEnabled=process.env.ONEEARTH_R2_FACTOR_CHECK_ENABLED==="true",evidenceBoundsEnabled=process.env.ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED==="true",factorRouteEnabled=process.env.ONEEARTH_R2_FACTOR_ROUTE_ENABLED==="true"):RuntimeActionAdapter[]{
+ const currentFlashRevision=factorRouteEnabled?researchWorkflowRevision:evidenceBoundsEnabled?evidenceBoundsRevision:factorCheckEnabled?factorCheckRevision:auditedMethodEnabled?auditedMethodRevision:compactHandoffEnabled?compactResearchHandoffRevision:
   blindAuditEnabled?researchBlindAuditRevision:reviewEnabled?researchReviewRevision:evidenceContinuityRevision;
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
  const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,...branchResearchRevisions].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
@@ -131,18 +132,26 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const reviewStage=researchReviewStage(input);
    const blindStage=supportsBlindResearchAudit(revision)&&(reviewStage==="audit"||reviewStage==="review")?reviewStage:undefined;
    const methodPlanning=auditedMethod&&blindStage==="audit"&&!boundFactorCheck(input);
-   const factorAllowed=methodPlanning&&supportsFactorCheck(revision),boundedEvidence=revision===evidenceBoundsRevision;
+   const routedFactor=input.binding.researchWorkflow==="factor-transform-required";
+   const originalQuestion=input.context.body?.query??"";
+   const factorClarification=()=>{
+    const decision=readProductExecutorDecision(JSON.stringify({kind:"clarify",message:factorClarificationQuestion(originalQuestion)}));
+    if(decision.kind!=="clarify")throw new TaskConflict("无法建立单因素澄清。");
+    return decision;
+   };
+   const factorAllowed=methodPlanning&&supportsFactorCheck(revision),boundedEvidence=supportsEvidenceBounds(revision);
    const reviewInstructions=reviewStage==="review"?finalReviewInstructions:reviewStage==="draft"?draftReviewInstructions:"";
    try{
     publicInput=buildRuntimeActionPublicInput(input,reviewStage==="audit");
     if(blindStage&&!methodPlanning)publicInput.capabilities=[];
+    else if(routedFactor)publicInput.capabilities=publicInput.capabilities.filter(capability=>factorRouteCapabilities.includes(capability));
     if(research)evidence=projectResearchEvidence(publicInput);
     const correctionInstructions=compactHandoff?"\n上一阶段的回复格式未通过校验。请依据当前回执和下文对应格式重新提交一个 JSON 对象。\n":
      research?researchHandoffV10Correction:handoff?handoffCorrectionInstructions:decisionCorrectionInstructions;
     const currentRules=correctable?decisionFormatRules+(input.decisionCorrection?correctionInstructions:""):"";
     const serialized=JSON.stringify(evidence?{...publicInput,researchEvidence:evidence.prompt}:publicInput);
     if(evidence)assertModelContextSafe(serialized);
-    const phaseInstructions=blindStage?runtimeDecisionAuthority+(methodPlanning?"\n"+runtimeDecisionCapabilities+methodPlanningInstructions:"")+
+    const phaseInstructions=blindStage?runtimeDecisionAuthority+(methodPlanning&&!routedFactor?"\n"+runtimeDecisionCapabilities+methodPlanningInstructions:"")+
      blindResearchReviewPrompt(blindStage,input):
      instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded&&!compactHandoff?researchHandoffInstructions:"")+handoffSkill+(continuity?researchCheckInstructions:"")+
      "\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
@@ -185,8 +194,13 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
     if(value===undefined&&!compactHandoff)throw new RuntimeActionDecisionInvalid("科研核查结果必须是 JSON。","invalid-json");
     const audit=compactHandoff?undefined:readResearchAudit(value);
     if(audit)return {decision:audit};
+    if(routedFactor&&methodPlanning&&value&&typeof value==="object"&&"kind" in value&&value.kind==="clarify_factor_transform"&&Object.keys(value).length===1)
+     return {decision:factorClarification()};
+    if(routedFactor&&methodPlanning&&value&&typeof value==="object"&&"kind" in value&&isResearchAuditRead(value.kind)&&
+       value.kind!=="check_factor_transform"&&ordinaryResearchAuditReadsRemaining(input)===0)
+     throw new RuntimeActionDecisionInvalid("请保留原核对额度用于当前必需的单因素工具。","invalid-shape","decision-kind");
     if(!value||typeof value!=="object"||!("kind" in value)||
-       !isResearchAuditRead(value.kind)&&!(methodPlanning&&(value.kind==="operations"||value.kind==="clarify")))
+       !isResearchAuditRead(value.kind)&&!(methodPlanning&&(value.kind==="operations"||!routedFactor&&value.kind==="clarify")))
      throw new RuntimeActionDecisionInvalid("科研核查必须提交独立检查记录或提出只读核对。","invalid-shape","decision-kind");
    }
    const sealed=auditedMethod?boundMethodAudit(input):undefined;
@@ -209,6 +223,10 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
     }},evidenceRecords,retainedFindingIds??new Set(),publicInput.catalogueFacts);
    }else decision=readRuntimeActionDecision(reviewed?.raw??raw,true,extended,{allowResearchChecks:continuity,allowFactorTransform:factorAllowed,allowResearchSummary:dialogue&&!research,
     ...(researchDecision??(handoff?{readHandoff:value=>readResearchHandoff(value,publicInput.catalogueFacts)}:{}))});
+   if(routedFactor&&decision.kind==="check_factor_transform"&&!groundedFactorName(decision.factor,originalQuestion,input.humanAnswer))
+    return {decision:factorClarification()};
+   if(routedFactor&&decision.kind==="operations"&&!permittedFactorRouteOperations(decision))
+    throw new RuntimeActionDecisionInvalid("单因素核查仅能等待已获准的资料回执。","invalid-shape","operation-entry");
    if(dialogue&&decision.kind==="answer"){
     decision.message=stripAnswerHeader(decision.message);
     if(grounded){
