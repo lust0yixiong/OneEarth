@@ -43,10 +43,14 @@ test("Flash v6 delivery and recovery preserve v4 in-flight decisions, receipts a
    assert.match(instructions,/每次只输出一个JSON/u);
   }else{
    assert.equal(input.session.adapter.revision,"flash-structured.v6");
-   assert.match(instructions,/Content-Type: text\/markdown/u);
+   const answerExample=instructions.match(/普通科研答复输出 JSON (\{[^\n]+?\}\})。/u)?.[1];
+   assert.ok(answerExample);
+   const answer=readRuntimeActionDecision(answerExample,true,true,{allowResearchSummary:true});
+   assert.equal(answer.kind,"answer");
+   assert.ok(answer.kind==="answer"&&answer.researchSummary);
    assert.doesNotMatch(instructions,/每次只输出一个JSON/u);
    const contractExamples=instructions.split("\n").filter((line:string)=>line.startsWith('{"kind":'));
-   assert.deepEqual(contractExamples.map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["answer","clarify","operations","read_receipts"]);
+   assert.deepEqual(contractExamples.map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["clarify","operations","read_receipts"]);
   }
   assert.equal(input.targets.catalogueQueries!==undefined,true);
   if(input.session.query.startsWith("read-recording-again")){
