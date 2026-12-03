@@ -1,5 +1,5 @@
-import {hasBoundResearchDraft,isHeldResearchAnswer,type HeldResearchAnswer} from "./research-answer-review";
-import {branchResearchRevisions,supportsBranchResearch,supportsEvidenceContinuity,researchReviewRevision} from "./research-summary";
+import {isResearchAuditRead,isResearchReviewCheckpoint,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
+import {branchResearchRevisions,researchBlindAuditRevision,supportsBranchResearch,supportsEvidenceContinuity} from "./research-summary";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {buildRuntimeWebTargets} from "./workspace-web-research";
@@ -293,18 +293,18 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(!isDeepStrictEqual(frozen,JSON.parse(JSON.stringify(receipts))))throw new TaskConflict("原模型调用的独立目录回执无法核对。");
   return frozen;
  }
- async function priorCalls(sessionId:string,phase:number){return operations.transaction(async db=>(await db.query<RuntimeActionPriorCall>("SELECT phase,input,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase<$2 ORDER BY phase",[sessionId,phase])).rows);}
+ async function priorCalls(sessionId:string,phase:number){return operations.transaction(async db=>(await db.query<RuntimeActionPriorCall>("SELECT phase,input,decision,ready,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase<$2 ORDER BY phase",[sessionId,phase])).rows);}
 
  async function requestedReceipts(binding:ExecutorBinding,phase:number,all:RuntimeOperation[],prior?:RuntimeActionPriorCall[]){
   const rows=prior??await priorCalls(binding.sessionId,phase),last=rows.at(-1);
   return last?.decision?.kind==="read_receipts"?readOriginalRuntimeReceipts(binding,rows,last.decision.references,last.phase,{operations:all,receipt:admission.receipt}):undefined;
  }
- async function advanceRead(id:string,body:RuntimeTurnInput,phase:number,decision:Extract<RuntimeActionDecision,{kind:"read_receipts"}>|ResearchCheck|HeldResearchAnswer,all:RuntimeOperation[],recovering=false){
+ async function advanceRead(id:string,body:RuntimeTurnInput,phase:number,decision:Extract<RuntimeActionDecision,{kind:"read_receipts"}>|ResearchCheck|ResearchReviewCheckpoint,all:RuntimeOperation[],recovering=false){
   const binding=body.serverRuntimeAction!.binding,prior=await priorCalls(binding.sessionId,phase);
   if(binding.adapter.revision===runtimeActionAdapterRevision)throw new TaskConflict("原执行器版本未注册内部回执读取。");
   if(decision.kind==="read_receipts"){
    readOriginalRuntimeReceipts(binding,prior,decision.references,phase,{operations:all,receipt:admission.receipt});
-  }else if(isHeldResearchAnswer(decision)?binding.adapter.revision!==researchReviewRevision:!supportsEvidenceContinuity(binding.adapter.revision)){
+  }else if(!supportsEvidenceContinuity(binding.adapter.revision)){
    throw new TaskConflict("原执行器版本未注册科研核对。");
   }
   await operations.transaction(async db=>{
@@ -312,6 +312,11 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const active=await actionSessionForRun(db,id);
    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))
     throw new TaskConflict("原执行器会话所有权已改变。");
+   if(isResearchReviewCheckpoint(decision)){
+    const stage=researchReviewStage({binding,context:active.context,phase,callId:"phase."+phase,receipts:[],prior});
+    if(decision.kind==="review_research_answer"?stage!=="draft":stage!=="audit"||!readResearchAudit(decision))
+     throw new TaskConflict("原科研核对决定与已确认阶段不符。");
+   }
    const saved=await db.query(`UPDATE runtime_action_calls SET ready=true
     WHERE session_id=$1 AND phase=$2 AND state='complete' AND error IS NULL AND decision=$3::jsonb`,
     [binding.sessionId,phase,JSON.stringify(decision)]);
@@ -345,13 +350,18 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const adapterInput:RuntimeActionAdapterInput={binding,context,phase,callId:"phase."+phase,receipts,prior,
    ...originalReceipts,...(humanAnswer!==undefined?{humanAnswer}:{}),
    ...(correction?{decisionCorrection:correction.marker}:{})};
-  const held=binding.adapter.revision===researchReviewRevision&&hasBoundResearchDraft(adapterInput);
+  const reviewStage=researchReviewStage(adapterInput);
+  const blind=binding.adapter.revision===researchBlindAuditRevision;
   function bindResearchReview(decision:RuntimeActionDecision):RuntimeActionDecision{
-   if(binding.adapter.revision!==researchReviewRevision||decision.kind!=="answer")return decision;
-   if(!held)return {kind:"review_research_answer",draft:decision};
-   if(!decision.researchReview)throw new RuntimeActionDecisionInvalid(
-    "科研复核缺少终稿检查结果。","invalid-shape","answer-fields");
-   return decision;
+   if(decision.kind==="review_research_answer"){
+    if(reviewStage==="draft")return decision;
+   }else if(decision.kind==="record_research_audit"){
+    if(reviewStage==="audit"&&readResearchAudit(decision))return decision;
+   }else if(decision.kind==="answer"){
+    if(reviewStage==="draft")return {kind:"review_research_answer",draft:decision};
+    if(!reviewStage||reviewStage==="review"&&decision.researchReview)return decision;
+   }else if(!blind||reviewStage==="draft"||isResearchAuditRead(decision.kind)&&researchAuditReadsRemaining(adapterInput)>0)return decision;
+   throw new RuntimeActionDecisionInvalid("科研复核决定不符合当前阶段或可用核对次数。","invalid-shape","decision-kind");
   }
   // Only the runtime's typed capability refusal is a known phase outcome.
   // Keep the exact original input and native facts; an ordinary adapter error
@@ -412,7 +422,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(!reserved)return;
   try{
    inFlight.set(binding.sessionId,binding);
-   await recordReplyStage(id,held?"finalizing-answer":"preparing-model");
+   await recordReplyStage(id,reviewStage&&reviewStage!=="draft"?"finalizing-answer":"preparing-model");
    signal.throwIfAborted();
    const result=await adapter.decide(adapterInput,signal);signal.throwIfAborted();
    const decision=bindResearchReview(result.decision);
@@ -496,7 +506,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   try{decision=await decide(id,body,phase,context,receipts,signal,allowDispatch,all,correction);}
   catch(error){if(error instanceof ModelCapacityUnavailable)return park();const saved=await readCall(data.binding.sessionId,phase);if(saved?.error)return settleCallFailure(saved,saved.error);if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);if(error instanceof TaskConflict)return deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RESUME_BINDING_INVALID"});if(saved&&!saved.decision)return park();throw error;}
   if(!decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"},executorRecovery:{state:"unconfirmed",code:"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"}});return park();}
-  if(decision.kind==="read_receipts"||isResearchCheck(decision)||isHeldResearchAnswer(decision)){
+  if(decision.kind==="read_receipts"||isResearchCheck(decision)||isResearchReviewCheckpoint(decision)){
    try{await advanceRead(id,body,phase,decision,all,!allowDispatch);}catch(error){if(error instanceof TaskConflict)return deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"});throw error;}
    if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();
    return run(id,body,phase+1,signal,true);
@@ -615,7 +625,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     throw error;
    }
    if(!decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"}});return {kind:"handed-off"};}
-   if(decision.kind==="read_receipts"||isResearchCheck(decision)||isHeldResearchAnswer(decision)){
+   if(decision.kind==="read_receipts"||isResearchCheck(decision)||isResearchReviewCheckpoint(decision)){
     try{await advanceRead(id,body,0,decision,[]);}catch(error){
      if(error instanceof TaskConflict)return {kind:"reply",payload:await deliverFailure(executionContext,[],{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"})};
      throw error;
@@ -673,7 +683,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    if(!call?.decision&&!call?.error){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"},executorRecovery:{state:"unconfirmed",code:"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"}});return true;}
    if(call!.error){await tasks.chat.finish(id,"failed",await deliverFailure(context,all,call!.error));return true;}
    if(!call?.decision)return true;
-   if(call.decision.kind==="read_receipts"||isResearchCheck(call.decision)||isHeldResearchAnswer(call.decision)){
+   if(call.decision.kind==="read_receipts"||isResearchCheck(call.decision)||isResearchReviewCheckpoint(call.decision)){
     try{await advanceRead(id,body,data.phase,call.decision,all,true);}catch(error){if(error instanceof TaskConflict)await tasks.chat.finish(id,"failed",await deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"}));else throw error;}return true;
    }
    if(call.decision.kind==="operations"){

@@ -31,7 +31,7 @@ export function assertRuntimeActionPhase(decision:RuntimeActionDecision){
   throw new RuntimeActionPhaseUnsupported("当前执行器每阶段只支持一项目录呈现。请读取原呈现回执后，在下一阶段提出另一项。");
 }
 export type RuntimeReceiptRead={kind:"read_receipts";references:Array<{phase:number;operationIds:string[]}>};
-export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|ResearchCheck|import("./research-answer-review").HeldResearchAnswer|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
+export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|ResearchCheck|import("./research-answer-review").ResearchReviewCheckpoint|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
 export type ResearchContinuityAnswer=ExecutorLoopAnswer&{retainedFindings?:string[]};
 type AnswerReaders={
  allowResearchChecks?:boolean;

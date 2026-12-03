@@ -13,7 +13,7 @@ export type RuntimeNativeCallMetadata={sessionId:string;threadId?:string;turnId?
 export type RuntimeExecutorUsage={source:"fixed-loopback"|"provider-response"|"cli-observed";
  invocationCount:number;requestCount?:number;inputBytes:number;inputTokens?:number;outputTokens?:number};
 export type RuntimeActionAdapterResult={decision:RuntimeActionDecision;native?:RuntimeNativeCallMetadata;usage?:RuntimeExecutorUsage};
-export type RuntimeActionPriorCall={phase:number;input:unknown;decision:RuntimeActionDecision|null;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
+export type RuntimeActionPriorCall={phase:number;input:unknown;decision:RuntimeActionDecision|null;ready?:boolean;metadata?:Omit<RuntimeActionAdapterResult,"decision">};
 export type RuntimeDecisionCorrection={previousPhase:number;reason:"invalid-json"|"invalid-shape"};
 export type RuntimeActionAdapterInput={binding:ExecutorBinding;context:RuntimeActionContext;phase:number;callId:string;
  receipts:RuntimeActionReceipt[];prior:RuntimeActionPriorCall[];requestedReceipts?:RuntimeActionReceipt[];catalogueReceipts?:RuntimeActionReceipt[];researchCheck?:ReturnType<typeof import("./runtime-research-check").runResearchCheck>;humanAnswer?:unknown;decisionCorrection?:RuntimeDecisionCorrection};

@@ -59,9 +59,9 @@ export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:s
  citationReferences?:import("./runtime-action-domain").RuntimeActionContext["citationReferences"];
  citationInstruction?:string;
  targets:{webResearch?:import("./workspace-web-research").RuntimeWebTargets;catalogueQueries:Record<string,unknown>;ranges:Record<string,unknown>;catalogues:Record<string,unknown>;navigation?:Record<string,unknown>;observations?:ReturnType<typeof publicObservationTargets>;collections?:{kinds:string[];candidates:{id:string;label:string}[]};mapControls?:import("../src/domain/workspace-view-context").WorkspaceViewContext["activeLayer"]};
- prior:Array<{phase:number;decisionSummary:unknown;receiptSummaries:ReturnType<typeof runtimeReceiptSummary>[];humanAnswer?:unknown}>;
+ prior:Array<{phase:number;decisionSummary?:unknown;receiptSummaries:ReturnType<typeof runtimeReceiptSummary>[];humanAnswer?:unknown}>;
  receipts:RuntimeActionReceipt[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown};
-export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):RuntimeActionPublicInput{
+export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput,hideResearchDraft=false):RuntimeActionPublicInput{
  const {binding,context}=input,authorized=context.body?.serverExecutorInput;
  const originalResearch=authorized?.researchContext;
  const researchArchive=originalResearch?.archive;
@@ -84,7 +84,8 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):R
    const originals=namedReceipts?savedReceipts(binding,row):old.receipts;
    return {phase:row.phase,
    ...(supportsEvidenceContinuity(binding.adapter.revision)&&index>=prior.length-2&&old.researchCheck?{researchCheck:old.researchCheck}:{}),
-   decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision,
+   ...(!hideResearchDraft||row.decision?.kind!=="review_research_answer"?{
+    decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision}:{}),
    receiptSummaries:(originals??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision)?row.phase:undefined,supportsWorkPlanResearch(binding.adapter.revision))),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
   receipts:input.receipts.map(receipt=>decisionReceipt(receipt,supportsWorkPlanResearch(binding.adapter.revision))),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(receipt=>decisionReceipt(receipt,supportsWorkPlanResearch(binding.adapter.revision)))}:{}),
   ...(input.researchCheck?{researchCheck:input.researchCheck}:{}),...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));

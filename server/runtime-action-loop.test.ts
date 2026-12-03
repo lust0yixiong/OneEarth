@@ -20,9 +20,9 @@ import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
-import {evidenceContinuityRevision,researchReviewRevision} from "./research-summary";
+import {evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
-test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
+test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(k=>[k,process.env[k]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -31,10 +31,76 @@ test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts 
 “引号”与换行保留。一个操作对象只作为引文：
 {"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"正文示例"}}]}`;
  let calls=0,groundedParentText="";
+ const draftMarker="仅存内部的草稿标记";
+ const auditMarker="仅存内部的核查标记";
+ const publicFinal="两种情况都可能得到同一结果。先取得可以控制条件的独立比较材料。";
+ let holdCancelledReview!:(respond:()=>void)=>void;
+ const cancelledReviewReady=new Promise<()=>void>(resolve=>{holdCancelledReview=resolve;});
+ const audit={kind:"record_research_audit",brief:{target:auditMarker,method:{kind:"contrast",criterion:"候选比较规则",
+  scenarios:[{explanation:"前提一",expectedOutcome:"一致"},{explanation:"前提二",expectedOutcome:"一致"}],judgment:"不能区分两种情况"},
+  evidence:{claims:"原记录仅支持识别条目",limits:"目录缺少原件字段"},action:"先取得一个可比较的样本子集"}};
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===researchBlindAuditRevision){
+   const query=input.session.query;
+   const plain={kind:"answer",message:draftMarker};
+   const verdict={kind:"reviewed_answer",review:{method:"revised",evidence:"limited",context:"supported",action:"supported",check:"同一结果不能区分两个解释。"},
+    answer:{kind:"answer",message:publicFinal}};
+   let output:unknown,defer=false;
+   function assertReviewContract(closingKind:string){
+    const allowed=instructions.includes("当前共余 0 次")?[]:["read_receipts","read_research_history","calculate_example"];
+    const examples=instructions.split("\n").filter((line:string)=>line.startsWith('{"kind":')).map((line:string)=>JSON.parse(line).kind);
+    assert.deepEqual(examples,[closingKind,...allowed]);
+    assert.doesNotMatch(instructions,/"kind":"operations"|"kind":"clarify"|可用动作的格式示例/u);
+    assert.deepEqual(input.capabilities,[]);
+   }
+   assert.equal(input.query,query);
+   assert.ok(input.authorized?.researchState);
+   if(instructions.includes("你负责在没有候选答案的情况下独立核查")){
+    assertReviewContract("record_research_audit");
+    assert.match(instructions,/1000 UTF-8 字节/u);
+    assert.doesNotMatch(instructions,/"kind":"reviewed_answer"|"kind":"handoff"/u);
+    assert.doesNotMatch(visibleInput,new RegExp(draftMarker+"|"+auditMarker+"|review_research_answer|record_research_audit","u"));
+    assert.ok(input.prior.some((row:{phase:number;decisionSummary?:unknown})=>row.phase===0&&!Object.hasOwn(row,"decisionSummary")));
+    if(query==="blind-invalid-audit")output=verdict;
+    else if(query==="blind-check-limit"||query==="blind-with-check"&&input.phase===1){
+     if(input.phase>2)assert.match(instructions,/当前共余 0 次/u);
+     output={kind:"calculate_example",operation:"arithmetic",arguments:'{"expression":"1+2"}'};
+    }else if(query==="blind-audit-corrects"){
+     assert.equal(correcting,input.phase===2);
+     output=correcting?audit:{...audit,brief:{...audit.brief,action:"查".repeat(334)}};
+    }else{
+     if(query==="blind-with-check"){
+      assert.equal(input.researchCheck?.kind,"calculate_example");
+      assert.equal(input.researchCheck?.status,"completed");
+      assert.equal(input.researchCheck?.result?.value,3);
+     }
+     output=audit;
+    }
+   }else if(instructions.includes("你现在负责复核和重写科研答复")){
+    assertReviewContract("reviewed_answer");
+    assert.doesNotMatch(instructions,/"kind":"record_research_audit"/u);
+    assert.equal(input.prior.find((row:{decisionSummary?:{kind:string}})=>row.decisionSummary?.kind==="review_research_answer").decisionSummary.draft.message,draftMarker);
+    assert.deepEqual(input.prior.find((row:{decisionSummary?:{kind:string}})=>row.decisionSummary?.kind==="record_research_audit").decisionSummary,audit);
+    if(query==="blind-final-corrects"){
+     assert.equal(correcting,input.phase===3);
+     output=correcting?{...verdict,answer:{kind:"handoff",message:publicFinal,firstAction:{
+      purpose:"先验证材料能否比较",work:"取得约定条件下的原表和字典",deliverable:"可比范围核验表",
+      readyWhen:"确认单位与粒度相同",gaps:["仍需原表"],evidence:[]}}}:{...verdict,review:{...verdict.review,check:""}};
+    }else output=query==="blind-invalid-final"?audit:verdict;
+    defer=query==="blind-cancel";
+   }else{
+    assert.doesNotMatch(visibleInput,new RegExp(draftMarker+"|"+auditMarker,"u"));
+    output=query==="blind-early-audit"?audit:plain;
+   }
+   const respond=()=>res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"review",output_index:0,content_index:0,text:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   if(defer)holdCancelledReview(respond);else respond();
+   return;
+  }
   if(input.session.adapter.revision===researchReviewRevision){
    const held=input.prior.find((row:{decisionSummary?:{kind:string}})=>row.decisionSummary?.kind==="review_research_answer");
    const draft="未核实的判断不应出现在流式正文中。";
@@ -460,6 +526,70 @@ test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts 
    assert.match(JSON.stringify(terminal),/已核对适用条件/u);
    assert.equal((await db.query("SELECT decision->'researchReview' AS metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[pending.id])).rows[0].metadata.method,"revised");
   }else assert.ok(terminal?.error);
+ }
+
+ const v14Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,undefined,false,true));
+ const v14=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v14Registry);
+ const cases=[
+  {query:"blind-good",decisions:["review_research_answer","record_research_audit","answer"],status:"complete"},
+  {query:"blind-with-check",decisions:["review_research_answer","calculate_example","record_research_audit","answer"],status:"complete"},
+  {query:"blind-early-audit",decisions:[null,null],status:"failed"},
+  {query:"blind-invalid-audit",decisions:["review_research_answer",null,null],status:"failed"},
+  {query:"blind-invalid-final",decisions:["review_research_answer","record_research_audit",null,null],status:"failed"},
+  {query:"blind-audit-corrects",decisions:["review_research_answer",null,"record_research_audit","answer"],status:"complete"},
+  {query:"blind-final-corrects",decisions:["review_research_answer","record_research_audit",null,"answer"],status:"complete"},
+  {query:"blind-check-limit",decisions:["review_research_answer","calculate_example","calculate_example",null,null],status:"failed"},
+  {query:"blind-cancel",decisions:["review_research_answer","record_research_audit",null],status:"cancelled"},
+ ] as const;
+ const internalMarkers=new RegExp([draftMarker,auditMarker,"researchReview","review_research_answer","record_research_audit"].join("|"),"u");
+ for(const {query,decisions,status} of cases){
+  const before:number=calls;
+  const pending=await start(query,undefined,undefined,v14);
+  assert.equal(pending.body.serverRuntimeAction?.binding.adapter.revision,researchBlindAuditRevision);
+  assert.equal(await tasks.terminal(pending.id),undefined);
+  assert.doesNotMatch(JSON.stringify(await tasks.chat.agUiEvents(pending.id)),internalMarkers);
+  let lease=await tasks.claim();
+  while(lease&&lease.id!==pending.id){
+   const item=lease;
+   await runtimeTaskLease.run(item.lease,()=>tasks.park!(item.id,item.checkpoint??{},Date.now()+60000));
+   lease=await tasks.claim();
+  }
+  assert.ok(lease?.lease);
+  const task=lease;
+  await runtimeTaskLease.run(task.lease,async()=>{
+   const foreground=modelExecutionContext.run({role:"background",taskId:pending.id,tasks},
+    ()=>v14.run(pending.id,task.body,1,new AbortController().signal));
+   if(status==="cancelled"){
+    const respond=await Promise.race([cancelledReviewReady,foreground.then(()=>{throw Error("fixture terminated before synthesis");})]);
+    assert.equal(await tasks.finish(pending.id,"cancelled",{error:"fixture cancelled before review delivery"}),true);
+    respond();
+    await foreground;
+   }else{
+    const payload=await foreground;
+    assert.equal(await tasks.finish(pending.id,status,payload as import("./task-store").Payload),true);
+   }
+  });
+  const terminal=await tasks.terminal(pending.id);
+  const events=await tasks.chat.agUiEvents(pending.id);
+  assert.doesNotMatch(JSON.stringify({terminal,events}),internalMarkers);
+  if(status==="complete"){
+   const message=(terminal?.result as {message:string}).message;
+   if(query==="blind-final-corrects"){
+    assert.ok(message.startsWith(publicFinal));
+    assert.match(message,/\*\*继续条件\*\*　确认单位与粒度相同/u);
+   }else assert.equal(message,publicFinal);
+  }
+  else{
+   assert.ok(terminal?.error);
+   assert.doesNotMatch(JSON.stringify({terminal,events}),/两种情况都可能得到同一结果/u);
+  }
+  const {rows:stored}=await db.query("SELECT phase,decision,ready FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[pending.id]);
+  assert.deepEqual(stored.map(row=>row.decision?.kind??null),decisions);
+  assert.ok(stored.filter(row=>row.decision&&row.decision.kind!=="answer").every(row=>row.ready));
+  const {rows:ledger}=await db.query("SELECT action_phase,ordinal FROM runtime_model_request_receipts WHERE action_session_id=$1 ORDER BY ordinal",[pending.id]);
+  assert.deepEqual(ledger,decisions.map((_,phase)=>({action_phase:phase,ordinal:phase+1})));
+  assert.equal(calls,before+decisions.length);
+  assert.deepEqual(await tasks.operations.listForRun(pending.id),[]);
  }
 
 });

@@ -1,34 +1,81 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
+import {researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import type {RuntimeActionDecision} from "./runtime-action-executor";
 
 const axes=["method","evidence","context","action"] as const;
 const outcomes=["supported","revised","limited","not_applicable"] as const;
+const auditTextBytes=1000;
 type ReviewAxis=typeof axes[number];
 type ReviewOutcome=typeof outcomes[number];
 export type ResearchAnswerReview=Record<ReviewAxis,ReviewOutcome>&{check:string};
 export type HeldResearchAnswer={kind:"review_research_answer";draft:ExecutorLoopAnswer};
+type AuditScenario={explanation:string;expectedOutcome:string};
+type AuditMethod={kind:"contrast";criterion:string;scenarios:[AuditScenario,AuditScenario];judgment:string}|{kind:"limits";judgment:string};
+export type ResearchAudit={kind:"record_research_audit";brief:{
+ target:string;method:AuditMethod;evidence:{claims:string;limits:string};action:string
+}};
+export type ResearchReviewCheckpoint=HeldResearchAnswer|ResearchAudit;
 
-export function isHeldResearchAnswer(decision:RuntimeActionDecision|null|undefined):decision is HeldResearchAnswer{
- return decision?.kind==="review_research_answer";
+export function isResearchReviewCheckpoint(decision:RuntimeActionDecision|null|undefined):decision is ResearchReviewCheckpoint{
+ return decision?.kind==="review_research_answer"||decision?.kind==="record_research_audit";
 }
 
-export function hasBoundResearchDraft(input:RuntimeActionAdapterInput){
- return input.prior.some(row=>isHeldResearchAnswer(row.decision)&&!!readBoundCataloguePriorInput(input,row));
+export function researchReviewStage(input:RuntimeActionAdapterInput){
+ const revision=input.binding.adapter.revision;
+ if(revision!==researchReviewRevision&&revision!==researchBlindAuditRevision)return;
+ const blind=revision===researchBlindAuditRevision;
+ const draft=input.prior.find(row=>row.decision?.kind==="review_research_answer"&&(!blind||row.ready===true)&&readBoundCataloguePriorInput(input,row));
+ if(!draft)return "draft";
+ if(!blind)return "review";
+ return input.prior.some(row=>row.phase>draft.phase&&row.ready===true&&readResearchAudit(row.decision)&&readBoundCataloguePriorInput(input,row))
+  ?"review":"audit";
+}
+
+const auditReadKinds=["read_receipts","read_research_history","calculate_example"];
+export function isResearchAuditRead(kind:unknown){
+ return typeof kind==="string"&&auditReadKinds.includes(kind);
+}
+export const researchAuditReadLimit=2;
+export function researchAuditReadsRemaining(input:RuntimeActionAdapterInput){
+ const draft=input.prior.find(row=>row.ready===true&&row.decision?.kind==="review_research_answer"&&readBoundCataloguePriorInput(input,row));
+ return researchAuditReadLimit-(draft?input.prior.filter(row=>row.phase>draft.phase&&row.ready===true&&isResearchAuditRead(row.decision?.kind)&&readBoundCataloguePriorInput(input,row)).length:0);
+}
+function objectWithKeys(value:unknown,keys:string[]):value is Record<string,unknown>{
+ return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+}
+function auditText(text:unknown):text is string{
+ return typeof text==="string"&&!!text.trim()&&Buffer.byteLength(text)<=auditTextBytes&&modelSafeText(text)===text;
+}
+function auditMethod(value:unknown):value is AuditMethod{
+ if(objectWithKeys(value,["kind","judgment"]))return value.kind==="limits"&&auditText(value.judgment);
+ return objectWithKeys(value,["kind","criterion","scenarios","judgment"])&&value.kind==="contrast"&&
+  auditText(value.criterion)&&auditText(value.judgment)&&Array.isArray(value.scenarios)&&value.scenarios.length===2&&
+  value.scenarios.every(scenario=>objectWithKeys(scenario,["explanation","expectedOutcome"])&&auditText(scenario.explanation)&&auditText(scenario.expectedOutcome));
+}
+export function readResearchAudit(value:unknown):ResearchAudit|undefined{
+ if(!objectWithKeys(value,["kind","brief"])||value.kind!=="record_research_audit")return;
+ const {brief}=value;
+ if(!objectWithKeys(brief,["target","method","evidence","action"])||!auditText(brief.target)||!auditMethod(brief.method)||
+  !objectWithKeys(brief.evidence,["claims","limits"])||!auditText(brief.evidence.claims)||!auditText(brief.evidence.limits)||!auditText(brief.action))return;
+ return {kind:"record_research_audit",brief:{target:brief.target,method:brief.method,
+  evidence:{claims:brief.evidence.claims,limits:brief.evidence.limits},action:brief.action}};
+}
+export function parseResearchReviewOutput(raw:string):unknown{
+ try{return JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
+ catch{return;}
 }
 
 /** A model audit records which checks ran. Only the public answer and reusable
  * state go through the ordinary answer pipeline. */
 export function readResearchAnswerReview(raw:string):
  {raw:string;review?:ResearchAnswerReview}|undefined{
- let value;
- try{value=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
- catch{return;}
+ const value=parseResearchReviewOutput(raw) as {kind?:string;review?:ResearchAnswerReview;answer?:ExecutorLoopAnswer|{kind:"handoff"}}|null|undefined;
  if(value?.kind!=="reviewed_answer"){
   // The reviewer may gather a needed receipt before committing an answer.
-  if(["operations","read_receipts","read_research_history","calculate_example","clarify"].includes(value?.kind))return {raw};
+  if(["operations","read_receipts","read_research_history","calculate_example","clarify"].includes(value?.kind??""))return {raw};
   return;
  }
  const {review,answer}=value;
@@ -41,6 +88,41 @@ export function readResearchAnswerReview(raw:string):
 
 export const draftReviewInstructions=`
 你的答复会先保存为未交付草稿，随后由同会话的独立复核阶段检查。先直接解决当前用户的问题。方法判断给出可区分的假设。材料建议明确哪份资料实际支持什么，遇到缺件时指出可做的下一步。不要把本轮尚未执行的查找或计算写成事实。`;
+
+const blindAuditInstructions=`
+你负责在没有候选答案的情况下独立核查本轮科研问题。以原问题、授权历史和实际回执为依据，写一份用于终审的简短检查记录，不写用户答复，不生成研究状态。target 重建本轮完整目标，包括前轮仍适用的对象、范围、粒度和任一子任务。优先处理会改变结论或首步操作的判断。
+method 对涉及必要、充分、因果或诊断判据的判断使用 contrast。明确一个候选判据及两个竞争解释，构造可复核的反例、小演算或对照，并写出同一判据在每种解释下的预期结果。若两种解释都能产生该结果，写明它不能作为判据，并指出能区分时需要控制或改变的量。无法确定预期结果时，列出缺少的前提。仅当本轮无此类判断时用 limits，简述所核定义或限制。
+evidence.claims 只写目前核过的原件、记录及字段，它们支持的具体判断、粒度和单位。evidence.limits 写已授权数据和工具能确认的范围、缺少的字段以及实际应从哪里核实或另行计算。目录摘要、入口与实际原件分开。
+action 对照完整目标，交代要取得的最小材料、要核的字段、实际第一步和放行条件。逐一判断共同必需、替代、辅助或演练依赖，只有明确共同必需才能合并为门槛，说明哪些合格子集可独立开工。
+输出一个 JSON 对象。格式为
+{"kind":"record_research_audit","brief":{"target":"完整目标","method":{"kind":"contrast","criterion":"候选判据","scenarios":[{"explanation":"竞争解释一","expectedOutcome":"同一判据下的结果"},{"explanation":"竞争解释二","expectedOutcome":"同一判据下的结果"}],"judgment":"检验结论与适用限度"},"evidence":{"claims":"已核字段及支撑范围","limits":"资料粒度、缺项和核实方式"},"action":"最小开工条件与首步"}}
+如适用，method 可使用 {"kind":"limits","judgment":"所核定义或限制"}。简报的每个文本值须非空，各不超过 ${auditTextBytes} UTF-8 字节（约 330 个汉字）。按示例字段输出，无需增加字段。
+`;
+
+const blindFinalReviewInstructions=`
+你现在负责复核和重写科研答复。prior 中的 review_research_answer 是候选草稿，只有终稿交给用户。
+同会话 prior 中 record_research_audit 是在没有候选答案的情况下独立形成的检查。结合其中的 target 和原问题逐项交付。先按记录里的两个竞争解释和实际回执核对关键断言。若两种解释都能产生同一结果，正文必须撤回把这项结果单独当作判据的说法，改写为可区分的检验或有边界的判断。若复核并不同意检查记录，要用可复算的推理或实际证据解决矛盾，不能只复述候选答案。用数据粒度和工具的实际回执限定字段判断，行动按共同必需、替代、可选或演练依赖逐项核对。不要扩大所需资料的范围。review.check 写实际解决的最关键冲突及其结果。终稿应直接解决用户当前问题。
+输出一个 JSON 对象。
+{"kind":"reviewed_answer","review":{"method":"supported","evidence":"not_applicable","context":"supported","action":"limited","check":"实际核过的一个关键点及结果"},"answer":{"kind":"answer","message":"完整正文"}}
+review 的四项各取 supported、revised、limited 或 not_applicable。check 用一句可复核的话，不超过 640 UTF-8 字节。answer 顶层只有 kind、message，以及适用时的 evidence、researchUpdate、retainedFindings。
+需要交接时，嵌套答复改用 {"kind":"handoff","message":"完整正文","firstAction":{"purpose":"首步目的","work":"具体取件或分析","deliverable":"产物","readyWhen":"继续条件","gaps":[],"evidence":[]}}。gaps 是不超过 6 项的缺口字符串。交接的 evidence 放在 firstAction 内，researchUpdate 和 retainedFindings 可附于嵌套答复顶层。
+每项 evidence 为 {"ref":"researchEvidence 中的原引用","use":"对本题判断或操作的用途","level":"locator"}，最多 6 项。level 取 locator、context 或 observed，分别对应取件线索、背景记录和已读原件。已读证据须带 witness，网页用 {quote,locator?}，观测用 {field,value}，均取原回执。可选 claim 仅用于已读证据，逐字取 message 中唯一完整的对应句。用授权条目时，在正文可用 [[来源:N]]（取 catalogueFacts 的 ref），目录统计可用 [[目录统计]]。没有目录时省略这些标记。
+可选的 retainedFindings 仅列授权的 active 判断 ID。只在需要补记或撤回时给 researchUpdate.changes。新增写 {kind:"upsert",category,anchor:{from:"answer",quote}}，category 取 goal、constraint、finding、exclusion 或 open-question。quote 逐字取正文唯一完整句，目标与约束也可使用本轮用户原话。撤回写 {kind:"retract",target,anchor:{from:"user",quote}}，逐字引本轮明确更正。
+`;
+
+export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
+ const remaining=researchAuditReadsRemaining(input);
+ const correction=input.decisionCorrection?"\n上一阶段的回复格式未通过校验。只按当前阶段的格式重新提交一个 JSON 对象。\n":"";
+ const stageInstructions=stage==="audit"?blindAuditInstructions:blindFinalReviewInstructions;
+ const reads=remaining>0?`
+仅当原输入不足以核关键判断时，可提交以下一种只读决定。回执、版本与段落编号取服务端已给出的原引用。
+{"kind":"read_receipts","references":[{"phase":0,"operationIds":["对应原回执的操作编号"]}]}
+{"kind":"read_research_history","version":"获准历史版本","paragraphs":[1]}
+{"kind":"calculate_example","operation":"arithmetic","arguments":"{\\"expression\\":\\"(2+4+9)/3\\"}"}
+回读原回执用 prior.receiptSummaries.originalReference，结果见 requestedReceipts。回读历史用 authorized.researchArchiveIndex，限两段。示例核算另支持 normalizeCompare、classify 和 rankReversalExample。历史和核算结果见 researchCheck；核算只说明示例。工具结果返回后继续当前阶段。
+`:"";
+ return correction+stageInstructions+`当前共余 ${remaining} 次核对读取或核算。\n`+reads;
+}
 
 export const finalReviewInstructions=`
 你现在负责复核和重写科研答复。prior 里 kind="review_research_answer" 的 draft 仅是候选答案，它没有交给用户。先根据原问题与实际回执形成自己的判断，再对照草稿。输出一份完整答复，用户只会收到这个最终答复，无需看你的内部复核记录。
