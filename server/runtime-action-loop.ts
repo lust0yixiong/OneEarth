@@ -48,7 +48,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
  metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown};state:string;admission_recovery_deadline:string|null};
-const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8"].includes(binding.adapter.revision);
+const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(binding.adapter.revision);
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
  if(call?.state!=="complete"||call.decision!==null||call.ready||call.error?.code!=="EXECUTOR_DECISION_INVALID")return;
@@ -270,7 +270,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...additional}));
 
  function catalogueReceiptsFor(binding:ExecutorBinding,context:RuntimeActionContext,phase:number,all:RuntimeOperation[],saved?:Call){
-  if(binding.adapter.revision!=="flash-structured.v8")return;
+  if(!["flash-structured.v8","flash-structured.v9"].includes(binding.adapter.revision))return;
   // Absence on an existing call is the original empty snapshot. Check only its
   // members on replay, so late independent operations cannot change the input.
   const frozen=(saved?.input as AdditionalCallInput|undefined)?.catalogueReceipts;
@@ -523,7 +523,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const quotes=(body.context.attachedScope??[]).filter(item=>item.kind==="reference");
   const answerReferences=quotes.length||sources?.answerReferenceSources
    ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
-  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,["flash-structured.v6","flash-structured.v7","flash-structured.v8"].includes(adapter.capabilities.identity.revision));
+  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,["flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(adapter.capabilities.identity.revision));
   const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
    paperCitation:readRuntimePaperTableCitation(body.context.citation)});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),

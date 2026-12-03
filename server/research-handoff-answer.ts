@@ -3,6 +3,7 @@ import type {CatalogueFactEntry,CatalogueFacts} from "./runtime-catalogue-facts"
 import {readResearchSummary} from "./research-summary";
 import {executorAnswer} from "./product-executor";
 import {RuntimeActionDecisionInvalid} from "./runtime-action-executor";
+import {projectHandoffReferences} from "./research-handoff-reference";
 
 export const researchHandoffInstructions=`
 catalogueFacts 是运行时从本轮可使用的原回执核出的目录事实。本次输入没有 catalogueFacts 时，直接说明没有可核的目录批次，勿用目录标记。批次数、出现条次、按来源系统和原条目 ID 去重的数量，是三个不同的量。条目多少不能说明有多少满足研究条件。用户问数量或交接前面找到的材料时，在正文写一次 [[目录统计]]，运行时将填入核定口径和数量。若只需要一个数，可写 [[目录批次数]]、[[目录条目数]] 或 [[目录去重数]]。不得从当前一批、展示行数或以往答复推算总数。
@@ -30,27 +31,44 @@ function inventory(facts:CatalogueFacts){
  return parts.join("，");
 }
 
+const invalidReference=()=>{throw new RuntimeActionDecisionInvalid("答复中的目录引用或交付长度无法核对。","invalid-shape","answer-message");};
+
 export function renderResearchHandoff(answer:ExecutorLoopAnswer,facts:CatalogueFacts|undefined):ExecutorLoopAnswer{
- const invalid=()=>new RuntimeActionDecisionInvalid("答复中的目录引用或交付长度无法核对。","invalid-shape","answer-message");
  function render(text:string,withLink:boolean){
   // A replacement is never reparsed. Source labels cannot introduce control markers.
   return text.replace(/\[\[(来源|目录统计|目录去重数|目录批次数|目录条目数)([^\]\n]*)(?:\]{1,2}|(?=\n|$))/gu,(match,key:string,suffix:string)=>{
-   if(!facts||!match.endsWith("]]"))throw invalid();
+   if(!facts||!match.endsWith("]]"))return invalidReference();
    if(key==="来源"){
-    if(!/^:[1-9]\d*$/u.test(suffix))throw invalid();
+    if(!/^:[1-9]\d*$/u.test(suffix))return invalidReference();
     const ref=Number(suffix.slice(1)),entry=facts.entries.find(row=>row.ref===ref);
-    if(!entry)throw invalid();
+    if(!entry)return invalidReference();
     return sourceLabel(entry,withLink);
    }
-   if(suffix)throw invalid();
+   if(suffix)return invalidReference();
    if(key==="目录统计")return inventory(facts);
    const counts=facts.counts;
    return String(key==="目录批次数"?counts.batches:key==="目录去重数"?counts.distinctEntries:counts.occurrences);
   });
  }
+ return renderAnswer(answer,render);
+}
+
+export function renderEvidenceHandoff(answer:ExecutorLoopAnswer,facts:CatalogueFacts|undefined):ExecutorLoopAnswer{
+ return renderAnswer(answer,(text,withLink)=>projectHandoffReferences(text,reference=>{
+  if(!facts)return invalidReference();
+  if(reference.kind==="source"){
+   const entries=facts.entries.filter(entry=>entry.ref===reference.ref);
+   return entries.length===1?sourceLabel(entries[0],withLink):invalidReference();
+  }
+  return reference.metric==="inventory"?inventory(facts):String(facts.counts[
+   reference.metric==="distinct"?"distinctEntries":reference.metric]);
+ },invalidReference));
+}
+
+function renderAnswer(answer:ExecutorLoopAnswer,render:(text:string,withLink:boolean)=>string):ExecutorLoopAnswer{
  const message=render(answer.message,true);
  let checked:ExecutorLoopAnswer;
- try{checked=executorAnswer(message);}catch{throw invalid();}
+ try{checked=executorAnswer(message);}catch{return invalidReference();}
  const note=answer.researchSummary;
  if(!note)return checked;
  // An optional note can be discarded independently of an otherwise valid answer.

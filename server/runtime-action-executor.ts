@@ -31,10 +31,11 @@ export function assertRuntimeActionPhase(decision:RuntimeActionDecision){
 }
 export type RuntimeReceiptRead={kind:"read_receipts";references:Array<{phase:number;operationIds:string[]}>};
 export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
-export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{allowResearchSummary=false}={}):RuntimeActionDecision{
+export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{allowResearchSummary=false,readHandoff}:{allowResearchSummary?:boolean;readHandoff?:(value:Record<string,unknown>)=>ExecutorLoopAnswer}={}):RuntimeActionDecision{
  let parsed;
  try{parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
  catch{invalidDecision("invalid-json");}
+ if(parsed?.kind==="handoff"&&readHandoff)return readHandoff(parsed);
  if(parsed?.kind==="read_receipts"){
   if(!allowReceiptRead)invalidDecision("unsupported-capability");
   if(Object.keys(parsed).some(k=>!["kind","references"].includes(k))||!Array.isArray(parsed.references)||!parsed.references.length||parsed.references.length>16)invalidDecision("invalid-shape","receipt-envelope");

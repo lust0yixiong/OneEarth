@@ -156,3 +156,23 @@ test("pre-V8 public input retains old protocol and wrong historical binding supp
  assert.equal(Object.hasOwn(v7,"catalogueFacts"),false);
  assert.deepEqual(v7,{...samePublicInput,session:{...session,adapter:{...session.adapter,revision:"flash-structured.v7"}}});
 });
+
+test("V9 can read back an independently completed original through the exact frozen phase",async()=>{
+ const {readOriginalRuntimeReceipts}=await import("./runtime-action-receipt-read");
+ const input=adapterInput(),independent=find([item(42,"独立查找原件","2")]);
+ input.binding.adapter.revision="flash-structured.v9";
+ const row={phase:1,input:{phase:1,binding:input.binding,receipts:[],catalogueReceipts:[independent]},decision:null};
+ input.prior=[row];
+ const projection=buildRuntimeActionPublicInput(input);
+ const reference=projection.prior[0].receiptSummaries[0].originalReference!;
+ assert.equal(projection.catalogueFacts?.entries[0].entryId,"haina:42");
+ assert.deepEqual(reference,{phase:1,operationId:independent.operationId,stepId:independent.stepId});
+ const refs=[{phase:1,operationIds:[reference.operationId]}];
+ assert.deepEqual(readOriginalRuntimeReceipts(input.binding,input.prior,refs,2),[independent]);
+ assert.throws(()=>readOriginalRuntimeReceipts(input.binding,input.prior,refs,1));
+ const wrong={...input.binding,sessionId:randomUUID()};
+ assert.throws(()=>readOriginalRuntimeReceipts(wrong,input.prior,refs,2));
+ assert.throws(()=>readOriginalRuntimeReceipts(input.binding,[{...row,input:{...row.input,phase:0}}],refs,2));
+ const old={...input.binding,adapter:{...input.binding.adapter,revision:"flash-structured.v8"}};
+ assert.throws(()=>readOriginalRuntimeReceipts(old,[{...row,input:{...row.input,binding:old}}],refs,2));
+});

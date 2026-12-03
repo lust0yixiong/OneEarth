@@ -11,9 +11,20 @@ type ReceiptSources={
  receipt:(operation:RuntimeOperation)=>RuntimeActionReceipt|undefined;
 };
 
-function savedReceipts(binding:ExecutorBinding,row:RuntimeActionPriorCall){
- const saved=row.input as {binding?:ExecutorBinding;receipts?:RuntimeActionReceipt[]}|undefined;
- return saved&&isDeepStrictEqual(saved.binding,binding)?(saved.receipts??[]):undefined;
+export function savedReceipts(binding:ExecutorBinding,row:RuntimeActionPriorCall){
+ const saved=row.input as {binding?:ExecutorBinding;phase?:number;receipts?:RuntimeActionReceipt[];catalogueReceipts?:RuntimeActionReceipt[]}|undefined;
+ if(!saved||!isDeepStrictEqual(saved.binding,binding))return;
+ const receipts=saved.receipts??[];
+ if(binding.adapter.revision!=="flash-structured.v9")return receipts;
+ if(saved.phase!==row.phase)return;
+ const originals=new Map(receipts.map(receipt=>[receipt.operationId,receipt]));
+ for(const receipt of saved.catalogueReceipts??[]){
+  if(receipt.capability!=="find_materials"||receipt.status!=="complete"||!receipt.result)continue;
+  const previous=originals.get(receipt.operationId);
+  if(previous&&!isDeepStrictEqual(previous,receipt))throw new TaskConflict("原目录回执的操作与步骤不一致。");
+  originals.set(receipt.operationId,receipt);
+ }
+ return [...originals.values()];
 }
 
 /** Producer phase is alternate spelling only when the original admission and

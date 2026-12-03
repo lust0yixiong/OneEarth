@@ -190,7 +190,7 @@ function snapshots(input:RuntimeActionAdapterInput){
 /** V8's counts describe the authority available to this decision. The
  * bounded displayed rows are a projection of all counted entries. */
 export function projectCatalogueFacts(input:RuntimeActionAdapterInput):CatalogueFacts|undefined{
- if(input.binding.adapter.revision!=="flash-structured.v8")return;
+ if(!["flash-structured.v8","flash-structured.v9"].includes(input.binding.adapter.revision))return;
  const batches=snapshots(input);
  if(!batches.size)return;
  const subjects=new Map<string,{identity:CatalogueIdentity;snapshots:Map<string,CatalogueFactSnapshot>}>();
