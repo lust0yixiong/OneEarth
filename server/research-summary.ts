@@ -52,9 +52,13 @@ export const workPlanResearchRevision="flash-structured.v11";
 export const evidenceContinuityRevision="flash-structured.v12";
 export const researchReviewRevision="flash-structured.v13";
 export const researchBlindAuditRevision="flash-structured.v14";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision] as const;
+export const compactResearchHandoffRevision="flash-structured.v15";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision] as const;
+export function supportsBlindResearchAudit(revision:unknown){
+ return revision===researchBlindAuditRevision||revision===compactResearchHandoffRevision;
+}
 export function supportsResearchReview(revision:unknown){
- return revision===researchReviewRevision||revision===researchBlindAuditRevision;
+ return revision===researchReviewRevision||supportsBlindResearchAudit(revision);
 }
 export function supportsEvidenceContinuity(revision:unknown){
  return revision===evidenceContinuityRevision||supportsResearchReview(revision);

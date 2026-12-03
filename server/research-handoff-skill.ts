@@ -2,8 +2,9 @@ import {workPlanHeading} from "./research-work-plan";
 import {executorAnswer} from "./product-executor";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {handoffLiteral} from "./research-handoff-answer";
-import {invalidResearchEvidence,readResearchEvidence,researchDecisionObject,researchDecisionText,type projectResearchEvidence} from "./research-handoff-evidence";
+import {invalidResearchEvidence,readResearchEvidence,readResearchEvidenceSelections,researchDecisionObject,researchDecisionText,type projectResearchEvidence} from "./research-handoff-evidence";
 import {readResearchSummary,readResearchUpdate} from "./research-summary";
+import {projectHandoffReferences} from "./research-handoff-reference";
 import type {CatalogueFacts} from "./runtime-catalogue-facts";
 import {readRetainedFindings,RuntimeActionDecisionInvalid,type ResearchContinuityAnswer} from "./runtime-action-executor";
 
@@ -69,6 +70,24 @@ answer 或 handoff 可附 retainedFindings，最多 32 个不同 ID，取自 aut
 
 type EvidenceRecords=ReturnType<typeof projectResearchEvidence>["records"];
 
+export const compactResearchHandoffExample=JSON.stringify({kind:"handoff",message:"已明确取件范围，还需核对原件。",
+ firstAction:{purpose:"确认报告的变量和时段",work:"从发布方取数据字典并核对原件范围",deliverable:"数据字典与版本说明",
+  readyWhen:"原件记录核明所需变量及范围",sources:[{ref:"C1",use:"用此条定位原件"}]}});
+export const compactResearchHandoffSchema=`
+用户要求交接或决定如何开工时，使用此 handoff 结构 ${compactResearchHandoffExample}。例中的引用和文字换成当前实际输入。
+firstAction.sources 必填，可为空，最多 6 项，ref 必须从本轮 researchEvidence 取。每项用 {ref,use} 说明选择及用途，运行时将无见证的来源标为取件线索。要用实际已读内容时增加 witness，网页或 PDF 用 {quote,locator?}，观测用 {field}，运行时绑定原回执的出处和真实字段值。可选 claim 必须逐字引用 message 中得到此已读依据支持的完整一句。从索引、摘要或历史回答不得推出实读。可选 gaps 为最多 6 个具体缺件。
+交接正文、首步与来源用途用面向用户的文字，由运行时装配所选入口、出处和目录统计。handoff 字段中省略目录标记、网址编号和自行计算的目录数。从实际材料出发给出今天能做的一步，缺少适合材料时用空 sources，明确应向谁、为哪版、取什么原件或核什么字段。`;
+
+export const compactOrdinaryAnswerEvidenceInstructions=`
+普通 answer 沿用原格式。仅 answer 顶层可附 evidence，最多六项，每项为 {ref,use,level}，ref 取 researchEvidence，level 为 locator、context 或 observed，分别对应入口、背景和实读。observed 须带原回执 witness，网页用 {quote,locator?}，观测用 {field,value}。可选 claim 逐字取 message 中由该实读依据支持的唯一完整句。普通 answer 可使用 catalogueFacts 的 [[来源:N]] 和 [[目录统计]]。没有可核目录时省略这些标记。目录年份、产品版本和实际观测时段分别核实。`;
+
+export const compactResearchHandoffSkill=researchHandoffV12Skill
+ .replace(/^需要交接或决定如何开工时用 kind=.*\n/mu,"")
+ .replace(/^researchEvidence 是本阶段可核证据索引。.*\n/mu,compactOrdinaryAnswerEvidenceInstructions+"\n")
+ .replace("交接格式示例：\n"+researchHandoffV10Example,compactResearchHandoffSchema)
+ .replace("researchUpdate 的 anchor.quote 与支持它的 observed evidence 的 claim 都逐字复制 message 中同一完整句。claim 只允许用于 observed evidence，仍须提供真实原文 quote 或已核回执字段 witness。","researchUpdate 的 anchor.quote 与支持它的实读证据 claim 都逐字复制 message 中同一完整句。claim 仍需该决策格式所要求的真实原件见证。");
+
+
 // Evidence content is copied from receipts. Keep literal brackets out of the
 // catalogue marker grammar while retaining their display in Markdown.
 const evidenceLiteral=(text:string)=>handoffLiteral(text).replace(/[［］【】()（）]/gu,char=>`&#${char.charCodeAt(0)};`);
@@ -100,18 +119,37 @@ export function attachResearchEvidence(answer:ResearchContinuityAnswer,evidence:
 
 export function readResearchHandoffV10(value:Record<string,unknown>,records:EvidenceRecords,captureWorkPlan=false,
  retainedFindingIds?:ReadonlySet<string>):ResearchContinuityAnswer{
+ return readTypedResearchHandoff(value,records,captureWorkPlan,retainedFindingIds);
+}
+
+export function readCompactResearchHandoff(value:Record<string,unknown>,records:EvidenceRecords,retainedFindingIds:ReadonlySet<string>,
+ catalogueFacts:CatalogueFacts|undefined):ResearchContinuityAnswer{
+ return readTypedResearchHandoff(value,records,true,retainedFindingIds,{catalogueFacts});
+}
+
+function readTypedResearchHandoff(value:Record<string,unknown>,records:EvidenceRecords,captureWorkPlan:boolean,
+ retainedFindingIds:ReadonlySet<string>|undefined,compact?:{catalogueFacts:CatalogueFacts|undefined}):ResearchContinuityAnswer{
  const step=value.firstAction;
  const fields=["kind","message","researchUpdate","firstAction",...(retainedFindingIds?["retainedFindings"]:[])];
  if(Object.keys(value).some(key=>!fields.includes(key))||
     !researchDecisionText(value.message,48_000)||!researchDecisionObject(step)||
-    Object.keys(step).some(key=>!["purpose","work","deliverable","readyWhen","gaps","evidence"].includes(key))||
+    Object.keys(step).some(key=>!["purpose","work","deliverable","readyWhen","gaps",compact?"sources":"evidence"].includes(key))||
     !researchDecisionText(step.purpose,1200)||!researchDecisionText(step.work,2400)||
-    !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400)||
-    !Array.isArray(step.gaps)||step.gaps.length>6||!step.gaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence();
- const rows=readResearchEvidence(step.evidence,records,retainedFindingIds?value.message:undefined);
- const gaps=step.gaps.map(gap=>gap.trim().replace(/\s+/gu," "));
+    !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400))invalidResearchEvidence();
+ const rawGaps=compact&&!Object.hasOwn(step,"gaps")?[]:step.gaps;
+ if(!Array.isArray(rawGaps)||rawGaps.length>6||!rawGaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence();
+ if(compact){
+  for(const text of [value.message,step.purpose,step.work,step.deliverable,step.readyWhen,...rawGaps])
+   projectHandoffReferences(text,invalidResearchEvidence,invalidResearchEvidence);
+ }
+ const rows=compact?readResearchEvidenceSelections(step.sources,records,value.message):
+  readResearchEvidence(step.evidence,records,retainedFindingIds?value.message:undefined);
+ if(compact)for(const {use} of rows)projectHandoffReferences(use.use,invalidResearchEvidence,invalidResearchEvidence);
+ const gaps=rawGaps.map(gap=>gap.trim().replace(/\s+/gu," "));
  const plan={purpose:step.purpose,work:step.work,deliverable:step.deliverable,readyWhen:step.readyWhen,gaps};
- const parts=[value.message,workPlanHeading.purpose+plan.purpose,workPlanHeading.work+plan.work];
+ const parts=[value.message];
+ if(compact?.catalogueFacts)parts.push("本轮可核目录：[[目录统计]]。");
+ parts.push(workPlanHeading.purpose+plan.purpose,workPlanHeading.work+plan.work);
  if(rows.length)parts.push("**证据和用途**\n"+formatEvidence(rows).join("\n"));
  if(gaps.length)parts.push(workPlanHeading.gaps+gaps.map(gap=>"- "+gap).join("\n"));
  parts.push(workPlanHeading.deliverable+plan.deliverable,workPlanHeading.readyWhen+plan.readyWhen);

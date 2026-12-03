@@ -1,5 +1,5 @@
 import {isResearchAuditRead,isResearchReviewCheckpoint,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,researchBlindAuditRevision,supportsBranchResearch,supportsEvidenceContinuity} from "./research-summary";
+import {branchResearchRevisions,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity} from "./research-summary";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {buildRuntimeWebTargets} from "./workspace-web-research";
@@ -351,7 +351,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    ...originalReceipts,...(humanAnswer!==undefined?{humanAnswer}:{}),
    ...(correction?{decisionCorrection:correction.marker}:{})};
   const reviewStage=researchReviewStage(adapterInput);
-  const blind=binding.adapter.revision===researchBlindAuditRevision;
+  const blind=supportsBlindResearchAudit(binding.adapter.revision);
   function bindResearchReview(decision:RuntimeActionDecision):RuntimeActionDecision{
    if(decision.kind==="review_research_answer"){
     if(reviewStage==="draft")return decision;

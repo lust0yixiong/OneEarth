@@ -1,6 +1,7 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
-import {researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
+import {compactResearchHandoffRevision,supportsBlindResearchAudit,supportsResearchReview} from "./research-summary";
+import {compactOrdinaryAnswerEvidenceInstructions,compactResearchHandoffSchema} from "./research-handoff-skill";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import type {RuntimeActionDecision} from "./runtime-action-executor";
@@ -8,6 +9,9 @@ import type {RuntimeActionDecision} from "./runtime-action-executor";
 const axes=["method","evidence","context","action"] as const;
 const outcomes=["supported","revised","limited","not_applicable"] as const;
 const auditTextBytes=1000;
+const auditMarker="ONEEARTH_AUDIT";
+const auditContrastFields=["TARGET","CRITERION","CASE_1","EXPECTED_1","CASE_2","EXPECTED_2","JUDGMENT","EVIDENCE","LIMITS","ACTION"];
+const auditLimitsFields=["TARGET","METHOD_LIMITS","EVIDENCE","LIMITS","ACTION"];
 type ReviewAxis=typeof axes[number];
 type ReviewOutcome=typeof outcomes[number];
 export type ResearchAnswerReview=Record<ReviewAxis,ReviewOutcome>&{check:string};
@@ -25,8 +29,8 @@ export function isResearchReviewCheckpoint(decision:RuntimeActionDecision|null|u
 
 export function researchReviewStage(input:RuntimeActionAdapterInput){
  const revision=input.binding.adapter.revision;
- if(revision!==researchReviewRevision&&revision!==researchBlindAuditRevision)return;
- const blind=revision===researchBlindAuditRevision;
+ if(!supportsResearchReview(revision))return;
+ const blind=supportsBlindResearchAudit(revision);
  const draft=input.prior.find(row=>row.decision?.kind==="review_research_answer"&&(!blind||row.ready===true)&&readBoundCataloguePriorInput(input,row));
  if(!draft)return "draft";
  if(!blind)return "review";
@@ -63,6 +67,27 @@ export function readResearchAudit(value:unknown):ResearchAudit|undefined{
  return {kind:"record_research_audit",brief:{target:brief.target,method:brief.method,
   evidence:{claims:brief.evidence.claims,limits:brief.evidence.limits},action:brief.action}};
 }
+
+export function readLabelledResearchAudit(raw:string):ResearchAudit|undefined{
+ if(Buffer.byteLength(raw)>12_000)return;
+ const [marker,...lines]=raw.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
+ if(marker!==auditMarker)return;
+ const limited=lines.length===auditLimitsFields.length;
+ const fields=limited?auditLimitsFields:auditContrastFields;
+ if(lines.length!==fields.length)return;
+ const content:Record<string,string>={};
+ for(const [index,field] of fields.entries()){
+  const entry=/^([A-Z0-9_]+)[:：][ \t]*(.+)$/u.exec(lines[index]);
+  if(!entry||entry[1]!==field)return;
+  content[field]=entry[2].trim();
+ }
+ const {TARGET,CRITERION,CASE_1,EXPECTED_1,CASE_2,EXPECTED_2,JUDGMENT,METHOD_LIMITS,EVIDENCE,LIMITS,ACTION}=content;
+ if(!limited&&CASE_1===CASE_2)return;
+ const method=limited?{kind:"limits",judgment:METHOD_LIMITS}:{kind:"contrast",criterion:CRITERION,
+  scenarios:[{explanation:CASE_1,expectedOutcome:EXPECTED_1},{explanation:CASE_2,expectedOutcome:EXPECTED_2}],judgment:JUDGMENT};
+ return readResearchAudit({kind:"record_research_audit",brief:{target:TARGET,method,evidence:{claims:EVIDENCE,limits:LIMITS},action:ACTION}});
+}
+
 export function parseResearchReviewOutput(raw:string):unknown{
  try{return JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
  catch{return;}
@@ -94,10 +119,30 @@ const blindAuditInstructions=`
 method 对涉及必要、充分、因果或诊断判据的判断使用 contrast。明确一个候选判据及两个竞争解释，构造可复核的反例、小演算或对照，并写出同一判据在每种解释下的预期结果。若两种解释都能产生该结果，写明它不能作为判据，并指出能区分时需要控制或改变的量。无法确定预期结果时，列出缺少的前提。仅当本轮无此类判断时用 limits，简述所核定义或限制。
 evidence.claims 只写目前核过的原件、记录及字段，它们支持的具体判断、粒度和单位。evidence.limits 写已授权数据和工具能确认的范围、缺少的字段以及实际应从哪里核实或另行计算。目录摘要、入口与实际原件分开。
 action 对照完整目标，交代要取得的最小材料、要核的字段、实际第一步和放行条件。逐一判断共同必需、替代、辅助或演练依赖，只有明确共同必需才能合并为门槛，说明哪些合格子集可独立开工。
-输出一个 JSON 对象。格式为
+`;
+const jsonBlindAuditFormat=`输出一个 JSON 对象。格式为
 {"kind":"record_research_audit","brief":{"target":"完整目标","method":{"kind":"contrast","criterion":"候选判据","scenarios":[{"explanation":"竞争解释一","expectedOutcome":"同一判据下的结果"},{"explanation":"竞争解释二","expectedOutcome":"同一判据下的结果"}],"judgment":"检验结论与适用限度"},"evidence":{"claims":"已核字段及支撑范围","limits":"资料粒度、缺项和核实方式"},"action":"最小开工条件与首步"}}
 如适用，method 可使用 {"kind":"limits","judgment":"所核定义或限制"}。简报的每个文本值须非空，各不超过 ${auditTextBytes} UTF-8 字节（约 330 个汉字）。按示例字段输出，无需增加字段。
 `;
+const labelledBlindAuditFormat=`直接填写以下普通文本。第一行照写标记。之后每个字段一行，顺序照示例，引号和公式按原样写。不要加 JSON、代码围栏或前后说明。
+${auditMarker}
+TARGET: 完整目标及范围。
+CRITERION: 候选判据。
+CASE_1: 第一个候选解释。
+EXPECTED_1: 这个解释在同一判据下的预期结果。
+CASE_2: 另一个候选解释或可检验反例。
+EXPECTED_2: 这个解释在同一判据下的预期结果。
+JUDGMENT: 判据能否区分、依据和适用限度。
+EVIDENCE: 实际核过的原件或记录、字段、单位与粒度。
+LIMITS: 现有资料和工具的边界、缺项与核实方式。
+ACTION: 最小开工条件与首步。
+没有关于必要性、充分性、因果或诊断判据的判断时，仅用 METHOD_LIMITS: 核过的定义或限制 替代 CRITERION 至 JUDGMENT 六行。保留 TARGET、EVIDENCE、LIMITS、ACTION。每项内容须非空，最多 ${auditTextBytes} UTF-8 字节（约 330 个汉字）。
+`;
+const labelledBlindAuditInstructions=blindAuditInstructions
+ .replace("target 重建","TARGET 重建")
+ .replace("method 对涉及必要、充分、因果或诊断判据的判断使用 contrast。","涉及必要、充分、因果或诊断判据时填写对照。")
+ .replace("仅当本轮无此类判断时用 limits","仅当本轮无此类判断时用 METHOD_LIMITS")
+ .replace("evidence.claims 只写","EVIDENCE 只写").replace("evidence.limits 写","LIMITS 写").replace("action 对照","ACTION 对照");
 
 const blindFinalReviewInstructions=`
 你现在负责复核和重写科研答复。prior 中的 review_research_answer 是候选草稿，只有终稿交给用户。
@@ -105,15 +150,25 @@ const blindFinalReviewInstructions=`
 输出一个 JSON 对象。
 {"kind":"reviewed_answer","review":{"method":"supported","evidence":"not_applicable","context":"supported","action":"limited","check":"实际核过的一个关键点及结果"},"answer":{"kind":"answer","message":"完整正文"}}
 review 的四项各取 supported、revised、limited 或 not_applicable。check 用一句可复核的话，不超过 640 UTF-8 字节。answer 顶层只有 kind、message，以及适用时的 evidence、researchUpdate、retainedFindings。
-需要交接时，嵌套答复改用 {"kind":"handoff","message":"完整正文","firstAction":{"purpose":"首步目的","work":"具体取件或分析","deliverable":"产物","readyWhen":"继续条件","gaps":[],"evidence":[]}}。gaps 是不超过 6 项的缺口字符串。交接的 evidence 放在 firstAction 内，researchUpdate 和 retainedFindings 可附于嵌套答复顶层。
+`;
+
+const legacyFinalHandoffInstructions=`需要交接时，嵌套答复改用 {"kind":"handoff","message":"完整正文","firstAction":{"purpose":"首步目的","work":"具体取件或分析","deliverable":"产物","readyWhen":"继续条件","gaps":[],"evidence":[]}}。gaps 是不超过 6 项的缺口字符串。交接的 evidence 放在 firstAction 内，researchUpdate 和 retainedFindings 可附于嵌套答复顶层。
 每项 evidence 为 {"ref":"researchEvidence 中的原引用","use":"对本题判断或操作的用途","level":"locator"}，最多 6 项。level 取 locator、context 或 observed，分别对应取件线索、背景记录和已读原件。已读证据须带 witness，网页用 {quote,locator?}，观测用 {field,value}，均取原回执。可选 claim 仅用于已读证据，逐字取 message 中唯一完整的对应句。用授权条目时，在正文可用 [[来源:N]]（取 catalogueFacts 的 ref），目录统计可用 [[目录统计]]。没有目录时省略这些标记。
-可选的 retainedFindings 仅列授权的 active 判断 ID。只在需要补记或撤回时给 researchUpdate.changes。新增写 {kind:"upsert",category,anchor:{from:"answer",quote}}，category 取 goal、constraint、finding、exclusion 或 open-question。quote 逐字取正文唯一完整句，目标与约束也可使用本轮用户原话。撤回写 {kind:"retract",target,anchor:{from:"user",quote}}，逐字引本轮明确更正。
+`;
+const compactFinalHandoffInstructions=compactOrdinaryAnswerEvidenceInstructions+
+ "\n交接结构必须置于 reviewed_answer.answer 内。"+compactResearchHandoffSchema;
+const finalResearchStateInstructions=`可选的 retainedFindings 仅列授权的 active 判断 ID。只在需要补记或撤回时给 researchUpdate.changes。新增写 {kind:"upsert",category,anchor:{from:"answer",quote}}，category 取 goal、constraint、finding、exclusion 或 open-question。quote 逐字取正文唯一完整句，目标与约束也可使用本轮用户原话。撤回写 {kind:"retract",target,anchor:{from:"user",quote}}，逐字引本轮明确更正。
 `;
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
  const remaining=researchAuditReadsRemaining(input);
- const correction=input.decisionCorrection?"\n上一阶段的回复格式未通过校验。只按当前阶段的格式重新提交一个 JSON 对象。\n":"";
- const stageInstructions=stage==="audit"?blindAuditInstructions:blindFinalReviewInstructions;
+ const compact=input.binding.adapter.revision===compactResearchHandoffRevision;
+ const correction=input.decisionCorrection?
+  compact&&stage==="audit"?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
+   "\n上一阶段的回复格式未通过校验。只按当前阶段的格式重新提交一个 JSON 对象。\n":"";
+ const handoffInstructions=compact?compactFinalHandoffInstructions:legacyFinalHandoffInstructions;
+ const stageInstructions=stage==="audit"?(compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat):
+  blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
  const reads=remaining>0?`
 仅当原输入不足以核关键判断时，可提交以下一种只读决定。回执、版本与段落编号取服务端已给出的原引用。
 {"kind":"read_receipts","references":[{"phase":0,"operationIds":["对应原回执的操作编号"]}]}

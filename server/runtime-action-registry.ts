@@ -1,4 +1,4 @@
-import {blindResearchReviewPrompt,draftReviewInstructions,finalReviewInstructions,isResearchAuditRead,parseResearchReviewOutput,readResearchAnswerReview,readResearchAudit,researchReviewStage} from "./research-answer-review";
+import {blindResearchReviewPrompt,draftReviewInstructions,finalReviewInstructions,isResearchAuditRead,parseResearchReviewOutput,readLabelledResearchAudit,readResearchAnswerReview,readResearchAudit,researchReviewStage} from "./research-answer-review";
 import {researchCheckInstructions} from "./runtime-research-check";
 import {executorAnswer} from "./product-executor";
 import {acceptsRuntimeModel,configuredModelFor,loadRuntimeModelCatalog,type ModelRequirements,type RuntimeModel,type RuntimeModelCatalog} from "./runtime-model-catalog";
@@ -12,8 +12,8 @@ import {flashActionCapabilities,runtimeActionFlashExecutor,runtimeActionAdapterR
 import {originalResearchEvidenceInstructions,runtimeResearchEvidenceInstructions} from "./runtime-research-evidence-instructions";
 import {buildRuntimeActionPublicInput,type RuntimeActionPublicInput} from "./runtime-action-public-input";
 import {renderEvidenceHandoff,renderResearchHandoff,researchHandoffInstructions} from "./research-handoff-answer";
-import {attachResearchEvidence,readResearchHandoff,readResearchHandoffV10,researchHandoffSkill,researchHandoffV10Skill,researchHandoffV11Skill,researchHandoffV12Skill,researchHandoffV10Example} from "./research-handoff-skill";
-import {branchResearchRevisions,evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision,supportsEvidenceContinuity,supportsBranchResearch,workPlanResearchRevision} from "./research-summary";
+import {attachResearchEvidence,compactResearchHandoffSkill,readCompactResearchHandoff,readResearchHandoff,readResearchHandoffV10,researchHandoffSkill,researchHandoffV10Skill,researchHandoffV11Skill,researchHandoffV12Skill,researchHandoffV10Example} from "./research-handoff-skill";
+import {branchResearchRevisions,compactResearchHandoffRevision,evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision,supportsBlindResearchAudit,supportsEvidenceContinuity,supportsBranchResearch,workPlanResearchRevision} from "./research-summary";
 import {projectResearchEvidence} from "./research-handoff-evidence";
 import {assertModelContextSafe} from "./model-context-safety";
 import {createModelExecutor} from "./executor";
@@ -88,8 +88,8 @@ JSON 动作由应用审核，无需调用供应商工具。提出动作或读回
 完整格式示例（示意值按实际输入替换）：
 {"kind":"answer","message":"正文、出处与局限。"}`+flashActionExamplesAndRules;
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
-export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog(),reviewEnabled=process.env.ONEEARTH_R2_REVIEW_ENABLED==="true",blindAuditEnabled=process.env.ONEEARTH_R2_BLIND_AUDIT_ENABLED==="true"):RuntimeActionAdapter[]{
- const currentFlashRevision=blindAuditEnabled?researchBlindAuditRevision:reviewEnabled?researchReviewRevision:evidenceContinuityRevision;
+export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog(),reviewEnabled=process.env.ONEEARTH_R2_REVIEW_ENABLED==="true",blindAuditEnabled=process.env.ONEEARTH_R2_BLIND_AUDIT_ENABLED==="true",compactHandoffEnabled=process.env.ONEEARTH_R2_COMPACT_HANDOFF_ENABLED==="true"):RuntimeActionAdapter[]{
+ const currentFlashRevision=compactHandoffEnabled?compactResearchHandoffRevision:blindAuditEnabled?researchBlindAuditRevision:reviewEnabled?researchReviewRevision:evidenceContinuityRevision;
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
  const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,...branchResearchRevisions].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
@@ -107,6 +107,7 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    accepts:(choice:ChatModel)=>revision===currentFlashRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
    available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
    const research=supportsBranchResearch(revision),continuity=supportsEvidenceContinuity(revision);
+   const compactHandoff=revision===compactResearchHandoffRevision;
    const workPlan=continuity||revision===workPlanResearchRevision;
    const handoff=research||revision===handoffRevision;
    const grounded=handoff||revision===evidenceRevision;
@@ -119,21 +120,22 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const decisionContract=research?flashActionExamplesAndRules:dialogue ? researchDialogueContract+"\n可用动作的格式示例："+flashActionExamplesAndRules : modern ? flashV5DecisionContract : flashV4DecisionContract;
    const researchInstructions=modern ? runtimeResearchEvidenceInstructions : originalResearchEvidenceInstructions;
    const receiptRequest=modern ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
-   const handoffSkill=continuity?researchHandoffV12Skill:workPlan?researchHandoffV11Skill:research?researchHandoffV10Skill:handoff?researchHandoffSkill:"";
+   const handoffSkill=compactHandoff?compactResearchHandoffSkill:continuity?researchHandoffV12Skill:workPlan?researchHandoffV11Skill:research?researchHandoffV10Skill:handoff?researchHandoffSkill:"";
    let prompt:string,publicInput:RuntimeActionPublicInput,evidence:ReturnType<typeof projectResearchEvidence>|undefined;
    const reviewStage=researchReviewStage(input);
-   const blindStage=revision===researchBlindAuditRevision&&(reviewStage==="audit"||reviewStage==="review")?reviewStage:undefined;
+   const blindStage=supportsBlindResearchAudit(revision)&&(reviewStage==="audit"||reviewStage==="review")?reviewStage:undefined;
    const reviewInstructions=reviewStage==="review"?finalReviewInstructions:reviewStage==="draft"?draftReviewInstructions:"";
    try{
     publicInput=buildRuntimeActionPublicInput(input,reviewStage==="audit");
     if(blindStage)publicInput.capabilities=[];
     if(research)evidence=projectResearchEvidence(publicInput);
-    const currentRules=correctable
-     ?decisionFormatRules+(input.decisionCorrection?(research?researchHandoffV10Correction:handoff?handoffCorrectionInstructions:decisionCorrectionInstructions):""):"";
+    const correctionInstructions=compactHandoff?"\n上一阶段的回复格式未通过校验。请依据当前回执和下文对应格式重新提交一个 JSON 对象。\n":
+     research?researchHandoffV10Correction:handoff?handoffCorrectionInstructions:decisionCorrectionInstructions;
+    const currentRules=correctable?decisionFormatRules+(input.decisionCorrection?correctionInstructions:""):"";
     const serialized=JSON.stringify(evidence?{...publicInput,researchEvidence:evidence.prompt}:publicInput);
     if(evidence)assertModelContextSafe(serialized);
     const phaseInstructions=blindStage?runtimeDecisionAuthority+blindResearchReviewPrompt(blindStage,input):
-     instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded?researchHandoffInstructions:"")+handoffSkill+(continuity?researchCheckInstructions:"")+
+     instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded&&!compactHandoff?researchHandoffInstructions:"")+handoffSkill+(continuity?researchCheckInstructions:"")+
      "\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
      "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。"+reviewInstructions;
     prompt=phaseInstructions+"\nONEEARTH_EXECUTOR_INPUT\n"+serialized;
@@ -163,12 +165,16 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const researchDecision=evidenceRecords?{
     allowResearchUpdate:true,allowAnchorOnlyResearchUpdate:workPlan,retainedFindingIds,
     readAnswerEvidence:(answer:Parameters<typeof attachResearchEvidence>[0],value:unknown)=>attachResearchEvidence(answer,value,evidenceRecords,continuity),
-    readHandoff:(value:Record<string,unknown>)=>readResearchHandoffV10(value,evidenceRecords,workPlan,retainedFindingIds),
+    readHandoff:(value:Record<string,unknown>)=>compactHandoff?
+     readCompactResearchHandoff(value,evidenceRecords,retainedFindingIds??new Set(),publicInput.catalogueFacts):
+     readResearchHandoffV10(value,evidenceRecords,workPlan,retainedFindingIds),
    }:undefined;
    if(reviewStage==="audit"){
+    const framedAudit=compactHandoff?readLabelledResearchAudit(raw):undefined;
+    if(framedAudit)return {decision:framedAudit};
     const value=parseResearchReviewOutput(raw);
-    if(value===undefined)throw new RuntimeActionDecisionInvalid("科研核查结果必须是 JSON。","invalid-json");
-    const audit=readResearchAudit(value);
+    if(value===undefined&&!compactHandoff)throw new RuntimeActionDecisionInvalid("科研核查结果必须是 JSON。","invalid-json");
+    const audit=compactHandoff?undefined:readResearchAudit(value);
     if(audit)return {decision:audit};
     if(!value||typeof value!=="object"||!("kind" in value)||!isResearchAuditRead(value.kind))
      throw new RuntimeActionDecisionInvalid("科研核查必须提交独立检查记录或提出只读核对。","invalid-shape","decision-kind");

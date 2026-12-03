@@ -188,3 +188,23 @@ export function readResearchEvidence(value:unknown,records:Map<string,EvidenceRe
   return {use,entry:record.prompt};
  });
 }
+
+/** Convert a source selection into the existing evidence contract. The model
+ * supplies a use and, when needed, a witness selector. Runtime owns the level,
+ * origin and actual value in the receipt. */
+export function readResearchEvidenceSelections(value:unknown,records:Map<string,EvidenceRecord>,claimMessage:string){
+ if(!Array.isArray(value)||value.length>useLimit)invalidResearchEvidence();
+ const selections=value.map(row=>{
+  if(!researchDecisionObject(row)||Object.keys(row).some(key=>!["ref","use","witness","claim"].includes(key))||
+   typeof row.ref!=="string")invalidResearchEvidence();
+  if(!Object.hasOwn(row,"witness"))return {...row,level:"locator"};
+  const witness=row.witness;
+  if(!researchDecisionObject(witness))invalidResearchEvidence();
+  if(!Object.hasOwn(witness,"field"))return {...row,level:"observed"};
+  const proof=records.get(row.ref)?.evidence;
+  if(Object.keys(witness).length!==1||typeof witness.field!=="string"||proof?.kind!=="fields"||
+   !Object.hasOwn(proof.fields,witness.field))invalidResearchEvidence();
+  return {...row,level:"observed",witness:{field:witness.field,value:proof.fields[witness.field]}};
+ });
+ return readResearchEvidence(selections,records,claimMessage);
+}

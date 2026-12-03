@@ -20,11 +20,13 @@ import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
-import {evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
+import {compactResearchHandoffRevision,evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
- const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(k=>[k,process.env[k]]));
+ const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED"];
+ const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY",...reviewFlags].map(k=>[k,process.env[k]]));
+ for(const flag of reviewFlags)delete process.env[flag];
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
  const tasks=await postgresTaskStore("runtime"),other=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture}),research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
  const scientificText=String.raw`两个样本的差值为 \Delta。
@@ -39,10 +41,86 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const audit={kind:"record_research_audit",brief:{target:auditMarker,method:{kind:"contrast",criterion:"候选比较规则",
   scenarios:[{explanation:"前提一",expectedOutcome:"一致"},{explanation:"前提二",expectedOutcome:"一致"}],judgment:"不能区分两种情况"},
   evidence:{claims:"原记录仅支持识别条目",limits:"目录缺少原件字段"},action:"先取得一个可比较的样本子集"}};
+ const compactAuditClaims=String.raw`内部核查只见 "原始字段"，复核公式 \Delta x = x_2 - x_1。`;
+ const compactAudit={...audit,brief:{...audit.brief,evidence:{...audit.brief.evidence,claims:compactAuditClaims}}};
+ const auditFrame=["ONEEARTH_AUDIT","TARGET: "+audit.brief.target,"CRITERION: "+audit.brief.method.criterion,
+  "CASE_1: 前提一","EXPECTED_1: 一致","CASE_2: 前提二","EXPECTED_2: 一致","JUDGMENT: "+audit.brief.method.judgment,
+  "EVIDENCE: "+compactAuditClaims,"LIMITS: "+audit.brief.evidence.limits,"ACTION: "+audit.brief.action];
+ const limitsFrame=["ONEEARTH_AUDIT","TARGET: "+audit.brief.target,"METHOD_LIMITS: 本轮仅需交代已核定义。",
+  "EVIDENCE: "+compactAuditClaims,"LIMITS: "+audit.brief.evidence.limits,"ACTION: "+audit.brief.action];
+ const compactMessage="现有目录可以定位候选文件。";
+ const compactPortal="https://cn.zero2x.org/data-hub/portal/dataset?id=10&lang=zh";
+ const compactStep={purpose:"核验原件适用的分析粒度",work:"从发布方读取原件说明",deliverable:"原件字段核验表",readyWhen:"核定单位和粒度",gaps:[]};
+ const compactHandoff=(sources:unknown)=>({kind:"handoff",message:compactMessage,firstAction:{...compactStep,sources}});
+ const compactLegacy={kind:"handoff",message:compactMessage,firstAction:{...compactStep,evidence:[{ref:"C1",use:"定位发布方。",level:"locator"}]}};
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===compactResearchHandoffRevision){
+   const query=input.session.query;
+   const auditCase=query.startsWith("compact-audit-");
+   const ordinary=query==="compact-answer"||auditCase;
+   const blindAudit=instructions.includes("你负责在没有候选答案的情况下独立核查");
+   const finalReview=instructions.includes("你现在负责复核和重写科研答复");
+   if(blindAudit){
+    assert.doesNotMatch(instructions,/"kind":"handoff"|"kind":"reviewed_answer"/u);
+    assert.doesNotMatch(instructions,/"kind":"record_research_audit"/u);
+    assert.match(instructions,/^ONEEARTH_AUDIT$/mu);
+    assert.match(instructions,/1000 UTF-8 字节/u);
+    assert.doesNotMatch(visibleInput,/review_research_answer|record_research_audit|仅存内部的草稿标记/u);
+   }else{
+    assert.equal([...instructions.matchAll(/\{"kind":"handoff"/gu)].length,1);
+    assert.match(instructions,/"sources":\[\{"ref":"C1","use":"/u);
+    assert.doesNotMatch(instructions,/交接的 evidence 放在 firstAction|firstAction 含 purpose|交接格式示例/u);
+   }
+   if(!ordinary&&input.phase>0){
+    assert.equal(input.catalogueFacts.counts.batches,2);
+    assert.equal(input.catalogueFacts.counts.occurrences,2);
+    assert.equal(input.catalogueFacts.counts.distinctEntries,1);
+    assert.deepEqual(input.researchEvidence.map((row:{ref:string})=>row.ref),["C1"]);
+   }
+   const validHandoff=compactHandoff([{ref:"C1",use:"从权威发布目录定位原件入口。"}]);
+   let decision:unknown;
+   if(blindAudit){
+    const lines=[...(query==="compact-audit-limits"?limitsFrame:auditFrame)];
+    if(correcting){
+     assert.match(instructions,/逐行填写/u);
+     assert.doesNotMatch(instructions,/重新提交一个 JSON 对象/u);
+    }
+    if(query==="compact-audit-prose"){
+     decision='建议查看原表。\n{"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"不应有操作"}}]}';
+    }else if(query==="compact-audit-read"&&input.phase===1){
+     decision={kind:"calculate_example",operation:"arithmetic",arguments:'{"expression":"1+2"}'};
+    }else{
+     if(query==="compact-audit-read")assert.equal(input.researchCheck?.result?.value,3);
+     if(!correcting){
+      if(query==="compact-audit-missing")lines.splice(4,1);
+      if(query==="compact-audit-duplicate")lines[2]="TARGET: 重复的目标行。";
+      if(query==="compact-audit-oversize")lines[10]="ACTION: "+"查".repeat(334);
+     }
+     decision=lines.join("\r\n");
+    }
+   }else if(finalReview){
+    assert.deepEqual(input.capabilities,[]);
+    const saved=input.prior.find((row:{decisionSummary?:{kind:string}})=>row.decisionSummary?.kind==="record_research_audit")?.decisionSummary;
+    const expected=query==="compact-audit-limits"?{...compactAudit,brief:{...compactAudit.brief,method:{kind:"limits",judgment:"本轮仅需交代已核定义。"}}}:compactAudit;
+    assert.deepEqual(saved,expected);
+    let answer:unknown=validHandoff;
+    if(query==="compact-unverified")answer=compactHandoff([{ref:"C1",use:"主张已经查证的结果。",claim:compactMessage}]);
+    if(query==="compact-final-corrects"&&!correcting)answer=compactLegacy;
+    if(ordinary)answer={kind:"answer",message:compactMessage};
+    decision={kind:"reviewed_answer",review:{method:"not_applicable",evidence:"limited",context:"supported",action:"supported",check:"已区分目录级线索和原件字段。"},answer};
+   }else if(ordinary)decision={kind:"answer",message:draftMarker};
+   else if(input.phase===0)decision={kind:"operations",operations:["原目录一","原目录二"].map(label=>({action:{capability:"find_materials",query:"compact-fixture "+label}}))};
+   else if(query==="compact-unknown")decision=compactHandoff([{ref:"C999",use:"模拟未知引用。"}]);
+   else if(query==="compact-draft-corrects"&&!correcting)decision=compactLegacy;
+   else decision=validHandoff;
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"compact",output_index:0,content_index:0,text:typeof decision==="string"?decision:JSON.stringify(decision)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(input.session.adapter.revision===researchBlindAuditRevision){
    const query=input.session.query;
    const plain={kind:"answer",message:draftMarker};
@@ -590,6 +668,95 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   assert.deepEqual(ledger,decisions.map((_,phase)=>({action_phase:phase,ordinal:phase+1})));
   assert.equal(calls,before+decisions.length);
   assert.deepEqual(await tasks.operations.listForRun(pending.id),[]);
+ }
+
+ process.env.ONEEARTH_R2_COMPACT_HANDOFF_ENABLED="true";
+ const v15Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_COMPACT_HANDOFF_ENABLED;
+ const v15=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v15Registry);
+ const compactCases=[
+  {query:"compact-good",decisions:["operations","review_research_answer","record_research_audit","answer"],status:"complete"},
+  {query:"compact-draft-corrects",decisions:["operations",null,"review_research_answer","record_research_audit","answer"],status:"complete"},
+  {query:"compact-final-corrects",decisions:["operations","review_research_answer","record_research_audit",null,"answer"],status:"complete"},
+  {query:"compact-unknown",decisions:["operations",null,null],status:"failed"},
+  {query:"compact-unverified",decisions:["operations","review_research_answer","record_research_audit",null,null],status:"failed"},
+  {query:"compact-answer",decisions:["review_research_answer","record_research_audit","answer"],status:"complete"},
+  {query:"compact-audit-limits",decisions:["review_research_answer","record_research_audit","answer"],status:"complete"},
+  {query:"compact-audit-read",decisions:["review_research_answer","calculate_example","record_research_audit","answer"],status:"complete"},
+  {query:"compact-audit-missing",decisions:["review_research_answer",null,"record_research_audit","answer"],status:"complete"},
+  {query:"compact-audit-duplicate",decisions:["review_research_answer",null,"record_research_audit","answer"],status:"complete"},
+  {query:"compact-audit-oversize",decisions:["review_research_answer",null,"record_research_audit","answer"],status:"complete"},
+  {query:"compact-audit-prose",decisions:["review_research_answer",null,null],status:"failed"},
+ ] as const;
+ for(const {query,decisions,status} of compactCases){
+  const before:number=calls;
+  const pending=await start(query,undefined,undefined,v15);
+  assert.equal(pending.body.serverRuntimeAction?.binding.adapter.revision,compactResearchHandoffRevision);
+  assert.equal(await tasks.terminal(pending.id),undefined);
+  for(let attempt=0;attempt<20&&!await tasks.terminal(pending.id);attempt++){
+   const task=await tasks.claim();
+   if(!task){await new Promise(resolve=>setTimeout(resolve,50));continue;}
+   assert.ok(task.lease);
+   await runtimeTaskLease.run(task.lease,async()=>{
+    if(task.body.type==="workspace-operation"){
+     const op=await tasks.operations.read(task.id);
+     if(op?.activeRunId===pending.id){
+      assert.ok(op.currentStepId);
+      const dispatch=await tasks.operations.prepareDispatch(op.operationId,op.currentStepId);
+      assert.ok(dispatch);
+      const result={batchId:op.operationId,query:op.input.query,complete:true,items:[{kind:"dataset",id:"haina:10",
+       title:"已核目录条目",source:"已核发布方",url:compactPortal,catalogue:{level:"catalogue-metadata",version:"1.2"}}]};
+      await tasks.operations.transaction(async tx=>{
+       await tasks.operations.receiptInTransaction(tx,{operationId:op.operationId,stepId:op.currentStepId!,kind:"service",
+        requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{batchId:op.operationId}},{requireLease:true});
+       await tasks.operations.finishInTransaction(tx,op.operationId,"complete",{result});
+      });
+      return;
+     }
+    }
+    if(task.id!==pending.id){
+     await tasks.park!(task.id,task.checkpoint??{},Date.now()+60000);
+     return;
+    }
+    const payload=await modelExecutionContext.run({role:"background",taskId:pending.id,tasks},
+     ()=>v15.run(pending.id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
+    if(payload.constructor.name==="TaskParked")return;
+    assert.equal(await tasks.finish(pending.id,status,payload as import("./task-store").Payload),true);
+   });
+  }
+  const terminal=await tasks.terminal(pending.id);
+  assert.ok(terminal);
+  const events=await tasks.chat.agUiEvents(pending.id);
+  assert.doesNotMatch(JSON.stringify({terminal,events}),internalMarkers);
+  assert.doesNotMatch(JSON.stringify({terminal,events}),/内部核查只见/u);
+  const {rows:stored}=await db.query("SELECT phase,decision,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[pending.id]);
+  assert.deepEqual(stored.map(row=>row.decision?.kind??null),decisions);
+  assert.equal(calls,before+decisions.length);
+  const {rows:ledger}=await db.query("SELECT action_phase,ordinal FROM runtime_model_request_receipts WHERE action_session_id=$1 ORDER BY ordinal",[pending.id]);
+  assert.deepEqual(ledger,decisions.map((_,phase)=>({action_phase:phase,ordinal:phase+1})));
+  if(status==="failed"){
+   assert.equal(terminal.code,"EXECUTOR_DECISION_INVALID");
+   assert.equal(stored.at(-1)?.metadata?.decisionShapeIssue,query==="compact-audit-prose"?"decision-kind":"answer-fields");
+   assert.doesNotMatch(JSON.stringify({terminal,events}),/现有目录可以定位候选文件/u);
+  }else{
+   const message=(terminal.result as {message:string}).message;
+   if(query==="compact-answer"||query.startsWith("compact-audit-"))assert.equal(message,compactMessage);
+   else{
+    assert.ok(message.startsWith(compactMessage));
+    assert.equal([...message.matchAll(/2 批目录记录，2 条次，按来源及条目 ID 去重后核定 1 项/gu)].length,1);
+    assert.ok(message.includes(compactPortal));
+    assert.match(message,/取件线索[^]*已核目录条目[^]*目录版本 1\.2/u);
+    assert.doesNotMatch(message,/已读依据|\[\[来源:|\[\[目录统计/u);
+    const {rows:[delivery]}=await db.query("SELECT work_plan FROM runtime_research_deliveries WHERE run_id=$1",[pending.id]);
+    assert.equal(delivery?.work_plan?.readyWhen,compactStep.readyWhen);
+    assert.equal(delivery?.work_plan?.evidenceUses?.[0]?.level,"locator");
+   }
+  }
+  if(query.startsWith("compact-audit-")){
+   assert.deepEqual(await tasks.operations.listForRun(pending.id),[]);
+   if(status==="complete"&&decisions.some(decision=>decision===null))
+    assert.equal(stored[1]?.metadata?.decisionShapeIssue,"decision-kind");
+  }
  }
 
 });

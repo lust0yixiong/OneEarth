@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type {RuntimeActionReceipt} from "../src/domain/runtime-action";
 import {projectWebSearches} from "./research-receipt-projection";
-import {projectResearchEvidence,readResearchEvidence} from "./research-handoff-evidence";
+import {projectResearchEvidence,readResearchEvidence,readResearchEvidenceSelections} from "./research-handoff-evidence";
 import {renderEvidenceHandoff} from "./research-handoff-answer";
-import {attachResearchEvidence,readResearchHandoffV10} from "./research-handoff-skill";
+import {attachResearchEvidence,readCompactResearchHandoff,readResearchHandoffV10} from "./research-handoff-skill";
 import type {RuntimeActionPublicInput} from "./runtime-action-public-input";
 
 const invalid={code:"EXECUTOR_DECISION_INVALID",issue:"invalid-shape",shapeIssue:"answer-fields"};
@@ -105,4 +105,52 @@ test("a partially read PDF retains its found table and original reader",()=>{
  const reprojection=projectWebSearches(searches).searches;
  assert.equal(reprojection[0].hits[0].readBy,"user");
  assert.equal(projectResearchEvidence({...projected,receipts:[{...receipt,result:{...receipt.result,searches:reprojection}}],requestedReceipts:[]}).prompt.find(row=>row.kind.startsWith("web"))?.kind,"web-lead");
+});
+
+test("compact evidence selections derive level and values from bound original receipts",()=>{
+ const {records}=projectResearchEvidence(projected);
+ const message="观测记录的单位是米。";
+ const chosen=readResearchEvidenceSelections([
+  {ref:"C1",use:"定位候选目录。"},
+  {ref:"O1",use:"核对观测单位。",witness:{field:"unit"},claim:message},
+  {ref:"W1",use:"核读原件表格。",witness:{quote,locator:check}},
+ ],records,message).map(row=>row.use);
+ assert.deepEqual(chosen.map(row=>row.level),["locator","observed","observed"]);
+ assert.deepEqual(chosen[1].witness,{field:"unit",value:"m"});
+ assert.equal(chosen[1].origin.operationId,"observed");
+ assert.equal(chosen[2].origin.operationId,"web-read");
+ for(const bad of [
+  {ref:"C1",use:"冒充已读目录。",witness:{field:"unit"}},
+  {ref:"W2",use:"将检索摘要当已读。",witness:{quote,locator:check}},
+  {ref:"O1",use:"伪造字段值。",witness:{field:"unit",value:"km"}},
+  {ref:"O1",use:"使用未给出的字段。",witness:{field:"constructor"}},
+  {ref:"C1",use:"强制写成已读。",level:"observed"},
+  {ref:"C1",use:"将入口绑定结论。",claim:message},
+  {ref:"O1",use:"伪造裁剪后的判断。",witness:{field:"unit"},claim:"记录的单位是米。"},
+  {ref:"C99",use:"选择授权范围外的条目。"},
+ ])assert.throws(()=>readResearchEvidenceSelections([bad],records,message),invalid);
+});
+
+test("compact handoff renders verified links, levels, field values and catalogue counts",()=>{
+ const {records}=projectResearchEvidence(projected);
+ const message="观测记录的单位是米。";
+ const step={purpose:"核对入组记录",work:"从候选入口取文件，用观测回执检查字段。",
+  deliverable:"字段核对表",readyWhen:"核对表中的单位和筛选条件都能追溯到原件",sources:[
+   {ref:"C1",use:"查找合适材料。"},
+   {ref:"O1",use:"核对观测单位。",witness:{field:"unit"},claim:message},
+  ]};
+ const compile=(value:unknown,firstAction:unknown=step)=>renderEvidenceHandoff(
+  readCompactResearchHandoff({kind:"handoff",message:value,firstAction},records,new Set(),projected.catalogueFacts),
+  projected.catalogueFacts);
+ const answer=compile(message);
+ assert.match(answer.message,/取件线索[^]*候选目录[^]*目录版本未载/u);
+ assert.match(answer.message,/已读依据[^]*附件[^]*unit = m/u);
+ assert.match(answer.message,/1 批目录记录，1 条次，按来源及条目 ID 去重后核定 1 项/u);
+ assert.deepEqual(answer.researchWorkPlan?.gaps,[]);
+ assert.deepEqual(answer.researchEvidence?.map(use=>use.level),["locator","observed"]);
+ assert.throws(()=>compile("请从 [[来源:1]] 领取。"),invalid);
+ assert.throws(()=>compile(message,{...step,work:"请核对〔来源:999〕。"}),invalid);
+ assert.throws(()=>compile(message,{...step,sources:[{ref:"C1",use:"记录 [[目录统计]]。"}]}),invalid);
+ assert.throws(()=>compile(message,{...step,deliverable:undefined}),invalid);
+ assert.throws(()=>compile(message,{...step,sources:[{ref:"C99",use:"伪造条目。"}]}),invalid);
 });
