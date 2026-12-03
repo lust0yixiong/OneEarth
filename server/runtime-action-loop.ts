@@ -1,5 +1,6 @@
-import {boundFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,researchWorkflowRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck} from "./research-summary";
+import {runtimeFactorDelivery} from "./research-factor-delivery";
+import {boundFactorCheck,canAcquireAfterFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
+import {branchResearchRevisions,factorResultRevision,researchWorkflowRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck} from "./research-summary";
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
@@ -52,7 +53,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
- metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown};state:string;admission_recovery_deadline:string|null};
+ metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown};state:string;admission_recovery_deadline:string|null};
 const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision);
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
@@ -381,7 +382,10 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     if(!reviewStage||reviewStage==="review"&&decision.researchReview)return decision;
    }else if(decision.kind==="check_factor_transform"){
     if(supportsFactorCheck(revision)&&methodPlanning&&researchAuditReadsRemaining(adapterInput)>0&&
-       (!routedFactor||groundedFactorName(decision.factor,originalQuestion,humanAnswer)))return decision;
+       (!routedFactor||groundedFactorName(decision.factor,originalQuestion,humanAnswer)&&
+        (revision!==factorResultRevision||decision.delivery)))return decision;
+   }else if(decision.kind==="operations"&&canAcquireAfterFactorCheck(adapterInput)&&permittedFactorRouteOperations(decision)){
+    return decision;
    }else if(methodPlanning&&routedFactor){
     if(decision.kind==="operations"&&permittedFactorRouteOperations(decision)||
        decision.kind==="clarify"&&decision.message===factorClarificationQuestion(originalQuestion)||
@@ -426,7 +430,30 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   });
   assertRuntimeActionPrivateInput(input,protectedHashes);
   assertRuntimeActionPrivateInput(adapterInput,protectedHashes);
+  const runtimeDelivery=runtimeFactorDelivery(adapterInput,all.length>0);
+  if(runtimeDelivery){
+   signal.throwIfAborted();
+   if(existing){
+    if(existing.state!=="complete"||!existing.ready||existing.error||
+       existing.metadata?.factorResultPhase!==runtimeDelivery.phase||
+       !isDeepStrictEqual(existing.input,input)||!isDeepStrictEqual(existing.decision,runtimeDelivery.decision))
+     throw new TaskConflict("已保存的单因素答复无法按原核对复现。");
+    return existing.decision!;
+   }
+   return operations.transaction(async db=>{
+    await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);
+    const active=await actionSessionForRun(db,id);
+    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))
+     throw new TaskConflict("原执行器会话所有权已改变。");
+    signal.throwIfAborted();
+    const saved=await db.query(`INSERT INTO runtime_action_calls(session_id,phase,input,state,ready,decision,metadata)
+     VALUES($1,$2,$3,'complete',true,$4,$5) ON CONFLICT DO NOTHING`,
+     [binding.sessionId,phase,input,runtimeDelivery.decision,{factorResultPhase:runtimeDelivery.phase}]);
+    return saved.rowCount?runtimeDelivery.decision:undefined;
+   });
+  }
   if(existing){
+   if(Object.hasOwn(existing.metadata??{},"factorResultPhase"))throw new TaskConflict("原单因素答复的来源阶段已改变。");
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision){
     if(!isDeepStrictEqual(bindResearchReview(existing.decision),existing.decision))
      throw new TaskConflict("已保存的科研答复未通过复核阶段。");
@@ -630,7 +657,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   }
   if(observationHistory.length)body.serverExecutorInput.selectedContext.observationHistory=observationHistory.map(({sourceRunId,sourceTurnId,operationId,stepId,evidence})=>({sourceRunId,sourceTurnId,...(operationId?{operationId}:{}),...(stepId?{stepId}:{}),evidence:modelObservationEvidence(evidence)}));
   validateRuntimeExecutorInputs(body,adapter.capabilities);
-  const workflow=revision===researchWorkflowRevision?classifyResearchWorkflow(body.query):undefined;
+  const workflow=revision===researchWorkflowRevision||revision===factorResultRevision?classifyResearchWorkflow(body.query):undefined;
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
    ...(workflow?{researchWorkflow:workflow}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&

@@ -10,8 +10,8 @@ export type ResearchCheck=
  | FactorTransform;
 const calculationOperations:CalculationOperation[]=["arithmetic","normalizeCompare","classify","rankReversalExample"];
 
-export function parseResearchCheck(value:Record<string,unknown>,allowFactorTransform=false):ResearchCheck|undefined{
- if(value.kind==="check_factor_transform")return allowFactorTransform?readFactorTransform(value):undefined;
+export function parseResearchCheck(value:Record<string,unknown>,allowFactorTransform=false,allowFactorDelivery=false):ResearchCheck|undefined{
+ if(value.kind==="check_factor_transform")return allowFactorTransform?readFactorTransform(value,allowFactorDelivery):undefined;
  if(value.kind==="read_research_history"){
   const {version,paragraphs}=value;
   if(Object.keys(value).length!==3||typeof version!=="string"||!(/^[0-9a-f]{64}$/u).test(version)||

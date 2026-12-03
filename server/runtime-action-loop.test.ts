@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
+import {auditedMethodRevision,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -96,21 +96,33 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const routedRetrieval="Find the parameter sheet first. Would changing the units of packing_time affect the ranking?";
  const routedUnclear="How does changing the weights affect the ranking?";
  const routedMetadata="Show the scoring weight table and its measurement units.";
+ const partitionQuestion="Does changing the units of soil_depth affect the cluster result?";
+ const compoundQuestion="Find the original calibration sheet first. Does changing the units of soil_depth affect the cluster result?";
+ const continuationQuestion="What source fields are still missing before I can run it?";
  const routedQuota="If I reweight uptime, would the final ranking change? Verify the baseline sum first.";
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
-  if(input.session.adapter.revision===researchWorkflowRevision){
+  if([researchWorkflowRevision,factorResultRevision].includes(input.session.adapter.revision)){
+   const sealedResult=input.session.adapter.revision===factorResultRevision;
    const query=input.session.query;
-   const routed=query!==routedMetadata;
+   const partition=[partitionQuestion,compoundQuestion].includes(query);
+   const routed=query!==routedMetadata&&query!==continuationQuestion;
    const tool={kind:"check_factor_transform",factor:query===routedQuestion?"cycle_time":query===routedRetrieval?"packing_time":
-    query===routedQuota?"uptime":input.humanAnswer?.text?"burn_rate":"weights",transform:"weight",from:1,to:2};
+    query===routedQuota?"uptime":partition?"soil_depth":input.humanAnswer?.text?"burn_rate":"weights",transform:query===routedQuestion||partition?"scale":"weight",from:1,to:2,
+    ...(sealedResult?{delivery:{kind:query===routedRetrieval?"integrate-evidence":"method-only",comparison:partition?"partition":"ranking"}}:{})};
    const factorFrame=["ONEEARTH_FACTOR_AUDIT","TARGET: 比较同一批对象的决策结果。","MEASURE: 原有排序。",
-    "COMPARE: ranking","LIMITS: 仅核本轮选定因素；实际结果待原设置。"].join("\n");
+    partition?"COMPARE: partition":"COMPARE: ranking","LIMITS: 仅核本轮选定因素；实际结果待原设置。"].join("\n");
    const frame=limitedMethodFrame.join("\n");
    let output:unknown;
-   if(instructions.includes('"kind":"audited_method"')){
+   if(query===continuationQuestion){
+    const context=input.authorized.researchContext;
+    assert.ok(context?.items.some((item:{category:string;text?:string})=>item.category==="open-question"&&item.text?.includes("进入决策前的变换顺序")));
+    assert.match(context?.previousWorkPlan?.work??"",/soil_depth/u);
+   }
+   if(sealedResult&&query!==routedRetrieval&&query!==compoundQuestion&&input.researchCheck?.kind==="check_factor_transform")output="This HTTP response must not be requested.";
+   else if(instructions.includes('"kind":"audited_method"')){
     const ref=routed?"M1":"L1";
     assert.ok(instructions.includes('"kind":"audited_method","ref":"'+ref+'"'));
     output={kind:"reviewed_answer",review:{method:"limited",evidence:"not_applicable",context:"supported",action:"supported",check:"当前范围已经核对。"},
@@ -118,11 +130,24 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    }else if(!routed){
     assert.match(instructions,/ONEEARTH_LIMITED_AUDIT/u);
     output=frame;
-   }else if(input.researchCheck?.kind==="check_factor_transform"){
+   }else if(sealedResult&&query===compoundQuestion&&input.phase===1){
+    assert.equal(input.researchCheck?.kind,"check_factor_transform");
+    assert.ok(input.capabilities.includes("find_materials"));
+    output={kind:"operations",operations:[{action:{capability:"find_materials",query:"原计分表"}}]};
+   }else if(input.researchCheck?.kind==="check_factor_transform"||sealedResult&&query===compoundQuestion&&input.phase===2){
     assert.doesNotMatch(instructions,/ONEEARTH_METHOD_AUDIT|ONEEARTH_LIMITED_AUDIT/u);
+    if(query===compoundQuestion){
+     assert.equal(input.receipts[0]?.result?.items[0]?.title,"原计分表资料");
+     assert.deepEqual(input.capabilities,[]);
+    }
     output=factorFrame;
    }else{
     assert.match(instructions,/"kind":"clarify_factor_transform"/u);
+    if(sealedResult){
+     const samples=instructions.split("\n").filter((line:string)=>line.startsWith('{"kind":"check_factor_transform"'));
+     assert.equal(samples.length,1);
+     assert.equal(JSON.parse(samples[0]).delivery.kind,"method-only");
+    }
     assert.doesNotMatch(instructions,/ONEEARTH_METHOD_AUDIT|ONEEARTH_LIMITED_AUDIT|navigate_map/u);
     if(query===routedQuota&&input.phase<=1){
      assert.match(instructions,new RegExp("普通核对额度为 "+(input.phase===0?1:0)+" 次[^]*保留 1 次","u"));
@@ -1150,7 +1175,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const v19Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
  delete process.env.ONEEARTH_R2_FACTOR_ROUTE_ENABLED;
  const v19=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v19Registry);
- async function driveRouted(id:string){
+ async function driveRouted(id:string,runtime=v19){
   for(let attempt=0;attempt<24&&!await tasks.terminal(id);attempt++){
    const task=await tasks.claim();
    if(!task){await new Promise(resolve=>setTimeout(resolve,50));continue;}
@@ -1177,7 +1202,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
      return;
     }
     const payload=await modelExecutionContext.run({role:"background",taskId:id,tasks},
-     ()=>v19.run(id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
+     ()=>runtime.run(id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
     if(payload.constructor.name==="TaskParked")return;
     const outcome=payload as import("./task-store").Payload;
     assert.equal(await tasks.finish(id,outcome.error?"failed":"complete",outcome),true);
@@ -1230,5 +1255,48 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const {rows:afterClarification}=await db.query("SELECT decision,input->'binding' AS binding FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[unresolved.id]);
  assert.deepEqual(afterClarification.map(row=>row.decision?.kind),["clarify","check_factor_transform","record_research_audit","answer"]);
  assert.ok(afterClarification.every(row=>row.binding.researchWorkflow==="factor-transform-required"));
+
+ process.env.ONEEARTH_R2_FACTOR_RESULT_ENABLED="true";
+ const v21Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_FACTOR_RESULT_ENABLED;
+ const v21=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v21Registry);
+ for(const query of [routedQuestion,partitionQuestion,routedRetrieval,compoundQuestion]){
+  const previousCalls:number=calls;
+  const active=await start(query,undefined,undefined,v21);
+  const binding=active.body.serverRuntimeAction?.binding;
+  assert.equal(binding?.adapter.revision,factorResultRevision);
+  assert.equal(binding.researchWorkflow,"factor-transform-required");
+  const terminal=await driveRouted(active.id,v21);
+  const message=(terminal.result as {message:string}).message;
+  assert.match(message,/单因素对照[^]*相对主导/u);
+  const {rows}=await db.query("SELECT phase,decision,error,ready,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
+  if(query===routedRetrieval){
+   assert.deepEqual(rows.map(row=>row.decision?.kind??null),[null,"operations","check_factor_transform","record_research_audit","answer"]);
+   assert.equal(rows.at(-1).metadata?.factorResultPhase,undefined);
+   continue;
+  }
+  if(query===compoundQuestion){
+   assert.deepEqual(rows.map(row=>row.decision.kind),["check_factor_transform","operations","record_research_audit","answer"]);
+   assert.equal(rows[0].decision.delivery.kind,"method-only");
+   assert.equal(rows.at(-1).metadata?.factorResultPhase,undefined);
+   assert.equal((await tasks.operations.listForRun(active.id)).filter(operation=>operation.kind==="discover-materials"&&operation.status==="complete").length,1);
+   assert.equal(calls-previousCalls,4);
+   continue;
+  }
+  const execution=rows.filter(row=>row.decision);
+  assert.deepEqual(execution.map(row=>row.decision.kind),["check_factor_transform","answer"]);
+  assert.equal(execution[1].metadata.factorResultPhase,execution[0].phase);
+  assert.equal(execution[1].ready,true);
+  assert.equal(calls-previousCalls,query===routedQuestion?2:1);
+  assert.match(message,query===partitionQuestion?/z 分数[^]*交叉表[^]*ARI/u:/名次、换位对/u);
+  const stored=await db.query("SELECT work_plan FROM runtime_research_deliveries WHERE run_id=$1",[active.id]);
+  assert.equal(stored.rows[0]?.work_plan?.work,execution[1].decision.researchWorkPlan.work);
+  if(query===partitionQuestion){
+   const continuation=await start(continuationQuestion,undefined,undefined,v21,
+    {conversationId:active.body.conversationId,runId:active.id,key:active.key});
+   assert.ok(await driveRouted(continuation.id,v21));
+  }
+ }
+
 
 });

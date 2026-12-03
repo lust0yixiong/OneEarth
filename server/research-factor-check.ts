@@ -2,12 +2,13 @@ import {modelSafeText} from "./model-context-safety";
 
 type Algorithm="two_clusters"|"weighted_rank";
 type FactorExample={algorithm:Algorithm;factors:string[];rows:number[][];weights:number[]};
-export type FactorTransform={kind:"check_factor_transform";factor:string;transform:"scale"|"weight";from:number;to:number;example?:FactorExample};
+export type FactorTransform={kind:"check_factor_transform";factor:string;transform:"scale"|"weight";from:number;to:number;example?:FactorExample;delivery?:FactorDelivery};
 type Partition={left:number[];right:number[]}|null;
 type ExampleOutcome=Partition|number[];
 export const factorComparisonTargets=["partition","ranking","other"] as const;
 export type FactorComparisonTarget=typeof factorComparisonTargets[number];
-export type FactorCheckResult=Omit<FactorTransform,"example">&{status:"plan_only"|"example";algorithm?:Algorithm;
+type FactorDelivery={kind:"method-only"|"integrate-evidence";comparison:FactorComparisonTarget};
+export type FactorCheckResult=Omit<FactorTransform,"example"|"delivery">&{status:"plan_only"|"example";algorithm?:Algorithm;
  comparison?:"same"|"different"|"ambiguous";baseline?:ExampleOutcome;alternative?:ExampleOutcome};
 
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
@@ -16,17 +17,20 @@ const label=(value:unknown):value is string=>typeof value==="string"&&value===va
 const coefficient=(value:unknown):value is number=>typeof value==="number"&&Number.isFinite(value)&&value>=0.000001&&value<=10_000;
 const cell=(value:unknown):value is number=>typeof value==="number"&&Number.isFinite(value)&&Math.abs(value)<=10_000;
 
-export function readFactorTransform(value:unknown):FactorTransform|undefined{
+export function readFactorTransform(value:unknown,allowDelivery=false):FactorTransform|undefined{
  if(!object(value)||value.kind!=="check_factor_transform"||
-  Object.keys(value).some(key=>!["kind","factor","transform","from","to","example"].includes(key))||
+  Object.keys(value).some(key=>!["kind","factor","transform","from","to","example",...(allowDelivery?["delivery"]:[])].includes(key))||
   !label(value.factor)||value.transform!=="scale"&&value.transform!=="weight"||
   !coefficient(value.from)||!coefficient(value.to)||value.from===value.to)return;
- const request={kind:value.kind,factor:value.factor,transform:value.transform,from:value.from,to:value.to} as const;
+ const delivery=Object.hasOwn(value,"delivery")?readFactorDelivery(value.delivery):undefined;
+ if(Object.hasOwn(value,"delivery")&&!delivery)return;
+ const request={kind:value.kind,factor:value.factor,transform:value.transform,from:value.from,to:value.to,...(delivery?{delivery}:{})} as const;
  if(!Object.hasOwn(value,"example"))return request;
  const example=value.example;
  if(!object(example)||Object.keys(example).length!==4)return;
  const {algorithm,factors,rows,weights}=example;
  if(algorithm!=="two_clusters"&&algorithm!=="weighted_rank")return;
+ if(delivery&&delivery.comparison!==(algorithm==="two_clusters"?"partition":"ranking"))return;
  if(!Array.isArray(factors)||factors.length<2||factors.length>8||!factors.every(label)||
   new Set(factors).size!==factors.length||!factors.includes(request.factor)||
   !Array.isArray(weights)||weights.length!==factors.length||!weights.every(coefficient)||
@@ -34,6 +38,12 @@ export function readFactorTransform(value:unknown):FactorTransform|undefined{
   !rows.every(row=>Array.isArray(row)&&row.length===factors.length&&row.every(cell)))return;
  if(request.transform==="weight"&&weights[factors.indexOf(request.factor)]!==request.from)return;
  return {...request,example:{algorithm,factors,rows,weights}};
+}
+
+function readFactorDelivery(value:unknown):FactorDelivery|undefined{
+ if(!object(value)||Object.keys(value).length!==2||value.kind!=="method-only"&&value.kind!=="integrate-evidence")return;
+ const comparison=factorComparisonTargets.find(target=>target===value.comparison);
+ if(comparison)return {kind:value.kind,comparison};
 }
 
 /** Bounded illustrative solver. By fixing row zero on the left, each distinct
@@ -65,7 +75,7 @@ function bestPartition(rows:number[][],weights:number[]):Partition{
 }
 
 export function runFactorTransform(check:FactorTransform):FactorCheckResult{
- const {example,...request}=check;
+ const {example,delivery:_delivery,...request}=check;
  if(!example)return {...request,status:"plan_only"};
  const index=example.factors.indexOf(request.factor);
  // Common column offsets and one shared scalar preserve both algorithms'

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
+import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,methodOnlyFactorComparison,permittedFactorRouteOperations} from "./research-workflow-route";
 
 test("numeric intervention and effect on the result route together without topic names",()=>{
  for(const question of [
@@ -75,4 +75,31 @@ test("routed evidence may wait but cannot end the turn as an independent job or 
  assert.equal(permittedFactorRouteOperations({kind:"operations",operations:[operation]}),true);
  assert.equal(permittedFactorRouteOperations({kind:"operations",operations:[{...operation,completion:"independent"}]}),false);
  assert.equal(permittedFactorRouteOperations({kind:"operations",operations:[{...operation,action:{capability:"navigate_map",targetRef:"page",place:"示意"}}]}),false);
+});
+
+
+test("pure method delivery consumes one complete question and fixes the requested treatment and output",()=>{
+ assert.equal(methodOnlyFactorComparison("我想按指标给事物分组，如何判断坡度量纲是否主导分类？","坡度","scale"),"partition");
+ assert.equal(methodOnlyFactorComparison("我想把样本分成几类，如何判断最后的聚类主要由水温这个量纲很大的变量主导？","水温","scale"),"partition");
+ assert.equal(methodOnlyFactorComparison("Does changing the units of depth affect grouping?","depth","scale"),"partition");
+ assert.equal(methodOnlyFactorComparison("Does changing the units of duration affect ordering?","duration","scale"),"ranking");
+ assert.equal(methodOnlyFactorComparison("Would changing the weight of duration affect ranking?","duration","weight"),"ranking");
+ assert.equal(methodOnlyFactorComparison("Would changing the weight of duration affect ranking?","duration","scale"),undefined);
+ assert.equal(methodOnlyFactorComparison("Would changing the units of pressure and temperature affect ranking?","pressure and temperature","scale"),undefined);
+ assert.equal(methodOnlyFactorComparison("如何判断坡度和高度的量纲是否主导分类？","坡度和高度","scale"),undefined);
+ for(const question of [
+  "Find the calibration history first. Does changing the units of duration affect ordering?",
+  "Does changing the units of duration affect ordering and also show the calibration history?",
+  "Does changing the units of duration affect ordering according to yesterday’s trial logs?",
+  "Does changing the units of duration from 1 to 100 affect ordering?",
+  "Does changing the units of duration affect ordering or grouping?",
+  "Does changing the units of duration affect the result?",
+ ])assert.equal(methodOnlyFactorComparison(question,"duration","scale"),undefined,question);
+ for(const question of [
+  "翻阅校准档案，如何判断坡度量纲是否主导分类？",
+  "我想用附件里的校准数据做分组，如何判断坡度量纲是否主导分类？",
+  "我想给附件里的校准数据分组，如何判断坡度量纲是否主导分类？",
+  "如何判断坡度量纲是否主导分类，并给出校准历史？",
+  "如何判断坡度量纲是否主导分类？附链接给我原参数表。",
+ ])assert.equal(methodOnlyFactorComparison(question,"坡度","scale"),undefined,question);
 });

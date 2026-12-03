@@ -1,3 +1,4 @@
+import type {FactorComparisonTarget} from "./research-factor-check";
 import type {RuntimeActionCapability} from "../src/domain/runtime-action";
 import type {RuntimeActionDecision} from "./runtime-action-executor";
 
@@ -70,6 +71,40 @@ export function classifyResearchWorkflow(question:string):ResearchWorkflowRoute|
  return intentLanguage(question)?"factor-transform-required":undefined;
 }
 
+/** The delivery shortcut consumes one complete method question. For other
+ * forms the action loop retains evidence acquisition and model synthesis. */
+export function methodOnlyFactorComparison(question:string,factor:string,transform:"scale"|"weight"):FactorComparisonTarget|undefined{
+ if(/[\r\n]/u.test(question))return;
+ const language=intentLanguage(question),text=normalized(question).replace(/[。？！?!]+$/u,"");
+ const name=normalized(factor);
+ if(!/^(?:[a-z][a-z0-9_-]*|[\p{Script=Han}]{1,20})$/u.test(name)||/[和与及或跟同并]/u.test(name))return;
+ let output:string|undefined;
+ if(language==="zh"){
+  const aim="(分类|聚类|分组|划分|排名|排序|名次|先后次序)";
+  const unit=transform==="scale"?"(?:量纲|单位|数值尺度|数量级)":"(?:计分权重|权重)";
+  const term="(?:"+name+"(?:的)?"+unit+"|"+name+"(?:这个|这项|该)"+unit+"(?:相对|特别|较|很|过)?(?:大|小)的(?:变量|指标|特征|因素))";
+  const request="(?:请问\\s*)?(?:如何|怎样|怎么)(?:判断|发现|知道|检验|验证|确认)";
+  const result="(?:最后|最终|当前|这次|本次)?的?"+aim;
+  const clauses=text.split(/[，,]/u).map(clause=>clause.trim());
+  if(clauses.length>2)return;
+  if(clauses.length===2){
+   const subject=/^我(?:想|打算|准备|希望)(?:先)?(?:按指标)?(?:把|给|对)(?:同一批|一批|这些)?([\p{Script=Han}]{1,12}?)(?:分成(?:几|若干|多)类|分组|分类|排序|排个次序)$/u.exec(clauses[0])?.[1];
+   if(!subject||/(?:附件|材料|文件|原表|档案|实验|记录|手册|报告|论文)/u.test(subject)||
+      [...new Intl.Segmenter("zh",{granularity:"word"}).segment(subject)].filter(word=>word.isWordLike).length!==1)return;
+  }
+  const core=clauses.at(-1)!;
+  output=new RegExp("^"+request+result+"(?:是否)?(?:主要)?(?:由|受)"+term+"(?:所)?(?:主导|决定|影响)$","u").exec(core)?.[1]
+   ??new RegExp("^"+request+term+"(?:是否|会不会|能否)(?:主要|显著)?(?:影响|主导|改变|决定)"+result+"(?:结果)?$","u").exec(core)?.[1];
+ }else if(language==="en"){
+  const unit=transform==="scale"?"(?:measurement units?|units?|numeric(?:al)? scale)":"(?:scoring weight|weight)";
+  const aim="(cluster results?|clustering|grouping|partition|classification|ranking|ordering|rank positions)";
+  const request="(?:please tell me )?(?:(?:does|would|can|could|will)|how (?:can|could|do) i (?:tell|check|test) whether)";
+  output=new RegExp("^"+request+" changing (?:the )?"+unit+" (?:of|for) "+name+
+   " (?:affect|change|influence|alter) (?:the )?(?:final |current )?"+aim+"$","u").exec(text)?.[1];
+ }
+ if(output)return /^(?:分类|聚类|分组|划分|cluster|grouping|partition|classification)/u.test(output)?"partition":"ranking";
+}
+
 export function factorClarificationQuestion(question:string){
  return vocabulary[intentLanguage(question)??"en"].clarify;
 }
@@ -111,10 +146,20 @@ export function permittedFactorRouteOperations(decision:Extract<RuntimeActionDec
  return decision.operations.every(item=>item.completion==="await-result"&&item.cancelScope==="run"&&factorRouteCapabilities.includes(item.action.capability));
 }
 
-export const routedFactorInstructions=`
+export const routedFactorEvidenceInstructions='授权资料读取得到回执后再继续。operations 的 action 可选 find_materials {capability,query}、query_catalogue 或 read_observation {capability,targetRef}，以及当前目标允许的 research_web {capability,proposal}。必须等待回执，省略独立完成和取消字段。';
+
+export function routedFactorInstructions(terminalResult:boolean){
+ const toolExample=terminalResult?'{"kind":"check_factor_transform","factor":"原变量名","transform":"scale","from":1,"to":0.1,"delivery":{"kind":"method-only","comparison":"partition"}}':
+  '{"kind":"check_factor_transform","factor":"从原问题或用户补答取原因素名","transform":"scale","from":1,"to":0.1}';
+ return (terminalResult?"现在只提交一个 JSON 对象，不加标题、简报或正文。\n":"") +`
 本轮使用单因素核对契约。先确认具体待变因素及两个设置，成功核对后方可封存。只允许以下决定：
-{"kind":"check_factor_transform","factor":"从原问题或用户补答取原因素名","transform":"scale","from":1,"to":0.1}
+${toolExample}
 {"kind":"clarify_factor_transform"}
 若无法从原问题或用户补答定位具体因素，使用 clarify_factor_transform。transform 取 scale 或 weight，参数按当前提问设置，上面数字仅示意。可附 example {algorithm,factors,rows,weights} 复算构造示例，algorithm 取 two_clusters 或 weighted_rank；示例不当作原始数据。
-授权资料读取得到回执后再继续。operations 的 action 可选 find_materials {capability,query}、query_catalogue 或 read_observation {capability,targetRef}，以及当前目标允许的 research_web {capability,proposal}。必须等待回执，省略独立完成和取消字段。
-`;
+${routedFactorEvidenceInstructions}
+`+(terminalResult?`
+本版的 check_factor_transform 须同次带上 delivery。
+本轮只需直接说明如何进行对照和判读时选 method-only，运行时可据此交付。原问题还需结合已有材料、原始实测或其它子任务判断时选 integrate-evidence，后续结合核对结果作答。
+comparison 取 partition（原任务比较对象分组），ranking（原任务明确比较真实排名）或 other（其他目标量）。簇号不是排名。只比较原问题要求的输出；示例算法须与所选输出相符。没有原试验的两个数值时说明所提系数只是待验证的候选情景，不补写真实设置。
+`:"");
+}
