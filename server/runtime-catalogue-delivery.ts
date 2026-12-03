@@ -7,6 +7,8 @@ const clockTime=/(?<![\d:])\d{1,2}[:：]\d{2}(?!\d)|\b(?:1[0-2]|0?[1-9])\s*(?:a\
 const duration=/(?<!弧)\d+(?:\.\d+)?[\s-]*(?:毫秒|秒钟?|分钟|小时|天|周)|\b\d+(?:\.\d+)?[\s-]*(?:ms|s|sec(?:ond)?s?|min(?:ute)?s?|h|hrs?|hours?|days?|weeks?)\b/iu;
 const cadence=/(?:周期|(?:每|逐)(?:秒|分|小时|日|天|周|月|年)|(?:一|每)(?:天|日|周|小时)\s*[零〇一二两三四五六七八九十\d]+\s*次|\b(?:hourly|daily|weekly|monthly|annually|half[-\s]orbit)\b|半轨)/iu;
 const timeField=/观测时[刻间]|时制|(?<!重)(?<!重新)采样|(?:时间|观测|产出|合成|采集)间隔|时间分辨率|时长|过境|重访|(?:采集|记录|测量|测录|观测)(?:的)?(?:间隔|周期|频率|时刻|时次|[一1]次)|标称周期|\b(?:sampling|sample rate|temporal resolution|output cadence|revisit|overpass|duration|time zone|interval)\b/iu;
+const stepField=/步长|时间步(?:进|距)?|\b(?:time[ -]?step|(?:temporal|scene|product) step)\b/iu;
+const timeStepLabel=/(?:时间|产品|场景|文件)(?:的)?步长|时间步(?:进|距)?|\b(?:time[ -]?step|(?:temporal|scene|product) step)\b/iu;
 const catalogueAssertion=/目录(?:里|中)的[^。；\n]{1,140}(?:代表|表示|属于|是|指的是)|目录(?:原文|明写|明载|记载|写明|说明|条目)|原资料(?:明确|明写)|\b(?:catalog(?:ue)? (?:states|says|specifies)|the (?:dataset|record) (?:states|specifies))\b/iu;
 const sourceColumn=/来源|条目|资料|产品|数据集|出处|\b(?:source|item|dataset|product|reference)\b/iu;
 const timeGrouping=/实测采样|观测采样|观测间隔.*(?:明写|分.{0,4}类)|(?:产品)?(?:产出|合成)间隔|重访间隔|\b(?:measured sampling|sampling intervals|output intervals)\b/iu;
@@ -24,6 +26,10 @@ const comparable=/^[\s*_]*(?:(?:可以|可|能)(?:直接|互相|相互)?(?:比�
 const missingField=/缺什么|尚缺|还需|仍需|待补|需补|还缺|说明里.*没有|\b(?:missing|follow.up|still require)\b/iu;
 const statedClock=/的\s*[“"'「]?\d{1,2}[:：]\d{2}[^。；\n]{0,32}(?:是|为|属于|即)|\b(?:occurs?|takes? place|scheduled|reported)\s+at\s+\d/iu;
 const plannedTime=/^(?:\s|[-*>]|\d+[.)])*(?:例如|比如|假设|建议|拟定|拟按|将按|可以|先将|请在|(?:for example|suppose|we (?:could|can)|let(?:'s| us))\b)/iu;
+const singularSource=/^\s*(?:但|然而|不过|且|并|因此|所以|but\b|and\b|so\b)?\s*(?:它|其(?!中|余)|该(?:条|产品|来源|资料|记录)|(?:it|its|this (?:record|source|item))\b)/iu;
+const procedure=/^\s*(?:建议|假设|例如|拟定|拟按|请在|(?:(?:独立)?(?:实验|分析|核验|复核|对照)\s*)?(?:先|再)(?:按|用|以|对|取|做|检验|核验|比较|绘制)|(?:for example|suppose|we (?:could|can)|let(?:'s| us))\b)/iu;
+const independentLimit=/^\s*(?:但|然而|不过|且|并|but\b)?\s*(?:(?:不能|不应|不宜|不可|不得)(?:直接)?(?:视作|视为|等同|换算|推断|外推|比较)|不是(?:实地|现场|原位|原始)观测|(?:目录)?(?:版次|版本|口径)(?:仍|还)?待(?:原文)?(?:核对|确认|核实|查证)|(?:can(?:not|'t)|should not)\s+(?:infer|treat|equate|convert|compare)\b)/iu;
+const qualifies=/^\s*(?:但|然而|不能|不宜|不适用|不是|并非|仍需|仍要|需先|可作为|无|未|没有|且|but\b)/iu;
 const segmenter=new Intl.Segmenter("en",{granularity:"sentence"});
 const maxItems=24;
 const maxSentences=2;
@@ -38,10 +44,11 @@ const escapedRegExp=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/gu,"\\$&")
 
 /** Split Markdown fields or prose at the outer level, never inside a link,
  * quoted expression, inline code or a parenthesized enumeration. */
-function splitOutside(text:string,delimits:(character:string,rest:string)=>boolean,keepDelimiter=false){
+function splitOutside(text:string,delimits:(character:string,rest:string,index:number)=>boolean,keepDelimiter=false){
  const parts:string[]=[];
  const brackets=new Map(Object.entries({"(" :")","（":"）","[":"]","【":"】","〔":"〕","{":"}","“":"”","‘":"’","「":"」","『":"』","《":"》",'"':'"'}));
  const pending:string[]=[];
+ const emphasis:string[]=[];
  let start=0,code=0;
  for(let index=0;index<text.length;index++){
   const character=text[index];
@@ -58,8 +65,28 @@ function splitOutside(text:string,delimits:(character:string,rest:string)=>boole
   if(character===pending.at(-1)){pending.pop();continue;}
   const close=brackets.get(character);
   if(close){pending.push(close);continue;}
-  if(!pending.length&&delimits(character,text.slice(index+1))){
-   parts.push(text.slice(start,index+(keepDelimiter?1:0)));start=index+1;
+  if(!pending.length&&keepDelimiter&&"*_~".includes(character)){
+   const marker=/^(?:\*{1,3}|_{1,3}|~~)/u.exec(text.slice(index))?.[0];
+   if(marker){
+    const before=text[index-1]??" ",after=text[index+marker.length]??" ";
+    if(emphasis.at(-1)===marker&&!/\s/u.test(before))emphasis.pop();
+    else if(!/\s/u.test(after)&&!(character==="_"&&/\w/u.test(before)&&/\w/u.test(after)))emphasis.push(marker);
+    index+=marker.length-1;continue;
+   }
+  }
+  if(!pending.length&&delimits(character,text.slice(index+1),index)){
+   let end=index+1;
+   // Keep complete emphasis spans intact. A sentence terminator immediately
+   // before their closing markers belongs to that same span.
+   if(emphasis.length){
+    for(const marker of emphasis.slice().reverse()){
+     if(!text.startsWith(marker,end))break;
+     end+=marker.length;
+    }
+    if(end!==index+1+emphasis.join("").length)continue;
+    emphasis.length=0;
+   }
+   parts.push(text.slice(start,keepDelimiter?end:index));start=end;index=end-1;
   }
  }
  return [...parts,text.slice(start)];
@@ -67,7 +94,29 @@ function splitOutside(text:string,delimits:(character:string,rest:string)=>boole
 const tableCells=(line:string)=>splitOutside(line,character=>character==="|");
 function claimClauses(text:string){
  return splitOutside(text,(character,rest)=>"。；;".includes(character)||
-  "，,".includes(character)&&/^\s*(?:但|然而|不能|不宜|不适用|不是|并非|仍需|仍要|需先|可作为|无|未|没有|且|but\b)/iu.test(rest),true);
+  "，,".includes(character)&&qualifies.test(rest),true);
+}
+function deliveryUnits(text:string){
+ const periods=new Set<number>();
+ if(text.includes("."))for(const {segment,index} of segmenter.segment(text)){
+  const end=segment.search(/\.(?=[*_~]*\s*$)/u);
+  if(end>=0)periods.add(index+end);
+ }
+ return splitOutside(text,(character,_rest,index)=>"。！？!?；;".includes(character)||periods.has(index),true);
+}
+const qualifiers=(text:string)=>splitOutside(text,(character,rest)=>"，,".includes(character)&&qualifies.test(rest),true);
+const semicolonEnd=/[;；](?=[*_~]*\s*$)/u;
+function wholeEmphasis(text:string){
+ const match=/^(\s*)(\*{1,3}|_{1,3}|~~)([\s\S]+)\2(\s*)$/u.exec(text);
+ if(!match||match[3].includes(match[2]))return {text,wrap:(value:string)=>value};
+ return {text:match[3],wrap:(value:string)=>match[1]+match[2]+value.trim()+match[2]+match[4]};
+}
+function independentQualifier(text:string){
+ if(!independentLimit.test(text)&&!procedure.test(text))return false;
+ // Only a complete, source-free methodological limit or request for
+ // verification can stand alone. A dependent interpretation is not one.
+ const parts=splitOutside(text.trim(),character=>"，,；;。！？!?".includes(character));
+ return parts.slice(1).every(part=>!part.trim());
 }
 function referenceMatches(ref:AnswerReference,row:CatalogueRow){
  return ref.kind==="asset"?ref.id===row.item.id:!!row.item.url&&ref.url===row.item.url;
@@ -158,9 +207,20 @@ function attribution(line:string,rows:CatalogueRow[],citations:CitationLookup[])
 function scoped(claim:ClaimScope){
  return claim.catalogue.length>0||claim.verified.length>0||claim.sourceUnclear;
 }
+function knownScope(claim:ClaimScope){
+ return !claim.wrongReference&&!claim.sourceUnclear&&scoped(claim);
+}
+function singleScope(claim:ClaimScope|undefined):claim is ClaimScope{
+ return !!claim&&knownScope(claim)&&claim.catalogue.length+claim.verified.length===1;
+}
 function combineScopes(left:ClaimScope,right:ClaimScope):ClaimScope{
  return {catalogue:[...new Set([...left.catalogue,...right.catalogue])],verified:[...new Set([...left.verified,...right.verified])],
   wrongReference:left.wrongReference||right.wrongReference,sourceUnclear:left.sourceUnclear||right.sourceUnclear};
+}
+function sameScope(left:ClaimScope|undefined,right:ClaimScope){
+ return !!left&&knownScope(left)&&knownScope(right)&&
+  left.catalogue.length===right.catalogue.length&&left.verified.length===right.verified.length&&
+  left.catalogue.every(row=>right.catalogue.includes(row))&&left.verified.every(ref=>right.verified.includes(ref));
 }
 function withoutTitles(value:string,claim:ClaimScope){
  return [...new Set(claim.catalogue.map(row=>row.item.title))].reduce((text,title)=>
@@ -170,7 +230,7 @@ function sourceLead(clause:string,claim:ClaimScope){
  if(!claim.catalogue.length)return "";
  const [first,after]=splitOutside(clause,(character,rest)=>character==="："||character===":"&&/^\s/u.test(rest),true);
  const label=withoutTitles(first,claim);
- return after!==undefined&&!clockTime.test(label)&&!duration.test(label)?first:"";
+ return after!==undefined&&!clockTime.test(label)&&!duration.test(label)&&!cadence.test(label)&&!timeField.test(label)?first:"";
 }
 function withoutClock(value:string){
  const all=new RegExp(clockTime.source,"giu");
@@ -181,6 +241,7 @@ function sentenceMeaning(text:string){
   ["观测采样",/\bsampling (?:rate|interval|frequency)\b|(?<!重)(?<!重新)采样(?:间隔|率|频率|一次)|\bsamples? every\b/iu],
   ["文件或场景时长",/\bfiles? (?:containing|contain|spanning)\b|\b(?:file|scene) duration\b|\b\d+(?:\.\d+)?[- ](?:seconds?|minutes?|hours?)[- ](?:scenes?|files?)\b|(?:文件|场景)(?:时长|分段)|连续.{1,28}(?:写入|组成|存为).{0,8}文件/iu],
   ["产品产出或合成",/\b(?:available at .{0,32}intervals|daily composite|composite of daily estimates|gridded daily estimates|product output|output cadence)\b|(?:产出|合成|产品供应)间隔|每(?:隔)?.{1,16}(?:输出|产出|发布)(?:一幅|一次|一份|一个)/iu],
+  ["时间步长",timeStepLabel],
   ["过境时刻",/\b(?:overpass|ascending|descending)\b|过境|升轨|降轨/iu],
   ["重访",/\brevisit\b|重访/iu],
   ["标称记录周期",/标称记录周期|\bnominal (?:recording|logging) (?:period|interval|cadence)\b/iu],
@@ -246,17 +307,23 @@ export function groundCatalogueTimeDelivery(result:DiscoveryResponse,bindings:Re
  const {rows,citations}=evidenceRows(result,bindings);
  if(!rows.length&&!citations.some(citation=>citation.ambiguous)&&!catalogueAssertion.test(result.message))return result.message;
  const removed=new Set<number>(),revised=new Map<number,string>(),subjects:CatalogueRow[]=[];
- let unresolved=false,fence="",heading:number|undefined,label:number|undefined,nearest:ClaimScope|undefined,listed:ClaimScope|undefined,blank=false,priorTime=false;
+ let unresolved=false,fence="",heading:number|undefined,label:number|undefined,nearest:ClaimScope|undefined,listed:ClaimScope|undefined;
+ let blank=false,priorTime=false,paragraphWithdrew=false;
+ let paragraphStanding:ClaimScope|undefined;
+ function resetParagraph(){
+  paragraphWithdrew=false;paragraphStanding=undefined;
+ }
  const lines=result.message.split(/\r?\n/u);
  function guard(value:string,claim:ClaimScope,options:{temporal?:boolean;counts?:boolean;catalogueField?:boolean;inherits?:boolean}={}){
   const {temporal,counts,catalogueField,inherits}=options;
   const claimText=withoutTitles(value,claim),clock=clockTime.test(claimText),span=duration.test(claimText);
-  if(!clock&&!span&&qualifiedNoValue.test(claimText))return false;
+  const titleStep=timeStepLabel.test(claimText)&&claim.catalogue.some(({item})=>duration.test(item.title)||clockTime.test(item.title));
+  if(!clock&&!span&&!titleStep&&qualifiedNoValue.test(claimText))return false;
   const explicit=catalogueAssertion.test(claimText)||statedClock.test(claimText);
   if(!temporal&&!explicit&&plannedTime.test(claimText))return false;
-  const targeted=temporal||label!==undefined||timeField.test(claimText)||explicit;
+  const targeted=temporal||label!==undefined||timeField.test(claimText)||explicit||span&&scoped(claim)&&stepField.test(claimText);
   const groupClock=clock&&(scoped(claim)||!!catalogueField||sourceClaim.test(claimText)||statedClock.test(claimText)||/(?:条目|产品|系列)/u.test(claimText));
-  const quantified=targeted&&(clock||span||cadence.test(claimText))||groupClock||counts&&/\d+\s*(?:条|项)/u.test(claimText);
+  const quantified=targeted&&(clock||span||cadence.test(claimText))||groupClock||titleStep||counts&&/\d+\s*(?:条|项)/u.test(claimText);
   if(!quantified&&!inherits)return false;
   if(!claim.catalogue.length){
    if(!claim.sourceUnclear&&(claim.verified.length||!catalogueField&&!counts&&!catalogueAssertion.test(value)&&!groupClock&&!inherits))return false;
@@ -270,39 +337,93 @@ export function groundCatalogueTimeDelivery(result:DiscoveryResponse,bindings:Re
   if(label!==undefined)removed.add(label);
   return true;
  }
- function replaceClaim(value:string,scope:ClaimScope,options:Parameters<typeof guard>[2]={},inheritTime=false,inquiry=false){
-  let changed=false;
-  const replacement=claimClauses(value).flatMap(piece=>{
-   const own=attribution(piece,rows,citations);
-   // A separately cited primary reading controls its own clause. Shared claims
-   // carry the source block even after another clause has repeated just one citation.
-   const claim=sharedSubject.test(piece)?combineScopes(scope,own):scoped(own)?own:scope;
-   const depends=inheritTime||changed;
-   const inherits=depends&&(inheritsValue.test(piece)||interpretsValue.test(piece)&&timeField.test(piece));
-   if(!guard(piece,claim,{...options,inherits}))return [piece];
-   changed=true;
-   if(inquiry&&clockTime.test(piece)&&!statedClock.test(piece)&&!catalogueAssertion.test(piece))return [withoutClock(piece)];
-   const lead=sourceLead(piece,claim);
-   return lead?[lead+" 时间值见逐条目录时间依据。"]:[];
-  }).join("").trim();
-  // A qualifier may retain a closing emphasis mark from the removed clause.
-  const markers=replacement.match(/\*\*/gu)?.length??0;
-  return changed?(markers%2?replacement.replace(/\*\*$/u,""):replacement):undefined;
+ function replaceClaim(value:string,scope:ClaimScope,options:Parameters<typeof guard>[2]={},inheritTime=false,inquiry=false,
+  priorWithdrawal=false,standing?:ClaimScope){
+  const prefix=/^\s*(?:(?:[-+*]|\d+[.)、])\s+)?/u.exec(value)![0];
+  let changed=false,withdrew=priorWithdrawal,gap=false;
+  const survivors:string[]=[];
+  function closePrevious(){
+   const previous=survivors.at(-1);
+   if(previous!==undefined)survivors[survivors.length-1]=previous.replace(semicolonEnd,mark=>mark===";"?".":"。");
+  }
+  function retain(text:string){
+   if(gap){
+    closePrevious();
+    if(survivors.length&&!/\s$/u.test(survivors.at(-1)!))survivors.push(" ");
+    text=text.trimStart();
+   }
+   survivors.push(text);gap=false;
+  }
+  for(const unit of deliveryUnits(value.slice(prefix.length))){
+   if(!unit.trim())continue;
+   const marked=wholeEmphasis(unit),own=attribution(marked.text,rows,citations);
+   const continuation=!scoped(own)&&singleScope(standing)&&singularSource.test(marked.text)?standing:undefined;
+   const unitScope=sharedSubject.test(marked.text)?combineScopes(scope,own):scoped(own)?own:continuation??scope;
+   // Once the paragraph, item or cell loses a source assertion, another
+   // sentence needs its own binding or a self-contained source-free method.
+   const needsSource=withdrew&&!knownScope(own)&&!continuation&&(scoped(own)||!independentQualifier(marked.text));
+   let lead="",cut=false,rewritten=false;
+   let leadScope:ClaimScope|undefined;
+   const kept:string[]=[],independent:string[]=[];
+   for(const piece of qualifiers(marked.text)){
+    const local=attribution(piece,rows,citations);
+    const claim=sharedSubject.test(piece)?combineScopes(unitScope,local):scoped(local)?local:unitScope;
+    const inherits=(inheritTime||changed||rewritten)&&(inheritsValue.test(piece)||interpretsValue.test(piece)&&timeField.test(piece));
+    if(!guard(piece,claim,{...options,inherits})){
+     kept.push(piece);
+     // A qualifier can stand alone only as a general limit, or when an
+     // intact preceding unit still binds exactly the same source.
+     if(!scoped(local)&&independentQualifier(piece)||singularSource.test(piece)&&
+      singleScope(standing)&&sameScope(standing,unitScope))independent.push(piece);
+     continue;
+    }
+    rewritten=true;
+    if(inquiry&&clockTime.test(piece)&&!statedClock.test(piece)&&!catalogueAssertion.test(piece)){
+     kept.push(withoutClock(piece));continue;
+    }
+    cut=true;
+    const candidate=sourceLead(piece,claim);
+    // A known source list alone makes no temporal assertion. An erroneous
+    // citation in the deleted predicate does not invalidate that source list.
+    if(candidate){
+     const names=attribution(candidate,rows,citations);
+     if(sameScope(names,{...claim,wrongReference:false})){lead=candidate;leadScope=names;}
+    }
+   }
+   if(!rewritten&&!needsSource){
+    retain(unit);
+    if(knownScope(own))standing=own;
+   }else if(!cut&&!needsSource){
+    retain(marked.wrap(kept.join("")));
+   }else{
+    // Splicing arbitrary comma fragments could reattach a predicate to a
+    // different surviving source. Keep only proven independent language.
+    const qualified=independent.join("").trim();
+    gap=true;
+    if(lead)retain(marked.wrap(lead+" 时间值见逐条目录时间依据。"));
+    if(qualified)retain(marked.wrap(qualified));
+    withdrew=true;gap=true;standing=leadScope;
+   }
+   changed||=rewritten||needsSource;
+  }
+  if(gap)closePrevious();
+  const replacement=survivors.join("").trim();
+  return {text:changed?(replacement?prefix+replacement:""):undefined,withdrew,standing};
  }
  for(let index=0;index<lines.length;index++){
   const line=lines[index],start=line.match(/^\s*(`{3,}|~{3,})/u)?.[1];
   if(start){
    if(!fence)fence=start;
    else if(start[0]===fence[0]&&start.length>=fence.length)fence="";
-   nearest=undefined;listed=undefined;priorTime=false;
+   nearest=undefined;listed=undefined;priorTime=false;resetParagraph();
    continue;
   }
   if(fence)continue;
-  if(!line.trim()){blank=true;priorTime=false;continue;}
+  if(!line.trim()){blank=true;priorTime=false;resetParagraph();continue;}
   if(/^\s*#{1,6}\s+/u.test(line)||/^\s*\*\*[^*]+\*\*\s*$/u.test(line)){
-   heading=index;label=undefined;listed=undefined;nearest=undefined;blank=false;priorTime=false;continue;
+   heading=index;label=undefined;listed=undefined;nearest=undefined;blank=false;priorTime=false;resetParagraph();continue;
   }
-  if(sourceLabel.test(line)){label=index;listed=undefined;nearest=undefined;blank=false;priorTime=false;continue;}
+  if(sourceLabel.test(line)){label=index;listed=undefined;nearest=undefined;blank=false;priorTime=false;resetParagraph();continue;}
   const separator=tableCells(lines[index+1]??"").filter(cell=>cell.trim());
   const headers=tableCells(line);
   if(headers.length>1&&separator.length===headers.filter(cell=>cell.trim()).length&&separator.every(cell=>/^:?-{3,}:?$/u.test(cell.trim()))){
@@ -327,8 +448,8 @@ export function groundCatalogueTimeDelivery(result:DiscoveryResponse,bindings:Re
       (clockTime.test(cell)||duration.test(cell))&&(sourceClaim.test(cell)||scoped(scope));
      if(!cell.trim()||!catalogueField&&!scoped(scope)&&!inherited&&!catalogueAssertion.test(cell))return;
      const next=replaceClaim(cell,scope,{temporal,catalogueField,counts:timeSummary||/目录明写|目录明载/u.test(header)},inherited,missingField.test(header));
-     if(next===undefined)return;
-     timeColumns.add(no);affected.push({no,next});
+     if(next.text===undefined)return;
+     timeColumns.add(no);affected.push({no,next:next.text});
     }
     cells.forEach((cell,no)=>reviewCell(cell,no,previousTimeColumns.has(no)));
     if(timeColumns.size)cells.forEach((cell,no)=>{
@@ -353,16 +474,19 @@ export function groundCatalogueTimeDelivery(result:DiscoveryResponse,bindings:Re
    if(lines.slice(first+2,index).every((_line,offset)=>removed.has(first+2+offset))){
     removed.add(first);removed.add(first+1);
    }
-   index--;nearest=undefined;listed=undefined;blank=false;priorTime=false;continue;
+   index--;nearest=undefined;listed=undefined;blank=false;priorTime=false;resetParagraph();continue;
   }
   const own=attribution(line,rows,citations);
+  if(listItem.test(line))resetParagraph();
   const repeated=sharedSubject.test(line)||claimClauses(line).some(part=>sharedSubject.test(part));
   const continuation=priorTime&&(inheritsValue.test(line)||interpretsValue.test(line));
   const prior=repeated?(listed??nearest):!blank&&(!listItem.test(line)||continuation)?nearest:undefined;
   const scope=prior?(scoped(own)?combineScopes(prior,own):prior):own;
-  const next=replaceClaim(line,scope,{counts:/观测间隔.{0,25}(?:明写|明载)/u.test(line)},continuation);
-  if(next!==undefined){
-   if(next)revised.set(index,next);
+  const next=replaceClaim(line,scope,{counts:/观测间隔.{0,25}(?:明写|明载)/u.test(line)},continuation,false,paragraphWithdrew,paragraphStanding);
+  paragraphWithdrew=next.withdrew;
+  paragraphStanding=next.standing;
+  if(next.text!==undefined){
+   if(next.text)revised.set(index,next.text);
    else removed.add(index);
   }
   if(listItem.test(line)&&scoped(own))listed=listed?combineScopes(listed,own):own;
@@ -370,7 +494,7 @@ export function groundCatalogueTimeDelivery(result:DiscoveryResponse,bindings:Re
   if(scoped(own))nearest=own;
   else if(blank&&!repeated)nearest=undefined;
   blank=false;
-  priorTime=next!==undefined;
+  priorTime=next.text!==undefined;
  }
  if(!removed.size&&!revised.size)return result.message;
  const prose=lines.flatMap((line,index)=>removed.has(index)?[]:[revised.get(index)??line]).join("\n").trim();

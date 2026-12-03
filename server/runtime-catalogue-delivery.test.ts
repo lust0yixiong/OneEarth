@@ -333,3 +333,106 @@ test("a turn with no bound receipt may state an evidence gap but cannot supply a
  assert.match(quotes,/缺少能逐条核对的来源绑定，待核/u);
  assert.equal(groundCatalogueTimeDelivery({message:"建议每 5 小时运行复核。"}),"建议每 5 小时运行复核。");
 });
+
+test("removes a source's complete clause instead of attaching its remainder to the previous source",()=>{
+ const passage="- **记录解释：保留原登记单位。** [North inventory](https://example.org/catalog/north)〔1〕用于位置核验；"+
+  "[South inventory](https://example.org/catalog/south)〔2〕列有 08:40 过境，但原句并未解释该时刻的时区。";
+ const [body,appendix]=groundCatalogueTimeDelivery(terminal(passage),standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),"- **记录解释：保留原登记单位。** [North inventory](https://example.org/catalog/north)〔1〕用于位置核验。");
+ assert.doesNotMatch(body,/South inventory|〔2〕|08:40|时区/u);
+ assert.match(appendix,/South inventory（example:102，版本 b1）〔2〕/u);
+ assert.doesNotMatch(appendix,/North inventory/u);
+});
+
+test("leaves the bold lead and independent primary reading but never orphans the deleted subject's negation",()=>{
+ const raw:AnswerReference={kind:"web",url:"https://example.org/raw",title:"Field log"};
+ const given=terminal("- __说明：只比较同站点。__ North inventory〔1〕每 12 秒采样，"+
+  "并非适用于当前实验的现场仪；实测日志记录 04:50 UTC〔4〕。",[[alpha,beta,gamma]],[reference(alpha),reference(beta),reference(gamma),raw]);
+ given.answerReferenceFacts=[{sourceRunId:first,sourceTurnId:second,number:4,citationNumber:4,reference:raw,
+  savedSource:{title:raw.title,url:raw.url,snippet:"",pageExcerpt:"The field log starts at 04:50 UTC.",stage:"page-excerpt"}}];
+ const [body,appendix]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),"- __说明：只比较同站点。__ 实测日志记录 04:50 UTC〔4〕。");
+ assert.doesNotMatch(body,/North inventory|12 秒|并非适用于/u);
+ assert.match(appendix,/North inventory（example:101，版本 a1）〔1〕/u);
+});
+
+test("a multi-source temporal interpretation is withdrawn from its cell without changing the next table row",()=>{
+ const unrelated="| 区域档案 | 行政区界与版本待核 | 面积与合用限制 |";
+ const given=terminal([
+  "| 字段 | 目录核对 | 应用限制 |","| --- | --- | --- |",
+  "| 时间录入 | North inventory〔1〕与 South inventory〔2〕都在 09:30 过境，然而其原句的时间表示另有所指。 | 样本必须属于同一区域 |",
+  unrelated,
+ ].join("\n"));
+ const [body,appendix]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.match(body,/\| 时间录入 \| 待核，见逐条目录时间依据 \| 样本必须属于同一区域 \|/u);
+ assert.ok(body.includes(unrelated));
+ assert.doesNotMatch(body,/09:30|另有所指|North inventory|South inventory/u);
+ assert.match(appendix,/North inventory[\s\S]*South inventory/u);
+});
+
+test("an English source boundary preserves the previous complete sentence",()=>{
+ const valid="North inventory〔1〕 identifies the site layout.";
+ const given=terminal(valid+" South inventory〔2〕 specifies an overpass at 09:30, but its records cannot identify the instruments.");
+ const [body,appendix]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),valid);
+ assert.match(appendix,/South inventory（example:102，版本 b1）〔2〕/u);
+});
+
+test("a wrapped dependent clause cannot inherit a different surviving source after content removal",()=>{
+ const given=terminal([
+  "North inventory〔1〕用于核对书目。",
+  "South inventory〔2〕的过境时刻为 09:30。",
+  "其原句〔99〕没有说明使用的时区。",
+  "建议沿用事先约定的方法。",
+ ].join("\n"));
+ const [body,appendix]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),"North inventory〔1〕用于核对书目。\n建议沿用事先约定的方法。");
+ assert.match(appendix,/South inventory（example:102，版本 b1）〔2〕/u);
+});
+
+test("a general-method prefix cannot save an attached dependent claim",()=>{
+ const given=terminal("North inventory〔1〕用于核对书目；South inventory〔2〕的 09:30 是过境时刻，"+
+  "不能直接换算，其原句不说明必须使用的时区。");
+ const [body,appendix]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),"North inventory〔1〕用于核对书目。");
+ assert.match(appendix,/South inventory（example:102，版本 b1）〔2〕/u);
+});
+
+test("a retained independent source does not restore a removed multi-source aggregate",()=>{
+ const given=terminal("North inventory〔1〕每 5 秒采样，South inventory〔2〕每 7 秒采样。"+
+  "West inventory〔3〕提供潜在样区边线。合计三项适用，足以覆盖试验。\n\n建议另外做缺测核验。");
+ const [body,appendix]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),"West inventory〔3〕提供潜在样区边线。\n\n建议另外做缺测核验。");
+ assert.match(appendix,/North inventory[\s\S]*South inventory/u);
+});
+
+test("a newly bound single source supports its own continuation without reviving the discarded source",()=>{
+ const map={...beta,catalogue:{...beta.catalogue!,description:"A regional map depicts the survey sites. Its legend lists all station symbols."}};
+ const given=terminal("North inventory〔1〕的过境时刻为 09:30。South inventory〔2〕以地图列出所在地区。\n其图例列有站点符号。",[[alpha,map,gamma]]);
+ const [body]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),"South inventory〔2〕以地图列出所在地区。\n其图例列有站点符号。");
+});
+
+test("complete independent experimental instructions survive an earlier claim withdrawal",()=>{
+ const method="独立实验先绘制缺测图。再以同一站号核验两份标志。";
+ const [body]=groundCatalogueTimeDelivery(terminal("North inventory〔1〕的过境时刻为 09:30。"+method),standard).split("### 逐条目录时间依据");
+ assert.equal(body.trim(),method);
+});
+
+test("a timed product title cannot certify a temporal step or reinterpret the displayed duration",()=>{
+ const scene={...beta,title:"Harbor Atlas 20-second Scenes",catalogue:{...beta.catalogue!,
+  description:"The scenes show changes in the shoreline. Each image has 8 km coverage."}};
+ const validName="Harbor Atlas 20-second Scenes〔2〕提供可比区域清单。";
+ const method="建议按 9 秒步长开展敏感性实验。";
+ const original=terminal([validName,"","Harbor Atlas 20-second Scenes〔2〕的 20 秒/8 km 是产品的步长。",
+  "","场景步长 Harbor Atlas 20-second Scenes〔2〕。","",method].join("\n"),[[alpha,scene,gamma]]);
+ const [body,appendix]=groundCatalogueTimeDelivery(original,standard).split("### 逐条目录时间依据");
+ assert.ok(body.includes(validName)&&body.includes(method));
+ assert.doesNotMatch(body,/20 秒\/8 km|场景步长 Harbor/u);
+ assert.match(appendix,/Harbor Atlas 20-second Scenes（example:102，版本 b1）〔2〕/u);
+ assert.doesNotMatch(appendix,/时间步长，原句|20-second sampling/u);
+ const withOriginal={...scene,catalogue:{...scene.catalogue,description:"The model uses a 12-second time step."}};
+ const proved=groundCatalogueTimeDelivery(terminal("场景步长为 20 秒〔2〕。",[[alpha,withOriginal,gamma]]),standard);
+ assert.match(proved,/时间步长，原句「The model uses a 12-second time step\.」/u);
+ assert.doesNotMatch(proved,/场景步长为 20 秒/u);
+});
