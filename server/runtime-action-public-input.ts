@@ -1,5 +1,5 @@
 import {researchArchiveIndex} from "./runtime-research-check";
-import {branchResearchRevisions,supportsWorkPlanResearch,evidenceContinuityRevision} from "./research-summary";
+import {branchResearchRevisions,supportsWorkPlanResearch,supportsEvidenceContinuity} from "./research-summary";
 import {validObservationEvidence} from "./observation-check-contract";
 import {modelObservationEvidence} from "./observation-research-contract";
 import {publicObservationTargets} from "./workspace-observation-action";
@@ -83,7 +83,7 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):R
   prior:prior.map((row,index)=>{const old=row.input as {receipts?:RuntimeActionReceipt[];humanAnswer?:unknown;researchCheck?:RuntimeActionAdapterInput["researchCheck"]};
    const originals=namedReceipts?savedReceipts(binding,row):old.receipts;
    return {phase:row.phase,
-   ...(binding.adapter.revision===evidenceContinuityRevision&&index>=prior.length-2&&old.researchCheck?{researchCheck:old.researchCheck}:{}),
+   ...(supportsEvidenceContinuity(binding.adapter.revision)&&index>=prior.length-2&&old.researchCheck?{researchCheck:old.researchCheck}:{}),
    decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision,
    receiptSummaries:(originals??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision)?row.phase:undefined,supportsWorkPlanResearch(binding.adapter.revision))),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
   receipts:input.receipts.map(receipt=>decisionReceipt(receipt,supportsWorkPlanResearch(binding.adapter.revision))),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(receipt=>decisionReceipt(receipt,supportsWorkPlanResearch(binding.adapter.revision)))}:{}),

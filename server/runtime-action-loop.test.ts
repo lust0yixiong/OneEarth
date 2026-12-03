@@ -20,7 +20,7 @@ import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
-import {evidenceContinuityRevision} from "./research-summary";
+import {evidenceContinuityRevision,researchReviewRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -35,6 +35,22 @@ test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts 
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===researchReviewRevision){
+   const held=input.prior.find((row:{decisionSummary?:{kind:string}})=>row.decisionSummary?.kind==="review_research_answer");
+   const draft="未核实的判断不应出现在流式正文中。";
+   const plain={kind:"answer",message:draft};
+   const verdict={kind:"reviewed_answer",review:{method:"revised",evidence:"limited",context:"supported",action:"supported",check:"已区分比较的条件和所需原件。"},
+    answer:{kind:"answer",message:"已核对适用条件。先取得可比样本。"}};
+   if(held){
+    assert.match(instructions,/独立复核|复核和重写科研答复/u);
+    assert.equal(held.decisionSummary.draft.message,draft);
+   }
+   const raw=JSON.stringify(held&&input.session.query!=="review-invalid"?verdict:plain);
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"review",output_index:0,content_index:0,text:raw})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   assert.doesNotMatch(wire.input[1].content[0].text,/RAW_PRIVATE_MARKER/u);
   assert.match(instructions,/authorized\.researchState/u);
   assert.match(instructions,/材料不足时可用 answer/u);
@@ -411,5 +427,39 @@ test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts 
  assert.deepEqual(await tasks.operations.listForRun(checks.id),[]);
  const inspected=await db.query("SELECT input->'researchCheck' AS receipt FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[checks.id]);
  assert.deepEqual(inspected.rows.map(row=>row.receipt?.kind),[undefined,"read_research_history","calculate_example"]);
+
+ const v13Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,undefined,true));
+ const v13=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v13Registry);
+ for(const query of ["review-good","review-invalid","review-cancel"]){
+  const pending=await start(query,undefined,undefined,v13);
+  assert.equal(await tasks.terminal(pending.id),undefined);
+  assert.doesNotMatch(JSON.stringify(await tasks.chat.agUiEvents(pending.id)),/未核实的判断/u);
+  const held=await db.query("SELECT decision FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[pending.id]);
+  assert.equal(held.rows[0].decision.kind,"review_research_answer");
+  let worker=await tasks.claim();
+  while(worker&&worker.id!==pending.id){
+   const item=worker;
+   await runtimeTaskLease.run(item.lease,()=>tasks.park!(item.id,item.checkpoint??{},Date.now()+60000));
+   worker=await tasks.claim();
+  }
+  assert.ok(worker?.lease);
+  const current=worker;
+  await runtimeTaskLease.run(current.lease,async()=>{
+   if(query==="review-cancel"){
+    assert.equal(await tasks.finish(pending.id,"cancelled",{error:"fixture cancelled before review"}),true);
+    return;
+   }
+   const payload=await modelExecutionContext.run({role:"background",taskId:pending.id,tasks},
+    ()=>v13.run(pending.id,current.body,1,new AbortController().signal));
+   assert.equal(await tasks.finish(pending.id,query==="review-good"?"complete":"failed",payload as import("./task-store").Payload),true);
+  });
+  const terminal=await tasks.terminal(pending.id);
+  const events=await tasks.chat.agUiEvents(pending.id);
+  assert.doesNotMatch(JSON.stringify({terminal,events}),/未核实的判断|researchReview|review_research_answer/u);
+  if(query==="review-good"){
+   assert.match(JSON.stringify(terminal),/已核对适用条件/u);
+   assert.equal((await db.query("SELECT decision->'researchReview' AS metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[pending.id])).rows[0].metadata.method,"revised");
+  }else assert.ok(terminal?.error);
+ }
 
 });

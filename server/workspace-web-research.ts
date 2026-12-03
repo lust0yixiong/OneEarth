@@ -1,4 +1,4 @@
-import {evidenceContinuityRevision} from "./research-summary";
+import {supportsEvidenceContinuity} from "./research-summary";
 import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
@@ -107,7 +107,7 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
    urls:action.proposal.mode==="read"?action.proposal.sources.map(source=>source.url):[],scope:context.frozen.scope,
    ...(context.webTargets?.confirmedFallback===true?{confirmedFallback:true}:{})};
   return {kind:"research-web",input:{webResearch:input,
-   ...(context.executorBinding?.adapter.revision===evidenceContinuityRevision?{webResearchStepId:context.stepId}:{}),
+   ...(supportsEvidenceContinuity(context.executorBinding?.adapter.revision)?{webResearchStepId:context.stepId}:{}),
    ...(recovery?{discoveryRecovery:recovery}:{})},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
    request:{capability:"research_web",mode:action.proposal.mode},expiresAt},wakeAt:now};
  },receipt(op){

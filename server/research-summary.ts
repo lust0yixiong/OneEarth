@@ -50,9 +50,13 @@ export function readResearchSummary(value:unknown):ResearchSummary|undefined{
 export const branchResearchRevision="flash-structured.v10";
 export const workPlanResearchRevision="flash-structured.v11";
 export const evidenceContinuityRevision="flash-structured.v12";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision] as const;
+export const researchReviewRevision="flash-structured.v13";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision] as const;
+export function supportsEvidenceContinuity(revision:unknown){
+ return revision===evidenceContinuityRevision||revision===researchReviewRevision;
+}
 export function supportsWorkPlanResearch(revision:unknown){
- return revision===workPlanResearchRevision||revision===evidenceContinuityRevision;
+ return revision===workPlanResearchRevision||supportsEvidenceContinuity(revision);
 }
 export function supportsBranchResearch(revision:unknown):revision is typeof branchResearchRevisions[number]{
  return revision===branchResearchRevision||supportsWorkPlanResearch(revision);

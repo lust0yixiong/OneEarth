@@ -3,7 +3,7 @@ import type {PoolClient} from "pg";
 import type {DiscoveryResponse} from "../src/domain/types";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {assertModelContextSafe,modelSafeText} from "./model-context-safety";
-import {branchResearchRevisions,evidenceContinuityRevision,isResearchJudgment,supportsWorkPlanResearch,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion,type StoredResearchEvidenceUse} from "./research-summary";
+import {branchResearchRevisions,supportsEvidenceContinuity,isResearchJudgment,supportsWorkPlanResearch,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion,type StoredResearchEvidenceUse} from "./research-summary";
 import {matchDeliveredWorkPlan,matchesDeliveredPlanEvidence,type DeliveredResearchWorkPlan} from "./research-work-plan";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
@@ -248,7 +248,7 @@ export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:str
  const baseline=directBaseline?current.parent_items??[]:
   expected?.items.length&&originalParent&&expected.sourceRunId!==originalParent?await readDeliveredBaseline(db,expected,conversationId):[];
  const revision=current.body.serverRuntimeAction?.binding.adapter.revision;
- const evidenceContinuity=revision===evidenceContinuityRevision;
+ const evidenceContinuity=supportsEvidenceContinuity(revision);
  const inherited=baseline.flatMap(item=>{
   if(isContinuation&&!evidenceContinuity)return [item];
   const exposed=expected?.items.find(value=>value.id===item.id);

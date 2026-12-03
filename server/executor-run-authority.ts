@@ -12,7 +12,7 @@ import type {TaskStore,Task,Payload} from "./task-store";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
-import {branchResearchRevisions,branchResearchRevision,supportsBranchResearch,supportsWorkPlanResearch,evidenceContinuityRevision,readResearchSummary,type ResearchBranchContext,type ResearchMemory} from "./research-summary";
+import {branchResearchRevisions,branchResearchRevision,supportsBranchResearch,supportsWorkPlanResearch,supportsEvidenceContinuity,readResearchSummary,type ResearchBranchContext,type ResearchMemory} from "./research-summary";
 import {projectResearchContext,researchDeliveryVersion,researchObservationHistory,safeResearchValue} from "./runtime-research-context";
 import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
@@ -120,7 +120,7 @@ type ResearchHistoryRow={id:string;turn_id:string;access_hash:string;parent_run_
  body:HistoryTurn;status:Task["status"];terminal:Payload|null;summary:unknown;rendered_v10_answer:string|null;delivery:Parameters<typeof projectResearchContext>[1]|null};
 
 async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:Task,body:HistoryTurn,parentRunId:string|null,hashes:string[],revision:boolean|typeof branchResearchRevisions[number],projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined){
- const useBranchContext=supportsBranchResearch(revision),useWorkPlan=supportsWorkPlanResearch(revision),evidenceContinuity=revision===evidenceContinuityRevision;
+ const useBranchContext=supportsBranchResearch(revision),useWorkPlan=supportsWorkPlanResearch(revision),evidenceContinuity=supportsEvidenceContinuity(revision);
  // Match each recorded edge against the stored submission and terminal AG-UI
  // identity. Resume tasks may store their terminal payload in the worker log.
  const rows=await operations.transaction(async db=>(await db.query<ResearchHistoryRow>(`
