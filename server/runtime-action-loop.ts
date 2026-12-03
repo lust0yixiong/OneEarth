@@ -1,6 +1,8 @@
+import {candidatePlanCanAcquire,candidatePlanCatalogueFacts,permittedCandidatePlanAcquisition,requestsCandidateMaterialPlan,validateCandidatePlanRequest} from "./research-candidate-route";
+import {readCandidateMaterialPlan} from "./research-candidate-materials";
 import {resolveStandaloneFactorCheck,runtimeFactorDelivery} from "./research-factor-delivery";
 import {boundFactorCheck,canAcquireAfterFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute} from "./research-summary";
+import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateMaterialPlan,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute} from "./research-summary";
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
@@ -54,6 +56,17 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
  metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
+function assertCandidateMaterialAnswer(input:RuntimeActionAdapterInput,decision:RuntimeActionDecision,plan:unknown){
+ const facts=candidatePlanCatalogueFacts(input);
+ if(!facts||decision.kind!=="answer")throw new TaskConflict("已保存的取件计划缺少当前授权目录依据。");
+ try{
+  validateCandidatePlanRequest(input.context.body?.query??"",plan);
+  if(isDeepStrictEqual(readCandidateMaterialPlan(plan,facts),decision))return;
+ }catch(error){
+  if(!(error instanceof RuntimeActionDecisionInvalid))throw error;
+ }
+ throw new TaskConflict("已保存的取件计划与原目录依据不一致。");
+}
 function assertFactorResolution(input:RuntimeActionAdapterInput,hasOperations:boolean,decision:RuntimeActionDecision,resolution:unknown){
  if(resolution===undefined)return;
  if(!resolution||typeof resolution!=="object"||!("schema" in resolution)||resolution.schema!=="standalone-factor.v1"||
@@ -383,7 +396,16 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const methodPlanning=auditedMethod&&reviewStage==="audit"&&!factor;
   const routedFactor=binding.researchWorkflow==="factor-transform-required";
   const originalQuestion=context.body?.query??"";
-  function bindResearchReview(decision:RuntimeActionDecision):RuntimeActionDecision{
+  function bindResearchReview(decision:RuntimeActionDecision,candidateMaterialPlan?:unknown):RuntimeActionDecision{
+   if(candidateMaterialPlan!==undefined){
+    if(reviewStage!=="audit")throw new TaskConflict("原取件计划阶段已改变。");
+    assertCandidateMaterialAnswer(adapterInput,decision,candidateMaterialPlan);
+    return decision;
+   }
+   if(reviewStage==="audit"&&decision.kind==="operations"&&candidatePlanCatalogueFacts(adapterInput)){
+    if(candidatePlanCanAcquire(adapterInput)&&permittedCandidatePlanAcquisition(decision))return decision;
+    throw new RuntimeActionDecisionInvalid("本轮候选资料只可追加一次须等待回执的目录检索。","invalid-shape","operation-entry");
+   }
    if(decision.kind==="review_research_answer"){
     if(reviewStage==="draft")return decision;
    }else if(decision.kind==="record_research_audit"){
@@ -408,13 +430,14 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    throw new RuntimeActionDecisionInvalid("科研复核决定不符合当前阶段或可用核对次数。","invalid-shape","decision-kind");
   }
   function adaptedDecision(result:RuntimeActionAdapterResult){
-   const decision=bindResearchReview(result.decision);
+   const plan=result.candidateMaterialPlan;
+   const decision=bindResearchReview(result.decision,plan);
    const origin=result.factorClarification;
    const replacement=decision.kind==="clarify"&&(origin==="requested"||origin==="unbound-factor")?
     resolveStandaloneFactorCheck(adapterInput,all.length>0):undefined;
    return {
     decision:replacement?bindResearchReview(replacement):decision,
-    metadata:{native:result.native,usage:result.usage,...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
+    metadata:{native:result.native,usage:result.usage,...(plan!==undefined?{candidateMaterialPlan:plan}:{}),...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
    };
   }
   // Only the runtime's typed capability refusal is a known phase outcome.
@@ -479,7 +502,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    if(Object.hasOwn(existing.metadata??{},"factorResultPhase"))throw new TaskConflict("原单因素答复的来源阶段已改变。");
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision){
     assertFactorResolution(adapterInput,all.length>0,existing.decision,existing.metadata?.factorResolution);
-    if(!isDeepStrictEqual(bindResearchReview(existing.decision),existing.decision))
+    if(!isDeepStrictEqual(bindResearchReview(existing.decision,existing.metadata?.candidateMaterialPlan),existing.decision))
      throw new TaskConflict("已保存的科研答复未通过复核阶段。");
     return existing.decision;
    }
@@ -681,7 +704,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   }
   if(observationHistory.length)body.serverExecutorInput.selectedContext.observationHistory=observationHistory.map(({sourceRunId,sourceTurnId,operationId,stepId,evidence})=>({sourceRunId,sourceTurnId,...(operationId?{operationId}:{}),...(stepId?{stepId}:{}),evidence:modelObservationEvidence(evidence)}));
   validateRuntimeExecutorInputs(body,adapter.capabilities);
-  const workflow=supportsResearchWorkflowRoute(revision)?classifyResearchWorkflow(body.query):undefined;
+  const factorWorkflow=supportsResearchWorkflowRoute(revision)?classifyResearchWorkflow(body.query):undefined;
+  const workflow=factorWorkflow??(supportsCandidateMaterialPlan(revision)&&requestsCandidateMaterialPlan(body.query)?"candidate-material-plan":undefined);
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
    ...(workflow?{researchWorkflow:workflow}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&
@@ -746,6 +770,12 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
      const researchCheck=requestedResearchCheck(await priorCalls(data.binding.sessionId,data.phase),context);
      if(!isDeepStrictEqual(call.input,callInput(data.binding,data.phase,context,receipts,data.humanAnswer,{requestedReceipts:requestedReceiptsForCall,catalogueReceipts,researchCheck})))
       throw new TaskConflict("原持久决策调用输入无法核对。");
+     if(call.metadata?.candidateMaterialPlan!==undefined){
+      if(!call.decision)throw new TaskConflict("已保存的取件计划没有终稿。");
+      assertCandidateMaterialAnswer({binding:data.binding,context,phase:data.phase,callId:"phase."+data.phase,receipts,
+       prior:await priorCalls(data.binding.sessionId,data.phase),humanAnswer:data.humanAnswer,
+       requestedReceipts:requestedReceiptsForCall,catalogueReceipts,researchCheck},call.decision,call.metadata.candidateMaterialPlan);
+     }
     }
    }catch{
     await tasks.chat.finish(id,"failed",await deliverFailure(original.context,all,{error:"原持久决策的阶段上下文或回执无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"}));return true;

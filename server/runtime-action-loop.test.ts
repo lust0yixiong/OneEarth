@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
+import {auditedMethodRevision,candidateMaterialRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -109,6 +109,11 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const unboundModelSelection="Would changing the weight of dwell_time affect ranking?";
  const factorDocumentQuestion=partitionQuestion+" Read the original calibration manual first at "+originalURL;
  const clarificationCases=[needsNoClarification,unboundModelSelection,routedUnclear,compoundQuestion];
+ const materialRequest="Which sources should I obtain first?";
+ const materialHandoff="给同事一份来源清单，注明分别的入口、版本和最先补件。";
+ const materialAlternative="Which alternative sources are suitable for a spatial holdout plan?";
+ const candidateFreshQuery="补找现场检验记录索引";
+ const candidateCatalogueQuery="固定候选资料检索";
  const continuationQuestion="What source fields are still missing before I can run it?";
  const routedQuota="If I reweight uptime, would the final ranking change? Verify the baseline sum first.";
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
@@ -117,6 +122,48 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
   const revision=input.session.adapter.revision;
   const query=input.session.query;
+  if(revision===candidateMaterialRevision){
+   assert.ok([materialRequest,materialHandoff,materialAlternative].includes(query));
+   const afterDiscovery=instructions.includes("candidate_material_plan");
+   const corrected=instructions.includes("上一份资料决定未通过格式校验");
+   let output:unknown;
+   if(query===materialAlternative&&input.phase===0){
+    assert.ok(afterDiscovery);
+    assert.equal(input.catalogueFacts.counts.distinctEntries,2);
+    assert.deepEqual(input.capabilities,["find_materials"]);
+    output={kind:"operations",operations:[{action:{capability:"find_materials",query:candidateFreshQuery}}]};
+   }else if(query===materialAlternative){
+    assert.ok(afterDiscovery);
+    assert.equal(input.catalogueFacts.counts.distinctEntries,3);
+    assert.deepEqual(input.capabilities,[]);
+    const newRef=input.catalogueFacts.entries.find((entry:{entryId:string})=>entry.entryId==="haina:1003")?.ref;
+    assert.ok(newRef);
+    output={kind:"candidate_material_plan",items:[{ref:newRef,role:"independent-comparison",checks:["upstream-independence"]}],
+     firstAction:{kind:"request-original",artifact:"sample-and-boundary"},analysis:{kind:"comparison",prerequisites:[]},
+     holdout:{unit:"spatial-block",criterion:"group-agreement",checks:[]}};
+   }else if(afterDiscovery){
+    assert.equal(input.catalogueFacts.counts.distinctEntries,2);
+    if(query===materialHandoff)assert.deepEqual(input.capabilities,["find_materials"]);
+    else assert.deepEqual(input.capabilities,[]);
+    if(query===materialHandoff){
+     assert.ok(input.authorized.researchContext?.previousWorkPlan);
+     assert.equal(input.phase,0);
+    }
+    output={kind:"candidate_material_plan",items:[
+     {ref:query===materialRequest&&!corrected?99:1,role:"original-input-candidate",checks:["version-and-origin","matching-keys"]},
+     {ref:2,role:"derived-alternative",checks:["processing-and-lineage","variables-and-units"]},
+    ],firstAction:{kind:"request-original",artifact:"original-matrix"},
+    analysis:{kind:"replay",prerequisites:["sample-and-boundary"]}};
+   }else{
+    assert.equal(query,materialRequest);
+    assert.equal(input.phase,0);
+    output={kind:"operations",operations:[{action:{capability:"find_materials",query:candidateCatalogueQuery}}]};
+   }
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"candidate-material-plan",output_index:0,content_index:0,text:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if([groundedFactorRevision,recoveredEvidenceRevision].includes(revision)&&clarificationCases.includes(query)){
    const output=query===unboundModelSelection?{kind:"check_factor_transform",factor:"initial_score",transform:"weight",from:1,to:2,
     delivery:{kind:"method-only",comparison:"ranking"}}:{kind:"clarify_factor_transform"};
@@ -1313,8 +1360,19 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
       assert.equal(op.kind,"discover-materials");assert.ok(op.currentStepId);
       const dispatch=await tasks.operations.prepareDispatch(op.operationId,op.currentStepId);
       assert.ok(dispatch);
-      const result={batchId:op.operationId,query:op.input.query,complete:true,items:[{kind:"dataset",id:"fixture:31",
-       title:"原计分表资料",source:"固定源",url:"https://example.org/catalogue/31"}]};
+      const items=op.input.query===candidateFreshQuery?[
+       {kind:"dataset",id:"haina:1003",title:"现场检验留出资料索引",source:"固定出版方",
+        url:"https://cn.zero2x.org/data-hub/portal/dataset?id=1003&lang=zh",
+        catalogue:{level:"catalogue-metadata",version:"F1",reportedYears:[2022,2024]}},
+      ]:op.input.query===candidateCatalogueQuery?[
+       {kind:"dataset",id:"haina:1001",title:"现场计量点原始记录索引",source:"固定出版方",
+        url:"https://cn.zero2x.org/data-hub/portal/dataset?id=1001&lang=zh",
+        catalogue:{level:"catalogue-metadata",version:"D3",reportedYears:[2020,2022]}},
+       {kind:"dataset",id:"haina:1002",title:"服务网格插值估计",source:"固定出版方",
+        url:"https://cn.zero2x.org/data-hub/portal/dataset?id=1002&lang=zh",
+        catalogue:{level:"catalogue-metadata",version:"E2",reportedYears:[2021,2023]}},
+      ]:[{kind:"dataset",id:"fixture:31",title:"原计分表资料",source:"固定源",url:"https://example.org/catalogue/31"}];
+      const result={batchId:op.operationId,query:op.input.query,complete:true,items};
       await tasks.operations.transaction(async tx=>{
        await tasks.operations.receiptInTransaction(tx,{operationId:op.operationId,stepId:op.currentStepId!,kind:"service",
         requestId:dispatch.requestId,receiptId:dispatch.requestId,payload:{batchId:op.operationId}},{requireLease:true});
@@ -1481,4 +1539,40 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const {rows:v20RoutedCalls}=await db.query("SELECT decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[routedV20.id]);
  assert.deepEqual(v20RoutedCalls.map(row=>row.decision?.kind??null),[null,"check_factor_transform","record_research_audit","answer"]);
  assert.equal(v20RoutedCalls[0].error?.code,"EXECUTOR_DECISION_INVALID");
+
+ process.env.ONEEARTH_R2_CANDIDATE_MATERIAL_ENABLED="true";
+ const v25Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_CANDIDATE_MATERIAL_ENABLED;
+ const v25=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v25Registry);
+ const beforePlan:number=calls;
+ const planTurn=await start(materialRequest,undefined,undefined,v25);
+ assert.equal(planTurn.body.serverRuntimeAction?.binding.researchWorkflow,"candidate-material-plan");
+ const planned=await driveRouted(planTurn.id,v25,true);
+ const message=(planned.result as {message:string}).message;
+ assert.match(message,/现场计量点原始记录索引[^]*D3/u);
+ assert.match(message,/服务网格插值估计[^]*E2/u);
+ assert.match(message,/样本 × 变量矩阵[^]*预处理/u);
+ assert.doesNotMatch(message,/\bC\d+\b|原分类已可复跑/u);
+ const candidateLedger=await db.query("SELECT decision,error,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[planTurn.id]);
+ assert.deepEqual(candidateLedger.rows.map(row=>row.decision?.kind??null),["operations",null,"answer"]);
+ assert.equal(candidateLedger.rows[1].error.code,"EXECUTOR_DECISION_INVALID");
+ assert.equal(candidateLedger.rows[2].metadata.candidateMaterialPlan.kind,"candidate_material_plan");
+ assert.equal(calls-beforePlan,3);
+ const nextPlan=await start(materialHandoff,undefined,undefined,v25,
+  {conversationId:planTurn.body.conversationId,runId:planTurn.id,key:planTurn.key});
+ const nextPlanDone=await tasks.terminal(nextPlan.id);
+ assert.match((nextPlanDone?.result as {message:string})?.message??"",/现场计量点原始记录索引[^]*服务网格插值估计/u);
+ assert.equal(calls-beforePlan,4);
+ assert.equal((await tasks.operations.listForRun(nextPlan.id)).length,0);
+ const alternativeTurn=await start(materialAlternative,undefined,undefined,v25,
+  {conversationId:planTurn.body.conversationId,runId:planTurn.id,key:planTurn.key});
+ const alternativePlan=await driveRouted(alternativeTurn.id,v25,true);
+ assert.match((alternativePlan.result as {message:string}).message,/留出检验计划[^]*空间块[^]*现场检验留出资料索引/u);
+ const alternativeLedger=await db.query("SELECT decision,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[alternativeTurn.id]);
+ assert.deepEqual(alternativeLedger.rows.map(row=>row.decision.kind),["operations","answer"]);
+ assert.equal(alternativeLedger.rows[1].metadata.candidateMaterialPlan.holdout.ref,undefined);
+ assert.equal((await tasks.operations.listForRun(alternativeTurn.id)).length,1);
+ assert.equal(calls-beforePlan,6);
+
+
 });

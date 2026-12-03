@@ -2,7 +2,7 @@ import type {FactorComparisonTarget} from "./research-factor-check";
 import type {RuntimeActionCapability} from "../src/domain/runtime-action";
 import type {RuntimeActionDecision} from "./runtime-action-executor";
 
-export type ResearchWorkflowRoute="factor-transform-required";
+export type ResearchWorkflowRoute="factor-transform-required"|"candidate-material-plan";
 type Language="zh"|"en"|"es"|"fr"|"ja";
 type RouteVocabulary={intervention:RegExp;effect:RegExp;metadata:RegExp;clarify:string};
 

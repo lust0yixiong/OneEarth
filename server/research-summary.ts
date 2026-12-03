@@ -62,12 +62,16 @@ export const factorResultRevision="flash-structured.v21";
 export const integratedEvidenceRevision="flash-structured.v22";
 export const groundedFactorRevision="flash-structured.v23";
 export const recoveredEvidenceRevision="flash-structured.v24";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,documentEvidenceRevision,factorResultRevision,integratedEvidenceRevision,groundedFactorRevision,recoveredEvidenceRevision] as const;
+export const candidateMaterialRevision="flash-structured.v25";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,documentEvidenceRevision,factorResultRevision,integratedEvidenceRevision,groundedFactorRevision,recoveredEvidenceRevision,candidateMaterialRevision] as const;
+export function supportsCandidateMaterialPlan(revision:unknown){
+ return revision===candidateMaterialRevision;
+}
 export function supportsDocumentEvidence(revision:unknown){
- return revision===documentEvidenceRevision||revision===integratedEvidenceRevision||revision===recoveredEvidenceRevision;
+ return revision===documentEvidenceRevision||revision===integratedEvidenceRevision||revision===recoveredEvidenceRevision||supportsCandidateMaterialPlan(revision);
 }
 export function supportsGroundedFactor(revision:unknown){
- return revision===groundedFactorRevision||revision===recoveredEvidenceRevision;
+ return revision===groundedFactorRevision||revision===recoveredEvidenceRevision||supportsCandidateMaterialPlan(revision);
 }
 export function supportsFactorResult(revision:unknown){
  return revision===factorResultRevision||revision===integratedEvidenceRevision||supportsGroundedFactor(revision);
