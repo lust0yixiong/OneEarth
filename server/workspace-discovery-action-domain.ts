@@ -6,6 +6,8 @@ import {modelSafeText} from "./model-context-safety";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
 import {TaskConflict} from "./task-store";
 import {researchEvidenceAuthority} from "./research-evidence";
+import {discoveryFallbackQuestion,readDiscoverySourceAuthority} from "./discovery-source-authority";
+import {supportsDiscoverySourceAuthority} from "./research-summary";
 import {discoveryRecoveryPolicy} from "./discovery-delegation-recovery";
 
 /** Keep a refined proposal if its explicit channel authority is unchanged. Otherwise
@@ -28,11 +30,15 @@ export function authorizedDiscoveryDelegationQuery(original:unknown,proposal:str
 export const discoveryActionDomain:RuntimeActionDomain={capabilities:["find_materials"],async prepare(_db,c,a){
  if(a.capability!=="find_materials"||!workspaceDiscoveryQuery(a.query)||modelSafeText(a.query)!==a.query)throw new TaskConflict("资料问题无效。");
  assertPublicAnswerSafe(a.query);
- const delegationQuery=c.body&&authorizedDiscoveryDelegationQuery(c.body.query,a.query);
+ const refinedQuery=c.body&&authorizedDiscoveryDelegationQuery(c.body.query,a.query);
+ const freezesSource=supportsDiscoverySourceAuthority(c.executorBinding?.adapter.revision);
+ const sourceAuthority=freezesSource?readDiscoverySourceAuthority(c.executorBinding?.discoverySourceAuthority):undefined;
+ if(freezesSource&&(!sourceAuthority||sourceAuthority.question!==c.body?.query))throw new TaskConflict("原问题的发现渠道授权无法冻结。");
+ const delegationQuery=discoveryFallbackQuestion(sourceAuthority)??refinedQuery;
  const recovery=discoveryRecoveryPolicy(c.executorBinding?.adapter.revision);
  const now=Date.now(),expiresAt=now+180000;
  return {kind:"discover-materials",input:{actionId:c.actionId,query:a.query,researchRevision:c.frozen.researchRevision,...(c.frozen.scope!==undefined?{scope:c.frozen.scope}:{}),
-  ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(recovery?{discoveryRecovery:recovery}:{})},
+  ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(sourceAuthority?{sourceAuthority}:{}),...(recovery?{discoveryRecovery:recovery}:{})},
  checkpoint:{stepId:c.stepId,phase:"discover",expiresAt},wait:{stepId:c.stepId,kind:"service",request:{capability:"discover-materials"},expiresAt},wakeAt:now};
  },receipt(op){
  if(!["complete","failed","cancelled"].includes(op.status))return;

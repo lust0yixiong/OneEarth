@@ -1,7 +1,7 @@
 import {RuntimeActionDecisionInvalid,type RuntimeActionDecision} from "./runtime-action-executor";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import {projectCatalogueFacts,readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
-import {supportsCandidateMaterialPlan} from "./research-summary";
+import {supportsCandidateMaterialPlan,supportsDiscoverySourceAuthority} from "./research-summary";
 
 /** The material shortlist can prepare a study from directory facts. It
  * cannot answer a request to analyze original data or execute the study. */
@@ -37,7 +37,7 @@ export function candidatePlanCatalogueFacts(input:RuntimeActionAdapterInput){
     input.prior.some(row=>row.ready===true&&row.decision?.kind==="operations"&&readBoundCataloguePriorInput(input,row)&&
      row.decision.operations.some(operation=>potentiallyReadsOriginal(operation.action.capability))))return;
  const facts=projectCatalogueFacts(input);
- if(facts?.entries.length)return facts;
+ if(facts&&(facts.entries.length||supportsDiscoverySourceAuthority(input.binding.adapter.revision)&&facts.counts.batches))return facts;
 }
 
 

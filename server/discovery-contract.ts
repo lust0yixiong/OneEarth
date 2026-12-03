@@ -12,6 +12,7 @@ export interface DiscoveryInput {
   config: ChatModel;
   deepseekTools?: DeepSeekTools;
   runtimeWebToolGrant?:string;
+  sourceAuthority?:import("./discovery-source-authority").DiscoverySourceAuthority;
   decision?: QuestionDecision;
   clarificationReply?: {text:string;afterSeq:number};
   continuedFrom?: string;

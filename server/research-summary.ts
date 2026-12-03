@@ -63,9 +63,13 @@ export const integratedEvidenceRevision="flash-structured.v22";
 export const groundedFactorRevision="flash-structured.v23";
 export const recoveredEvidenceRevision="flash-structured.v24";
 export const candidateMaterialRevision="flash-structured.v25";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,documentEvidenceRevision,factorResultRevision,integratedEvidenceRevision,groundedFactorRevision,recoveredEvidenceRevision,candidateMaterialRevision] as const;
+export const discoverySourceAuthorityRevision="flash-structured.v26";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,documentEvidenceRevision,factorResultRevision,integratedEvidenceRevision,groundedFactorRevision,recoveredEvidenceRevision,candidateMaterialRevision,discoverySourceAuthorityRevision] as const;
+export function supportsDiscoverySourceAuthority(revision:unknown){
+ return revision===discoverySourceAuthorityRevision;
+}
 export function supportsCandidateMaterialPlan(revision:unknown){
- return revision===candidateMaterialRevision;
+ return revision===candidateMaterialRevision||supportsDiscoverySourceAuthority(revision);
 }
 export function supportsDocumentEvidence(revision:unknown){
  return revision===documentEvidenceRevision||revision===integratedEvidenceRevision||revision===recoveredEvidenceRevision||supportsCandidateMaterialPlan(revision);

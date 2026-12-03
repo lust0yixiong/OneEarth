@@ -11,6 +11,7 @@ import {paperId,validPaperRecord} from "../src/domain/paper-record";
 import {paperQueryKind,paperResultKind,sourceReadKind,hainaCatalogQueryKind,hainaCatalogResultKind,sceneCatalogQueryKind,sceneCatalogResultKind,
   type HainaCatalogPage,type PaperQuery,type PaperQueryOutput,type SceneCatalogQuery,type SceneCatalogResult,type SourceReadInput,type SourceReadResult} from "./discovery-materials-contract";
 import {validHainaRecord} from "../src/domain/haina-record";
+import {readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {webToolGrantPattern} from "./web-tool-contract";
 
 export type MaterialEvent=DiscoveryEvent&{sourceReadResult?:SourceReadResult;sourceReadProgress?:Partial<SourceReadResult>};
@@ -57,6 +58,11 @@ export function discoveryBusinessInput(input:DiscoveryA2AInput):DiscoveryA2AInpu
   for(const key of ["query","decision","continuedFrom","continuation","researchGoal","evidenceGap","runtimeWebToolGrant",
     "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence"] as const)
     if(input[key]!==undefined)clean[key]=input[key];
+  if(input.sourceAuthority!==undefined){
+    const sourceAuthority=readDiscoverySourceAuthority(input.sourceAuthority);
+    if(!sourceAuthority)throw new DiscoveryA2AError("原问题渠道授权无效。");
+    clean.sourceAuthority=sourceAuthority;
+  }
   if(input.deepseekTools!==undefined){
     const {search,fetch}=input.deepseekTools;
     if(typeof search!=="boolean"||typeof fetch!=="boolean")throw new DiscoveryA2AError("本次发现的网页工具授权无效。");

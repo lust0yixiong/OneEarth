@@ -1,3 +1,4 @@
+import type {DiscoverySourceAuthority} from "./discovery-source-authority";
 import type {PoolClient} from "pg";
 import type {RuntimeAction,RuntimeActionCapability,RuntimeActionReceipt,RuntimeCatalogueTarget,RuntimeCatalogueQueryTarget,RuntimeNavigationTarget,RuntimeObservationTarget} from "../src/domain/runtime-action";
 import type {ResearchRangeInput} from "../src/domain/research-range";
@@ -7,7 +8,7 @@ import type {OperationWait,RuntimeOperation} from "./runtime-operations";
 import type {Payload} from "./task-store";
 import type {ResearchWorkflowRoute} from "./research-workflow-route";
 
-export type ExecutorBinding={version:2;originRunId:string;originTurnId:string;sessionId:string;conversationId:string;adapter:{kind:ChatModel["executor"];id?:string;revision:string;metadata?:Record<string,string>};config:ChatModel;budgetOwnerId:string;capabilities:RuntimeActionCapability[];researchWorkflow?:ResearchWorkflowRoute};
+export type ExecutorBinding={version:2;originRunId:string;originTurnId:string;sessionId:string;conversationId:string;adapter:{kind:ChatModel["executor"];id?:string;revision:string;metadata?:Record<string,string>};config:ChatModel;budgetOwnerId:string;capabilities:RuntimeActionCapability[];researchWorkflow?:ResearchWorkflowRoute;discoverySourceAuthority?:DiscoverySourceAuthority};
 export type RuntimeActionContext={operationId:string;stepId:string;conversationId:string;actionId:string;accessHash:string;request?:unknown;confirmed:boolean;
  originRunId?:string;turnId?:string;body?:RuntimeTurnInput;pageHash?:string;executorBinding?:ExecutorBinding;
  frozen:{researchRevision:number;scope?:unknown};

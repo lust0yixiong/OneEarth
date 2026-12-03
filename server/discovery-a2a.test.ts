@@ -10,6 +10,7 @@ import express from "express";
 import {discoveryA2aRouter} from "./discovery-a2a-server";
 import {discoveryA2aStore} from "./discovery-a2a-store";
 import {allowedDiscoveryTools,discoveryConfiguration} from "./discovery-config";
+import {discoverySourceAuthority} from "./discovery-source-authority";
 import {discoveryInput,discoveryLegacyStore} from "./discovery-input";
 import {postgresTaskStore} from "./postgres-task-store";
 import {productDatabase} from "./product-database";
@@ -190,7 +191,7 @@ test("isolated PostgreSQL and loopback exercise the A2A provider and legacy comp
         const prior=body.continuation?(await store.terminal(body.continuation.previousId))?.result as DataSearchResult|undefined:undefined;
         return {result:await requiredDataSearch(body.query,signal,{
           lockQuestion:!!body.continuation,
-          lockedSourcePolicy:prior?continuationSourcePolicy(prior,body.query):undefined,
+          lockedSourcePolicy:prior?continuationSourcePolicy(prior,body.query,body.sourceAuthority?.policy):body.sourceAuthority?.policy,
           resumingClarification:!hainaOpen,
           plan:async () => JSON.stringify(reply === "先核对资料" ? {...plan,clarification:"请补充想核对的字段。"}
             : reply === "改查另一个研究对象" ? {questionMode:"reframe",dataQuestion:"比较火星地层的多光谱数据"}
@@ -516,6 +517,35 @@ process.stdout.write(JSON.stringify(stage));
   assert.deepEqual(scopedCalls.slice(conditionalBefore),["haina","haina"]);
   assert.equal(childResult.sourceStatus.find(row=>row.source==="文献资料检索")?.status,"not_requested");
   t.diagnostic("Conditional fallback scope: parent hit -> supplemental zero, Haina only in both");
+
+  const openAuthority=discoverySourceAuthority("请在可用目录和观测资料中查找可比数据。");
+  const scopedLookingProposal={...business,query:scopedQuestion};
+  const openScopeStart=scopedCalls.length;
+  scopedHaina="match";
+  const frozenOpen=await task(await submit(randomUUID(),{...scopedLookingProposal,sourceAuthority:openAuthority},false),true);
+  assert.equal((events(frozenOpen).at(-1)?.result as DataSearchResult).plan.sourcePolicy,undefined);
+  const openChild=await task(await submit(randomUUID(),{...scopedLookingProposal,
+   continuation:{previousId:frozenOpen.id,focus:"补原记录的字段定义"}},false),true);
+  const openGrandchild=await task(await submit(randomUUID(),{...scopedLookingProposal,
+   continuation:{previousId:openChild.id,focus:"再补原记录的覆盖范围"}},false),true);
+  assert.equal((events(openGrandchild).at(-1)?.result as DataSearchResult).plan.sourcePolicy,undefined);
+  const openCalls=scopedCalls.slice(openScopeStart);
+  for(const channel of ["haina","paper","web"])assert.equal(openCalls.filter(call=>call===channel).length,3);
+  assert.deepEqual(seen.slice(-3).map(input=>input.sourceAuthority),[openAuthority,openAuthority,openAuthority]);
+  assert.equal((await submit(randomUUID(),{...scopedLookingProposal,sourceAuthority:openAuthority,
+   continuation:{previousId:openChild.id,focus:"客户端不可替换原渠道授权"}},false)).status,400);
+
+  const frozenConditional=discoverySourceAuthority(conditionalQuestion);
+  const closedScopeStart=scopedCalls.length;
+  const conditionalV26=await task(await submit(randomUUID(),{...conditional,sourceAuthority:frozenConditional},false),true);
+  scopedHaina="empty";
+  const conditionalChild=await task(await submit(randomUUID(),{...conditional,
+   continuation:{previousId:conditionalV26.id,focus:"只补原实体缺少的字段"}},false),true);
+  assert.deepEqual((events(conditionalChild).at(-1)?.result as DataSearchResult).plan.sourcePolicy,
+   {mode:"restricted",sources:["haina"]});
+  assert.deepEqual(scopedCalls.slice(closedScopeStart),["haina","haina"]);
+  assert.deepEqual(seen.at(-1)?.sourceAuthority,frozenConditional);
+
 
   const messageId = randomUUID();
   const receipts = await Promise.all(Array.from({length:8},() => submit(messageId,business).then(r=>task(r,true))));

@@ -13,11 +13,12 @@ import {allowedDiscoveryTools, type DiscoveryConfiguration} from "./discovery-co
 import type {DiscoveryInput} from "./discovery-contract";
 import type {DiscoveryA2aStore, DiscoveryContinuation} from "./discovery-a2a-store";
 import type {DataSearchResult} from "./data-search";
+import {changesDiscoverySourceScope,discoverySourceAuthority,readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {webToolGrantPattern} from "./web-tool-contract";
 
 const businessFields = new Set([
   "query","deepseekTools","decision","clarificationReply","continuedFrom","continuation","researchGoal","evidenceGap",
-  "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence","runtimeWebToolGrant",
+  "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence","runtimeWebToolGrant","sourceAuthority",
 ]);
 const shortText = (value: unknown, limit: number): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= limit;
@@ -46,6 +47,8 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
       (input.runtimeWebToolGrant !== undefined &&
         (typeof input.runtimeWebToolGrant !== "string" || !webToolGrantPattern.test(input.runtimeWebToolGrant))) ||
       (input.deepseekTools !== undefined && !validDeepSeekTools(input.deepseekTools)) ||
+      (input.sourceAuthority!==undefined&&(!a2a||!readDiscoverySourceAuthority(input.sourceAuthority)||
+        input.continuedFrom!==undefined||input.continuation!==undefined||input.decision!==undefined)) ||
       (input.decision !== undefined && !validQuestionDecision(input.decision,input.query)) ||
       input.clarificationReply !== undefined ||
       (input.researchGoal !== undefined && !shortText(input.researchGoal,1200)) ||
@@ -170,6 +173,12 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
           (decision.choice === "proposed" && decision.dataQuestion !== check.proposedQuestion) ||
           (body.researchGoal !== undefined && body.researchGoal !== prior.researchGoal && body.researchGoal !== decision.dataQuestion))
           return {issue:"问题确认须对应已经存档的提议和原委托目标。"};
+        if(prior.sourceAuthority)authorized.sourceAuthority=decision.choice!=="original"&&changesDiscoverySourceScope(decision.dataQuestion)?
+          discoverySourceAuthority(decision.dataQuestion):prior.sourceAuthority;
+      } else if(body.continuation){
+        const parent=await store.get(body.continuation.previousId);
+        const prior=parent?JSON.parse(parent.body) as DiscoveryInput:undefined;
+        if(prior?.sourceAuthority)authorized.sourceAuthority=prior.sourceAuthority;
       }
       return {body:authorized};
     },

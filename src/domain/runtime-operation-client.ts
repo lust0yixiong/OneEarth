@@ -1,8 +1,8 @@
 import {readVerifiedResearchTransition} from "./map-range-inheritance";
 import {readWorkspaceCatalogueApplication,readWorkspaceControlApplication} from "./workspace-action-effect";
 import type {RuntimeActionCapability,RuntimeActionReceipt} from "./runtime-action";
-import type {WorkspaceDiscoveryRunInventory} from "./workspace-discovery";
-import {readWorkspaceDiscoveryRunInventory,workspaceDiscoveryAccessHeader,validWorkspaceDiscoveryKey} from "./workspace-discovery";
+import type {WorkspaceDiscoveryBatch,WorkspaceDiscoveryRunInventory} from "./workspace-discovery";
+import {readWorkspaceDiscoveryResult,readWorkspaceDiscoveryRunInventory,workspaceDiscoveryAccessHeader,validWorkspaceDiscoveryKey} from "./workspace-discovery";
 import {workspaceIdPattern} from "./workspace-research-state";
 
 export type {RuntimeOperationInventoryItem as RuntimeOperationView,RuntimeOperationInventoryStep as RuntimeOperationStepView} from "./runtime-action-inventory";
@@ -59,6 +59,27 @@ export function readRuntimeRunOperationInventory(value:unknown):RuntimeRunOperat
   if(!op||seen.has(op.operationId))return;seen.add(op.operationId);runtimeOperations.push(op);
  }
  return {...discovery,runtimeOperations};
+}
+/** The run inventory includes authorized historical items on a resumed turn.
+ * The pending preview belongs only to the operation's original run and turn. */
+export function currentDiscoveryPreviews(inventory:RuntimeRunOperationInventory,turn:{runId:string;turnId:string;conversationId:string}):WorkspaceDiscoveryBatch[]{
+ if(inventory.runId!==turn.runId||inventory.conversationId!==turn.conversationId)return [];
+ const discovery=new Map(inventory.operations.map(view=>[view.operationId,view]));
+ return inventory.runtimeOperations.flatMap(operation=>{
+  if(operation.runId!==turn.runId||operation.accessRunId!==turn.runId||operation.turnId!==turn.turnId||
+   operation.conversationId!==turn.conversationId||operation.kind!=="discover-materials"||
+   operation.capability!=="find_materials"||operation.status!=="complete")return [];
+  const view=discovery.get(operation.operationId),receipt=operation.receipt;
+  if(view?.status!=="complete"||receipt?.capability!=="find_materials"||
+   receipt.operationId!==operation.operationId||receipt.status!=="complete")return [];
+  const result=readWorkspaceDiscoveryResult(receipt.result);
+  if(!result?.items.length||result.batchId!==operation.operationId||view.result?.batchId!==result.batchId||
+   view.query!==result.query||view.result.query!==result.query)return [];
+  const step=operation.steps.find(value=>value.stepId===receipt.stepId);
+  if(step?.kind!=="service"||step.state!=="received"||step.receipt?.late!==false||
+   step.receipt.payload.batchId!==result.batchId)return [];
+  return [{...result,operationId:operation.operationId}];
+ });
 }
 async function fetchRun(runId:string,accessKey:string,suffix:string,method="GET",signal?:AbortSignal){
  if(!id(runId)||!validWorkspaceDiscoveryKey(accessKey))throw Error("原轮操作访问能力无效。");

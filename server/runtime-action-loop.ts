@@ -1,8 +1,9 @@
+import {discoverySourceAuthority} from "./discovery-source-authority";
 import {candidatePlanCanAcquire,candidatePlanCatalogueFacts,permittedCandidatePlanAcquisition,requestsCandidateMaterialPlan,validateCandidatePlanRequest} from "./research-candidate-route";
 import {readCandidateMaterialPlan} from "./research-candidate-materials";
 import {resolveStandaloneFactorCheck,runtimeFactorDelivery} from "./research-factor-delivery";
 import {boundFactorCheck,canAcquireAfterFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateMaterialPlan,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute} from "./research-summary";
+import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateMaterialPlan,supportsDiscoverySourceAuthority,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute} from "./research-summary";
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
@@ -706,11 +707,18 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   validateRuntimeExecutorInputs(body,adapter.capabilities);
   const factorWorkflow=supportsResearchWorkflowRoute(revision)?classifyResearchWorkflow(body.query):undefined;
   const workflow=factorWorkflow??(supportsCandidateMaterialPlan(revision)&&requestsCandidateMaterialPlan(body.query)?"candidate-material-plan":undefined);
+  const freezesDiscoveryScope=supportsDiscoverySourceAuthority(revision);
+  const parentDiscoveryScope=freezesDiscoveryScope&&authorized.parentRunId?
+   await operations.transaction(async db=>{
+    const parent=await actionSessionForRun(db,authorized.parentRunId!);
+    return parent?.binding.conversationId===body.conversationId?parent.binding.discoverySourceAuthority:undefined;
+   }):undefined;
+  const discoveryScope=freezesDiscoveryScope?discoverySourceAuthority(body.query,authorized.history,parentDiscoveryScope):undefined;
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
-   ...(workflow?{researchWorkflow:workflow}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
+   ...(workflow?{researchWorkflow:workflow}:{}),...(discoveryScope?{discoverySourceAuthority:discoveryScope}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&
    !explicitDiscoverySourcePolicy(body.query)&&!releasesDiscoverySourcePolicy(body.query);
-  const offeredWeb=binding.capabilities.includes("research_web")?buildRuntimeWebTargets(body):undefined;
+  const offeredWeb=binding.capabilities.includes("research_web")?buildRuntimeWebTargets(body,[],false,binding.discoverySourceAuthority?.policy):undefined;
   const webTargets=offeredWeb&&inheritedRestriction?{...offeredWeb,search:false}:offeredWeb;
   const targets=await operations.transaction(db=>targetBuilder(db,body,sources?.discoveryRunReference?executorAccessHash(sources.discoveryRunReference.accessKey):executorAccessHash(key))),context:RuntimeActionContext={operationId:id,stepId:id,actionId:"session",conversationId:body.conversationId,accessHash:executorAccessHash(key),confirmed:false,body:JSON.parse(JSON.stringify(body)),pageHash,executorBinding:binding,
    frozen:{researchRevision:state.revision,...(body.serverExecutorInput.scope?{scope:body.serverExecutorInput.scope}:{})},...targets,...(inheritedRestriction?{independentDiscoveryBlocked:true as const}:{}),...(webTargets?{webTargets}:{}),...(observationAuthorized?{observationTargets}:{}),...(observationHistory.length?{observationHistory}:{})};

@@ -34,7 +34,7 @@ export function resolveRuntimeAction(proposal:RuntimeActionProposal,context:Runt
   return proposal;
  }
  if(proposal.capability==="research_web"){
-  if(!verifyRuntimeWebProposal(proposal.proposal,context.webTargets,context.body?.query??""))throw new TaskConflict("网页取证未获原用户范围或原来源授权。");
+  if(!verifyRuntimeWebProposal(proposal.proposal,context.webTargets,context.body?.query??"",context.executorBinding?.discoverySourceAuthority?.policy))throw new TaskConflict("网页取证未获原用户范围或原来源授权。");
   return proposal;
  }
  if(proposal.capability==="workspace_collection"){
@@ -96,7 +96,7 @@ export async function lockVerifiedActionInTransaction(db:PoolClient,operation:Ru
   row.context.operationId!==operation.operationId||Object.entries(row.preparation.input).some(([k,v])=>!isDeepStrictEqual(operation.input[k],v))||operation.input.runtimeActionDigest!==row.digest||!isDeepStrictEqual(operation.input.runtimeAction,row.action))return false;
  if(row.confirmation.kind==="explicit-ui"||row.confirmation.kind==="explicit-user"){
   if(row.confirmation.actionDigest!==row.digest||row.confirmation.requestDigest!==row.request_digest)return false;
-  if(row.action.capability==="research_web")return verifySavedRuntimeWebBinding(row.action.proposal,row.context.webTargets,row.context.body?.query??"");
+  if(row.action.capability==="research_web")return verifySavedRuntimeWebBinding(row.action.proposal,row.context.webTargets,row.context.body?.query??"",row.context.executorBinding?.discoverySourceAuthority?.policy);
   if(row.action.capability==="read_observation"){
    if(!isDeepStrictEqual(row.context.observationTargets?.[row.action.targetRef],row.action.target)||
     !row.context.body?.context.attachedScope?.some(item=>item.kind==="observation"&&item.artifactId===(row.action as Extract<RuntimeAction,{capability:"read_observation"}>).target.artifactId&&item.version===(row.action as Extract<RuntimeAction,{capability:"read_observation"}>).target.version))return false;

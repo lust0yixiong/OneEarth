@@ -53,8 +53,9 @@ export interface DataSearchResult {
 }
 
 /** A smaller evidence gap cannot reopen a fallback withheld for the original goal. */
-export function continuationSourcePolicy(parent:DataSearchResult, originalQuestion:string):DiscoverySourcePolicy|null {
-  const policy=parseDiscoverySourcePolicy(parent.plan.sourcePolicy)??explicitDiscoverySourcePolicy(originalQuestion);
+export function continuationSourcePolicy(parent:DataSearchResult, originalQuestion:string, authority?:DiscoverySourcePolicy|null):DiscoverySourcePolicy|null {
+  const fallback=authority===undefined?explicitDiscoverySourcePolicy(originalQuestion):authority??undefined;
+  const policy=parseDiscoverySourcePolicy(parent.plan.sourcePolicy)??fallback;
   if(policy?.mode!=="restricted" || policy.fallback!=="no_match")return policy??null;
   const started=policy.sources.filter(channel=>channel!=="constellation" && parent.sourceStatus.some(receipt=>
     receipt.source===discoverySourceNames[channel] && ["done","partial","failed"].includes(receipt.status)));

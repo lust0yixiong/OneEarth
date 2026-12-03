@@ -48,7 +48,7 @@ export async function deriveRuntimeActionPhaseContext(operations:RuntimeOperatio
      const receipt=workspaceWebResearchDomain().receipt(op);
      return receipt?.capability==="research_web"&&receipt.result?[receipt.result]:[];
     });
-    const webTargets=buildRuntimeWebTargets(derived.body,web,confirmedWorkspaceWebFallback(derived,all,phase));
+    const webTargets=buildRuntimeWebTargets(derived.body,web,confirmedWorkspaceWebFallback(derived,all,phase),derived.executorBinding?.discoverySourceAuthority?.policy);
     derived={...derived,webTargets:webTargets&&derived.independentDiscoveryBlocked?{...webTargets,search:false}:webTargets};
    }
    const rangeView=(view:import("../src/domain/workspace-view-context").WorkspaceViewContext|undefined)=>hasOwnRange===undefined?view:canonicalResearchRangeControl(view,hasOwnRange);

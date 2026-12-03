@@ -5,7 +5,7 @@ import {answerDeliveryLabel} from "../domain/research-delivery";
 import {describeRemoteStops,type TaskLifecycle} from "../domain/task-lifecycle-client";
 import { loadRemoteAssetIds } from "../domain/datasets";
 import {QuestionScope} from "./QuestionScope";
-import {ChatRunOperationsPanel} from "./ChatRunOperationsPanel";
+import {ChatRunOperationsPanel,LiveDiscoverySlot} from "./ChatRunOperationsPanel";
 import {WorkspaceDiscoveryMaterials} from "./WorkspaceDiscoveryMaterials";
 import {readChatArchiveAccessKey} from "../domain/session-storage";
 import {WorkspaceDiscoveryPanel} from "./WorkspaceDiscoveryPanel";
@@ -252,6 +252,14 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
   const revision=useCatalogRevision();
   const [readyAnswers,setReadyAnswers]=useState<ReadonlySet<string>>(()=>new Set());
   const answerReady=useCallback((id:string)=>setReadyAnswers(ids=>ids.has(id)?ids:new Set(ids).add(id)),[]);
+  const [liveDiscoverySlots,setLiveDiscoverySlots]=useState<ReadonlyMap<string,HTMLDivElement>>(()=>new Map());
+  const updateLiveDiscoverySlot=useCallback((runId:string,target:HTMLDivElement|null)=>setLiveDiscoverySlots(slots=>{
+    if((slots.get(runId)??null)===target)return slots;
+    const next=new Map(slots);
+    if(target)next.set(runId,target);
+    else next.delete(runId);
+    return next;
+  }),[]);
   const chatMessages=useMemo(()=>displayedChatMessages(s.messages,recoverableClarifications),[s.messages,recoverableClarifications]);
   const latest=chatMessages.at(-1);
   const latestReady=latest?.role==="assistant" && !latest.failed && !latest.clarification && !latest.questionCheck
@@ -634,6 +642,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         </div>}
         {chat.waitingForOriginalPage && <p role="status">地图操作在等待原页面确认。此页面可查看原任务或取消本轮。</p>}
         {chat.cancelError && <p role="alert">{chat.cancelError}</p>}
+        {chat.accepted&&!cancelling&&<LiveDiscoverySlot runId={chat.id} onTarget={updateLiveDiscoverySlot}/>}
       </div>
       {chat.draftText && <div className="chat-stream-draft" data-answer-start="" data-stream-message-id={chat.id} aria-live="off">
         {chat.draftText.split(/(\n{2,})/).map((part,index)=>index%2 ? part : part && <p key={index}>{part}</p>)}
@@ -817,7 +826,8 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         <WorkspaceActionHistoryPanel conversationId={s.sessionId}/>
         <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId}
           runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
-          activeRunIds={s.activeChats.map(chat=>chat.id)} onPresent={(runId,batchId,accessRunId)=>void presentCatalogue(runId,batchId,accessRunId)}
+          activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}
+          onPresent={(runId,batchId,accessRunId)=>void presentCatalogue(runId,batchId,accessRunId)}
           onOpenInterrupt={interruptId=>openClarification(interruptId)} onReference={(reference,query)=>{
             setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});input.current?.focus({preventScroll:true});
           }}/>

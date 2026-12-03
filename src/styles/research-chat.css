@@ -664,6 +664,8 @@
 .oe-retained-limitations p {white-space:pre-wrap; overflow-wrap:anywhere;}
 
 .workspace-discovery {padding:0 0 5px;font-size:.82rem;color:#35564d;}
+.live-discovery-slot:empty {display:none;}
+.live-discovery-slot details + details {margin-top:4px;}
 .workspace-discovery-controls {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;}
 .workspace-discovery p {margin:4px 0;}
 .workspace-discovery-record {max-height:min(228px,31dvh);overflow:auto;overscroll-behavior:contain;padding:6px 9px;border-radius:7px;background:#f4f8f5;}

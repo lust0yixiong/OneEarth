@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {buildRuntimeWebTargets,verifyRuntimeWebProposal,workspaceWebResearchDomain} from "./workspace-web-research";
+import {buildRuntimeWebTargets,confirmedWorkspaceWebFallback,verifyRuntimeWebProposal,workspaceWebResearchDomain} from "./workspace-web-research";
 import {readRuntimeWebResearchProposal} from "../src/domain/runtime-web-research";
+import type {RuntimeOperation} from "./runtime-operations";
+import {discoverySourceAuthority} from "./discovery-source-authority";
 import type {RuntimeActionContext} from "./runtime-action-domain";
 import {projectWebSearches,researchFailure} from "./research-receipt-projection";
 import {publicRuntimeActionReceipt,runtimeReceiptSummary} from "./runtime-action-public-input";
@@ -115,4 +117,38 @@ test("reported search attempts and distinct engines have different receipt-level
  assert.deepEqual(runtimeReceiptSummary(receipt,1,true).facts?.searchCounts,{recordedAttempts:6,distinctEngines:3,
   engines:[{engine:"Bing",attempts:2},{engine:"DataCite",attempts:2},{engine:"DuckDuckGo",attempts:2}]});
  assert.equal(runtimeReceiptSummary(receipt,1).facts?.searchCounts,undefined);
+});
+
+
+test("inherited channel scope applies to both direct web admission and refreshed targets",()=>{
+ const question="继续核对已发现的资料。";
+ const onlyCatalogue={mode:"restricted",sources:["haina"]} as const;
+ const excluded={mode:onlyCatalogue.mode,sources:[...onlyCatalogue.sources]};
+ const search={mode:"search",query:"温度记录"} as const;
+ assert.ok(buildRuntimeWebTargets(body(question))?.search);
+ assert.equal(buildRuntimeWebTargets(body(question),[],false,excluded),undefined);
+ assert.equal(verifyRuntimeWebProposal(search,buildRuntimeWebTargets(body(question)),question,excluded),false);
+ const fallback={mode:"restricted",sources:["haina","web"],fallback:"no_match"} as const;
+ const gated={mode:fallback.mode,sources:[...fallback.sources],fallback:fallback.fallback};
+ assert.deepEqual(buildRuntimeWebTargets(body(question),[],false,gated),{search:false,sources:[]});
+ assert.equal(verifyRuntimeWebProposal(search,buildRuntimeWebTargets(body(question),[],true,gated),question,gated),true);
+});
+
+
+test("an inherited no-match fallback requires zero hits for the exact original delegated question",()=>{
+ const original="先查海纳的全国湿度记录，找不到再查公开网络。";
+ const question="继续核对各地湿度记录。";
+ const authority=discoverySourceAuthority(question,[],discoverySourceAuthority(original));
+ const runId="11111111-1111-4111-8111-111111111111",turnId="22222222-2222-4222-8222-222222222222";
+ const operationId="33333333-3333-4333-8333-333333333333",conversationId="44444444-4444-4444-8444-444444444444";
+ const context={body:body(question),conversationId,frozen:{researchRevision:0},
+  executorBinding:{originRunId:runId,originTurnId:turnId,sessionId:runId,discoverySourceAuthority:authority}} as RuntimeActionContext;
+ const narrower="只核甲站的一份数据说明。";
+ const operation:RuntimeOperation={type:"workspace-operation",kind:"discover-materials",status:"complete",operationId,runId,turnId,conversationId,
+  input:{query:narrower,delegationQuery:narrower,sourceAuthority:authority,executorSessionId:runId,executorCycle:0,researchRevision:0},
+  result:{result:{batchId:operationId,query:narrower,items:[],complete:false,receiptVersion:1,
+   channels:[{source:"海纳专区检索",status:"done",count:0},{source:"网络检索",status:"failed",count:0}]}}};
+ assert.equal(confirmedWorkspaceWebFallback(context,[operation],1),false);
+ const verified={...operation,input:{...operation.input,delegationQuery:original}};
+ assert.equal(confirmedWorkspaceWebFallback(context,[verified],1),true);
 });

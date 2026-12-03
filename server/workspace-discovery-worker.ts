@@ -3,6 +3,8 @@ import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {authorizedDiscoveryDelegationQuery} from "./workspace-discovery-action-domain";
 import {discoverySourceNames,explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import type {ResearchReceiptDiagnostic} from "../src/domain/research-receipt";
+import {isDeepStrictEqual} from "node:util";
+import {supportsDiscoverySourceAuthority} from "./research-summary";
 import {createHash} from "node:crypto";
 import type {PoolClient} from "pg";
 import {toolsOff} from "../src/domain/deepseek-tools";
@@ -22,6 +24,7 @@ import type {RuntimeServices} from "./runtime-turn";
 import {TaskConflict,TaskParked} from "./task-store";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 import {projectResearchChannels,researchFailure} from "./research-receipt-projection";
+import {readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
 
 const pollMs=1000, waitMs=5*60*1000;
@@ -260,7 +263,23 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       await finish("failed",resultFor(operation,query,undefined,channelLimitation,{stage:"authorization",reason:"binding-mismatch"}));
       return new TaskParked();
     }
+    const sourceAuthority=readDiscoverySourceAuthority(operation.input.sourceAuthority);
+    if(operation.input.executorSessionId||operation.input.sourceAuthority!==undefined){
+      const authenticated=await operations.transaction(async db=>(await db.query<{
+       question:string|null;revision:string|null;authority:unknown
+      }>(`SELECT context#>>'{body,query}' AS question, context#>>'{executorBinding,adapter,revision}' AS revision,
+       context#>'{executorBinding,discoverySourceAuthority}' AS authority FROM runtime_action_admissions WHERE operation_id=$1`,
+       [operation.operationId])).rows[0]);
+      const requiresAuthority=supportsDiscoverySourceAuthority(authenticated?.revision);
+      const expected=requiresAuthority?readDiscoverySourceAuthority(authenticated?.authority):undefined;
+      if((requiresAuthority||operation.input.sourceAuthority!==undefined)&&
+         (!sourceAuthority||sourceAuthority.question!==authenticated?.question||!isDeepStrictEqual(sourceAuthority,expected))){
+        await finish("failed",resultFor(operation,query,undefined,channelLimitation,{stage:"authorization",reason:"binding-mismatch"}));
+        return new TaskParked();
+      }
+    }
     const input:DiscoveryBusinessInput={query:modelSafeText(delegationQuery),history:[],references:[],currentDatasets:[],deepseekTools:toolsOff,
+      ...(sourceAuthority?{sourceAuthority}:{}),
       scope:{filters,selection,caseId,citation,attachedScope}};
     const inputHash=createHash("sha256").update(JSON.stringify(input)).digest("hex");
     if(prior&&(prior.delegation?.messageId!==dispatch.requestId||prior.delegation.inputHash!==inputHash)){
