@@ -433,11 +433,11 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const quotes=(body.context.attachedScope??[]).filter(item=>item.kind==="reference");
   const answerReferences=quotes.length||sources?.answerReferenceSources
    ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
-  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt);
+  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,adapter.capabilities.identity.revision==="flash-structured.v6");
   const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
    paperCitation:readRuntimePaperTableCitation(body.context.citation)});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),
-   ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{})};
+   ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{}),...(authorized.researchMemory?{researchMemory:authorized.researchMemory}:{})};
   if(authorized.protectedObservationParent&&sources?.discoveryRunReference&&!adapter.capabilities.actions.includes("read_observation"))throw new AgUiInputError("当前执行器版本未注册受保护观测读据复用能力。",422,"EXECUTOR_OBSERVATION_HISTORY_UNSUPPORTED");
   const observationTargets=adapter.capabilities.actions.includes("read_observation")?await buildObservationTargets(body):{};
   const observationAuthorized=Object.keys(observationTargets).length>0;

@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
-test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
+test("Flash v6 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(k=>[k,process.env[k]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -42,7 +42,7 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
    assert.doesNotMatch(instructions,/Content-Type: text\/markdown/u);
    assert.match(instructions,/每次只输出一个JSON/u);
   }else{
-   assert.equal(input.session.adapter.revision,"flash-structured.v5");
+   assert.equal(input.session.adapter.revision,"flash-structured.v6");
    assert.match(instructions,/Content-Type: text\/markdown/u);
    assert.doesNotMatch(instructions,/每次只输出一个JSON/u);
    const contractExamples=instructions.split("\n").filter((line:string)=>line.startsWith('{"kind":'));

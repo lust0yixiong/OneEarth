@@ -8,6 +8,7 @@ import {bindAgUiResume,type AgUiResume} from "./ag-ui-interrupt";
 import {modelExecutionContext} from "./model-execution-context";
 import {modelSafeText} from "./model-context-safety";
 import {postgresTaskStore} from "./postgres-task-store";
+import {readResearchSummary,type ResearchSummary} from "./research-summary";
 import type {RuntimeActionAdapter} from "./runtime-action-adapter-contract";
 import {runtimeActionLoop} from "./runtime-action-loop";
 import {readRuntimeActionDecision} from "./runtime-action-executor";
@@ -28,6 +29,24 @@ const protectedText="OLDER OBSERVATION CONTENT";
 const unrelated="UNSELECTED BRANCH";
 const clientText="UNTRUSTED BROWSER HISTORY";
 const clarifyingGoal="Compare street-tree growth observations by measured trunk diameter.";
+const initialSummary:ResearchSummary={goal:"Compare river sediment flux.",constraints:["Use grab samples."],findings:[],openQuestions:["Which samples are available?"]};
+const correctedSummary:ResearchSummary={...initialSummary,constraints:["Use seasonal grab samples."]};
+const siblingSummary:ResearchSummary={...initialSummary,goal:"A result on the unselected branch."};
+const resumedSummary:ResearchSummary={goal:clarifyingGoal,constraints:["Use dated field notes."],findings:[],openQuestions:[]};
+const groundedQuestion="请复核目录记载的观测间隔。";
+const unsupportedTimeClaim="目录明写仪器每 11 小时记录一次〔1〕。";
+const groundedSummary:ResearchSummary={...initialSummary,findings:[unsupportedTimeClaim]};
+
+test("research summary validation bounds model notes and excludes opaque authority and unsafe text",()=>{
+ assert.deepEqual(readResearchSummary(initialSummary),initialSummary);
+ assert.equal(readResearchSummary({...initialSummary,authority:{accessKey:"fixture"}}),undefined);
+ assert.equal(readResearchSummary({...initialSummary,goal:"地".repeat(167)}),undefined);
+ assert.equal(readResearchSummary({...initialSummary,goal:"  "}),undefined);
+ assert.equal(readResearchSummary({...initialSummary,constraints:Array(7).fill("a limit")}),undefined);
+ assert.equal(readResearchSummary({...initialSummary,constraints:[42]}),undefined);
+ assert.equal(readResearchSummary({...initialSummary,findings:["https://example.org/document?token=private"]}),undefined);
+ assert.equal(readResearchSummary({...initialSummary,constraints:Array(6).fill("x".repeat(500)),findings:Array(2).fill("y".repeat(500))}),undefined);
+});
 
 test("a live action admission projects the verified conversation branch into bounded research history",
  {skip:!fixture,timeout:30000},async t=>{
@@ -46,7 +65,7 @@ test("a live action admission projects the verified conversation branch into bou
  });
  const inputs:RuntimeActionPublicInput[]=[];
  const adapter:RuntimeActionAdapter={
-  capabilities:{identity:{id:"research-history-fixture",revision:"test.v1"},executor:"codex",transport:"flash-structured",
+  capabilities:{identity:{id:"research-history-fixture",revision:"flash-structured.v6"},executor:"codex",transport:"flash-structured",
    actions:[],inputs:["query","authorized-history"],tools:"structured-decision",continuation:"full-current-receipts",
    recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1},
   accepts:()=>true,available:()=>({available:true}),
@@ -56,7 +75,12 @@ test("a live action admission projects the verified conversation branch into bou
    if(current.query===clarifyingGoal&&input.phase===0)return {decision:readRuntimeActionDecision(JSON.stringify({
     kind:"clarify",message:"Which measured records should I use?",options:["Dated field notes","Open inventories"],
    }))};
-   return {decision:{kind:"answer",message:current.query===separate?"New current topic acknowledged.":"Saved reply " + inputs.length}};
+   const researchSummary=current.query===initial?initialSummary:current.query===correction?correctedSummary:
+    current.query===unrelated?siblingSummary:current.query===groundedQuestion?groundedSummary:
+    input.phase===1&&current.query===clarifyingGoal?resumedSummary:undefined;
+   const message=current.query===separate?"New current topic acknowledged.":current.query===groundedQuestion?
+    unsupportedTimeClaim+"\n\n建议每 5 小时运行复核。":"Saved reply " + inputs.length;
+   return {decision:{kind:"answer",message,...(researchSummary?{researchSummary}:{})}};
   },
  };
  const registry=createRuntimeActionRegistry([adapter]);
@@ -83,6 +107,8 @@ test("a live action admission projects the verified conversation branch into bou
   assert.equal(outcome.kind,"reply");
   assert.ok(!outcome.payload.error);
   await tasks.chat.finish(id,"complete",outcome.payload);
+  assert.equal(Object.hasOwn(outcome.payload,"researchSummary"),false);
+  assert.equal(Object.hasOwn(outcome.payload.result as object,"researchSummary"),false);
   const input=inputs.at(-1)!;
   assert.equal(input.query,modelSafeText(query));
   assert.equal(input.phase,0);
@@ -96,6 +122,17 @@ test("a live action admission projects the verified conversation branch into bou
  const sibling=await ask(unrelated,root);
  const third=await ask(followup,next);
  const fourth=await ask("Now compare available records using those criteria.",third,thread,third,true);
+ assert.deepEqual(next.input.authorized?.researchMemory,{
+  sourceRunId:root.id,sourceTurnId:root.input.session.originTurnId,summary:initialSummary,
+ });
+ assert.deepEqual(third.input.authorized?.researchMemory,{
+  sourceRunId:next.id,sourceTurnId:next.input.session.originTurnId,summary:correctedSummary,
+ });
+ assert.deepEqual(fourth.input.authorized?.researchMemory,third.input.authorized?.researchMemory);
+ assert.ok(!JSON.stringify(fourth.input).includes(siblingSummary.goal));
+ const decision=await tasks.operations.transaction(async db=>(await db.query<{summary:unknown}>(
+  "SELECT decision->'researchSummary' AS summary FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[next.id])).rows[0]);
+ assert.deepEqual(decision.summary,correctedSummary);
  assert.deepEqual(fourth.history,[
   {role:"user",text:initial},{role:"user",text:correction},{role:"user",text:followup},{role:"assistant",text:third.message},
  ]);
@@ -106,7 +143,10 @@ test("a live action admission projects the verified conversation branch into bou
  assert.deepEqual(newTopic.history?.filter(entry=>entry.role==="user").map(entry=>entry.text),[initial,correction,followup,fourth.input.query]);
  const onlySource=await ask("Describe this nominated report.",undefined,thread,third);
  assert.deepEqual(onlySource.history,[{role:"user",text:followup},{role:"assistant",text:third.message}]);
- assert.equal((await ask("Independent topic")).history,undefined);
+ assert.equal(onlySource.input.authorized?.researchMemory,undefined);
+ const independent=await ask("Independent topic");
+ assert.equal(independent.history,undefined);
+ assert.equal(independent.input.authorized?.researchMemory,undefined);
 
  const other=await ask("OTHER CONVERSATION",undefined,otherThread);
  const count=inputs.length;
@@ -118,8 +158,21 @@ test("a live action admission projects the verified conversation branch into bou
 
  // A mismatching archived edge cannot change a genuine original predecessor.
  await tasks.operations.transaction(db=>db.query("UPDATE runtime_executor_run_authority SET parent_run_id=$2 WHERE run_id=$1",[third.id,sibling.id]));
- assert.deepEqual((await ask("Check the disconnected ancestor.",third)).history,onlySource.history);
+ const disconnected=await ask("Check the disconnected ancestor.",third);
+ assert.deepEqual(disconnected.history,onlySource.history);
+ assert.equal(disconnected.input.authorized?.researchMemory,undefined);
  await tasks.operations.transaction(db=>db.query("UPDATE runtime_executor_run_authority SET parent_run_id=$2 WHERE run_id=$1",[third.id,next.id]));
+
+ // The real delivery guard removes an unsupported time claim and renders a
+ // source appendix. Its model note cannot enter the next round as delivered.
+ const grounded=await ask(groundedQuestion,root);
+ assert.match(grounded.message,/逐条目录时间依据/u);
+ assert.match(grounded.message,/建议每 5 小时运行复核/u);
+ assert.ok(!grounded.message.includes(unsupportedTimeClaim));
+ const correctedDelivery=await ask("Follow up after the grounding correction.",grounded);
+ assert.equal(correctedDelivery.history?.at(-1)?.text,grounded.message);
+ assert.deepEqual(correctedDelivery.input.authorized?.researchMemory,next.input.authorized?.researchMemory);
+ assert.ok(!JSON.stringify(correctedDelivery.input).includes(unsupportedTimeClaim));
 
  // Existing persisted observation markers also block traversal when the protected turn is older.
  await tasks.operations.transaction(db=>db.query(
@@ -130,6 +183,9 @@ test("a live action admission projects the verified conversation branch into bou
   {role:"user",text:correction},{role:"user",text:followup},{role:"assistant",text:third.message},
  ]);
  assert.ok(!JSON.stringify(nearProtected.input).includes(protectedText));
+ assert.deepEqual(nearProtected.input.authorized?.researchMemory,third.input.authorized?.researchMemory);
+ await assert.rejects(request("Do not carry the protected direct predecessor.",thread,root).prepare(),
+  (error:unknown)=>error instanceof AgUiInputError&&error.code==="EXECUTOR_OBSERVATION_HISTORY_UNSUPPORTED");
 
  // An actual AG-UI clarification child has its own delivery ID and an original executor binding.
  const clarifyThread=randomUUID(),clarify=await ask(clarifyingGoal,undefined,clarifyThread);
@@ -152,6 +208,38 @@ test("a live action admission projects the verified conversation branch into bou
  await runtimeTaskLease.run(claimed.lease,()=>tasks.finish(child.id,"complete",delivered));
  const afterReply=await ask("Can you list which parameters are still missing?",child,clarifyThread);
  assert.deepEqual(afterReply.history?.filter(entry=>entry.role==="user").map(entry=>entry.text),[clarifyingGoal,answer]);
+ assert.deepEqual(afterReply.input.authorized?.researchMemory,{
+  sourceRunId:child.id,sourceTurnId:bound.turnId,summary:resumedSummary,
+ });
+ assert.equal((await ask("Follow the original card branch.",clarify,clarifyThread)).input.authorized?.researchMemory,undefined);
+
+ const longThread=randomUUID(),longRoot=await ask(initial,undefined,longThread);
+ let longTail=longRoot,atTen=longRoot;
+ const initialInput=inputs.length;
+ for(let round=1;round<=25;round++){
+  longTail=await ask("Short confirmation "+round+".",longTail,longThread);
+  if(round===10)atTen=longTail;
+  if(round===10||round===25){
+   assert.deepEqual(longTail.input.authorized?.researchMemory,{
+    sourceRunId:longRoot.id,sourceTurnId:longRoot.input.session.originTurnId,summary:initialSummary,
+   });
+   assert.equal(longTail.history?.filter(entry=>entry.role==="user").length,7);
+   assert.ok(!longTail.history?.some(entry=>entry.text===initial),"older essay stays outside the ordinary history window");
+  }
+ }
+ assert.equal(inputs.length-initialInput,25,"memory reuse adds no adapter call");
+ const revised=await ask(correction,atTen,longThread);
+ let revisedTail=revised;
+ for(let round=12;round<=25;round++)revisedTail=await ask("Short revised confirmation "+round+".",revisedTail,longThread);
+ assert.deepEqual(revisedTail.input.authorized?.researchMemory,{
+  sourceRunId:revised.id,sourceTurnId:revised.input.session.originTurnId,summary:correctedSummary,
+ });
+ await tasks.operations.transaction(db=>db.query(
+  "UPDATE runtime_chat_messages SET terminal=terminal || jsonb_build_object('result',jsonb_build_object('message',$2::text,'observationCheckResult',true)) WHERE id=$1",
+  [atTen.id,protectedText]));
+ const afterProtected=await ask("Only the recent safe branch survives.",longTail,longThread);
+ assert.equal(afterProtected.input.authorized?.researchMemory,undefined);
+ assert.ok(!JSON.stringify(afterProtected.input).includes(protectedText));
 
  const capThread=randomUUID();
  const safe="Public terms with a fixture token=proofonlysecret and post-redaction continuation.";

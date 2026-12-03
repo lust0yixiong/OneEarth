@@ -1,6 +1,6 @@
 import {Fragment,useEffect,useMemo,type ReactNode} from "react";
-import {BookOpen} from "lucide-react";
-import {answerBlocks,blockText,type AnswerBlock} from "../domain/answer-blocks";
+import {BookOpen,ChevronDown} from "lucide-react";
+import {answerBlocks,blockText,splitCatalogueTimeEvidence,type AnswerBlock} from "../domain/answer-blocks";
 import {answerTokens,renderAnswerMath,revealAnswerText} from "../domain/answer-math";
 import {citationLabel,citationDetails,type CitationDetails} from "../domain/answer-sources";
 import {CitationLink} from "./CitationLink";
@@ -22,7 +22,7 @@ interface Props {
   savedActions?: ReadonlyMap<number,()=>void>;
 }
 export function AnswerContent({quote,selectedReferenceNumbers,text,references,details,inspect,hover,inCell,focused,limitation,open,onComplete,savedActions}:Props) {
-  const blocks=useMemo(()=>answerBlocks(materialLinkDisplay(text)),[text]);
+  const {prose,evidence}=useMemo(()=>splitCatalogueTimeEvidence(answerBlocks(materialLinkDisplay(text))),[text]);
   // The server returns a fully validated answer, not model token deltas.
   // Display available text and its source actions in the same paint.
   const limit=Infinity;
@@ -75,12 +75,24 @@ export function AnswerContent({quote,selectedReferenceNumbers,text,references,de
     if(b.kind==="heading")return <h3>{inline(b.text)}</h3>;
     return <p>{inline(revealAnswerText(b.text,available))}</p>;
   }
-  const lead=Math.max(0,blocks.findIndex(b=>b.kind!=="heading"));
+  const limitationBlock=limitation&&<aside className="oe-limitation"><h4>适用范围与限制</h4><p>{inline(materialLinkDisplay(limitation))}</p>{sourceButton(limitation)}</aside>;
+  const lead=Math.max(0,prose.findIndex(b=>b.kind!=="heading"));
   let offset=0;
-  return <div className="answer-prose">{blocks.map((b,i)=>{
+  return <div className="answer-prose">{prose.map((b,i)=>{
     const available=limit-offset,raw=blockText(b);offset+=raw.length;
     if(available<=0)return null;
     return <Fragment key={i}><div className={i===lead && b.kind==="paragraph"?"oe-answer-lead":"oe-answer-block"}>{render(b,available)}{b.kind!=="code" && available>=raw.length && sourceButton(raw)}</div>
-      {i===lead && limitation && available>=raw.length && <aside className="oe-limitation"><h4>适用范围与限制</h4><p>{inline(materialLinkDisplay(limitation))}</p>{sourceButton(limitation)}</aside>}</Fragment>;
-  })}</div>;
+      {i===lead && available>=raw.length && limitationBlock}</Fragment>;
+  })}
+    {evidence && <>
+      {!prose.length && <><p>目录中的时间口径需逐条核对。</p>{limitationBlock}</>}
+      <details className="chat-role catalogue-time-evidence">
+        <summary>{evidence.title}<ChevronDown size={12} aria-hidden="true"/></summary>
+        <div className="chat-role-body">
+          {render(evidence.block,limit)}
+          {sourceButton(blockText(evidence.block))}
+        </div>
+      </details>
+    </>}
+  </div>;
 }

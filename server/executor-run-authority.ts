@@ -9,6 +9,7 @@ import type {TaskStore,Task,Payload} from "./task-store";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
+import {readResearchSummary,type ResearchMemory} from "./research-summary";
 import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
 export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
@@ -17,8 +18,8 @@ export type ExecutorSourceRequest={discoveryReference?:WorkspaceDiscoveryReferen
 type WorkspaceHistoryReceipt=Extract<RuntimeActionReceipt,{capability:"workspace_collection"|"set_map_control"}>;
 type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:WorkspaceHistoryReceipt};
 type ExecutorHistoryEntry={role:"user"|"assistant";text:string};
-type HistoryTurn=Pick<import("./runtime-turn-handoff").RuntimeTurnInput,"conversationId"|"turnId"|"query"|"previousTaskId"|"serverExecutorInput">;
-export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:ExecutorHistoryEntry[]};
+type HistoryTurn=Pick<import("./runtime-turn-handoff").RuntimeTurnInput,"conversationId"|"turnId"|"query"|"previousTaskId"|"serverExecutorInput"|"serverRuntimeAction">;
+export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:ExecutorHistoryEntry[];researchMemory?:ResearchMemory};
 export const executorAuthoritySchema=`
  CREATE TABLE IF NOT EXISTS runtime_executor_run_authority (
   run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,
@@ -76,6 +77,13 @@ function sourceNotAuthorized():never{
  throw new AgUiInputError("不能核对所选原轮或资料的读取权限。请从同一会话的原档重新引用。",404,"EXECUTOR_SOURCE_NOT_AUTHORIZED");
 }
 
+function safeHistoryValue(value:unknown,hashes:string[]):boolean{
+ const text=JSON.stringify(value);
+ if(hashes.some(hash=>text.includes(hash)))return false;
+ try{assertRuntimeActionPrivateInput(value,hashes);return true;}
+ catch(error){if(error instanceof TaskConflict)return false;throw error;}
+}
+
 /** Only a recorded, terminal chain can supply additional user questions.
  * Earlier source bindings and model replies do not enter this projection. */
 async function earlierUserQuestions(operations:RuntimeOperationsStore,tasks:TaskStore,conversationId:string,
@@ -105,20 +113,92 @@ async function earlierUserQuestions(operations:RuntimeOperationsStore,tasks:Task
   if(!link.parent_run_id)break;
   child=parent;body=original;parentRunId=link.parent_run_id;
  }
- const privateAt=history.findIndex(entry=>{
-  if(accessHashes.some(hash=>entry.text.includes(hash)))return true;
-  try{assertRuntimeActionPrivateInput(entry,accessHashes);return false;}
-  catch(error){if(error instanceof TaskConflict)return true;throw error;}
- });
+ const privateAt=history.findIndex(entry=>!safeHistoryValue(entry,accessHashes));
  return (privateAt<0?history:history.slice(0,privateAt)).reverse();
+}
+
+type ResearchHistoryRow={id:string;turn_id:string;access_hash:string;depth:number;body:HistoryTurn;terminal:Payload|null;summary:unknown};
+
+async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:Task,body:HistoryTurn,parentRunId:string|null,hashes:string[]){
+ // Match each recorded edge against the stored submission and terminal AG-UI
+ // identity. Resume tasks may store their terminal payload in the worker log.
+ const rows=await operations.transaction(async db=>(await db.query<ResearchHistoryRow>(`
+  WITH RECURSIVE ancestry(id,next_id,expected,created,seen,depth) AS (
+   SELECT $1::uuid,$2::uuid,$3::text,$4::bigint,ARRAY[$1::uuid],0
+   UNION ALL
+   SELECT source.run_id,source.parent_run_id,saved.body->>'previousTaskId',COALESCE(worker.created,chat.created),
+    current.seen||source.run_id,current.depth+1
+   FROM ancestry current
+   JOIN runtime_executor_run_authority source ON source.run_id=current.next_id AND source.conversation_id=$5::uuid
+   JOIN runtime_agui_runs agui ON agui.id=source.run_id AND agui.thread_id=source.conversation_id AND agui.turn_id=source.turn_id AND agui.terminal
+   JOIN runtime_chat_messages chat ON chat.id=source.run_id
+   LEFT JOIN runtime_tasks worker ON worker.id=source.run_id
+   CROSS JOIN LATERAL (SELECT COALESCE(worker.body,chat.body)::jsonb AS body) saved
+   WHERE current.depth<31 AND current.next_id::text=current.expected AND NOT(source.run_id=ANY(current.seen))
+    AND COALESCE(worker.created,chat.created)<=current.created
+    AND COALESCE(worker.status,chat.status) IN ('complete','failed','cancelled')
+    AND saved.body->>'conversationId'=source.conversation_id::text AND saved.body->>'turnId'=source.turn_id::text
+  )
+  SELECT link.id,source.turn_id,source.access_hash,link.depth,saved.body,ending.terminal,memory.summary
+  FROM ancestry link
+  JOIN runtime_executor_run_authority source ON source.run_id=link.id AND source.conversation_id=$5::uuid
+  JOIN runtime_agui_runs agui ON agui.id=source.run_id AND agui.thread_id=source.conversation_id AND agui.turn_id=source.turn_id AND agui.terminal
+  JOIN runtime_chat_messages chat ON chat.id=link.id
+  LEFT JOIN runtime_tasks worker ON worker.id=link.id
+  CROSS JOIN LATERAL (SELECT COALESCE(worker.body,chat.body)::jsonb AS body) saved
+  LEFT JOIN LATERAL (
+   SELECT payload FROM runtime_events WHERE id=worker.id AND NOT(payload ? 'cancellationReceipt')
+    AND NOT(payload ? 'remoteStop' AND NOT(payload ? 'error' OR payload ? 'result'))
+   ORDER BY seq DESC LIMIT 1
+  ) worker_end ON true
+  CROSS JOIN LATERAL (SELECT COALESCE(worker_end.payload,chat.terminal) AS terminal) ending
+  LEFT JOIN LATERAL (
+   SELECT latest.decision->'researchSummary' AS summary
+   FROM runtime_action_sessions session
+   CROSS JOIN LATERAL (
+    SELECT input,state,error,decision FROM runtime_action_calls WHERE session_id=session.session_id ORDER BY phase DESC LIMIT 1
+   ) latest
+   WHERE session.active_run_id=link.id AND session.active_turn_id=source.turn_id
+    AND session.session_id::text=saved.body#>>'{serverRuntimeAction,binding,sessionId}'
+    AND session.binding=saved.body#>'{serverRuntimeAction,binding}'
+    AND latest.input->'binding'=session.binding AND latest.state='complete' AND latest.error IS NULL
+    AND latest.decision->>'kind'='answer' AND latest.decision ? 'researchSummary'
+    AND latest.decision->>'message'=ending.terminal#>>'{result,message}'
+  ) memory ON COALESCE(worker.status,chat.status)='complete'
+   AND saved.body#>>'{serverRuntimeAction,binding,adapter,revision}'='flash-structured.v6'
+   AND ending.terminal->'runtimeActionSession'='true'::jsonb AND NOT(ending.terminal ? 'error')
+   AND ending.terminal#>'{result,clarification}' IS DISTINCT FROM 'true'::jsonb
+  WHERE saved.body->>'conversationId'=source.conversation_id::text AND saved.body->>'turnId'=source.turn_id::text
+  ORDER BY link.depth`,[parent.id,parentRunId,body.previousTaskId??null,parent.created,body.conversationId])).rows);
+
+ const branch:{row:ResearchHistoryRow;text:string}[]=[];
+ for(const row of rows){
+  if(row.depth!==branch.length||!row.terminal||!validWorkspaceDiscoveryKey(row.access_hash)||
+   protectedObservationHistory(row.body,row.terminal.result)||typeof row.body.query!=="string"||!row.body.query.trim())break;
+  branch.push({row,text:modelSafeText(row.body.query)});
+ }
+ const accessHashes=[...hashes,...branch.map(({row})=>row.access_hash)];
+ const history:ExecutorHistoryEntry[]=[];
+ let remaining=12_000,researchMemory:ResearchMemory|undefined,includeText=true;
+ for(const {row,text} of branch){
+  if(!safeHistoryValue(text,accessHashes))break;
+  if(!researchMemory){
+   const summary=readResearchSummary(row.summary);
+   if(summary&&safeHistoryValue(summary,accessHashes))researchMemory={sourceRunId:row.id,sourceTurnId:row.turn_id,summary};
+  }
+  if(!row.depth)continue;
+  includeText&&=history.length<6&&text.length<=remaining;
+  if(includeText){history.push({role:"user",text});remaining-=text.length;}
+ }
+ return {history:history.reverse(),researchMemory};
 }
 
 /** Source capabilities are consumed before any model dispatch. The resulting
  * snapshot contains no raw key, and never rebinds old operations to this run. */
 export async function executorAuthorizedSources(operations:RuntimeOperationsStore,tasks:TaskStore,
- conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined){
+ conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory=false){
  const sources:ExecutorSourceBinding[]=[],history:ExecutorHistoryEntry[]=[],workspaceHistory:WorkspaceHistoryItem[]=[];
- let protectedObservationParent=false;
+ let protectedObservationParent=false,researchMemory:ResearchMemory|undefined;
  const add=async(operationId:string,expectedBatchId?:string,hash?:string)=>{
   const binding=executorSourceBinding(await operations.read(operationId),conversationId,expectedBatchId,hash);
   if(!binding)sourceNotAuthorized();
@@ -183,15 +263,22 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
    if((receipt?.capability==="workspace_collection"||receipt?.capability==="set_map_control")&&receipt.result)
     workspaceHistory.push({sourceRunId:op.runId,sourceTurnId:op.turnId,receipt});
   }
-  const result=(await tasks.terminal(run.runId))?.result as {message?:unknown}|undefined;
+  const terminal=await tasks.terminal(run.runId),result=terminal?.result as {message?:unknown}|undefined;
   if(protectedObservationHistory(body,result))protectedObservationParent=true;
   else {
-   if(authority?.parent_run_id&&previousTaskId===run.runId)
-    history.push(...await earlierUserQuestions(operations,tasks,conversationId,parent,body,authority.parent_run_id,authority.access_hash));
+   if(authority&&previousTaskId===run.runId){
+    if(includeResearchMemory){
+     const research=await verifiedResearchHistory(operations,parent,body,authority.parent_run_id,[authority.access_hash,ownHash,...sources.map(source=>source.accessHash)]);
+     history.push(...research.history);
+     researchMemory=research.researchMemory;
+    }else if(authority.parent_run_id){
+     history.push(...await earlierUserQuestions(operations,tasks,conversationId,parent,body,authority.parent_run_id,authority.access_hash));
+    }
+   }
    if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
    if(typeof result?.message==="string")history.push({role:"assistant",text:modelSafeText(result.message)});
   }
  }
  if(sources.length>16)throw Error("SOURCE_SNAPSHOT_LIMIT");
- return {sources,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),materialContexts:modelSafeValue(sources.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(sources.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
+ return {sources,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),...(researchMemory?{researchMemory}:{}),materialContexts:modelSafeValue(sources.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(sources.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
 }

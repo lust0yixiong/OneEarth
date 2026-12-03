@@ -46,3 +46,28 @@ export function answerBlocks(text:string):AnswerBlock[] {
 export function blockText(b:AnswerBlock) {
   return b.kind==="table"?b.rows.flat().join("\n"):b.kind==="list"?b.items.join("\n"):b.text;
 }
+
+const timeEvidenceTitle="逐条目录时间依据";
+const timeEvidenceSource=/^\*\*.+\*\* · (?:目录说明|文献索引说明)(?:，原条目说明为节选)?$/u;
+const timeEvidenceUnknown="其余时点和间隔缺少能逐条核对的来源绑定，待核。";
+const timeEvidenceEnd=new Set(["原句之外的时点和间隔待核。","本条现有说明没有可逐字复核的完整时间原句，待核。"]);
+
+/** The runtime's saved evidence appendix is a final heading and an unordered
+ * list of source groups. Keep ordinary headings, examples and code in prose. */
+export function splitCatalogueTimeEvidence(blocks:AnswerBlock[]){
+  const heading=blocks.at(-2),evidence=blocks.at(-1);
+  if(heading?.kind==="heading" && heading.text===timeEvidenceTitle && evidence?.kind==="list" && evidence.start===undefined){
+    let inSource=false;
+    const valid=evidence.items.every((item,index)=>{
+      if(!inSource && item===timeEvidenceUnknown)return index===evidence.items.length-1;
+      if(!inSource){
+        inSource=timeEvidenceSource.test(item);
+        return inSource;
+      }
+      if(timeEvidenceEnd.has(item)){inSource=false;return true;}
+      return /^[^「\n]+，原句「.+」$|^可见节选「.+」。句末未取得，完整时间定义待核。$/u.test(item);
+    });
+    if(valid&&!inSource)return {prose:blocks.slice(0,-2),evidence:{title:heading.text,block:evidence}};
+  }
+  return {prose:blocks};
+}

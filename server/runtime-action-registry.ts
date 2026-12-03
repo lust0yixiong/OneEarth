@@ -29,16 +29,18 @@ set_map_control 只接受当前页面的受控图层选项，提案为 {capabili
 read_observation 只读用户附加的原观测文件。action只含capability和targets.observations下发的targetRef；不得自报路径、变量、版本或统计值。附加文件只是读取授权，不是已经读到的数据，必须先提出read_observation并等待原文件真实回执，再决定继续或交付。回执中的netcdf提供原文件变量角色、非缺测UTC时段与掩码计数；未应用QC时不得宣称已通过质量筛选。较早阶段仅保留原引用，需要时可输出read_receipts读取同会话原回执。authorized.selectedContext.observationHistory 是经服务端核对的此前结构化读据，可直接复用并明示此前已保存；不得为复用重读原件。服务端会在读取及模型投递前复核原权限。`;
 const originalReceiptExample="若需要原文，输出{\"kind\":\"read_receipts\",\"references\":[{\"phase\":0,\"operationIds\":[\"原operationId\"]}]}。";
 const markdownAnswerHeader="Content-Type: text/markdown";
-const flashV5DecisionContract=`
-交付普通科研答复时，第一行原样输出 Content-Type: text/markdown，接着一个空行，然后直接写 Markdown 正文。正文最长 48000 UTF-8 字节。不要将正文放进代码围栏或 JSON 字符串；公式、引号与换行按 Markdown 原样书写。此形式只展示文字，绝不申请资料、操作或授权。
-需要应用实际执行动作、打开澄清卡或读原回执时，整份响应只输出一个 JSON 对象，不能带上面用于正文的标记。合法的既有 JSON answer 也受支持。JSON 字段按 kind 选一组：
-- answer：必填 kind 和非空字符串 message。正文、分节、局限、出处和后续建议都写进 message，不添加其他 JSON 字段。message 最多 48000 UTF-8 字节。
-- clarify：必填 kind 和非空字符串 message。只有 options 可选，省略时无需占位。不提供原生工具字段或选项 ID。
-- operations：必填 kind 和非空 operations 数组。每项只写 action 以及可省略的 completion、cancelScope。action 只用下文所示字段，find_materials 的 query 为最多 1200 字符的非空字符串。省略 completion 与 cancelScope 分别默认为 await-result 和 run。仅 find_materials 支持独立完成和取消。目标引用逐字取自对应 targets。没有该目标时不得提该动作。
-- read_receipts：只有 prior 的 receiptSummaries 中有需要读回的 originalReference 时才选。每项只写 phase 和 operationIds，把 originalReference.phase 与同一条引用的 operationId 原样对应。phase 是保存完整回执的输入阶段，不能用 decisionSummary 提议操作的阶段，也不能引用当前或未来阶段。
-JSON 动作由应用审核，无需调用供应商工具。提出动作或读回时不附答复或澄清字段。
-完整格式示例（示意值按实际输入替换）：
-{"kind":"answer","message":"正文、出处与局限。"}
+function stripAnswerHeader(message:string){
+ const text=message.replace(/^Content-Type: text\/markdown\r?\n\r?\n/u,"").trim();
+ if(!text)throw new RuntimeActionDecisionInvalid("执行器未返回正文。","invalid-shape","answer-message");
+ return text;
+}
+const dialogueRevision="flash-structured.v6";
+const researchDialogueContract=`
+请作为持续参与本项研究的同事作答。根据本句要解决的问题选择直接回答、回查资料、比较或交接。用户改了条件时，指出哪项原判断随之改变，沿用仍然成立的约束。用户明确改做另一项研究时，另写新目标的笔记，剔除旧主题的判断；普通插问可以直接作答。authorized.researchMemory 是同分支先前答复的研究笔记，只供理解；给出来源、数字或实测结论仍须核原材料。发现冲突以最新用户更正和实际证据为准。
+简短确认先用一两句话直接作答，只补充会改变判断的依据或缺口。比较时围绕用户指定对象和维度；要求交接时归纳可用材料、已排除项及原因、关键缺口和可执行的下一步。把篇幅留给这次的问题。用户可见的正文使用来源名称和可理解的证据，不写执行器协议、内部批次编号或工具名。
+普通科研答复输出 JSON {"kind":"answer","message":"面向用户的正文","researchSummary":{"goal":"当前目标","constraints":[],"findings":[],"openQuestions":[]}}。有值得后续沿用或修正的判断时，更新同一研究的完整简短笔记，保留出处名称和证据局限。每一项和目标各不超过 500 UTF-8 字节，每个列表最多 6 项，整份笔记不超过 3600 字节。缺项用空列表。不要把猜测、私人数据、受保护的文件内容、内部标识或权限写成笔记。没有需要继承的研究信息时可省略 researchSummary。message 支持 Markdown，直接写正文，无需 Content-Type 行。JSON 字符串按标准转义。
+clarify、operations 和 read_receipts 仍各自使用独立 JSON 对象。clarify 只给 message 和可选的 options。操作只给 operations 数组，内含 action 和可选 completion、cancelScope；仅 find_materials 支持 independent。用获准目标发起动作。回查原回执时将 prior.receiptSummaries.originalReference 中的 phase 与 operationId 配对放入 references 的 phase 和 operationIds。操作或澄清不附研究笔记。`;
+const flashActionExamplesAndRules=`
 {"kind":"clarify","message":"请问要核对哪一版？","options":["原版","修订版"]}
 {"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"按用户所限渠道查公开资料"}}]}
 {"kind":"read_receipts","references":[{"phase":1,"operationIds":["00000000-0000-4000-8000-000000000001"]}]}
@@ -51,10 +53,20 @@ operations 的 action 只取以下字段组合：
 - set_map_control：{capability,action}。内层 action 为 {kind:"set-control",layerId,controlId,valueId}，目标有发布修订时还须传 publicationRevision。
 答复区分目录线索、原文节选、实际读据和方法建议。引用历史资料时说明原轮或批次，不能把此前操作算作本轮新取得的证据。材料不足时可用 answer 交付已知事实、缺失字段、可查入口和当前能做的步骤。相同检索已返回无结果或渠道不可用时，不重复相同操作，应说明限制或使用另一个获准来源。公开规范可在获准渠道直接核查，只有缺少不能从授权输入和回执确定且会实质改变任务的条件时才用 clarify。澄清 message 最多 500 字，options 可省略，提供时使用 2 到 4 个各不超过 100 字且不同的字符串。
 科学推论要说明证据范围和假设。相关性或聚类结果一致不能单独证明因果或某变量的贡献。方法性的筛选建议不能作为已验证的产品适用门槛。报告实测结论时给出可核的对象、单位、时空范围、版本和缺测情况。`;
+const flashV5DecisionContract=`
+交付普通科研答复时，第一行原样输出 Content-Type: text/markdown，接着一个空行，然后直接写 Markdown 正文。正文最长 48000 UTF-8 字节。不要将正文放进代码围栏或 JSON 字符串；公式、引号与换行按 Markdown 原样书写。此形式只展示文字，绝不申请资料、操作或授权。
+需要应用实际执行动作、打开澄清卡或读原回执时，整份响应只输出一个 JSON 对象，不能带上面用于正文的标记。合法的既有 JSON answer 也受支持。JSON 字段按 kind 选一组：
+- answer：必填 kind 和非空字符串 message。正文、分节、局限、出处和后续建议都写进 message，不添加其他 JSON 字段。message 最多 48000 UTF-8 字节。
+- clarify：必填 kind 和非空字符串 message。只有 options 可选，省略时无需占位。不提供原生工具字段或选项 ID。
+- operations：必填 kind 和非空 operations 数组。每项只写 action 以及可省略的 completion、cancelScope。action 只用下文所示字段，find_materials 的 query 为最多 1200 字符的非空字符串。省略 completion 与 cancelScope 分别默认为 await-result 和 run。仅 find_materials 支持独立完成和取消。目标引用逐字取自对应 targets。没有该目标时不得提该动作。
+- read_receipts：只有 prior 的 receiptSummaries 中有需要读回的 originalReference 时才选。每项只写 phase 和 operationIds，把 originalReference.phase 与同一条引用的 operationId 原样对应。phase 是保存完整回执的输入阶段，不能用 decisionSummary 提议操作的阶段，也不能引用当前或未来阶段。
+JSON 动作由应用审核，无需调用供应商工具。提出动作或读回时不附答复或澄清字段。
+完整格式示例（示意值按实际输入替换）：
+{"kind":"answer","message":"正文、出处与局限。"}`+flashActionExamplesAndRules;
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
 export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog()):RuntimeActionAdapter[]{
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
- const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(revision==="flash-structured.v4" || revision==="flash-structured.v5"),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
+ const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(revision==="flash-structured.v4" || revision==="flash-structured.v5" || revision===dialogueRevision),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
  const requires:ModelRequirements={protocol:"responses",capability:"structured-text"};
  const lookup=(choice:ChatModel)=>configuredModelFor(catalog,"oneearth",choice);
@@ -65,14 +77,15 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
   return {model:target.modelId,providerMode:"structured-responses",modelServiceId:target.modelServiceId,modelRevision:target.revision};
  };
  return [{capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
-  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5"].map(revision=>({capabilities:capabilities(revision),
-   ...(revision==="flash-structured.v5"?{selection:{executorId:"oneearth" as const,requires}}:{}),
-   accepts:(choice:ChatModel)=>revision==="flash-structured.v5"&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
+  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision].map(revision=>({capabilities:capabilities(revision),
+   ...(revision===dialogueRevision?{selection:{executorId:"oneearth" as const,requires}}:{}),
+   accepts:(choice:ChatModel)=>revision===dialogueRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
    available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
-   const acceptsMarkdown=revision==="flash-structured.v5";
+   const dialogue=revision===dialogueRevision;
+   const acceptsMarkdown=dialogue || revision==="flash-structured.v5";
    const extended=acceptsMarkdown || revision==="flash-structured.v4";
    const instructions=acceptsMarkdown ? runtimeDecisionAuthority+"\n"+runtimeDecisionCapabilities : runtimeActionInstructions;
-   const decisionContract=acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
+   const decisionContract=dialogue ? researchDialogueContract+"\n可用动作的格式示例："+flashActionExamplesAndRules : acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
    const researchInstructions=acceptsMarkdown ? runtimeResearchEvidenceInstructions : originalResearchEvidenceInstructions;
    const receiptRequest=acceptsMarkdown ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
    let prompt:string;
@@ -92,11 +105,15 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
     const separator=raw.startsWith(markdownAnswerHeader+"\r\n\r\n") ? "\r\n\r\n" : "\n\n";
     const prefix=markdownAnswerHeader+separator;
     if(raw.startsWith(prefix)){
-     try{return {decision:executorAnswer(raw.slice(prefix.length))};}
+     try{return {decision:executorAnswer(dialogue?stripAnswerHeader(raw.slice(prefix.length)):raw.slice(prefix.length))};}
      catch{throw new RuntimeActionDecisionInvalid("执行器返回的正文为空或超出限制。","invalid-shape","answer-message");}
     }
    }
-   return {decision:readRuntimeActionDecision(raw,true,extended)};
+   const decision=readRuntimeActionDecision(raw,true,extended,{allowResearchSummary:dialogue});
+   if(dialogue&&decision.kind==="answer"){
+    decision.message=stripAnswerHeader(decision.message);
+   }
+   return {decision};
   }} satisfies RuntimeActionAdapter)))];
 }
 export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],catalog:RuntimeModelCatalog=loadRuntimeModelCatalog()){

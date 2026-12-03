@@ -61,7 +61,8 @@ test("natural catalogue follow-up reads only the latest authorized and delivered
    parts:[{data:{kind:"oneearth.haina.catalog.result.v1",value}}]}});
  });
  const observed:RuntimeActionPublicInput[]=[];
- const adapter:RuntimeActionAdapter={capabilities:{identity:{id:"catalogue-test",revision:"catalogue-test.v1"},executor:"codex",
+ const attachedSourceSummary={goal:"Review the catchment catalogue.",constraints:["Use the selected original entry."],findings:["An original entry is attached."],openQuestions:["Verify its version."]};
+ const adapter:RuntimeActionAdapter={capabilities:{identity:{id:"catalogue-test",revision:"flash-structured.v6"},executor:"codex",
   transport:"codex-app-server",actions:["query_catalogue"],inputs:["query","selected-scope","authorized-history"],tools:"native-mcp",
   continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"local-process-group",usage:"cli-observed",
   maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1},accepts:()=>true,available:()=>({available:true}),
@@ -76,7 +77,7 @@ test("natural catalogue follow-up reads only the latest authorized and delivered
      message:"Do you mean the first citation or the first catalogue entry?",options:["First citation","First catalogue entry"]}))};
    const message=view.query==="What version and source did that item have?"&&source
     ?`${source.reference.title}: ${source.publishedVersion}, ${source.reference.source} (saved catalogue).`:"Completed.";
-   return {decision:{kind:"answer",message}};
+   return {decision:{kind:"answer",message,...(view.query==="Explain this exact entry."?{researchSummary:attachedSourceSummary}:{})}};
   }};
  const registry=createRuntimeActionRegistry([adapter]);
  const loop=await runtimeActionLoop(tasks,[queryCatalogueActionDomain()],async(_db,body)=>{
@@ -169,6 +170,9 @@ test("natural catalogue follow-up reads only the latest authorized and delivered
  assert.equal(directoryReads,2);
  assert.equal(observed.length,before+1);
  const view=observed.at(-1)!;
+ assert.deepEqual(view.authorized?.researchMemory,{
+  sourceRunId:explicit.id,sourceTurnId:explicit.body.turnId,summary:attachedSourceSummary,
+ });
  assert.deepEqual(view.authorized?.priorCatalogueSources,[{parentCitationNumber:1,
   origin:{sourceRunId:catalogue.id,sourceTurnId:catalogue.body.turnId,number:1},reference,publishedVersion:record.version}]);
  assert.equal(view.citationReferences,undefined);
