@@ -260,8 +260,9 @@ export interface ReadEvidence {
 }
 export interface SearchQuery {web:string;dataset:string}
 export interface SearchRun {
-  engine:"Bing"|"DuckDuckGo"|"DataCite"|"Codex Web"|"DeepSeek Search"|"DeepSeek Fetch"|"原站读取"|"PDF 原文";query:string;status:"running"|"done"|"failed";hits:WebHit[];
+  engine:"Bing"|"DuckDuckGo"|"DataCite"|"Codex Web"|"DeepSeek Search"|"DeepSeek Fetch"|"原站读取"|"PDF 原文";query:string;status:"running"|"done"|"failed"|"partial";hits:WebHit[];
   error?:string;warning?:string;requestUrl?:string;total?:number;startedAt?:string;elapsedMs?:number;cacheStoredAt?:string;
+  kind?:"search"|"source-read";resultCount?:number;truncated?:true;diagnostic?:import("./research-receipt").ResearchReceiptDiagnostic;
 }
 export type AnswerReference =
   | {kind:"asset"; id:string; title:string; source:string;referenceType?:CitationType;sourceChannel?:ReferenceChannel; evidenceLevel?:"catalogue-record"|"observation-file";
@@ -320,6 +321,7 @@ export interface AnswerNotes {
 }
 export type ClarificationReply = {parentTaskId:string};
 export interface Message {
+  observationView?:import("./observation-delivery").ObservationDeliveryView;
   answerReferenceFacts?:AnswerReferenceFact[];
   datasetMetadata?:DatasetMetadataFact[];
   catalogueSource?:{operationId:string;accessRunId:string};
@@ -439,6 +441,7 @@ export interface CapabilityGap {
   verification: string;
 }
 export interface DiscoveryResponse {
+  observationView?:import("./observation-delivery").ObservationDeliveryView;
   answerReferenceFacts?:AnswerReferenceFact[];
   runtimeActionReceipts?:import("./runtime-action").RuntimeActionReceipt[];
   datasetMetadata?:DatasetMetadataFact[];

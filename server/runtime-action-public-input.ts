@@ -22,15 +22,24 @@ export function publicRuntimeActionReceipt(receipt:RuntimeActionReceipt):Runtime
  const projected=receipt.capability==="read_observation"&&receipt.result?.evidence?{...receipt,result:{evidence:modelObservationEvidence(receipt.result.evidence)}}:runtimeActionModelReceipt(receipt);
  return modelSafeValue(publicValue(projected)) as RuntimeActionReceipt;
 }
-export function runtimeReceiptSummary(receipt:RuntimeActionReceipt,savedPhase?:number){
+type RuntimeReceiptSummary=Pick<RuntimeActionReceipt,"operationId"|"stepId"|"capability"|"status"|"humanResponse">&{
+ facts?:Record<string,unknown>;originalReference?:{phase?:number;operationId:string;stepId:string};
+};
+export function runtimeReceiptSummary(receipt:RuntimeActionReceipt,savedPhase?:number):RuntimeReceiptSummary{
  const r=publicRuntimeActionReceipt(receipt),result=r.result as Record<string,unknown>|undefined;
  const discovery=receipt.capability==="find_materials"?readWorkspaceDiscoveryResult(receipt.result):undefined;
+ const web=r.capability==="research_web"?r.result:undefined;
  const facts=discovery?modelSafeValue({batchId:discovery.batchId,savedCatalogueCandidateCount:discovery.items.length,
-  complete:discovery.complete,...(discovery.channels!==undefined?{channels:discovery.channels}:{})}):
+  complete:discovery.complete,...(discovery.channels?.length?{channels:discovery.channels}:{channelCoverage:"unknown"}),
+  ...(discovery.truncated?{truncated:true}:{}),...(discovery.diagnostic?{diagnostic:discovery.diagnostic}:{})}):
+  web?{mode:web.mode,complete:web.complete,...(web.channels?.length?{channels:web.channels}:{channelCoverage:"unknown"}),
+   ...(web.receiptVersion===1?{runs:web.searches.map(({kind,engine,status,resultCount,truncated,diagnostic})=>({kind,engine,status,resultCount,truncated,diagnostic}))}:
+    {runCoverage:"unknown"}),...(web.truncated?{truncated:true}:{}),...(web.diagnostic?{diagnostic:web.diagnostic}:{})}:
   Object.fromEntries(Object.entries(result??{}).filter(([k])=>["revision","status","source","sourceRunId","sourceTurnId","sourceBatchId","coverageRevision","publishedRevision"].includes(k)));
+ const missingFacts=!result&&(r.capability==="find_materials"||r.capability==="research_web")?{channelCoverage:"unknown",...(r.capability==="research_web"?{runCoverage:"unknown"}:{})}:undefined;
  return {operationId:r.operationId,stepId:r.stepId,capability:r.capability,status:r.status,
   ...(r.humanResponse?{humanResponse:r.humanResponse}:{}),
-  ...(result?{facts,originalReference:{...(savedPhase===undefined?{}:{phase:savedPhase}),operationId:r.operationId,stepId:r.stepId}}:{})};
+  ...(result?{facts,originalReference:{...(savedPhase===undefined?{}:{phase:savedPhase}),operationId:r.operationId,stepId:r.stepId}}:missingFacts?{facts:missingFacts}:{})};
 }
 export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:string;sessionId:string;conversationId:string;query?:string;adapter:{id:string;revision:string};model:string};query?:string;
  authorized?:(Omit<import("./executor-run-authority").ExecutorAuthorizedContext,"scope">&{researchState:{revision:number;scope?:unknown}});phase:number;capabilities:RuntimeActionCapability[];limits:typeof runtimeActionPhaseLimits;
@@ -44,7 +53,7 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):R
  const {binding,context}=input,authorized=context.body?.serverExecutorInput;
  const workspace=context.body?.context,collection=workspace?.workspaceCollection;
  const catalogueFacts=projectCatalogueFacts(input);
- const namedReceipts=binding.adapter.revision==="flash-structured.v9";
+ const namedReceipts=["flash-structured.v9","flash-structured.v10"].includes(binding.adapter.revision);
  const prior=(namedReceipts||binding.adapter.revision==="flash-structured.v8")
   ?input.prior.filter(row=>readBoundCataloguePriorInput(input,row))
   :input.prior;
@@ -58,7 +67,7 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):R
    const originals=namedReceipts?savedReceipts(binding,row):old.receipts;
    return {phase:row.phase,
    decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision,
-   receiptSummaries:(originals??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(binding.adapter.revision)?row.phase:undefined)),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
+   receiptSummaries:(originals??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9","flash-structured.v10"].includes(binding.adapter.revision)?row.phase:undefined)),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
   receipts:input.receipts.map(publicRuntimeActionReceipt),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(publicRuntimeActionReceipt)}:{}),
   ...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));
  const text=JSON.stringify(projected);

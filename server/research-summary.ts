@@ -45,3 +45,77 @@ export function readResearchSummary(value:unknown):ResearchSummary|undefined{
   catch{return;}
   return summary;
 }
+
+export const branchResearchRevision="flash-structured.v10";
+const categories=["goal","constraint","finding","exclusion","open-question"] as const;
+type ResearchCategory=typeof categories[number];
+type ResearchAnchor={from:"answer"|"user";quote:string};
+type ResearchChange=
+ | {kind:"upsert";category:ResearchCategory;text:string;anchor:ResearchAnchor;replaces?:string;dependsOn?:string[]}
+ | {kind:"retract";target:string;anchor:ResearchAnchor};
+export type ResearchUpdate={changes:ResearchChange[]};
+const itemId=/^[a-f0-9]{24}$/u;
+const maximumChanges=16;
+
+function object(value:unknown):Record<string,unknown>|undefined{
+ return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
+}
+
+function onlyFields(value:Record<string,unknown>,fields:string[]){
+ return Object.keys(value).every(key=>fields.includes(key));
+}
+
+function validId(value:unknown):value is string{
+ return typeof value==="string"&&itemId.test(value);
+}
+
+function readAnchor(value:unknown):ResearchAnchor|undefined{
+ const raw=object(value);
+ if(!raw||!onlyFields(raw,["from","quote"])||raw.from!=="answer"&&raw.from!=="user")return;
+ const quote=readNote(raw.quote);
+ if(quote&&Buffer.byteLength(quote,"utf8")>=12)return {from:raw.from,quote};
+}
+
+function readChange(value:unknown):ResearchChange|undefined{
+ const raw=object(value),anchor=readAnchor(raw?.anchor);
+ if(!raw||!anchor)return;
+ if(raw.kind==="retract"){
+  if(onlyFields(raw,["kind","target","anchor"])&&validId(raw.target))return {kind:"retract",target:raw.target,anchor};
+  return;
+ }
+ if(raw.kind!=="upsert"||!onlyFields(raw,["kind","category","text","anchor","replaces","dependsOn"]))return;
+ const category=categories.find(value=>value===raw.category),note=readNote(raw.text);
+ if(!category||!note||anchor.quote!==note||anchor.from==="user"&&category!=="goal"&&category!=="constraint")return;
+ const {replaces,dependsOn}=raw;
+ if(replaces!==undefined&&!validId(replaces))return;
+ if(dependsOn!==undefined&&(!Array.isArray(dependsOn)||dependsOn.length>6||!dependsOn.every(validId)||new Set(dependsOn).size!==dependsOn.length))return;
+ return {kind:"upsert",category,text:note,anchor,...(replaces?{replaces}:{}),...(dependsOn?.length?{dependsOn}:{})};
+}
+
+/** A malformed optional change cannot discard independently usable changes. */
+export function readResearchUpdate(value:unknown):ResearchUpdate|undefined{
+ const raw=object(value);
+ if(!raw||!onlyFields(raw,["changes"])||!Array.isArray(raw.changes)||raw.changes.length>maximumChanges)return;
+ const changes=raw.changes.flatMap(item=>{
+  const change=readChange(item);
+  if(!change)return [];
+  try{assertModelContextSafe(JSON.stringify(change));return [change];}
+  catch{return [];}
+ });
+ if(Buffer.byteLength(JSON.stringify(changes),"utf8")<=12_000)return {changes};
+}
+
+export type ResearchContextVersion={version:string;sourceRunId:string;sourceTurnId:string};
+export type ResearchContextItem={
+ id:string;category:ResearchCategory;status:"active"|"review"|"withdrawn";
+ source:ResearchContextVersion;
+ text?:string;
+ replaces?:string;
+ dependsOn?:string[];
+ evidence?:import("./research-handoff-evidence").ResearchEvidenceUse["origin"][];
+};
+export type ResearchBranchContext=ResearchContextVersion&{
+ items:ResearchContextItem[];
+ /** Present when the older turn has a readable ending but no V10 state. */
+ recoveredDelivery?:string;
+};

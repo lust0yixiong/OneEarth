@@ -1,3 +1,4 @@
+import {saveResearchDelivery} from "./runtime-research-context";
 import {claimProductClarification} from "./postgres-product-clarification";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
@@ -14,9 +15,9 @@ import {agUiInterruptSchema,claimAgUiResume,saveAgUiInterrupt,saveAgUiQuestionCh
 import {validClarificationPrompt} from "../src/domain/clarification";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
 import type {Pool,PoolClient} from "pg";
-import {readResearchProgress,type ResearchProgress} from "../src/domain/native-agui-research-progress";
+import {readResearchProgress} from "../src/domain/native-agui-research-progress";
 import {mergeResearchProgress,readResearchProgressFact,settleResearchProgress} from "./research-progress";
-import {EventSchema} from "@ag-ui/core/schemas";
+import {writeAgUiEvent,writeResearchProgress} from "./ag-ui-run-progress";
 import {nativeAgUiProtocolVersion} from "../src/domain/native-ag-ui";
 import type {AnswerReference,DiscoveryResponse,WebHit} from "../src/domain/types";
 import type {Payload} from "./task-store";
@@ -41,10 +42,6 @@ export const agUiSchema=`
  ALTER TABLE runtime_agui_runs ADD COLUMN IF NOT EXISTS workspace_action_effect jsonb;
  ALTER TABLE runtime_agui_runs ADD COLUMN IF NOT EXISTS workspace_action_effects jsonb NOT NULL DEFAULT '[]';
 ` + agUiInterruptSchema + agUiWorkspaceSchema;
-export async function writeAgUiEvent(db:PoolClient,id:string,value:unknown){
- const event=EventSchema.parse(value);
- await db.query("INSERT INTO runtime_agui_events(run_id,event) VALUES($1,$2)",[id,event]);
-}
 /** Only original persisted lifecycle facts select these public names. Free
  * stage text, tool receipts and model output never become progress events. */
 export function agUiProgressStep(payload:Payload):NativeAgUiStep|undefined{
@@ -87,13 +84,6 @@ export async function projectAgUiResearchProgress(db:PoolClient,id:string,payloa
  if(!progress)return;
  await writeResearchProgress(db,id,progress);
 }
-async function writeResearchProgress(db:PoolClient,id:string,progress:ResearchProgress){
- const {rows:[run]}=await db.query<{workspace_action_effect:WorkspaceActionEffect|null;workspace_action_effects:WorkspaceActionEffect[]}>(
-  "UPDATE runtime_agui_runs SET research_progress=$2 WHERE id=$1 RETURNING workspace_action_effect,workspace_action_effects",[id,progress]);
- await writeAgUiEvent(db,id,{type:"STATE_SNAPSHOT",snapshot:{oneearth:{researchProgress:progress,
-  ...(run.workspace_action_effect?{workspaceEffect:run.workspace_action_effect}:{}),workspaceEffects:run.workspace_action_effects??[]}}});
-}
-
 export async function writeAgUiWorkspaceEffect(db:PoolClient,id:string,effect:WorkspaceActionEffect,command?:WorkspaceEffectCommand){
  const run=(await db.query<{research_progress:unknown;workspace_action_effects:WorkspaceActionEffect[]}>(
   "SELECT research_progress,workspace_action_effects FROM runtime_agui_runs WHERE id=$1 AND NOT terminal FOR UPDATE",[id])).rows[0];
@@ -199,6 +189,7 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
   // An incrementally delivered message is append-only. Never report success
   // for a different repaired/fallback draft under that same message identity.
   if(!message.startsWith(run.public_text))throw Error("公开正文与已保存终稿不一致，未宣布成功。");
+  if(payload.runtimeActionSession===true)await saveResearchDelivery(db,id,run.turn_id,run.thread_id,response);
   if(!run.message_open)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_START",messageId:id,role:"assistant"});
   if(message.length>run.public_text.length)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_CONTENT",messageId:id,delta:message.slice(run.public_text.length)});
   await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_END",messageId:id});

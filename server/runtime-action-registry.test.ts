@@ -28,7 +28,7 @@ test("independent model directory routes across executors by protocol and capabi
   ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
  const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
   model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
- const flash=flashRuntimeActionAdapters(undefined,catalog).filter(adapter=>adapter.capabilities.identity.revision==="flash-structured.v9")[0];
+ const flash=flashRuntimeActionAdapters(undefined,catalog).find(adapter=>adapter.capabilities.identity.revision==="flash-structured.v10")!;
  const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
   capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
   selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
@@ -79,9 +79,9 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const catalog=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"});
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,catalog),catalog);
  const config=registry.configForSelection({executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"});
- assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v9");
+ assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v10");
  const original=input();
- async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8"|"flash-structured.v9",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
+ async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8"|"flash-structured.v9"|"flash-structured.v10",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
   fixedOutput=output;
   const binding={...original.binding,config,adapter:{kind:"codex" as const,id:"flash-structured",revision}};
   const adapter=registry.resolve(binding);
@@ -145,7 +145,8 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  await assert.rejects(decide(v8,heading+"\n\n核对 [[来源:42]]"),{code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-message"});
  assert.deepEqual(await decide(v7,heading+"\n\n[[来源:42]]"),{kind:"answer",message:"[[来源:42]]"});
  const dataset={id:"haina:10",kind:"dataset",title:"首份原表目录",source:"原发布单位",url:"https://cn.zero2x.org/data-hub/portal/dataset?id=10&lang=zh",catalogue:{level:"catalogue-metadata",version:"7"}} as const;
- original.receipts.push({capability:"find_materials",operationId:randomUUID(),stepId:randomUUID(),status:"complete",result:{batchId:randomUUID(),query:"查询两份资料",complete:true,items:[dataset]}});
+ const originalOperation=randomUUID(),originalBatch=randomUUID();
+ original.receipts.push({capability:"find_materials",operationId:originalOperation,stepId:randomUUID(),status:"complete",result:{batchId:originalBatch,query:"查询两份资料",complete:true,items:[dataset]}});
  const message="先取 [[来源:1]]，随后查单位。[[目录统计]]。";
  for(const output of [JSON.stringify({kind:"answer",message}),heading+"\n\n"+message]){
   const answer=await decide(v8,output);
@@ -160,6 +161,7 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const step={kind:"handoff",message:"现有来源可用于准备。",firstAction:{sources:[1],work:"取原表看单位。",deliverable:"字段对照表",readyWhen:"同年且样本能一一匹配"}};
  const handoff=await decide(v9,JSON.stringify(step),corrected);
  assert.match(lastPrompt(),/下面五种格式任选其一/u);
+ assert.doesNotMatch(lastPrompt(),/researchEvidence|researchUpdate/u);
  assert.doesNotMatch(lastPrompt(),/下面四种格式任选其一/u);
  assert.ok(handoff.kind==="answer");
  assert.match(handoff.message,/先取材料[^]*首份原表目录[^]*应交付[^]*字段对照表[^]*继续条件[^]*1 批目录记录/u);
@@ -171,6 +173,36 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const requestFromOwner=await decide(v9,JSON.stringify({...step,firstAction:{...step.firstAction,sources:[],work:"向档案馆索要原字段表。"}}));
  assert.ok(requestFromOwner.kind==="answer"&&requestFromOwner.message.includes("向档案馆")&&!requestFromOwner.message.includes("先取材料"));
  await assert.rejects(decide(v8,JSON.stringify(step)),{code:"EXECUTOR_DECISION_INVALID"});
+ const v10="flash-structured.v10";
+ const route={kind:"handoff",message:"现有来源可以定位待取材料。",firstAction:{
+  purpose:"核对数据原表的字段。",work:"向归档机构索取原字段表。",deliverable:"字段表和版本说明",
+  readyWhen:"字段和版本匹配",gaps:["缺少原数据字典"],evidence:[{ref:"C1",level:"locator",use:"用于定位数据发布页。"}]}};
+ const typed=await decide(v10,JSON.stringify(route),corrected);
+ assert.ok(typed.kind==="answer");
+ assert.match(typed.message,/首步目的[^]*取件线索 · .*首份原表目录[^]*缺少原数据字典[^]*字段表和版本说明/u);
+ assert.deepEqual(typed.researchEvidence,[{level:"locator",use:"用于定位数据发布页。",origin:{kind:"catalogue",materialId:"haina:10",sourceSystem:"haina",operationId:originalOperation,batchId:originalBatch,version:"7"}}]);
+ assert.match(lastPrompt(),/下面五种格式任选其一/u);
+ assert.match(lastPrompt(),/researchUpdate/u);
+ assert.match(lastPrompt(),/"researchEvidence":\[\{"ref":"C1"/u);
+ assert.deepEqual(await decide(v10,JSON.stringify({kind:"answer",message:"先固定共同的比较条件。"})),{kind:"answer",message:"先固定共同的比较条件。"});
+ const observationId=randomUUID();
+ original.receipts.push({operationId:observationId,stepId:randomUUID(),capability:"read_observation",status:"complete",
+  result:{status:"read",evidence:{artifactId:"variables",version:"released",sha256:"a".repeat(64),variable:"record",unit:"m",count:1,first:"2026-10-01",last:"2026-10-01"}}});
+ const judgement="在本表中，该字段的单位是米。";
+ const checkField={ref:"O1",use:"核对附件单位。",level:"observed",witness:{field:"unit",value:"m"}};
+ const updates={changes:[{kind:"upsert",category:"finding",text:judgement,anchor:{from:"answer",quote:judgement}}]};
+ const referencedAnswer=await decide(v10,JSON.stringify({kind:"answer",message:judgement,evidence:[checkField],researchUpdate:updates}));
+ assert.ok(referencedAnswer.kind==="answer");
+ assert.equal(referencedAnswer.researchEvidence?.[0].origin.operationId,observationId);
+ assert.deepEqual(referencedAnswer.researchUpdate,updates);
+ assert.match(referencedAnswer.message,/variables[^]*unit = m/u);
+ assert.doesNotMatch(lastPrompt(),new RegExp("a".repeat(64),"u"));
+ await assert.rejects(decide(v10,JSON.stringify({kind:"answer",message:judgement,evidence:[{...checkField,witness:{field:"unit",value:"mm"}}]})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ await assert.rejects(decide(v10,JSON.stringify(step)),{code:"EXECUTOR_DECISION_INVALID"});
+ await assert.rejects(decide(v9,JSON.stringify(route)),{code:"EXECUTOR_DECISION_INVALID"});
+ const empty=await decide(v10,JSON.stringify({...route,firstAction:{...route.firstAction,evidence:[]}}));
+ assert.ok(empty.kind==="answer"&&empty.message.includes("归档机构")&&!empty.message.includes("证据和用途"));
  // V4 instructions captured from 284e3da through the same fixed Responses transport.
  assert.equal(createHash("sha256").update(prompts[2]).digest("hex"),"323026559b70d91e61f039ed3497a31d4e33a7f12a63fa1446664cc4a545ac9e");
 });

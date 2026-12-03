@@ -1,6 +1,7 @@
 import {createHash, randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {Pool, PoolClient} from "pg";
+import {projectAgUiOperationResearchProgress} from "./ag-ui-run-progress";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {bindRuntimeModelBudgetOwner} from "./runtime-model-budget";
 import {TaskConflict, taskIdPattern, type Payload, type TaskStatus} from "./task-store";
@@ -107,6 +108,7 @@ type WaitOptions = {releaseLease?:boolean; wakeAt?:number; runId?:string};
 type ReceiptOptions = {resumeRun?:OperationBinding; wake?:boolean; requireLease?:boolean};
 type ReceiptResult = {status:"accepted"|"duplicate"|"late"|"conflict"|"missing"; step?:RuntimeOperationStep};
 type OperationProjection = (db:PoolClient, operation:RuntimeOperation) => Promise<unknown>;
+type OperationFinishOptions = {project?:OperationProjection;settleWithRun?:true};
 type TaskTerminal = "complete" | "failed" | "cancelled";
 type Transaction = <T>(work:(client:PoolClient)=>Promise<T>)=>Promise<T>;
 type Reader = Pool | PoolClient;
@@ -415,7 +417,7 @@ async function expireInTransaction(db:PoolClient,operationId:string,stepId:strin
   return stepView({...step,state:"expired"});
 }
 
-async function finishLocked(db:PoolClient,operation:OperationRow,status:TaskTerminal,result?:Payload,project?:OperationProjection) {
+async function finishLocked(db:PoolClient,operation:OperationRow,status:TaskTerminal,result?:Payload,options:OperationFinishOptions={}) {
   const {operationId}=operation.body;
   if(terminal(operation.status)||status==="complete"&&operation.current_step_id)return false;
   if(operation.current_step_id)await db.query(`UPDATE runtime_operation_steps SET state=$3
@@ -424,13 +426,15 @@ async function finishLocked(db:PoolClient,operation:OperationRow,status:TaskTerm
     [operationId,result===undefined?null:json(result)]);
   await db.query("UPDATE runtime_tasks SET status=$2,updated=$3,lease_owner=NULL,lease_until=NULL WHERE id=$1",[operationId,status,Date.now()]);
   await setCheckpoint(db,operationId,undefined,null);
-  if(project)await project(db,operationView({...operation,status,result:result??null,current_step_id:null}));
+  if(options.project)await options.project(db,operationView({...operation,status,result:result??null,current_step_id:null}));
+  if(!options.settleWithRun&&(operation.body.kind==="discover-materials"||operation.body.kind==="research-web"))
+    await projectAgUiOperationResearchProgress(db,operationId);
   return true;
 }
 async function finishInTransaction(db:PoolClient,operationId:string,status:TaskTerminal,result?:Payload,project?:OperationProjection) {
   const operation=await find(db,operationId,true);
   if(!operation||!currentLease(operation))return false;
-  return finishLocked(db,operation,status,result,project);
+  return finishLocked(db,operation,status,result,{project});
 }
 function completeInTransaction(db:PoolClient,operationId:string,result:Payload,project?:OperationProjection) {
   return finishInTransaction(db,operationId,"complete",result,project);
@@ -447,16 +451,21 @@ async function rejectHumanInTransaction(db:PoolClient,operationId:string,stepId:
   if(!operation||operation.run_id!==runId||operation.current_step_id||operation.lease_owner||step?.wait.kind!=="human"||step.state!=="received"||step.receipt?.late||step.receipt?.payload.runId!==runId||step.receipt?.payload.approved!==false)return false;
   return finishLocked(db,operation,"failed",result);
 }
-async function cancelInTransaction(db:PoolClient,operationId:string,result?:Payload) {
+async function cancelInTransaction(db:PoolClient,operationId:string,result?:Payload,options?:OperationFinishOptions) {
   const operation=await find(db,operationId,true);
-  return !!operation&&finishLocked(db,operation,"cancelled",result);
+  return !!operation&&finishLocked(db,operation,"cancelled",result,options);
 }
+// The caller finalizes the parent AG-UI run after all operation locks have been
+// acquired. Settling individual entries here would lock AG-UI between operations.
 async function cancelForRunInTransaction(db:PoolClient,runId:string,retained?:(operation:RuntimeOperation)=>Payload|undefined) {
   let cancelled=false;
   for(const linked of await listForRun(db,runId)){
     if(linked.input.executorCancelScope==="independent")continue;
     const operation=await find(db,linked.operationId,true);
-    if(operation&&operation.run_id===runId)cancelled=await finishLocked(db,operation,"cancelled",retained?.(operationView(operation))??operation.result??(operation.body.kind==="workspace-map"&&operation.body.input.retained?{result:operation.body.input.retained}:undefined))||cancelled;
+    if(!operation||operation.run_id!==runId)continue;
+    const result=retained?.(operationView(operation))??operation.result??
+      (operation.body.kind==="workspace-map"&&operation.body.input.retained?{result:operation.body.input.retained}:undefined);
+    if(await finishLocked(db,operation,"cancelled",result,{settleWithRun:true}))cancelled=true;
   }
   return cancelled;
 }

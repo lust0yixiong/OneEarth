@@ -1,5 +1,6 @@
 import {workspaceIdPattern} from "./workspace-research-state";
 import type {RemoteStop} from "./runtime-status";
+import {readResearchReceiptChannels,readResearchReceiptDiagnostic,type ResearchReceiptChannel,type ResearchReceiptDiagnostic} from "./research-receipt";
 
 export const workspaceDiscoveryAccessHeader="X-OneEarth-Operation-Key";
 export const workspaceDiscoveryKeyPattern=/^[a-f0-9]{64}$/u;
@@ -25,9 +26,10 @@ export type WorkspaceDiscoveryCatalogue = {
   catalogueYears?: [number, number | null];
   reportedUtcWindow?: [number, number];
 };
-export type WorkspaceDiscoveryChannel = {source:string;status:"done"|"partial"|"failed"|"not_requested";count:number};
+export type WorkspaceDiscoveryChannel = ResearchReceiptChannel;
 export type WorkspaceDiscoveryItem={kind:"paper"|"dataset";id:string;title:string;source:string;url?:string;excerpt?:string;catalogue?:WorkspaceDiscoveryCatalogue};
-export type WorkspaceDiscoveryResult={batchId:string;query:string;items:WorkspaceDiscoveryItem[];complete:boolean;limitation?:string;channels?:WorkspaceDiscoveryChannel[]};
+export type WorkspaceDiscoveryResult={batchId:string;query:string;items:WorkspaceDiscoveryItem[];complete:boolean;limitation?:string;
+  receiptVersion?:1;channels?:WorkspaceDiscoveryChannel[];diagnostic?:ResearchReceiptDiagnostic;truncated?:true};
 export type WorkspaceDiscoveryBatch=WorkspaceDiscoveryResult&{operationId:string};
 export type WorkspaceDiscoveryView=Omit<WorkspaceDiscoveryAccepted,"status">&{
   version:1;
@@ -113,17 +115,6 @@ function readCatalogue(value:unknown):WorkspaceDiscoveryCatalogue|undefined{
   }
   return catalogue;
 }
-function readChannels(value:unknown):WorkspaceDiscoveryChannel[]|undefined{
-  if(!Array.isArray(value)||value.length>8)return;
-  const channels:WorkspaceDiscoveryChannel[]=[];
-  for(const row of value){
-    if(!object(row)||!text(row.source,100)||!Number.isSafeInteger(row.count)||
-      typeof row.count!=="number"||row.count<0||
-      (row.status!=="done"&&row.status!=="partial"&&row.status!=="failed"&&row.status!=="not_requested"))return;
-    channels.push({source:row.source,status:row.status,count:row.count});
-  }
-  return channels;
-}
 export function readWorkspaceDiscoveryResult(value:unknown):WorkspaceDiscoveryResult|undefined{
   if(!object(value)||!id(value.batchId)||!text(value.query,800)||typeof value.complete!=="boolean"||
     !Array.isArray(value.items)||value.items.length>24||value.limitation!==undefined&&!text(value.limitation,800))return;
@@ -138,9 +129,11 @@ export function readWorkspaceDiscoveryResult(value:unknown):WorkspaceDiscoveryRe
     seen.add(identity);items.push({kind:item.kind,id:item.id,title:item.title,source:item.source,
       ...(typeof item.url==="string"?{url:item.url}:{}),...(typeof item.excerpt==="string"?{excerpt:item.excerpt}:{}),...(catalogue?{catalogue}:{})});
   }
-  const channels=value.channels===undefined?undefined:readChannels(value.channels);
-  if(value.channels!==undefined&&!channels)return;
+  const channels=readResearchReceiptChannels(value.channels),diagnostic=readResearchReceiptDiagnostic(value.diagnostic);
+  if(value.channels!==undefined&&!channels||value.diagnostic!==undefined&&!diagnostic||
+    value.receiptVersion!==undefined&&value.receiptVersion!==1||value.truncated!==undefined&&value.truncated!==true)return;
   return {batchId:value.batchId,query:value.query,items,complete:value.complete,...(channels?{channels}:{}),
+    ...(value.receiptVersion===1?{receiptVersion:1}:{}),...(diagnostic?{diagnostic}:{}),...(value.truncated===true?{truncated:true}:{}),
     ...(typeof value.limitation==="string"?{limitation:value.limitation}:{})};
 }
 export function readWorkspaceDiscoveryView(value:unknown):WorkspaceDiscoveryView|undefined{

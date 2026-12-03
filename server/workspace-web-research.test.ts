@@ -3,6 +3,8 @@ import test from "node:test";
 import {buildRuntimeWebTargets,verifyRuntimeWebProposal,workspaceWebResearchDomain} from "./workspace-web-research";
 import {readRuntimeWebResearchProposal} from "../src/domain/runtime-web-research";
 import type {RuntimeActionContext} from "./runtime-action-domain";
+import {projectWebSearches,researchFailure} from "./research-receipt-projection";
+import {publicRuntimeActionReceipt,runtimeReceiptSummary} from "./runtime-action-public-input";
 
 const url="https://example.org/field-report.pdf";
 const body=(query:string)=>({query}) as NonNullable<RuntimeActionContext["body"]>;
@@ -53,4 +55,53 @@ test("verified original web receipt separates an actual excerpt from a bare sear
  assert.deepEqual(receipt.result?.searches[0].hits.map(({stage,pageExcerpt})=>[stage,pageExcerpt]),[
   ["pdf-excerpt","Content from the original physical page."],["search-snippet",undefined],
  ]);
+});
+
+test("web receipts preserve zero and failed runs beyond the display hit budget without disclosing transport errors",()=>{
+ const {searches,truncated}=projectWebSearches([
+  {engine:"DataCite",query:"weather archive",status:"done",hits:Array.from({length:25},(_,index)=>({url:`https://example.org/source-${index}`,title:"Public entry",snippet:"Indexed result"}))},
+  {engine:"DuckDuckGo",query:"weather archive",status:"done",hits:[]},
+  {engine:"Bing",query:"weather archive",status:"failed",hits:[],error:"ISOLATED_EGRESS_DENIED device path and upstream response are not public"},
+ ]);
+ assert.equal(truncated,true);
+ assert.deepEqual(searches.map(({kind,status,resultCount,hits,truncated})=>[kind,status,resultCount,hits.length,truncated]),[
+  ["search","done",25,24,true],["search","done",0,0,undefined],["search","failed",0,0,undefined],
+ ]);
+ const receipt=publicRuntimeActionReceipt({capability:"research_web",operationId:"original-op",stepId:"original-step",status:"failed",
+  result:{mode:"search",receiptVersion:1,searches,complete:false,truncated:true}});
+ assert.doesNotMatch(JSON.stringify(receipt),/device path|upstream response/);
+ assert.deepEqual(runtimeReceiptSummary(receipt,1).facts?.runs,[...searches.map(({kind,engine,status,resultCount,truncated,diagnostic})=>({kind,engine,status,resultCount,truncated,diagnostic}))]);
+ assert.deepEqual(searches[2].diagnostic,{stage:"search",reason:"egress-denied"});
+ assert.deepEqual(researchFailure("source-read",Object.assign(Error("private HTTP failure"),{status:429})),{stage:"source-read",reason:"rate-limited",httpStatus:429});
+ assert.equal(runtimeReceiptSummary({...receipt,capability:"research_web",result:{mode:"search",searches:[],complete:false}}).facts?.runCoverage,"unknown");
+});
+
+test("read receipts preserve verified section locators and mark candidate-only or clipped evidence",()=>{
+ const {searches}=projectWebSearches([{engine:"PDF 原文",query:url,status:"partial",hits:[
+  {url,title:"Field methods",snippet:"Metadata",stage:"pdf-excerpt",pageExcerpt:"A".repeat(8500),locatorResults:[
+   {kind:"table",value:"4",status:"found",excerpt:"Field flag values."},
+   {kind:"section",value:"Time system",status:"not_found"},
+  ]},
+  {url:"https://example.org/snippet",title:"Indexed summary",snippet:"Search candidate",stage:"search-snippet",
+   pageExcerpt:"Unverified text",locatorResults:[{kind:"table",value:"7",status:"found",excerpt:"Unverified field"}]},
+ ]}]);
+ assert.deepEqual(searches[0].diagnostic,{stage:"source-read",reason:"locations-incomplete"});
+ assert.equal(searches[0].resultCount,1);
+ assert.equal(searches[0].hits[0].locatorResults?.[0].excerpt,"Field flag values.");
+ assert.equal(searches[0].hits[0].previousSourceExcerptLength,8500);
+ assert.equal(searches[0].hits[1].locatorResults,undefined);
+ assert.equal(searches[0].hits[1].pageExcerpt,undefined);
+ const repeat=projectWebSearches(searches);
+ assert.deepEqual(repeat.searches,searches,"the saved projection can be read again without losing the original crop fact");
+});
+
+test("unversioned web receipts retain the exact legacy phase projection on reread",()=>{
+ const hit={url,title:"Pinned original PDF",snippet:"metadata",stage:"pdf-excerpt",pageExcerpt:"Confirmed text.",
+  readBy:"platform",discoveredBy:"assistant",previousRead:true,version:"v3",
+  locatorResults:[{kind:"table",value:"3",status:"not_found"}]};
+ const oldResult={mode:"read",searches:[{engine:"PDF 原文",query:url,status:"done",hits:[hit],requestUrl:url}],complete:true};
+ const operation={kind:"research-web",operationId:"old",checkpoint:{stepId:"original-step"},status:"complete",
+  input:{webResearch:{proposal:read}},result:{webResearch:JSON.parse(JSON.stringify(oldResult))}};
+ const receipt=workspaceWebResearchDomain().receipt(operation as never);
+ assert.deepEqual(receipt,{capability:"research_web",operationId:"old",stepId:"original-step",status:"complete",result:oldResult});
 });

@@ -28,6 +28,7 @@ export type DiscoveryA2AOptions = {
   onEvent?:(event:MaterialEvent)=>Promise<void>;
   onReplay?:(event:MaterialEvent)=>Promise<void>;
   authorizeReplay?:()=>Promise<boolean>;
+  recovery?:"lookup-only";
   target?:Pick<DiscoveryBinding,"discoveryId"|"contextId">;
   afterSeq?:number;
 };
@@ -245,6 +246,7 @@ async function taskThroughA2A<Result>(messageId:string,data:{kind:string;input:u
   try{
     let accepted:Task|undefined;
     const durable=options.durable;
+    const lookupOnly=options.recovery==="lookup-only";
     const short=()=>AbortSignal.any([signal,AbortSignal.timeout(3000)]);
     if(durable){
       if(durable.messageId!==messageId)throw new DiscoveryA2AError("持久委托消息身份不一致。");
@@ -254,10 +256,20 @@ async function taskThroughA2A<Result>(messageId:string,data:{kind:string;input:u
       if(durable.binding){
         accepted={id:durable.binding.discoveryId,contextId:durable.binding.contextId,status:{state:durable.binding.state},artifacts:[]};
       }else{
-        if(durable.submitted){
+        if(durable.submitted||lookupOnly&&(durable.submissionAttempts??0)>0){
           const lookup=await lookupDiscoveryDelegation(base,{messageId,...durable.request},short());
-          if(lookup.state==="accepted")accepted=await getTask(base,{discoveryId:lookup.taskId,...(options.target?.contextId?{contextId:options.target.contextId}:{})},short());
-          else if(lookup.state!=="missing")throw new DiscoveryA2AError("发现受理结果尚未确认；未自动重新提交。",false,undefined,"SUBMISSION_UNCONFIRMED");
+          if(lookup.state==="accepted"){
+            try{accepted=await getTask(base,{discoveryId:lookup.taskId,...(options.target?.contextId?{contextId:options.target.contextId}:{})},short());}
+            catch(error){
+              signal.throwIfAborted();
+              if(!lookupOnly)throw error;
+              return await options.park!();
+            }
+          }else if(lookupOnly){
+            // The lookup contract does not attest continuity of the accepting
+            // deduplication ledger. A negative lookup cannot release a replay.
+            return await options.park!();
+          }else if(lookup.state!=="missing")throw new DiscoveryA2AError("发现受理结果尚未确认；未自动重新提交。",false,undefined,"SUBMISSION_UNCONFIRMED");
         }
         if(!accepted){
           if(durable.submissionAttempts&&!await options.authorizeReplay?.())throw new DiscoveryA2AError("原委托授权已失效或无法确认，未重新提交。",false,undefined,"REPLAY_NOT_AUTHORIZED");
@@ -270,7 +282,8 @@ async function taskThroughA2A<Result>(messageId:string,data:{kind:string;input:u
             accepted=task(receipt.task,options.target);
           }catch(error){
             signal.throwIfAborted();
-            if(error instanceof DiscoveryA2AError&&!error.retryable)throw error;
+            if(error instanceof DiscoveryA2AError&&!error.retryable&&
+              (!lookupOnly||error.status!==undefined&&error.status>=400&&error.status<500))throw error;
             return await options.park!();
           }
         }

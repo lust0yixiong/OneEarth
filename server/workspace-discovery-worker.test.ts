@@ -130,7 +130,7 @@ test("workspace discovery worker recovers a lost A2A receipt and owns cancellati
   assert.deepEqual(lookups,[messageId]);
   assert.equal(state?.state,"received");
   assert.equal((state?.receipt?.payload.binding as any)?.discoveryId,adapters.get(messageId)?.id);
-  assert.deepEqual(persisted.result,{result:{batchId:recovered.operationId,query:"recover discovery",complete:true,channels:[{source:"文献资料",status:"done",count:1},{source:"海纳",status:"done",count:2}],items:[
+ assert.deepEqual(persisted.result,{result:{batchId:recovered.operationId,query:"recover discovery",complete:true,receiptVersion:1,truncated:true,channels:[{source:"文献资料",status:"done",count:1},{source:"海纳",status:"done",count:2}],items:[
     {kind:"paper",id:paperId,title:"固定来源论文",source:"文献资料",url:"https://archive.example.test/article",
       catalogue:{level:"literature-index",description:"研究废水处理过程中的溶解氧变化。",
         version:"2.1",resourceType:"现场监测",studyVariables:"溶解氧（mg/L）",reportedCoverage:"两个处理池",reportedYears:[2021,2022]}},

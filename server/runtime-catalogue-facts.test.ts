@@ -176,3 +176,26 @@ test("V9 can read back an independently completed original through the exact fro
  const old={...input.binding,adapter:{...input.binding.adapter,revision:"flash-structured.v8"}};
  assert.throws(()=>readOriginalRuntimeReceipts(old,[{...row,input:{...row.input,binding:old}}],refs,2));
 });
+
+test("V10 binds a deduplicated catalogue entry to an actual source operation and batch",()=>{
+ const input=adapterInput();
+ input.binding.adapter.revision="flash-structured.v10";
+ const repeated=item(21,"同版重复目录","2");
+ const first=find([repeated]),second=find([repeated]);
+ input.receipts=[first,second];
+ const {catalogueFacts}=buildRuntimeActionPublicInput(input);
+ assert.equal(catalogueFacts?.counts.batches,2);
+ assert.equal(catalogueFacts?.counts.distinctEntries,1);
+ assert.deepEqual(catalogueFacts?.entries[0].sourceReceipt,{operationId:first.operationId,batchId:first.result.batchId});
+});
+
+test("V10 points each conflicting catalogue version back to its own receipt",()=>{
+ const input=adapterInput();input.binding.adapter.revision="flash-structured.v10";
+ const a=find([item(33,"版本待选","1")]),b=find([item(33,"版本待选","2")]);
+ input.receipts=[a,b];
+ const fact=buildRuntimeActionPublicInput(input).catalogueFacts?.entries[0];
+ assert.equal(fact?.versionStatus,"conflict");
+ assert.equal(fact.sourceReceipt,undefined);
+ assert.deepEqual(fact.variants?.map(v=>[v.catalogueVersion,v.sourceReceipt]),[
+  ["1",{operationId:a.operationId,batchId:a.result.batchId}],["2",{operationId:b.operationId,batchId:b.result.batchId}]]);
+});

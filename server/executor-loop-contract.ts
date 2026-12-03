@@ -27,7 +27,12 @@ export type ExecutorLoopTool = {
   completion?:"await-result"|"independent";cancelScope?:"run"|"independent";
 };
 export type ExecutorLoopPending = {operationId:string;callId:string};
-export type ExecutorLoopAnswer = {kind:"answer";message:string;researchSummary?:import("./research-summary").ResearchSummary};
+export type ExecutorLoopAnswer={
+ kind:"answer";message:string;
+ researchSummary?:import("./research-summary").ResearchSummary;
+ researchUpdate?:import("./research-summary").ResearchUpdate;
+ researchEvidence?:import("./research-handoff-evidence").ResearchEvidenceUse[];
+};
 export type ExecutorLoopClarification = {kind:"clarify";message:string;prompt:ClarificationPrompt;responseSchema:unknown};
 export type ExecutorLoopDecision = ExecutorLoopAnswer|ExecutorLoopClarification|{kind:"handed-off"};
 export type ExecutorLoopReceipt = ExecutorLoopPending & {

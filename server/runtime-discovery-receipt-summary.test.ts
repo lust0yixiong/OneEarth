@@ -44,11 +44,11 @@ test("discovery summary distinguishes saved zero, failed with no result, and a l
   ...receipt,facts:{batchId,savedCatalogueCandidateCount:0,complete:true,channels:[zeroChannel]},originalReference:{operationId,stepId},
  });
  const failed={...receipt,status:"failed" as const};
- assert.deepEqual(runtimeReceiptSummary(failed),failed);
+ assert.deepEqual(runtimeReceiptSummary(failed),{...failed,facts:{channelCoverage:"unknown"}});
  assert.deepEqual(runtimeReceiptSummary({...failed,result:{...empty,complete:false,channels:[{...zeroChannel,status:"failed"}]}}).facts,
   {batchId,savedCatalogueCandidateCount:0,complete:false,channels:[{...zeroChannel,status:"failed"}]});
  const legacy={...empty,items:[{id:"old",title:"Original archive title",source:"Catalogue",kind:"dataset" as const}]};
- assert.deepEqual(runtimeReceiptSummary({...receipt,result:legacy}).facts,{batchId,savedCatalogueCandidateCount:1,complete:true});
+ assert.deepEqual(runtimeReceiptSummary({...receipt,result:legacy}).facts,{batchId,savedCatalogueCandidateCount:1,complete:true,channelCoverage:"unknown"});
  const partialChannels=[{...zeroChannel,status:"partial" as const,count:31},{source:discoverySourceNames.web,status:"not_requested" as const,count:0}];
  assert.deepEqual(runtimeReceiptSummary({...receipt,result:{...legacy,complete:false,channels:partialChannels}}).facts,
   {batchId,savedCatalogueCandidateCount:1,complete:false,channels:partialChannels});
@@ -98,7 +98,10 @@ test("successive web failures keep both partial discovery summaries and their ex
     assert.equal(grant?.kind,"discovery");
     outbound.push("web-search");
     state="TASK_STATE_FAILED";
-    event={seq:1,result:{plan:{},papers:[],haina:[],searches:[],issues:["Fixed public search failed."],
+    event={seq:1,result:{plan:{},papers:[],haina:[],searches:[
+     {engine:"DataCite",query:searchQuery,status:"done",hits:[]},
+     {engine:"Bing",query:searchQuery,status:"failed",hits:[],error:"ISOLATED_EGRESS_DENIED"},
+    ],issues:["Fixed public search failed."],
      sourceStatus:[{source:discoverySourceNames.web,status:"failed",count:0,detail:"Upstream unavailable"}]}};
    }else{
     assert.equal(input.runtimeWebToolGrant,undefined);
@@ -192,14 +195,21 @@ test("successive web failures keep both partial discovery summaries and their ex
   assert.equal(receipt.status,"complete");
   assert.equal(receipt.result?.complete,false);
   assert.equal(receipt.result?.items.length,15);
-  assert.deepEqual(receipt.result?.channels,channels);
+  assert.deepEqual(receipt.result?.channels?.map(({source,status,count})=>({source,status,count})),channels);
+  assert.equal(receipt.result?.channels?.[1]?.diagnostic?.stage,"catalogue");
  }
  assert.deepEqual(inputs[2].receipts.map(receipt=>[receipt.capability,receipt.status]),[["research_web","failed"],["research_web","failed"]]);
- assert.deepEqual(inputs[2].receipts[0].result,{mode:"search",searches:[],complete:false});
- assert.equal(inputs[2].receipts[1].result,undefined);
+ const [webSearch,webRead]=inputs[2].receipts;
+ assert.equal(webSearch.capability,"research_web");
+ assert.equal(webRead.capability,"research_web");
+ assert.deepEqual(webSearch.result?.searches.map(({engine,status,resultCount,diagnostic})=>({engine,status,resultCount,diagnostic})),[
+  {engine:"DataCite",status:"done",resultCount:0,diagnostic:undefined},
+  {engine:"Bing",status:"failed",resultCount:0,diagnostic:{stage:"search",reason:"egress-denied"}},
+ ]);
+ assert.deepEqual(webRead.result?.diagnostic,{stage:"delegation",reason:"request-failed"});
  const earlier=inputs[2].prior.find(call=>call.phase===1)?.receiptSummaries;
  assert.deepEqual(earlier,returned.map(receipt=>({operationId:receipt.operationId,stepId:receipt.stepId,capability:"find_materials",status:"complete",
-  facts:{batchId:receipt.result?.batchId,savedCatalogueCandidateCount:15,complete:false,channels},originalReference:{phase:1,operationId:receipt.operationId,stepId:receipt.stepId},
+  facts:{batchId:receipt.result?.batchId,savedCatalogueCandidateCount:15,complete:false,channels:receipt.result?.channels},originalReference:{phase:1,operationId:receipt.operationId,stepId:receipt.stepId},
  })));
  assert.match(promptInstructions[2],/候选数不能用作已验证适用资料数或实际配对数/u);
  assert.doesNotMatch(JSON.stringify(earlier),/Original catalogue item|Saved catalogue description|example\.org\/catalogue\//u);

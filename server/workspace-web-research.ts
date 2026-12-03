@@ -1,9 +1,11 @@
+import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import {discoverySourceNames,explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {readResearchRangeScope} from "../src/domain/research-range";
 import {readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+import {readResearchReceiptChannels,readResearchReceiptDiagnostic,type ResearchReceiptChannel,type ResearchReceiptDiagnostic} from "../src/domain/research-receipt";
 import type {SearchRun,WebHit} from "../src/domain/types";
 import type {RuntimeWebResearchProposal,RuntimeWebResearchResult} from "../src/domain/runtime-web-research";
 import {discoverThroughA2A,readSourcesThroughA2A,DiscoveryA2AError,type DiscoveryA2AOptions,type DiscoveryBusinessInput} from "./discovery-a2a-client";
@@ -19,6 +21,8 @@ import {workspaceDiscoveryStepKind,type WorkspaceDiscoveryStepState} from "./run
 import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {researchEvidenceAuthority} from "./research-evidence";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
+import {projectResearchChannels,projectWebSearches,researchFailure} from "./research-receipt-projection";
+import {discoveryRecoveryPolicy,unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
 
 export type RuntimeWebTargets={search:boolean;sources:{url:string;title:string}[];confirmedFallback?:true};
 type WebOperationInput={
@@ -51,13 +55,13 @@ export function confirmedWorkspaceWebFallback(context:RuntimeActionContext,all:R
     op.input.researchRevision!==context.frozen.researchRevision||!isDeepStrictEqual(op.input.scope,context.frozen.scope)||
     (op.input.delegationQuery??op.input.query)!==original)return false;
   const result=readWorkspaceDiscoveryResult(op.result?.result);
-  if(result?.batchId!==op.operationId||!result.channels)return false;
+  if(result?.batchId!==op.operationId||result.receiptVersion!==1||!result.channels)return false;
   const receipts=new Map(result.channels.map(channel=>[channel.source,channel]));
   if(receipts.size!==result.channels.length)return false;
   const web=receipts.get(discoverySourceNames.web);
   return !!web&&web.status!=="not_requested"&&predecessors.every(source=>{
    const prior=source==="constellation"?undefined:receipts.get(discoverySourceNames[source]);
-   return prior?.status==="done"&&prior.count===0;
+   return prior?.status==="done"&&prior.count===0&&prior.truncated!==true;
   });
  });
 }
@@ -97,10 +101,11 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
   if(action.capability!=="research_web"||!context.body||!verifyRuntimeWebProposal(action.proposal,context.webTargets,context.body.query))
    throw new TaskConflict("网页取证未获原用户范围或原来源授权。");
   const body=context.body,now=Date.now(),expiresAt=now+180000;
+  const recovery=discoveryRecoveryPolicy(context.executorBinding?.adapter.revision);
   const input:WebOperationInput={proposal:action.proposal,question:body.query,config:body.config,tools:body.deepseekTools,
    urls:action.proposal.mode==="read"?action.proposal.sources.map(source=>source.url):[],scope:context.frozen.scope,
    ...(context.webTargets?.confirmedFallback===true?{confirmedFallback:true}:{})};
-  return {kind:"research-web",input:{webResearch:input},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
+  return {kind:"research-web",input:{webResearch:input,...(recovery?{discoveryRecovery:recovery}:{})},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
    request:{capability:"research_web",mode:action.proposal.mode},expiresAt},wakeAt:now};
  },receipt(op){
   if(op.kind!=="research-web"||!["complete","failed","cancelled"].includes(op.status))return;
@@ -110,7 +115,40 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
  }};
 }
 
-function webSearches(input:unknown):SearchRun[]{
+type WebMaterial={searches?:SearchRun[];sourceStatus?:unknown;issues?:string[];clarification?:string;questionCheck?:unknown};
+
+function projectWebResult(proposal:RuntimeWebResearchProposal,material:WebMaterial|undefined,complete:boolean,
+ explicitDiagnostic?:ResearchReceiptDiagnostic):RuntimeWebResearchResult{
+ const {searches,truncated}=projectWebSearches(proposal.mode==="read"
+  ?material?.searches?.filter(run=>proposal.sources.some(source=>source.url===run?.query)):material?.searches);
+ const diagnostics=searches.flatMap(run=>run.diagnostic?[run.diagnostic]:[]);
+ let diagnostic=explicitDiagnostic,channels=projectResearchChannels(material?.sourceStatus,searches);
+ const webChannel=channels.find(channel=>channel.source===discoverySourceNames.web);
+ if(material?.clarification||material?.questionCheck){
+  diagnostic={stage:"planning",reason:"awaiting-input"};
+  if(!channels.length)channels=Object.values(discoverySourceNames).map(source=>({source,status:"not_requested",count:0,diagnostic}));
+ }else if(proposal.mode==="read"&&material?.issues){
+  const count=searches.filter(run=>run.kind==="source-read"&&run.hits.some(hit=>hit.pageExcerpt&&(hit.stage==="page-excerpt"||hit.stage==="pdf-excerpt"))).length;
+  const requested=proposal.sources.length;
+  const success=complete&&count===requested&&!diagnostics.length;
+  diagnostic??=success?undefined:diagnostics[0]??{stage:"source-read",reason:"not-read"};
+  channels=[{source:"原站读取",status:success?"done":count?"partial":"failed",count,...(diagnostic?{diagnostic}:{}),...(truncated?{truncated:true}:{})}];
+  complete=success;
+ }else if(webChannel&&webChannel.status!=="done"){
+  diagnostic??=webChannel.diagnostic;
+  complete=false;
+ }else if(!material&&explicitDiagnostic&&["scope","authorization"].includes(explicitDiagnostic.stage)){
+  const sources=proposal.mode==="read"?["原站读取"]:Object.values(discoverySourceNames);
+  channels=sources.map(source=>({source,status:"not_requested",count:0,diagnostic:explicitDiagnostic}));
+ }else if(!complete&&material?.issues?.length&&!diagnostic){
+  diagnostic=diagnostics.find(fact=>fact.reason==="egress-denied")??diagnostics[0]??
+   channels.find(channel=>channel.status==="failed"||channel.status==="partial")?.diagnostic??{stage:"planning",reason:"planning-incomplete"};
+ }
+ return {mode:proposal.mode,searches,complete,receiptVersion:1,...(channels.length?{channels}:{}),
+  ...(diagnostic?{diagnostic}:{}),...(truncated?{truncated:true}:{})};
+}
+// Unversioned phase inputs are equality-checked against their original stored projection.
+function legacyWebSearches(input:unknown):SearchRun[]{
  if(!Array.isArray(input))return [];
  let remaining=24;
  return input.slice(0,12).flatMap((run:SearchRun)=>{
@@ -132,9 +170,15 @@ function webSearches(input:unknown):SearchRun[]{
 function readSavedWebResearch(op:RuntimeOperation):RuntimeWebResearchResult|undefined{
  const input=op.input.webResearch as WebOperationInput|undefined;
  const saved=(op.result?.webResearch??op.checkpoint?.webResearch) as RuntimeWebResearchResult|undefined;
- if(!input||saved?.mode!==input.proposal.mode)return;
- return {mode:saved.mode,searches:webSearches(saved.searches),complete:op.status==="complete"&&saved.complete===true};
+ if(!input||!saved||saved.mode!==input.proposal.mode)return;
+ if(saved.receiptVersion!==1)return {mode:saved.mode,searches:legacyWebSearches(saved.searches),complete:op.status==="complete"&&saved.complete===true};
+ const {searches,truncated}=projectWebSearches(saved.searches);
+ const channels=readResearchReceiptChannels(saved.channels),diagnostic=readResearchReceiptDiagnostic(saved.diagnostic);
+ return {mode:saved.mode,searches,complete:op.status==="complete"&&saved.complete===true,receiptVersion:1,
+  ...(channels?{channels}:{}),...(diagnostic?{diagnostic}:{}),...(truncated||saved.truncated===true?{truncated:true}:{})};
 }
+const searchProgressAreas:ReadonlySet<ResearchProgressFact["area"]>=new Set(["web"]);
+const readProgressAreas:ReadonlySet<ResearchProgressFact["area"]>=new Set(["reading"]);
 type Checkpoint=WorkspaceDiscoveryStepState&{stepId:string;webResearch?:RuntimeWebResearchResult;terminalStatus?:"complete"|"failed"};
 
 export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tasks"|"coverage"|"webTools">,operations:RuntimeOperationsStore,op:RuntimeOperation,signal:AbortSignal){
@@ -143,27 +187,35 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
  const step=await operations.readStep(op.operationId,stepId);
  if(!step)return new TaskParked();
  const locked=(db:import("pg").PoolClient,status:string[])=>lockVerifiedActionInTransaction(db,op,{expectedStepId:stepId,allowedStates:status});
- const finish=(status:"complete"|"failed",saved?:RuntimeWebResearchResult,requestId?:string)=>operations.transaction(async db=>{
+ const finish=(status:"complete"|"failed",saved?:RuntimeWebResearchResult,requestId?:string,
+  unconfirmed?:ReturnType<typeof unconfirmedDiscoverySubmission>)=>operations.transaction(async db=>{
   if(!await locked(db,["waiting","received","expired"]))return;
   if(requestId){
    const receipt=await operations.receiptInTransaction(db,{operationId:op.operationId,stepId,kind:"service",requestId,receiptId:requestId,
     payload:{webResearch:saved}},{requireLease:true});
    if(receipt.status!=="accepted")return;
   }
-  await operations.finishInTransaction(db,op.operationId,status,saved?{webResearch:saved}:undefined);
+  await operations.finishInTransaction(db,op.operationId,status,saved?{webResearch:saved,...(unconfirmed?{unconfirmedDiscoverySubmission:unconfirmed}:{})}:undefined);
  });
  if(!await operations.transaction(db=>locked(db,["waiting"])))return new TaskParked();
  const deadline=step.expiresAt??Date.now();
  const prior=op.checkpoint?.kind===workspaceDiscoveryStepKind?op.checkpoint as Checkpoint:undefined;
+ const recovery=op.input.discoveryRecovery==="lookup-only"?"lookup-only":undefined;
  const authority=services.webTools;
+ const failed=(diagnostic:ResearchReceiptDiagnostic,confirmedNotDispatched=false)=>{
+  const saved=prior?.webResearch;
+  return saved?{...saved,complete:false,diagnostic}:
+   projectWebResult(input.proposal,confirmedNotDispatched?undefined:{},false,diagnostic);
+ };
  if(!authority||!allowsWeb(input.question)||!webFallbackAllowed(input.question,input.confirmedFallback===true)){
   if(prior?.delegation.grant)await authority?.revoke(prior.delegation.grant).catch(()=>{});
-  await finish("failed",prior?.webResearch);
+  await finish("failed",failed({stage:"authorization",reason:!authority?"tool-unavailable":"grant-unavailable"},!prior?.delegation.submitted&&!prior?.delegation.binding));
   return new TaskParked();
  }
  if(deadline<=Date.now()){
   if(prior?.delegation.grant)await authority.revoke(prior.delegation.grant).catch(()=>{});
-  await finish("failed",prior?.webResearch);
+  const unconfirmed=recovery==="lookup-only"?unconfirmedDiscoverySubmission(prior?.delegation):undefined;
+  await finish("failed",failed({stage:"delegation",reason:unconfirmed?"outcome-unknown":"timeout"}),undefined,unconfirmed);
   return new TaskParked();
  }
  const dispatch=await operations.prepareDispatch(op.operationId,stepId);
@@ -171,10 +223,10 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
  const {proposal,question,config,tools}=input;
  const read=proposal.mode==="read";
  const expected=webGrantInput(op.operationId,dispatch.requestId,config,tools,read?{kind:"source-read",question,urls:input.urls}:{kind:"discovery",question});
- if(!expected){await finish("failed");return new TaskParked();}
+ if(!expected){await finish("failed",failed({stage:"authorization",reason:"grant-unavailable"},!prior?.delegation.submitted&&!prior?.delegation.binding));return new TaskParked();}
  const hash=createHash("sha256").update(JSON.stringify({proposal,question,config,tools,inputScope:input.scope})).digest("hex");
  if(prior&&(prior.delegation.messageId!==dispatch.requestId||prior.delegation.inputHash!==hash)){
-  await finish("failed",prior.webResearch);
+  await finish("failed",failed({stage:"delegation",reason:"binding-mismatch"}));
   return new TaskParked();
  }
  const saved:Checkpoint=prior??{kind:workspaceDiscoveryStepKind,stepId,delegation:{operation:read?"read":"discover",messageId:dispatch.requestId,inputHash:hash,events:[]}};
@@ -184,15 +236,15 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
   await finish(saved.terminalStatus,saved.webResearch,dispatch.requestId);
   return new TaskParked();
  }
- const persist=async()=>{
+ const persist=async(fact?:ResearchProgressFact)=>{
   signal.throwIfAborted();
-  if(Buffer.byteLength(JSON.stringify(saved))>8*1024*1024||!await services.tasks.saveStep?.(op.operationId,saved))
+  if(Buffer.byteLength(JSON.stringify(saved))>8*1024*1024||!await services.tasks.saveStep?.(op.operationId,saved,fact?{researchProgressFact:fact}:undefined))
    throw Error("原网页取证失去租约或超过恢复范围。");
  };
  if(!prior){
   const scope=readResearchRangeScope(input.scope);
   if(input.scope!==undefined&&(!scope||(await readWorkspaceResearchCoverage(scope,services.coverage,signal,true)).status!=="ready")){
-   await finish("failed");return new TaskParked();
+   await finish("failed",failed({stage:"scope",reason:"scope-unverified"},true));return new TaskParked();
   }
  }
  if(!entry.reserved){
@@ -200,20 +252,27 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
   // reservation with no confirmed token is never retried or sent upstream.
   entry.reserved=true;await persist();
   try{entry.grant=await authority.reserve(expected);}
-  catch(error){signal.throwIfAborted();await finish("failed");return new TaskParked();}
+  catch(error){
+   signal.throwIfAborted();
+   const diagnostic=researchFailure("authorization",error);
+   await finish("failed",failed(diagnostic.reason==="request-failed"?{stage:"authorization",reason:"grant-unavailable"}:diagnostic,true));
+   return new TaskParked();
+  }
   try{await persist();}catch(error){await authority.revoke(entry.grant).catch(()=>{});throw error;}
  }
- if(!entry.grant){await finish("failed");return new TaskParked();}
+ if(!entry.grant){await finish("failed",failed({stage:"authorization",reason:"grant-unavailable"},true));return new TaskParked();}
  const grant=entry.grant;
- const projector=(searches:unknown,complete:boolean):RuntimeWebResearchResult=>({mode:proposal.mode,searches:webSearches(searches),complete});
- const options:DiscoveryA2AOptions={durable:entry,persist,park:async()=>{
+ const options:DiscoveryA2AOptions={durable:entry,persist,recovery,park:async()=>{
   await operations.reschedule(op.operationId,stepId,Math.min(Date.now()+500,deadline));throw new TaskParked();
  },authorizeReplay:()=>authority.canReplay?.(grant,op.operationId,dispatch.requestId)??Promise.resolve(false),
   onAccepted:async binding=>{await authority.bind(grant,binding.discoveryId);entry.binding=binding;await persist();},
   onCheckpoint:async binding=>{entry.binding=binding;await persist();},
   onEvent:async event=>{
    const result=event.sourceReadResult??event.sourceReadProgress??event.result;
-   if(result){saved.webResearch=projector(result.searches,false);await persist();}
+   const searches=result?.searches?.length?result.searches:event.searches?.length?event.searches:saved.webResearch?.searches;
+   if(searches||event.result)saved.webResearch=projectWebResult(proposal,{...result,searches},false);
+   const fact=workspaceDelegatedResearchProgress(op.operationId,dispatch.requestId,event.researchProgressFact,read?readProgressAreas:searchProgressAreas);
+   if(searches||event.result||fact)await persist(fact);
   }};
  try{
   const scope=readResearchRangeScope(input.scope);
@@ -224,9 +283,11 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
      scope:{filters,selection,caseId,citation,attachedScope},runtimeWebToolGrant:grant};
   const result=read?await readSourcesThroughA2A(dispatch.requestId,request as SourceReadInput,signal,()=>{},options)
    :await discoverThroughA2A(dispatch.requestId,request as DiscoveryBusinessInput,signal,()=>{},options);
-  const complete=entry.binding?.state==="TASK_STATE_COMPLETED"&&result.issues.length===0;
-  const evidence=projector(result.searches,complete);
-  saved.webResearch=evidence;saved.terminalStatus=complete?"complete":"failed";await persist();
+  const reachedTerminal=entry.binding?.state==="TASK_STATE_COMPLETED";
+  const material={...result,searches:result.searches.length?result.searches:saved.webResearch?.searches??[]};
+  const evidence=projectWebResult(proposal,material,reachedTerminal&&result.issues.length===0,
+   reachedTerminal?undefined:{stage:"delegation",reason:"request-failed"});
+  saved.webResearch=evidence;saved.terminalStatus=evidence.complete?"complete":"failed";await persist();
   await authority.revoke(grant);
   await finish(saved.terminalStatus,evidence,dispatch.requestId);
  }catch(error){
@@ -234,7 +295,8 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
   signal.throwIfAborted();
   if(error instanceof DiscoveryA2AError&&error.reason!=="RUNTIME_PERSISTENCE_FAILED"){
    await authority.revoke(grant).catch(()=>{});
-   await finish("failed",saved.webResearch);
+   const diagnostic=researchFailure("delegation",error);
+   await finish("failed",saved.webResearch?{...saved.webResearch,complete:false,diagnostic}:failed(diagnostic));
   }else await operations.reschedule(op.operationId,stepId,Math.min(Date.now()+1000,deadline)).catch(()=>{});
  }
  return new TaskParked();

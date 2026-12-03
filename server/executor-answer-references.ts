@@ -53,7 +53,7 @@ function referenceAt(result:DiscoveryResponse,number:number){
  const web=notes?.webSources?.[number-1];
  return web?{kind:"web" as const,title:web.title,url:web.url}:undefined;
 }
-function savedWebSource(result:DiscoveryResponse,reference:AnswerReference,exact?:{hit?:WebHit}):WebHit|undefined{
+function savedWebSource(result:DiscoveryResponse,reference:AnswerReference,exact?:{hit?:WebHit;verifiedRead:boolean}):WebHit|undefined{
  if(reference.kind!=="web")return;
  const url=webUrl(reference.url);
  if(!url)return;
@@ -67,8 +67,10 @@ function savedWebSource(result:DiscoveryResponse,reference:AnswerReference,exact
  if(!evidence?.excerpt)return;
  const {excerpt,stage,readAt,truncated}=evidence;
  const maxExcerpt=4000;
+ const readBy=hit?.readBy??(exact?.verifiedRead?"platform":retained?.readBy);
+ const version=hit?.version;
  return {title:reference.title,url:reference.url,snippet:"",pageExcerpt:excerpt.slice(0,maxExcerpt),previousRead:true,
-  ...(stage?{stage}:{}),...(readAt?{readAt}:{}),...(exact?.hit?.locatorResults?{locatorResults:exact.hit.locatorResults}:{}),
+  ...(readBy?{readBy}:{}),...(version?{version}:{}),...(stage?{stage}:{}),...(readAt?{readAt}:{}),...(exact?.hit?.locatorResults?{locatorResults:exact.hit.locatorResults}:{}),
   ...(truncated!==undefined||excerpt.length>maxExcerpt?{previousExcerptTruncated:truncated===true||excerpt.length>maxExcerpt}:{})};
 }
 
@@ -98,7 +100,7 @@ async function originalFact(db:PoolClient,conversationId:string,sourceRunId:stri
  if(fresh&&(!original||original.capability!=="research_web"||!isDeepStrictEqual(reference,fresh.reference)||
    !original.result?.searches.some(run=>run.hits.some(hit=>fresh.savedSource?isDeepStrictEqual(hit,fresh.savedSource):
      reference.kind==="web"&&hit.url===reference.url&&hit.title===reference.title&&!hasReadWebExcerpt(hit)))))return;
- const savedSource=savedWebSource(result,reference,fresh?{hit:fresh.savedSource}:undefined);
+ const savedSource=savedWebSource(result,reference,fresh?{hit:fresh.savedSource,verifiedRead:original?.capability==="research_web"&&original.status!=="cancelled"&&original.result?.mode==="read"&&original.result.searches.some(run=>(run.status==="done"||run.status==="partial")&&run.hits.some(hit=>isDeepStrictEqual(hit,fresh.savedSource)))}:undefined);
  return modelSafeValue({sourceRunId,sourceTurnId,number,citationNumber,reference,...(savedSource?{savedSource}:{}),...(originReceipt?{workspaceWebReceipt:originReceipt}:{}),...(version?{publishedVersion:version}:{}),
   ...(datasetMetadata?{datasetMetadata}:{}),
   ...(ownsBatch&&batch?.itemIds.includes(itemId)?{batch:{batchId:batch.batchId,

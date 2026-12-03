@@ -1,3 +1,4 @@
+import {taskObservationDeliveryView} from "./observation-delivery";
 import {userModelProfiles} from "./user-model-profiles";
 import {userModelProfileRoutes} from "./user-model-profile-routes";
 import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
@@ -180,6 +181,8 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
           const archive=await tasks.chat.workspaceDiscoveryArchive(task.id);
           return !archive||workspaceDiscovery.authorizeArchive(archive,JSON.parse(task.body).conversationId,req.get(workspaceDiscoveryAccessHeader));
         },
+        observationView:(task,result)=>taskObservationDeliveryView(tasks,task,result,
+          async()=>!!await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id))),
         readInterrupt:id=>tasks.chat.agUiInterrupt(id),
         readWorkspaceTool:id=>tasks.chat.agUiWorkspaceRecord(id),
         readCataloguePresentation:tasks.cataloguePresentation.read,

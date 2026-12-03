@@ -2,6 +2,7 @@ import type {DeepSeekTools} from "../src/domain/deepseek-tools";
 import {deepSeekSearch, deepSeekFetch, DeepSeekRequestError} from "./deepseek-web";
 import {pagesToRead} from "./fetch-pages";
 import type { SearchQuery, SearchRun, WebHit } from "../src/domain/types";
+import {researchFailure} from "./research-receipt-projection";
 import {searchBing, searchDataCite, searchDuckDuckGo} from "./web-search-leaves";
 import type {DiscoveryWebTools} from "./discovery-web-tools";
 import type {KeywordSearchProvider} from "./web-tool-contract";
@@ -81,7 +82,10 @@ export async function searchSources(queries:SearchQuery[],signal:AbortSignal,upd
       const requestSignal=AbortSignal.any([signal,AbortSignal.timeout(timeout)]);
       Object.assign(row,await work(requestSignal));
       row.status="done";
-    }catch(error){signal.throwIfAborted();row.status="failed";row.error=failure(error);}
+    }catch(error){
+      signal.throwIfAborted();row.status="failed";row.error=failure(error);
+      row.diagnostic=researchFailure(engine==="PDF 原文"||engine==="原站读取"||engine==="DeepSeek Fetch"?"source-read":"search",error);
+    }
     row.elapsedMs=Date.now()-start;publish();return row.hits.length;
   }
   // Independent keyword groups run together; each group's fallback remains sequential.
@@ -106,7 +110,7 @@ export async function searchSources(queries:SearchQuery[],signal:AbortSignal,upd
     try{
       const result=await nativeSearch(missing,signal);
       signal.throwIfAborted();row.hits=result.hits;row.query=result.queries.join("；") || row.query;row.status="done";
-    }catch(error){signal.throwIfAborted();row.status="failed";row.error=failure(error);}
+    }catch(error){signal.throwIfAborted();row.status="failed";row.error=failure(error);row.diagnostic=researchFailure("search",error);}
     row.elapsedMs=Date.now()-start;publish();
   }
   if(options.readPages===false)return runs;

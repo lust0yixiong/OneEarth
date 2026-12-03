@@ -60,14 +60,14 @@ export function discoveryWebTools(runtimeUrl:string|undefined, delegation:Delega
           if (receipt?.state === "failed" && typeof receipt.error?.message === "string") {
             if (operation.kind === "fetch" && operation.provider === "DeepSeek Fetch")
               throw new DeepSeekRequestError(receipt.error.message,receipt.error.stopBatch === true,receipt.error.status);
-            throw Error(receipt.error.message);
+            throw Object.assign(Error(receipt.error.message),{code:receipt.error.code,status:receipt.error.status});
           }
           throw Error(invalidReceipt);
         }
       } else if (response) {
         await response.body?.cancel().catch(()=>{});
         if (response.status !== 202 && response.status !== 425)
-          throw Error("运行时公开网络工具不可用（HTTP " + response.status + "）。");
+          throw Object.assign(Error("运行时公开网络工具不可用（HTTP " + response.status + "）。"),{status:response.status});
       }
       await delay(wait,undefined,{signal:requestSignal}).catch(()=>requestSignal.throwIfAborted());
       wait=Math.min(wait+100,500);

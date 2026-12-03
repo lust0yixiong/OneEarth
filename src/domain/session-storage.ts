@@ -1,7 +1,10 @@
+import {observationRestrictedMessage,observationRestrictedQuestion} from "./observation-delivery";
+import {readOneEarthAgUiInterruptRecord} from "./native-ag-ui";
+import {loadResearchRecord,readArchivedChatTrace} from "./runtime-client";
 import {mergeTaskLifecycle} from "./task-lifecycle-client";
 import {mergeNativeRunProcess} from "./native-summary-client";
 import {workspaceReceiptAdvances} from "./published-raster-observation";
-import type { Message,RunTrace,WebHit } from "./types";
+import type { AnswerReference,Message,RunTrace,WebHit } from "./types";
 import type { WorkspaceSnapshot } from "./store";
 import {readResearchRangeScope,type ResearchRange} from "./research-range";
 import {mergeWorkspaceActionEffects} from "./workspace-action-effect";
@@ -97,6 +100,50 @@ function canAttachTrace(message:Message,source:{id:string;replyTo?:string;text:s
     message.id===source.id && message.replyTo===source.replyTo && message.text===source.text;
 }
 
+function protectedReference(ref:AnswerReference){
+  return ref.kind==="asset"&&(ref.evidenceLevel==="observation-file"||!!ref.observationEvidence||ref.id.startsWith("observation:"));
+}
+
+function protectedScope(scope:Message["attachedScope"]){
+  return !!scope?.some(item=>item.kind==="observation"||item.kind==="reference"&&protectedReference(item.reference));
+}
+function hasProtectedObservation(message:Message){
+  if(message.observationView)return true;
+  if(message.role==="user")return protectedScope(message.attachedScope);
+  const refs=[...(message.answerNotes?.references??[]),...(message.answerReferenceFacts??[]).map(fact=>fact.reference)];
+  return refs.some(protectedReference);
+}
+function observationPlaceholder(message:Message):Message{
+  const {id,role,time,replyTo,chatMessage,taskLifecycle,failed}=message;
+  return {id,role,time,replyTo,chatMessage,taskLifecycle,failed,text:role==="user"?observationRestrictedQuestion:observationRestrictedMessage,
+    observationView:"restricted"};
+}
+
+export async function refreshObservationMessages(sessionId:string,messages:Message[],read=loadResearchRecord):Promise<Message[]>{
+  const protectedTurns=new Set(messages.filter(message=>message.role==="user"&&hasProtectedObservation(message)).map(message=>message.id));
+  const paired=new Map<string,{question?:string;restricted:boolean}>();
+  const checked=await Promise.all(messages.map(async message=>{
+    if(message.role!=="assistant"||(!hasProtectedObservation(message)&&!protectedTurns.has(message.replyTo??"")))return message;
+    const hidden=observationPlaceholder(message);
+    const saved=await read(message.id).catch(()=>undefined);
+    const authorized=saved?.id===message.id&&saved.conversationId===sessionId&&saved.turnId===message.replyTo&&saved.result.observationView==="authorized";
+    if(message.replyTo&&!paired.get(message.replyTo)?.restricted)paired.set(message.replyTo,
+      authorized?{question:saved.question,restricted:false}:{restricted:true});
+    if(!authorized)return hidden;
+    const reply=saved.result,nativeInterrupt=readOneEarthAgUiInterruptRecord(saved.interrupt,saved.id);
+    return {...hidden,text:reply.message,observationView:"authorized" as const,answerNotes:reply.answerNotes,
+      answerReferenceFacts:reply.answerReferenceFacts,runTrace:readArchivedChatTrace(saved,saved,reply.message),nativeInterrupt,
+      clarification:reply.clarification,clarificationPrompt:reply.clarificationPrompt};
+  }));
+  return checked.map(message=>{
+    if(message.role!=="user")return message;
+    const view=paired.get(message.id);
+    if(view?.restricted||!view&&protectedTurns.has(message.id))return observationPlaceholder(message);
+    if(view?.question!==undefined)return {...message,text:view.question,observationView:"authorized"};
+    return message;
+  });
+}
+
 export function mergeMessages(existing: Message[], incoming: Message[]) {
   const messages = new Map(existing.map(message => [message.id, message]));
   let changed = false;
@@ -104,6 +151,11 @@ export function mergeMessages(existing: Message[], incoming: Message[]) {
     const previous = messages.get(message.id);
     const receipt=matchingWorkspaceReceipt(message);
     const prior=previous && matchingWorkspaceReceipt(previous);
+    if(previous&&message.observationView&&previous.role===message.role&&previous.replyTo===message.replyTo){
+      messages.set(message.id,message);
+      changed=true;
+      continue;
+    }
     const cataloguePresentation=mergeCataloguePresentation(previous?.cataloguePresentation,message.cataloguePresentation);
     const workspaceEffects=mergeWorkspaceActionEffects(previous?.workspaceEffects,message.workspaceEffects);
     if (!previous || (previous.failed && !message.failed) ||
@@ -124,12 +176,32 @@ export function mergeMessages(existing: Message[], incoming: Message[]) {
       }
     }
   }
+  for(const message of messages.values()){
+    if(message.role!=="assistant"||message.observationView!=="restricted"||!message.replyTo)continue;
+    const question=messages.get(message.replyTo);
+    if(question?.role!=="user")continue;
+    const hidden=observationPlaceholder(question);
+    if(question.observationView==="restricted"&&question.text===hidden.text&&Object.keys(question).every(key=>Object.hasOwn(hidden,key)))continue;
+    messages.set(question.id,hidden);
+    changed=true;
+  }
   return changed ? [...messages.values()].sort((a, b) => a.time - b.time || a.id.localeCompare(b.id)) : existing;
 }
 export async function sessionSummaries(): Promise<SessionSummary[]> {
   const db = await database();
-  const rows: SessionSummary[] = await result(db.transaction("sessions").objectStore("sessions").getAll());
-  return rows.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  const tx=db.transaction(["sessions","messages"]);
+  const rows:SessionSummary[]=await result(tx.objectStore("sessions").getAll());
+  const messages=tx.objectStore("messages").index("session");
+  const summaries=await Promise.all(rows.map(async row=>{
+    if(!row.firstQuestion||row.firstQuestion===observationRestrictedQuestion)return row;
+    const stored=await result(messages.getAll(row.id));
+    const history=stored.map(item=>item.message as Message);
+    const protectedTurns=new Set(history.filter(item=>item.role==="assistant"&&hasProtectedObservation(item)).map(item=>item.replyTo));
+    const protectedTitle=history.some(item=>item.role==="user"&&item.text.slice(0,100)===row.firstQuestion&&
+      (hasProtectedObservation(item)||protectedTurns.has(item.id)));
+    return protectedTitle?{...row,title:observationRestrictedQuestion,firstQuestion:observationRestrictedQuestion}:row;
+  }));
+  return summaries.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
 function messagesIn(tx: IDBTransaction, id: string): Promise<Message[]> {
   return result(tx.objectStore("messages").index("session").getAll(id)).then((rows) =>
@@ -138,12 +210,18 @@ function messagesIn(tx: IDBTransaction, id: string): Promise<Message[]> {
 }
 export async function sessionMessages(id: string) {
   const db = await database();
-  return messagesIn(db.transaction("messages"), id);
+  const messages=await messagesIn(db.transaction("messages"), id);
+  return refreshObservationMessages(id,messages);
 }
 export async function readSessionMessage(sessionId: string, id: string): Promise<Message | null> {
   const db = await database();
   const row = await result(db.transaction("messages").objectStore("messages").get([sessionId, id]));
-  return row?.message || null;
+  const message:Message|undefined=row?.message;
+  if(!message)return null;
+  if(message.role==="user")return (await sessionMessages(sessionId)).find(item=>item.id===id)??null;
+  const parent=message.replyTo&&!hasProtectedObservation(message)?
+    await result(db.transaction("messages").objectStore("messages").get([sessionId,message.replyTo])):undefined;
+  return (await refreshObservationMessages(sessionId,[message,...(parent?.message?[parent.message as Message]:[])]))[0]??null;
 }
 export async function readSession(id: string): Promise<SessionRecord | null> {
   const db = await database();
@@ -153,7 +231,8 @@ export async function readSession(id: string): Promise<SessionRecord | null> {
     result(workspaces.get(id)), messagesIn(tx, id), result(workspaces.get(["research-range",id])),
   ]);
   const legacyResearchRange=researchRange && readResearchRangeScope(researchRange.scope) ? researchRange as ResearchRange : null;
-  return workspace ? {workspace,messages,legacyResearchRange} : null;
+  if(!workspace)return null;
+  return {workspace,messages:await refreshObservationMessages(id,messages),legacyResearchRange};
 }
 
 // Each message has its own primary key. Two tabs can commit to the same
@@ -172,9 +251,35 @@ export async function writeSession(
     if (migrate && old) return;
     written = true;
     if (workspace) tx.objectStore("workspaces").put(workspace, id);
+    const protectedTurns=new Set(messages.filter(message=>message.role==="assistant"&&hasProtectedObservation(message)).map(message=>message.replyTo));
+    const firstUser=messages.find(message=>message.role==="user");
+    const firstQuestion=old?.firstQuestion||firstUser?.text.slice(0,100);
+    const summary={id,firstQuestion,title:firstQuestion||title||old?.title||"新对话",updatedAt:Date.now()};
+    const hideTitle=(message:Message)=>{
+      const excerpt=message.text.slice(0,100);
+      if(excerpt!==summary.firstQuestion&&excerpt!==summary.title)return;
+      summary.title=observationRestrictedQuestion;
+      summary.firstQuestion=observationRestrictedQuestion;
+      summaries.put(summary);
+    };
+    summaries.put(summary);
     for (const message of messages) {
       const records=tx.objectStore("messages");
       const row={session:id,id:message.id,message};
+      if(hasProtectedObservation(message)||message.role==="user"&&protectedTurns.has(message.id)){
+        records.put({...row,message:observationPlaceholder(message)});
+        if(message.role==="user")hideTitle(message);
+        else if(message.replyTo){
+          const question=records.get([id,message.replyTo]);
+          question.onsuccess=()=>{
+            const cached:Message|undefined=question.result?.message;
+            if(cached?.role!=="user")return;
+            records.put({session:id,id:cached.id,message:observationPlaceholder(cached)});
+            hideTitle(cached);
+          };
+        }
+        continue;
+      }
       if(!message.nativeInterrupt && !message.workspaceEffect && !message.workspaceEffects &&
         message.taskLifecycle?.runtimePhase?.phase!=="cancelled" && message.taskLifecycle?.runtimePhase?.phase!=="complete"){
         records.put(row);
@@ -200,8 +305,7 @@ export async function writeSession(
       };
     }
     if (migrate) for (const key of workspace?.saved || []) tx.objectStore("favorites").put(true, key);
-    const firstQuestion = old?.firstQuestion || messages.find((m) => m.role === "user")?.text.slice(0, 100);
-    summaries.put({ id, firstQuestion, title: firstQuestion || title || old?.title || "新对话", updatedAt: Date.now() });
+
   };
   await completed(tx);
   return written;
@@ -268,7 +372,7 @@ export async function saveChatDelivery(session:string,delivery:ChatDelivery,acce
   // Keep archive access when the delivery is cleared, outside the saved transcript.
   if(accessKey)store.put(accessKey,operationArchiveKey(delivery.id));
   const metadata:ChatOperationRun={runId:delivery.id,conversationId:session,turnId:delivery.attempt.userMessageId,
-    query:delivery.attempt.query.slice(0,800),created:Date.now()};
+    query:protectedScope(delivery.attempt.context.attachedScope)?observationRestrictedQuestion:delivery.attempt.query.slice(0,800),created:Date.now()};
   const old=store.get(operationRunKey(delivery.id));
   old.onsuccess=()=>store.put(operationRun(old.result)??metadata,operationRunKey(delivery.id));
   const index=store.get(operationRunIndex(session));
@@ -302,13 +406,16 @@ export async function confirmChatOperationRunAccess(runId:string){
 /** Navigation handles only: callers must still authorize each GET with the saved run key. */
 export async function savedChatOperationRuns(session:string,knownRuns:string[]=[]):Promise<ChatOperationRunHandle[]>{
   const db=await database();
-  const saved=await result<unknown>(db.transaction("workspaces").objectStore("workspaces").get(operationRunIndex(session)));
+  const tx=db.transaction(["workspaces","messages"]);
+  const [saved,history]=await Promise.all([result<unknown>(tx.objectStore("workspaces").get(operationRunIndex(session))),messagesIn(tx,session)]);
+  const protectedTurns=new Set(history.filter(message=>message.role==="user"&&hasProtectedObservation(message)).map(message=>message.id));
+  const protectedRuns=new Set(history.filter(message=>message.role==="assistant"&&hasProtectedObservation(message)).map(message=>message.id));
   const ids=[...new Set([...(Array.isArray(saved)?saved:[]),...knownRuns])]
     .filter((id):id is string=>typeof id==="string"&&workspaceIdPattern.test(id));
   const handles=await Promise.all(ids.map(async runId=>{
     const [row,accessKey]=await Promise.all([readChatOperationRun(runId),readChatArchiveAccessKey(runId)]);
     if(!row||row.conversationId!==session||!accessKey)return;
-    return {...row,accessKey};
+    return {...row,accessKey,...(protectedRuns.has(runId)||protectedTurns.has(row.turnId)?{query:observationRestrictedQuestion}:{})};
   }));
   return handles.filter((row):row is ChatOperationRunHandle=>!!row).sort((a,b)=>b.created-a.created);
 }

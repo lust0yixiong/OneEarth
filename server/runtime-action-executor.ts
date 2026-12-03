@@ -1,4 +1,4 @@
-import {readResearchSummary} from "./research-summary";
+import {readResearchSummary,readResearchUpdate} from "./research-summary";
 import {TaskConflict} from "./task-store";
 import {ModelRequestNotSent} from "./model-request-delivery";
 import {createModelExecutor} from "./executor";
@@ -31,7 +31,15 @@ export function assertRuntimeActionPhase(decision:RuntimeActionDecision){
 }
 export type RuntimeReceiptRead={kind:"read_receipts";references:Array<{phase:number;operationIds:string[]}>};
 export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
-export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{allowResearchSummary=false,readHandoff}:{allowResearchSummary?:boolean;readHandoff?:(value:Record<string,unknown>)=>ExecutorLoopAnswer}={}):RuntimeActionDecision{
+type AnswerReaders={
+ allowResearchSummary?:boolean;
+ allowResearchUpdate?:boolean;
+ readAnswerEvidence?:(answer:ExecutorLoopAnswer,evidence:unknown)=>ExecutorLoopAnswer;
+ readHandoff?:(value:Record<string,unknown>)=>ExecutorLoopAnswer;
+};
+export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{
+ allowResearchSummary=false,allowResearchUpdate=false,readAnswerEvidence,readHandoff,
+}:AnswerReaders={}):RuntimeActionDecision{
  let parsed;
  try{parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
  catch{invalidDecision("invalid-json");}
@@ -44,14 +52,18 @@ export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allo
  }
  if(parsed?.kind!=="operations"){
   if(parsed?.kind!=="answer"&&parsed?.kind!=="clarify")invalidDecision("invalid-shape","decision-kind");
-  if(allowResearchSummary&&parsed.kind==="answer"&&Object.hasOwn(parsed,"researchSummary")){
-   const {researchSummary,...answer}=parsed;
-   if(Object.keys(answer).some(key=>key!=="kind"&&key!=="message"))invalidDecision("invalid-shape","answer-fields");
+  if(parsed.kind==="answer"&&(allowResearchSummary||allowResearchUpdate||readAnswerEvidence)){
+   const fields=["kind","message",...(allowResearchSummary?["researchSummary"]:[]),
+    ...(allowResearchUpdate?["researchUpdate"]:[]),...(readAnswerEvidence?["evidence"]:[])];
+   if(Object.keys(parsed).some(key=>!fields.includes(key)))invalidDecision("invalid-shape","answer-fields");
    let decision:ExecutorLoopAnswer;
-   try{decision=executorAnswer(answer.message);}
+   try{decision=executorAnswer(parsed.message);}
    catch{invalidDecision("invalid-shape","answer-message");}
-   const summary=readResearchSummary(researchSummary);
-   return summary?{...decision,researchSummary:summary}:decision;
+   const summary=allowResearchSummary?readResearchSummary(parsed.researchSummary):undefined;
+   const update=allowResearchUpdate?readResearchUpdate(parsed.researchUpdate):undefined;
+   if(summary)decision.researchSummary=summary;
+   if(update)decision.researchUpdate=update;
+   return readAnswerEvidence&&Object.hasOwn(parsed,"evidence")?readAnswerEvidence(decision,parsed.evidence):decision;
   }
   try{return readProductExecutorDecision(raw) as ExecutorLoopAnswer|ExecutorLoopClarification;}
   catch{

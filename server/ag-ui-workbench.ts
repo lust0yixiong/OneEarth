@@ -1,3 +1,5 @@
+import {agUiObservationDelivery} from "./ag-ui-observation-delivery";
+import {protectedObservationDelivery} from "./observation-delivery";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import type {ChatModel} from "../src/domain/chat-model";
 import {assertRuntimeFreshAdmissionOpen,RuntimeFreshAdmissionPaused} from "./runtime-fresh-admission";
@@ -54,7 +56,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
   const enqueue=(write:()=>Promise<unknown>)=>{pending=pending.then(async()=>{if(!persistFailed)await write();}).catch(()=>{persistFailed=true;controller.abort();});};
   const done=(async()=>{
    try{
-    const outcome=await requestPerformance.run(timings,()=>modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>publicAnswerContext.run(authorizedFlashApi(body.config)?{onText:delta=>enqueue(async()=>{
+    const outcome=await requestPerformance.run(timings,()=>modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>publicAnswerContext.run(authorizedFlashApi(body.config)&&!protectedObservationDelivery(body)?{onText:delta=>enqueue(async()=>{
      if(!await chat.appendAgUiText(id,delta))throw Error("公开正文未被原运行采纳。");
     })}:undefined,()=>{
      if(prepared.kind==="research")return Promise.resolve({kind:"research" as const,checkpoint:prepared.checkpoint});
@@ -90,18 +92,23 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
   })().catch(()=>console.error("OneEarth AG-UI could not persist the original run ending")).finally(()=>active.delete(id));
   active.set(id,{controller,done});
  }
- async function stream(id:string,res:Response){
+ async function stream(id:string,res:Response,body:RuntimeTurnInput,checkpoint?:Payload){
   let cursor=0,closed=false,lastWrite=Date.now();const controller=new AbortController();
   const close=()=>{closed=true;controller.abort();};res.once("close",close);
+  const project=agUiObservationDelivery(id,body,checkpoint,async event=>{
+   if(closed)return;
+   if(!res.write("data: "+JSON.stringify(event)+"\n\n")){
+    await new Promise<void>(resolve=>{const done=()=>{res.off("drain",done);res.off("close",done);resolve();};res.once("drain",done);res.once("close",done);});
+   }
+   lastWrite=Date.now();
+  });
   res.status(200).set({"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-store","X-Accel-Buffering":"no"});res.flushHeaders();
   try{while(!closed){
    const events=await chat.agUiEvents(id,cursor);
    for(const {seq,event} of events){
     if(closed)return;
-    if(!res.write("data: "+JSON.stringify(event)+"\n\n")){
-     await new Promise<void>(resolve=>{const done=()=>{res.off("drain",done);res.off("close",done);resolve();};res.once("drain",done);res.once("close",done);});
-    }
-    lastWrite=Date.now();cursor=seq;if(event.type==="RUN_FINISHED"||event.type==="RUN_ERROR"){res.end();return;}
+    await project(event);
+    cursor=seq;if(event.type==="RUN_FINISHED"||event.type==="RUN_ERROR"){res.end();return;}
    }
    if(!closed&&Date.now()-lastWrite>=10000){res.write(": keep-alive\n\n");lastWrite=Date.now();}
    if(!events.length&&!closed)await delay(40,undefined,{signal:controller.signal});
@@ -181,7 +188,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
     const admitted=await chat.admit(id,body,4,{...agUiAdmission,workspaceTool:false},undefined,txAdmission,referenceAuthority);
     if(!admitted){res.status(429).set("Retry-After","2").json({error:"前台正在处理其他运行。"});return;}
     if(!admitted.started){res.status(409).set("Location","/api/tasks/"+id).json({error:"该运行已受理，请只读原状态与归档。",code:"RUN_ALREADY_ACCEPTED"});return;}
-    await stream(id,res);return;
+    await stream(id,res,body);return;
    }
    if((decoded.research||decoded.researchAction)&&!workspaceResearch){
     res.status(503).json({error:"会话研究范围暂时无法读取。",code:"WORKSPACE_STATE_UNAVAILABLE"});return;
@@ -218,15 +225,20 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    if(resume?.operation&&!body.serverRuntimeAction&&resume.status==="resolved"&&(prepared.kind!=="research"||prepared.checkpoint!==undefined)){
     res.status(409).json({error:"原发现操作无法按保存的条件续行。",code:"OPERATION_RESUME_UNAVAILABLE"});return;
    }
+   const checkpoint=prepared.kind==="research"&&"checkpoint" in prepared?prepared.checkpoint:undefined;
+   const observationAuthority=protectedObservationDelivery(body,undefined,checkpoint)&&validWorkspaceDiscoveryKey(operationKey)?
+    {accessHash:executorAccessHash(operationKey),sources:[],parentRunId:agUiAdmission.previousTaskId}:undefined;
    const admitted=await chat.admit(id,{...body,...(observation?{serverCaseObservation:observation}:{}),
-    ...(layerObservation?{serverLayerObservation:layerObservation}:{})},4,agUiAdmission,reference,undefined,cancellationAuthority??(prepared.kind==="foreground"?prepared.executorAuthority:undefined),"legacyExecutorBudget" in prepared?prepared.legacyExecutorBudget:undefined);
+    ...(layerObservation?{serverLayerObservation:layerObservation}:{})},4,agUiAdmission,reference,undefined,
+    cancellationAuthority??(prepared.kind==="foreground"?prepared.executorAuthority:undefined)??observationAuthority,
+    "legacyExecutorBudget" in prepared?prepared.legacyExecutorBudget:undefined);
    if(!admitted){res.status(429).set("Retry-After","2").json({error:"前台正在处理其他运行。"});return;}
    if(!admitted.started){res.status(409).set("Location","/api/tasks/"+id).json({error:"该运行已受理，请只读原状态与归档。",code:"RUN_ALREADY_ACCEPTED"});return;}
    if(!resume?.operation){
     if(resume?.status==="cancelled")await tasks.finish(id,"cancelled",{error:"研究者明确放弃原追问。",code:"cancelled"});
     else start(id,prepared,body,decoded.pageHash);
    }
-   await stream(id,res);
+   await stream(id,res,body,checkpoint);
   }catch(error){
    if(res.headersSent){res.destroy();return;}
    if(error instanceof AgUiWorkspacePendingError){res.status(409).json({error:error.message,code:"WORKSPACE_TOOL_RESULTS_REQUIRED",pendingToolCallIds:error.pendingToolCallIds});return;}

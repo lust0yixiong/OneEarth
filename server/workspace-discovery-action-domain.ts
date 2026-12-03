@@ -6,6 +6,7 @@ import {modelSafeText} from "./model-context-safety";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
 import {TaskConflict} from "./task-store";
 import {researchEvidenceAuthority} from "./research-evidence";
+import {discoveryRecoveryPolicy} from "./discovery-delegation-recovery";
 
 /** Keep a refined proposal if its explicit channel authority is unchanged. Otherwise
  * use the exact original question, so the discovery service can enforce its own policy. */
@@ -28,9 +29,10 @@ export const discoveryActionDomain:RuntimeActionDomain={capabilities:["find_mate
  if(a.capability!=="find_materials"||!workspaceDiscoveryQuery(a.query)||modelSafeText(a.query)!==a.query)throw new TaskConflict("资料问题无效。");
  assertPublicAnswerSafe(a.query);
  const delegationQuery=c.body&&authorizedDiscoveryDelegationQuery(c.body.query,a.query);
+ const recovery=discoveryRecoveryPolicy(c.executorBinding?.adapter.revision);
  const now=Date.now(),expiresAt=now+180000;
  return {kind:"discover-materials",input:{actionId:c.actionId,query:a.query,researchRevision:c.frozen.researchRevision,...(c.frozen.scope!==undefined?{scope:c.frozen.scope}:{}),
-  ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{})},
+  ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(recovery?{discoveryRecovery:recovery}:{})},
  checkpoint:{stepId:c.stepId,phase:"discover",expiresAt},wait:{stepId:c.stepId,kind:"service",request:{capability:"discover-materials"},expiresAt},wakeAt:now};
  },receipt(op){
  if(!["complete","failed","cancelled"].includes(op.status))return;

@@ -62,13 +62,19 @@ function registryGrant(match:Record<string,unknown>,registeredFile:string):Obser
 export async function observationArtifact(
   check: ObservationReadTarget, registry=process.env.ONEEARTH_SKILL_REGISTRY, requireModelGrant=false,
 ): Promise<ObservationArtifact|undefined> {
+  return (await observationArtifactGrants([check],registry,requireModelGrant))[0];
+}
+
+export async function observationArtifactGrants(checks:readonly ObservationReadTarget[],registry=process.env.ONEEARTH_SKILL_REGISTRY,requireModelGrant=false){
   const current=await loadRegistry(registry);
-  if(!current)return;
-  const matches=current.entries.filter(e=>e.id===check.artifactId&&e.version===check.version);
-  if(matches.length!==1)return;
-  const entry=matches[0];
-  if((requireModelGrant&&entry.modelVisible!==true)||!Array.isArray(entry.variables)||!entry.variables.includes(check.variable))return;
-  return registryGrant(entry,current.file);
+  return checks.map(check=>{
+    if(!current)return;
+    const matches=current.entries.filter(e=>e.id===check.artifactId&&e.version===check.version);
+    if(matches.length!==1)return;
+    const entry=matches[0];
+    if((requireModelGrant&&entry.modelVisible!==true)||!Array.isArray(entry.variables)||!entry.variables.includes(check.variable))return;
+    return registryGrant(entry,current.file);
+  });
 }
 
 /** Title and variable names are operator-approved metadata; raw values are never opened here. */

@@ -12,6 +12,8 @@ import {taskStatusRoutes,TaskParked,type Payload} from "./task-store";
 import {createRuntimeStep} from "./runtime-step";
 import {runtimeActionCheckpointKind} from "./runtime-action-session";
 import {runtimeTaskLease} from "./runtime-task-lease";
+import {projectAgUiOperationResearchProgress} from "./ag-ui-run-progress";
+import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {readResearchProgressState} from "../src/domain/native-agui-research-progress";
 import {nativeAgUiStepLabels} from "../src/domain/native-agui-progress";
@@ -195,6 +197,69 @@ test("native HTTP streams only persisted lifecycle steps across park, recovery a
  ]);
  const terminalSnapshot=cancelled.stream.frames.filter(frame=>frame.type==="STATE_SNAPSHOT").at(-1);
  assert.deepEqual(readResearchProgressState(terminalSnapshot?.snapshot,cancelled.id),cancelledProgress);
+ // Cancelling one independent operation leaves the active run and the other
+ // operations alone. Bulk cancellation lets an in-flight worker finish its
+ // own projection before the parent acquires the AG-UI row.
+ const oldSlots=process.env.ONEEARTH_RUNTIME_STEP_CONCURRENCY;
+ process.env.ONEEARTH_RUNTIME_STEP_CONCURRENCY="4";
+ t.after(()=>{
+  if(oldSlots===undefined)delete process.env.ONEEARTH_RUNTIME_STEP_CONCURRENCY;
+  else process.env.ONEEARTH_RUNTIME_STEP_CONCURRENCY=oldSlots;
+ });
+ const scoped=await begin();await queued(scoped);await claim(scoped.id);
+ const [independentId,firstDependentId,lastDependentId]=[randomUUID(),randomUUID(),randomUUID()].sort();
+ async function researchOperation(operationId:string,kind:string,independent=false){
+  await tasks.operations.create({operationId,conversationId:scoped.threadId,runId:scoped.id,turnId:scoped.turnId,kind,
+   input:independent?{executorCancelScope:"independent"}:{}});
+  return claim(operationId);
+ }
+ const independent=await researchOperation(independentId,"discover-materials",true);
+ const dependent=await researchOperation(firstDependentId,"research-web");
+ const lastDependent=await researchOperation(lastDependentId,"research-web");
+ const channel=(operationId:string,id:string,area:ResearchProgressFact["area"])=>workspaceDelegatedResearchProgress(
+  operationId,"mock-original-delegate",{id,area,status:"running"},new Set([area]))!;
+ const literature=channel(independentId,"literature","literature"),haina=channel(independentId,"haina","haina");
+ const web=channel(firstDependentId,"web","web"),reading=channel(lastDependentId,"reading","reading");
+ const saveFact=(operation:typeof independent,fact:ResearchProgressFact)=>runtimeTaskLease.run(operation.lease,
+  ()=>tasks.saveStep!(operation.id,{fixture:true},{researchProgressFact:fact}));
+ for(const [operation,fact] of [[independent,literature],[independent,haina],[dependent,web],[lastDependent,reading]] as const)
+  assert.equal(await saveFact(operation,fact),true);
+ assert.equal(await saveFact(independent,{...haina,status:"done",count:2}),true);
+ assert.equal(await tasks.operations.cancel(independentId),true);
+ assert.equal(await tasks.operations.cancel(independentId),false);
+ assert.equal(await saveFact(independent,{...literature,status:"done",count:4}),false);
+ const single=(await getProgress(scoped.id)).researchProgress;
+ assert.equal(single.revision,6);
+ assert.deepEqual(single.actions.map(({area,status,count}:ResearchProgressFact)=>[area,status,count]),[
+  ["literature","failed",undefined],["haina","done",2],["web","running",undefined],["reading","running",undefined],
+ ]);
+ assert.equal((await tasks.get(scoped.id))?.status,"running");
+
+ const workerLocked=latch(),releaseWorker=latch();
+ let workerPid:number|undefined;
+ const worker=tasks.operations.transaction(async tx=>{
+  assert.equal((await tasks.operations.readInTransaction(tx,lastDependentId,true))?.status,"running");
+  workerPid=(await tx.query<{pid:number}>("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+  workerLocked.resolve();
+  await releaseWorker.promise;
+  await projectAgUiOperationResearchProgress(tx,lastDependentId,{...reading,status:"done",count:1});
+ });
+ await workerLocked.promise;
+ const wholeRun=tasks.finish(scoped.id,"cancelled",{code:"cancelled"});
+ try{
+  await until(async()=>(await db.query<{waiting:boolean}>(
+   "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS waiting",[workerPid])).rows[0].waiting);
+ }finally{releaseWorker.resolve();}
+ assert.deepEqual(await Promise.all([worker,wholeRun]),[undefined,true]);
+ await scoped.stream.done;assertBalanced(scoped.stream.frames);
+ assert.deepEqual(scoped.stream.frames.at(-1).outcome,{type:"cancelled"});
+ const bulk=(await getProgress(scoped.id)).researchProgress;
+ assert.equal(bulk.revision,8);
+ assert.deepEqual(bulk.actions.map(({area,status,count}:ResearchProgressFact)=>[area,status,count]),[
+  ["literature","failed",undefined],["haina","done",2],["web","failed",undefined],["reading","done",1],
+ ]);
+ assert.deepEqual((await tasks.operations.listForRun(scoped.id)).map(op=>op.status),["cancelled","cancelled","cancelled"]);
+ assert.deepEqual(readResearchProgressState(scoped.stream.frames.filter(frame=>frame.type==="STATE_SNAPSHOT").at(-1)?.snapshot,scoped.id),bulk);
  // The old early-interruption branch has no checkpoint to resume. Its exact
  // failed business update must also close the native stream in that transaction.
  const interrupted=await begin("no-checkpoint");await queued(interrupted);await claim(interrupted.id);await until(()=>interrupted.stream.frames.at(-1)?.stepName==="research-executing");await db.query("UPDATE runtime_tasks SET lease_until=0 WHERE id=$1",[interrupted.id]);await other.recoverInterrupted();await Promise.race([interrupted.stream.done,delay(1500).then(()=>assert.fail("failed original native stream remained open"))]);assertBalanced(interrupted.stream.frames);assert.equal(interrupted.stream.frames.at(-1).type,"RUN_ERROR");assert.equal(interrupted.stream.frames.at(-1).code,"worker_interrupted");assert.equal((await tasks.get(interrupted.id))?.status,"failed");assert.equal((await tasks.terminal(interrupted.id))?.code,"worker_interrupted");const ended=(await tasks.chat.agUiEvents(interrupted.id)).length;await other.recoverInterrupted();assert.equal((await tasks.chat.agUiEvents(interrupted.id)).length,ended);

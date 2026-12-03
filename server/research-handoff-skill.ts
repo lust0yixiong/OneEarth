@@ -1,5 +1,8 @@
 import {executorAnswer} from "./product-executor";
-import {readResearchSummary} from "./research-summary";
+import type {ExecutorLoopAnswer} from "./executor-loop-contract";
+import {handoffLiteral} from "./research-handoff-answer";
+import {invalidResearchEvidence,readResearchEvidence,researchDecisionObject,researchDecisionText,type projectResearchEvidence} from "./research-handoff-evidence";
+import {readResearchSummary,readResearchUpdate} from "./research-summary";
 import type {CatalogueFacts} from "./runtime-catalogue-facts";
 import {RuntimeActionDecisionInvalid} from "./runtime-action-executor";
 
@@ -31,4 +34,68 @@ export function readResearchHandoff(value:Record<string,unknown>,facts:Catalogue
  const summary=readResearchSummary(value.researchSummary);
  if(summary)answer.researchSummary=summary;
  return answer;
+}
+
+export const researchHandoffV10Example=JSON.stringify({kind:"handoff",message:"已明确取件范围，还需核对原件。",firstAction:{
+ purpose:"确认原件报告的变量和时段",work:"向发布方索取该版本的数据字典及覆盖说明。",deliverable:"数据字典和版本说明",
+ readyWhen:"原件说明中的变量和时间范围覆盖研究条件",gaps:["该版原件尚未取得"],evidence:[]}});
+
+export const researchHandoffV10Skill=`
+按本轮问题选择技能。方法追问可直接 answer，先给判断，再说明成立条件。只有实证判断需要补证时才使用获准工具；提议时说明要核实的对象、条件和预期材料。先定位发布方、研究对象与产品版本，再核原文字段或已读文件字段。需要比较时明确双方单位、对象和适用的时空尺度，固定可比条件，考虑至少一种能产生同样结果的替代解释。先核指标定义和方向再给判据。每条候选按当前用途核适用性，必要时明确排除理由。相关、聚类稳定或单一对照能推出的结论须限在该对照的范围内。
+需要交接或决定如何开工时用 kind="handoff"，顶层含 message、firstAction，可附 researchUpdate。message 先答当前问题，说明可用材料及其边界。firstAction 含 purpose（第一步要验证的事）、work（具体操作）、deliverable（预期产物）、readyWhen（取得什么即可继续）、gaps（关键缺口字符串数组，0 至 6 项）、evidence（0 至 6 项证据用途）。从实际取得的材料出发给出今天可执行的一步。适用材料缺失时 evidence 可以为空，work 明确应向谁、为哪版、取什么原件或核什么字段。已有目录时可用已核目录标记，数量用 [[目录统计]]。
+researchEvidence 是本阶段可核证据索引。按其中 ref 选 evidence，每项只写 {ref,use,level}，use 是该证据对判断或操作的具体作用。level="locator" 是定位或取件，目录、搜索摘要和摘要页均可作线索；level="context" 用于背景或目录记录本身；level="observed" 要求实际读取。后两种需要区分原记录和科学推断。凡声称读到具体原文或文件字段，必须在 evidence 加 level="observed" 及 witness：网页和 PDF 用 {quote,locator?}，quote 从指定原件已保留节选逐字复制，locator 仅逐字取自此条索引已读位置的 {kind,value}；用已核观测字段时写 {field,value}，逐字或逐值复制已核回执。没有实际读到则改为清楚说明缺口。搜索索引、目录或历史回答不能证明具体原文。正文答复也可用可选 evidence，以上证据写法相同，通用方法无需附证据。
+普通答复用 {"kind":"answer","message":"面向用户的答复"}。有值得沿用、补充或撤回的研究判断时可附 researchUpdate。authorized.researchContext 是已交付分支的记录，用户最新更正和已核原件优先。可提出 {changes:[{kind:"upsert",category:"goal"|"constraint"|"finding"|"exclusion"|"open-question",text,anchor:{from:"answer"|"user",quote},replaces?,dependsOn?}]} 或撤回 {kind:"retract",target,anchor}。target、replaces、dependsOn 来自已给出的记录 ID；quote 是正文或本轮用户原话中唯一、独立、带研究对象的逐字短句，text 与 quote 均复制同一完整句，保留否定、条件、对象和句末标点。只有目标与约束的增补可以用用户原话，其他新增判断须落在可交付正文。记录排除理由与尚缺原件。简单追问可以省略 researchUpdate。勿把私有文件数据、内部编号或权限写入研究记录。
+交接格式示例：
+`+researchHandoffV10Example;
+
+type EvidenceRecords=ReturnType<typeof projectResearchEvidence>["records"];
+
+// Evidence content is copied from receipts. Keep literal brackets out of the
+// catalogue marker grammar while retaining their display in Markdown.
+const evidenceLiteral=(text:string)=>handoffLiteral(text).replace(/[［］【】()（）]/gu,char=>`&#${char.charCodeAt(0)};`);
+const webEvidenceLink=(url:string,title:string)=>`[${title}](${url.replace(/[()|\[\]]/gu,ch=>"%"+ch.charCodeAt(0).toString(16))})`;
+
+function formatEvidence(rows:ReturnType<typeof readResearchEvidence>){
+ return rows.map(({use,entry})=>{
+  const {witness,level}=use;
+  const title=evidenceLiteral(entry.title);
+  const named=entry.url&&!entry.citationNumber?webEvidenceLink(entry.url,title):title;
+  const source=entry.catalogueRef?`[[来源:${entry.catalogueRef}]]`:named+
+   (entry.version?`（版本 ${evidenceLiteral(entry.version)}）`:"")+
+   (entry.citationNumber?`〔${entry.citationNumber}〕`:"");
+  const type=level==="observed"?"已读依据":level==="context"?"背景依据":"取件线索";
+  const detail=witness&&"quote" in witness?
+   (witness.locator?`（${{page:"页",section:"章节",table:"表",figure:"图",equation:"公式"}[witness.locator.kind]} ${evidenceLiteral(witness.locator.value)}）`:"")+
+   `“${evidenceLiteral(witness.quote).replace(/\s+/gu," ")}”`:
+   witness?`（${evidenceLiteral(witness.field)} = ${evidenceLiteral(String(witness.value))}）`:"";
+  return `- ${type} · ${source}${detail}。${use.use.replace(/\s+/gu," ")}`;
+ });
+}
+
+export function attachResearchEvidence(answer:ExecutorLoopAnswer,evidence:unknown,records:EvidenceRecords):ExecutorLoopAnswer{
+ const rows=readResearchEvidence(evidence,records);
+ if(!rows.length)return answer;
+ const message=checkedResearchMessage([answer.message,"**证据和用途**\n"+formatEvidence(rows).join("\n")]);
+ return {...answer,message,researchEvidence:rows.map(row=>row.use)};
+}
+
+export function readResearchHandoffV10(value:Record<string,unknown>,records:EvidenceRecords):ExecutorLoopAnswer{
+ const step=value.firstAction;
+ if(Object.keys(value).some(key=>!["kind","message","researchUpdate","firstAction"].includes(key))||
+    !researchDecisionText(value.message,48_000)||!researchDecisionObject(step)||
+    Object.keys(step).some(key=>!["purpose","work","deliverable","readyWhen","gaps","evidence"].includes(key))||
+    !researchDecisionText(step.purpose,1200)||!researchDecisionText(step.work,2400)||
+    !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400)||
+    !Array.isArray(step.gaps)||step.gaps.length>6||!step.gaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence();
+ const rows=readResearchEvidence(step.evidence,records);
+ const parts=[value.message,"**首步目的**　"+step.purpose,"**先做什么**　"+step.work];
+ if(rows.length)parts.push("**证据和用途**\n"+formatEvidence(rows).join("\n"));
+ if(step.gaps.length)parts.push("**尚待取得或核对**\n"+step.gaps.map(gap=>"- "+gap.trim().replace(/\s+/gu," ")).join("\n"));
+ parts.push("**应交付**　"+step.deliverable,"**继续条件**　"+step.readyWhen);
+ const researchUpdate=readResearchUpdate(value.researchUpdate);
+ return {kind:"answer",message:checkedResearchMessage(parts),...(researchUpdate?{researchUpdate}:{}),...(rows.length?{researchEvidence:rows.map(row=>row.use)}:{})};
+}
+
+function checkedResearchMessage(parts:string[]){
+ try{return executorAnswer(parts.join("\n\n")).message;}catch{return invalidResearchEvidence();}
 }

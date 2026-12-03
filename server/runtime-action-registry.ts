@@ -10,7 +10,9 @@ import {flashActionCapabilities,runtimeActionFlashExecutor,runtimeActionAdapterR
 import {originalResearchEvidenceInstructions,runtimeResearchEvidenceInstructions} from "./runtime-research-evidence-instructions";
 import {buildRuntimeActionPublicInput,type RuntimeActionPublicInput} from "./runtime-action-public-input";
 import {renderEvidenceHandoff,renderResearchHandoff,researchHandoffInstructions} from "./research-handoff-answer";
-import {readResearchHandoff,researchHandoffSkill} from "./research-handoff-skill";
+import {attachResearchEvidence,readResearchHandoff,readResearchHandoffV10,researchHandoffSkill,researchHandoffV10Skill,researchHandoffV10Example} from "./research-handoff-skill";
+import {projectResearchEvidence} from "./research-handoff-evidence";
+import {assertModelContextSafe} from "./model-context-safety";
 import {createModelExecutor} from "./executor";
 import {authorizedFlashApi} from "./flash-api";
 import {runtimeModelCredentialIssue} from "./model-service";
@@ -39,7 +41,8 @@ function stripAnswerHeader(message:string){
 const dialogueRevision="flash-structured.v6";
 const correctionRevision="flash-structured.v7";
 const evidenceRevision="flash-structured.v8";
-const currentFlashRevision="flash-structured.v9";
+const handoffRevision="flash-structured.v9";
+const currentFlashRevision="flash-structured.v10";
 const decisionFormatRules=`
 整份输出使用一个完整 JSON 对象，只选择一种 kind。需要查资料时直接返回获准的 operations，待结果到达再回答。简短追问只写与判断有关的已知和未知；搜集目录后的交接优先列出会改变下一步的数据及入口，需要逐项清单时再列明其余条目。
 科学判断要经得起一个反例：同一个现象如果也能由另一种机制产生，写明仍需如何区分。具体算法的工作机制、年份或适用条件要能定位到对应版本的材料。当前证据只支持一般原理时，给出一般判断和下一步可核实的条件。`;
@@ -49,8 +52,10 @@ const decisionCorrectionInstructions=`
 {"kind":"clarify","message":"要比较的是哪两个版本？"}
 {"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"本轮实际需要的公开材料"}}]}
 {"kind":"read_receipts","references":[{"phase":0,"operationIds":["00000000-0000-4000-8000-000000000001"]}]}`;
-const handoffCorrectionInstructions=decisionCorrectionInstructions.replace("下面四种格式任选其一","下面五种格式任选其一")+
+const handoffCorrectionBase=decisionCorrectionInstructions.replace("下面四种格式任选其一","下面五种格式任选其一");
+const handoffCorrectionInstructions=handoffCorrectionBase+
  '\n{"kind":"handoff","message":"按现有证据可开始准备","firstAction":{"sources":[],"work":"向原发布方索取未取得的原表","deliverable":"字段表","readyWhen":"确认所需的单元和年份能对应"}}';
+const researchHandoffV10Correction=handoffCorrectionBase+"\n"+researchHandoffV10Example;
 const researchDialogueContract=`
 请作为持续参与本项研究的同事作答。根据本句要解决的问题选择直接回答、回查资料、比较或交接。用户改了条件时，指出哪项原判断随之改变，沿用仍然成立的约束。用户明确改做另一项研究时，另写新目标的笔记，剔除旧主题的判断；普通插问可以直接作答。authorized.researchMemory 是同分支先前答复的研究笔记，只供理解；给出来源、数字或实测结论仍须核原材料。发现冲突以最新用户更正和实际证据为准。
 简短确认先用一两句话直接作答，只补充会改变判断的依据或缺口。比较时围绕用户指定对象和维度；要求交接时归纳可用材料、已排除项及原因、关键缺口和可执行的下一步。把篇幅留给这次的问题。用户可见的正文使用来源名称和可理解的证据，不写执行器协议、内部批次编号或工具名。
@@ -82,7 +87,7 @@ JSON 动作由应用审核，无需调用供应商工具。提出动作或读回
 export const runtimeActionRegistrySchema="ALTER TABLE runtime_action_calls ADD COLUMN IF NOT EXISTS metadata jsonb;";
 export function flashRuntimeActionAdapters(transport?:typeof import("node:https").request,catalog=loadRuntimeModelCatalog()):RuntimeActionAdapter[]{
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
- const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,currentFlashRevision].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
+ const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,currentFlashRevision].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
  const requires:ModelRequirements={protocol:"responses",capability:"structured-text"};
  const lookup=(choice:ChatModel)=>configuredModelFor(catalog,"oneearth",choice);
@@ -93,11 +98,12 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
   return {model:target.modelId,providerMode:"structured-responses",modelServiceId:target.modelServiceId,modelRevision:target.revision};
  };
  return [{capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
-  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,currentFlashRevision].map(revision=>({capabilities:capabilities(revision),
+  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,currentFlashRevision].map(revision=>({capabilities:capabilities(revision),
    ...(revision===currentFlashRevision?{selection:{executorId:"oneearth" as const,requires}}:{}),
    accepts:(choice:ChatModel)=>revision===currentFlashRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
    available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
-   const handoff=revision===currentFlashRevision;
+   const research=revision===currentFlashRevision;
+   const handoff=research||revision===handoffRevision;
    const grounded=handoff||revision===evidenceRevision;
    const render=handoff?renderEvidenceHandoff:renderResearchHandoff;
    const correctable=grounded||revision===correctionRevision;
@@ -105,17 +111,20 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const acceptsMarkdown=dialogue || revision==="flash-structured.v5";
    const extended=acceptsMarkdown || revision==="flash-structured.v4";
    const instructions=acceptsMarkdown ? runtimeDecisionAuthority+"\n"+runtimeDecisionCapabilities : runtimeActionInstructions;
-   const decisionContract=dialogue ? researchDialogueContract+"\n可用动作的格式示例："+flashActionExamplesAndRules : acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
+   const decisionContract=research?flashActionExamplesAndRules:dialogue ? researchDialogueContract+"\n可用动作的格式示例："+flashActionExamplesAndRules : acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
    const researchInstructions=acceptsMarkdown ? runtimeResearchEvidenceInstructions : originalResearchEvidenceInstructions;
    const receiptRequest=acceptsMarkdown ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
-   let prompt:string,publicInput:RuntimeActionPublicInput;
+   let prompt:string,publicInput:RuntimeActionPublicInput,evidence:ReturnType<typeof projectResearchEvidence>|undefined;
    try{
     publicInput=buildRuntimeActionPublicInput(input);
+    if(research)evidence=projectResearchEvidence(publicInput);
     const currentRules=correctable
-     ?decisionFormatRules+(input.decisionCorrection?(handoff?handoffCorrectionInstructions:decisionCorrectionInstructions):""):"";
-    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded?researchHandoffInstructions:"")+(handoff?researchHandoffSkill:"")+
+     ?decisionFormatRules+(input.decisionCorrection?(research?researchHandoffV10Correction:handoff?handoffCorrectionInstructions:decisionCorrectionInstructions):""):"";
+    const serialized=JSON.stringify(evidence?{...publicInput,researchEvidence:evidence.prompt}:publicInput);
+    if(evidence)assertModelContextSafe(serialized);
+    prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded?researchHandoffInstructions:"")+(research?researchHandoffV10Skill:handoff?researchHandoffSkill:"")+
      "\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
-     "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+JSON.stringify(publicInput);
+     "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。\nONEEARTH_EXECUTOR_INPUT\n"+serialized;
    }
    catch{throw new ModelRequestNotSent("input","runtime-action-public-input");}
    const config=input.binding.config,target=config.modelServiceId?lookup(config):undefined;
@@ -135,7 +144,14 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
      catch{throw new RuntimeActionDecisionInvalid("执行器返回的正文为空或超出限制。","invalid-shape","answer-message");}
     }
    }
-   const decision=readRuntimeActionDecision(raw,true,extended,{allowResearchSummary:dialogue,...(handoff?{readHandoff:value=>readResearchHandoff(value,publicInput.catalogueFacts)}:{})});
+   const evidenceRecords=evidence?.records;
+   const researchDecision=evidenceRecords?{
+    allowResearchUpdate:true,
+    readAnswerEvidence:(answer:Parameters<typeof attachResearchEvidence>[0],value:unknown)=>attachResearchEvidence(answer,value,evidenceRecords),
+    readHandoff:(value:Record<string,unknown>)=>readResearchHandoffV10(value,evidenceRecords),
+   }:undefined;
+   const decision=readRuntimeActionDecision(raw,true,extended,{allowResearchSummary:dialogue&&!research,
+    ...(researchDecision??(handoff?{readHandoff:value=>readResearchHandoff(value,publicInput.catalogueFacts)}:{}))});
    if(dialogue&&decision.kind==="answer"){
     decision.message=stripAnswerHeader(decision.message);
     if(grounded)return {decision:render(decision,publicInput.catalogueFacts)};

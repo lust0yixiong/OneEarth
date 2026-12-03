@@ -1,3 +1,4 @@
+import {observationRestrictedMessage} from "./observation-delivery";
 import {workspaceCollectionRevision} from "./workspace-collection-action";
 import {inheritOwnResearchInvalidations,sameMapRangeGuardRead,type ResearchRevisionIdentity,type RangePresentationInvalidation} from "./map-range-inheritance";
 import {sameNavigationView} from "./navigation-view";
@@ -618,7 +619,7 @@ function archivedChatMessages(saved:ResearchRecord,runTrace?:Message["runTrace"]
   return [
     {id:saved.turnId,role:"user",text:saved.question,time:saved.created,...(researchRange ? {attachedScope:[researchRange]} : {})},
     {id:saved.id,role:"assistant",text:reply.message,time:saved.updated,replyTo:saved.turnId,
-      chatMessage:true,...(proposed ? {historicalReply:true,
+      chatMessage:true,...(reply.observationView?{observationView:reply.observationView}:{}),...(proposed ? {historicalReply:true,
         activity:workspaceEffectActivity(saved.id,proposed,receipt?.state ?? "proposed",reply.message,workspaceReceiptDetail(receipt?.state),receipt)} : {}),
       workspaceEffect:effect,workspaceReceipt:receipt,verifiedWorkspaceCall:workspaceTool?.call,taskLifecycle:saved.taskLifecycle,
       ...(batch ? {candidates:{
@@ -2452,8 +2453,12 @@ function useWorkspaceValue(initialState: State) {
       let preserveMapPage=false;
       const complete = (message:string, extra:Partial<Message>) =>{
         const lifecycle=extra.taskLifecycle??entry.progress.taskLifecycle;
+        if(extra.observationView==="restricted"||canonicalResponse?.observationView==="restricted")
+          return add("assistant",observationRestrictedMessage,{id:delivery.id,replyTo:attempt.userMessageId,
+            chatMessage:true,taskLifecycle:lifecycle,observationView:"restricted"});
         const written=add("assistant",message,{taskLifecycle:entry.progress.taskLifecycle,
           researchProgress:entry.progress.researchProgress,...extra,chatMessage:true,
+          ...(canonicalResponse?.observationView?{observationView:canonicalResponse.observationView}:{}),
           ...(canonicalResponse?.catalogueResults?{catalogueResults:canonicalResponse.catalogueResults}:{}),
           ...(originalMapEffects.size?{workspaceEffects:[...originalMapEffects.values()].map(({command:_command,...fact})=>fact)}:{}),
           ...(!extra.failed && lifecycle?.runtimePhase?.phase!=="cancelled" ? {
@@ -3369,6 +3374,10 @@ function useWorkspaceValue(initialState: State) {
         },receipt);
       } catch (error) {
         if (!isCurrent()) return;
+        if(error instanceof ChatResponseError&&error.code==="OBSERVATION_VIEW_RESTRICTED"){
+          await complete(observationRestrictedMessage,{observationView:"restricted"});
+          return;
+        }
         const rangeSubmissionError=error instanceof ChatResponseError && error.code?.startsWith("WORKSPACE_");
         if(rangeSubmissionError)await refreshResearchRange();
         if(!isCurrent())return;

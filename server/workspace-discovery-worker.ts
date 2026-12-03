@@ -1,6 +1,8 @@
+import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {authorizedDiscoveryDelegationQuery} from "./workspace-discovery-action-domain";
-import {explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
+import {discoverySourceNames,explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
+import type {ResearchReceiptDiagnostic} from "../src/domain/research-receipt";
 import {createHash} from "node:crypto";
 import type {PoolClient} from "pg";
 import {toolsOff} from "../src/domain/deepseek-tools";
@@ -19,6 +21,8 @@ import {workspaceDiscoveryStepKind,type WorkspaceDiscoveryStepState} from "./run
 import type {RuntimeServices} from "./runtime-turn";
 import {TaskConflict,TaskParked} from "./task-store";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
+import {projectResearchChannels,researchFailure} from "./research-receipt-projection";
+import {unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
 
 const pollMs=1000, waitMs=5*60*1000;
 const completeState="TASK_STATE_COMPLETED";
@@ -30,6 +34,7 @@ const scopeLimitation="原研究范围的覆盖修订无法核实，未向发现
 const channelLimitation="无法核对原委托的发现渠道，未继续发送。";
 const sizeLimitation="发现材料超出本次操作的恢复记录上限，已保留可展示的部分。";
 const timeoutLimitation="在原操作等待期限内未取得完整发现结果。";
+const unknownSubmissionLimitation="原发现委托的受理结果尚未确认，已到等待期限。";
 
 type DiscoveryCheckpoint=WorkspaceDiscoveryStepState & {
   phase:"discover";
@@ -37,6 +42,8 @@ type DiscoveryCheckpoint=WorkspaceDiscoveryStepState & {
   deadline:number;
   validatedResult?:WorkspaceDiscoveryResult;
 };
+const discoveryProgressAreas:ReadonlySet<ResearchProgressFact["area"]>=new Set(["literature","haina","web"]);
+
 export type WorkspaceDiscoveryProjection=(db:PoolClient,runId:string,status:"complete"|"failed",result?:WorkspaceDiscoveryResult,operationId?:string)=>Promise<boolean>;
 
 type Item=WorkspaceDiscoveryResult["items"][number];
@@ -113,15 +120,16 @@ function catalogueFacts(title:string,level:WorkspaceDiscoveryCatalogue["level"],
   return evidence;
 }
 
-function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchResult,limited?:string):WorkspaceDiscoveryResult {
+function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchResult,limited?:string,diagnostic?:ResearchReceiptDiagnostic):WorkspaceDiscoveryResult {
   const items=new Map<string,Item>();
-  let truncated=false;
-  function add(item:Item|undefined){
-    if(!item)return;
+  const projectedCounts=new Map<string,number>();
+  let truncated=false,itemsTruncated=false;
+  function add(item:Item,channel:string){
     const identity=item.kind+":"+item.id;
     if(items.has(identity))return;
-    if(items.size>=24){truncated=true;return;}
+    if(items.size>=24){itemsTruncated=true;return;}
     items.set(identity,item);
+    projectedCounts.set(channel,(projectedCounts.get(channel)??0)+1);
   }
   for(const paper of material?.papers??[]){
     if(typeof paper?.id!=="string"||!paperId(paper.id))continue;
@@ -141,7 +149,8 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
         version:version==="未提供"?undefined:version,studyVariables:variables,
         resourceType:paper.need?.type,reportedCoverage:profile?.coverage,
       },profile);
-      add({...item,catalogue});
+      add({...item,catalogue},discoverySourceNames.paper);
+      if(catalogue.descriptionExcerpt)truncated=true;
     }
   }
   const hainaRecords=new Map((Array.isArray(material?.hainaRecords)?material.hainaRecords:[])
@@ -155,19 +164,30 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
       description:record?.description||dataset.description,version:record?.version||dataset.version,
       resourceType:dataset.type,reportedCoverage:dataset.profile?.coverage,
     },dataset.profile);
-    add({...item,catalogue});
+    add({...item,catalogue},discoverySourceNames.haina);
+    if(catalogue.descriptionExcerpt)truncated=true;
   }
-  const channels=(material?.sourceStatus??[]).flatMap(channel=>{
-    if(!channel||!["done","partial","failed","not_requested"].includes(channel.status)||
-      !Number.isSafeInteger(channel.count)||channel.count<0)return [];
-    const source=text(channel.source,100);
-    return source?[{source,status:channel.status,count:channel.count}]:[];
-  }).slice(0,8);
-  const requested=material?.sourceStatus.filter(channel=>channel?.status!=="not_requested")??[];
-  const complete=!limited&&!truncated&&!!requested.length&&requested.every(channel=>channel?.status==="done")&&!material?.issues.length&&
+  const channels=projectResearchChannels(material?.sourceStatus).map(channel=>{
+    const projectedCount=projectedCounts.get(channel.source)??0;
+    if(!Object.values(discoverySourceNames).some(source=>source===channel.source)||projectedCount>=channel.count)return channel;
+    truncated=true;
+    return {...channel,projectedCount,truncated:true as const};
+  });
+  if(material&&(material.clarification||material.questionCheck)&&!channels.length){
+    diagnostic??={stage:"planning",reason:"awaiting-input"};
+    for(const source of Object.values(discoverySourceNames))channels.push({source,status:"not_requested",count:0,diagnostic});
+  }
+  if(diagnostic?.stage==="scope"){
+    for(const source of Object.values(discoverySourceNames))if(!channels.some(channel=>channel.source===source))
+      channels.push({source,status:"not_requested",count:0,diagnostic});
+  }
+  const requested=channels.filter(channel=>channel.status!=="not_requested");
+  const complete=!limited&&!itemsTruncated&&!!requested.length&&requested.every(channel=>channel.status==="done")&&!material?.issues.length&&
     !material?.clarification&&!material?.questionCheck&&!material?.searches.some(search=>!!search?.hits?.length);
-  const result=readWorkspaceDiscoveryResult({batchId:operation.operationId,query,items:[...items.values()],complete,...(channels.length?{channels}:{}),
-    ...(!complete?{limitation:limited??(truncated?"本次记录保留了前 24 项资料。":partialLimitation)}:{})});
+  const result=readWorkspaceDiscoveryResult({batchId:operation.operationId,query,items:[...items.values()],complete,receiptVersion:1,
+    ...(channels.length?{channels}:{}),...(diagnostic?{diagnostic}:{}),
+    ...(truncated||itemsTruncated||channels.some(channel=>channel.truncated)?{truncated:true}:{}),
+    ...(!complete?{limitation:limited??(itemsTruncated?"本次记录保留了前 24 项资料。":partialLimitation)}:{})});
   if(!result)throw Error("发现资料未通过公共结果校验。");
   return result;
 }
@@ -179,22 +199,23 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
   if((operation.input.executorSessionId||operation.input.runtimeActionIdentity)&&!await operations.transaction(db=>lockVerifiedActionInTransaction(db,operation)))return new TaskParked();
   const operationId=operation.operationId;
   const checkpoint=operation.checkpoint;
+  const recovery=operation.input.discoveryRecovery==="lookup-only"?"lookup-only":undefined;
   const stepId=typeof checkpoint?.stepId==="string"?checkpoint.stepId:undefined;
   const query=workspaceDiscoveryQuery(operation.input.query);
   const finish=(status:"complete"|"failed",result?:WorkspaceDiscoveryResult,dispatch?:{stepId:string;requestId:string;owner?:string},
-    binding?:DiscoveryBinding)=>operations.transaction(async db=>{
+    binding?:DiscoveryBinding,unconfirmed?:ReturnType<typeof unconfirmedDiscoverySubmission>)=>operations.transaction(async db=>{
     signal.throwIfAborted();
     if(dispatch){
       const receipt=await operations.receiptInTransaction(db,{operationId,stepId:dispatch.stepId,kind:"service",
         ...(dispatch.owner!==undefined?{owner:dispatch.owner}:{}),requestId:dispatch.requestId,receiptId:dispatch.requestId,
-        payload:{...(binding?{binding}:{}),...(result?{batchId:result.batchId}:{})}}, {requireLease:true});
+        payload:{...(binding?{binding}:{}),...(result?{batchId:result.batchId,channels:result.channels,diagnostic:result.diagnostic,truncated:result.truncated}:{})}}, {requireLease:true});
       if(receipt.status!=="accepted"&&receipt.status!=="late")return;
       if(receipt.status==="late"){
         status="failed";
-        if(result)result={...result,complete:false,limitation:timeoutLimitation};
+        if(result)result={...result,complete:false,limitation:timeoutLimitation,diagnostic:{stage:"delegation",reason:"timeout"}};
       }
     }
-    await operations.finishInTransaction(db,operationId,status,result?{result}:undefined,async(tx,final)=>{
+    await operations.finishInTransaction(db,operationId,status,result?{result,...(unconfirmed?{unconfirmedDiscoverySubmission:unconfirmed}:{})}:undefined,async(tx,final)=>{
       if(final.activeRunId&&!(await project?.(tx,final.activeRunId,status,result,operationId)))throw Error("原发现答复未能归档。");
     });
   });
@@ -220,7 +241,11 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
     deadline=prior?.deadline??step.expiresAt??deadline;
     if(deadline<=Date.now()){
       const saved=readWorkspaceDiscoveryResult(prior?.validatedResult);
-      await finish("failed",saved?{...saved,complete:false,limitation:timeoutLimitation}:resultFor(operation,query,undefined,timeoutLimitation));
+      const unconfirmed=recovery==="lookup-only"?unconfirmedDiscoverySubmission(prior?.delegation):undefined;
+      const diagnostic={stage:"delegation",reason:unconfirmed?"outcome-unknown":"timeout"} as const;
+      const limitation=unconfirmed?unknownSubmissionLimitation:timeoutLimitation;
+      await finish("failed",saved?{...saved,complete:false,limitation,diagnostic}:resultFor(operation,query,undefined,limitation,diagnostic),
+        undefined,undefined,unconfirmed);
       return new TaskParked();
     }
     const dispatch=await operations.prepareDispatch(operationId,stepId);
@@ -232,14 +257,14 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
     try{delegationQuery=await discoveryDelegationQuery(operations,operation,query);}
     catch(error){
       if(!(error instanceof TaskConflict))throw error;
-      await finish("failed",resultFor(operation,query,undefined,channelLimitation));
+      await finish("failed",resultFor(operation,query,undefined,channelLimitation,{stage:"authorization",reason:"binding-mismatch"}));
       return new TaskParked();
     }
     const input:DiscoveryBusinessInput={query:modelSafeText(delegationQuery),history:[],references:[],currentDatasets:[],deepseekTools:toolsOff,
       scope:{filters,selection,caseId,citation,attachedScope}};
     const inputHash=createHash("sha256").update(JSON.stringify(input)).digest("hex");
     if(prior&&(prior.delegation?.messageId!==dispatch.requestId||prior.delegation.inputHash!==inputHash)){
-      await finish("failed",resultFor(operation,query,undefined,channelLimitation));
+      await finish("failed",resultFor(operation,query,undefined,channelLimitation,{stage:"delegation",reason:"binding-mismatch"}));
       return new TaskParked();
     }
     const saved:DiscoveryCheckpoint=prior??{kind:workspaceDiscoveryStepKind,phase:"discover",stepId,deadline,
@@ -247,15 +272,15 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
     const entry=saved.delegation;
     let lastAttempts=entry.submissionAttempts??0;
     let tooLarge=false;
-    const persist=async()=>{
+    const persist=async(fact?:ResearchProgressFact)=>{
       signal.throwIfAborted();
       if((entry.submissionAttempts??0)>lastAttempts){entry.submittedAt=Date.now();lastAttempts=entry.submissionAttempts!;}
       if(Buffer.byteLength(JSON.stringify(saved))>8*1024*1024){tooLarge=true;throw Error(sizeLimitation);}
-      if(!await tasks.saveStep?.(operationId,saved))throw Error("原发现操作已结束或失去执行所有权。");
+      if(!await tasks.saveStep?.(operationId,saved,fact?{researchProgressFact:fact}:undefined))throw Error("原发现操作已结束或失去执行所有权。");
     };
     if(!prior){
       if(scope&&(await readWorkspaceResearchCoverage(scope,coverage,signal,true)).status!=="ready"){
-        await finish("failed",resultFor(operation,query,undefined,scopeLimitation));
+        await finish("failed",resultFor(operation,query,undefined,scopeLimitation,{stage:"scope",reason:"scope-unverified"}));
         return new TaskParked();
       }
       await persist();
@@ -263,7 +288,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
     let material:DataSearchResult;
     try{
       material=await discoverThroughA2A(dispatch.requestId,input,signal,()=>{}, {
-        durable:entry,persist,park,authorizeReplay:async()=>{await persist();return true;},
+        durable:entry,persist,park,recovery,authorizeReplay:async()=>{await persist();return true;},
         onAccepted:async binding=>{entry.binding=binding;await persist();},
         onCheckpoint:async binding=>{entry.binding=binding;await persist();},
         onEvent:async event=>{
@@ -272,14 +297,16 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
             entry.result=event.result;
             saved.validatedResult=resultFor(operation,query,event.result,partialLimitation);
           }
-          await persist();
+          await persist(workspaceDelegatedResearchProgress(operationId,dispatch.requestId,event.researchProgressFact,discoveryProgressAreas));
         },
       });
     }catch(error){
       if(!tooLarge&&(!(error instanceof DiscoveryA2AError)||error.reason==="RUNTIME_PERSISTENCE_FAILED"))throw error;
       const savedResult=readWorkspaceDiscoveryResult(saved.validatedResult);
       const limitation=tooLarge?sizeLimitation:failedLimitation;
-      await finish("failed",savedResult?{...savedResult,complete:false,limitation}:resultFor(operation,query,undefined,limitation));
+      const diagnostic=tooLarge?{stage:"projection",reason:"receipt-limit"} as const:researchFailure("delegation",error);
+      await finish("failed",savedResult?{...savedResult,complete:false,limitation,diagnostic,...(tooLarge?{truncated:true}:{})}:
+        resultFor(operation,query,undefined,limitation,diagnostic));
       return new TaskParked();
     }
     const binding=entry.binding;

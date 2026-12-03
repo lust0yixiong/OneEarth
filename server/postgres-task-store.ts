@@ -1,3 +1,4 @@
+import {researchDeliverySchema} from "./runtime-research-context";
 import {runtimeActionRegistrySchema} from "./runtime-action-registry";
 import {nativeRuntimeActionSchema} from "./native-executors/checkpoint";
 import {workspaceCollectionSnapshotsSchema} from "./workspace-collection-snapshots";
@@ -15,6 +16,8 @@ import {chatSchema, claimClarificationAnswer, lockRuntimeSubmission, postgresCha
 import {cataloguePresentationSchema,postgresCataloguePresentation,type CataloguePresentationStore} from "./postgres-catalogue-presentation";
 import {cancelWorkspaceEffect,postgresWorkspaceEffects,workspaceEffectsSchema,type WorkspaceEffectsStore} from "./postgres-workspace-effects";
 import {postgresRuntimeOperations,runtimeOperationsSchema,runtimeOperationTransactions,type RuntimeOperationsStore,type RuntimeOperationBody} from "./runtime-operations";
+import {projectAgUiOperationResearchProgress} from "./ag-ui-run-progress";
+import {readResearchProgressFact} from "./research-progress";
 import {runtimeModelBudgetSchema} from "./runtime-model-budget";
 import {runtimeActionCheckpointKind} from "./runtime-action-session";
 
@@ -80,6 +83,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
             source_channel text, reference jsonb NOT NULL, PRIMARY KEY(task_id,ordinal)
           );`);
         await db.query(chatSchema);
+        await db.query(researchDeliverySchema);
         await db.query(cataloguePresentationSchema);
         await db.query(workspaceEffectsSchema);
         await db.query(conversationHistorySchema);
@@ -192,7 +196,10 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         if(retained)payload={...payload,result:retained};
       }
       if(namespace==="runtime"){
-        if(status==="cancelled"){await cancelWorkspaceEffect(db,id);await runtimeOperationTransactions.cancelForRunInTransaction(db,id,operation=>{const result=cancelledWorkspaceDiscoveryResult(operation);return result?{result}:undefined;});}
+        if(status==="cancelled"){
+          await runtimeOperationTransactions.cancelForRunInTransaction(db,id,operation=>{const result=cancelledWorkspaceDiscoveryResult(operation);return result?{result}:undefined;});
+          await cancelWorkspaceEffect(db,id);
+        }
         await finishAgUi(db,id,status,payload);
       }
       await write(db,id,{...payload,...(namespace==="runtime"?{runtimePhase:{phase:status}}:{})},now);
@@ -353,7 +360,11 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         await db.query("INSERT INTO runtime_steps VALUES($1,$2::jsonb,NULL) ON CONFLICT(id) DO UPDATE SET checkpoint=EXCLUDED.checkpoint",[id,JSON.stringify(checkpoint)]);
         const endedWait=isRuntimeActionDiscoveryWait(active.checkpoint)&&!isRuntimeActionDiscoveryWait(checkpoint);
         const progress=event??(endedWait?{runtimePhase:{phase:"resuming"}}:undefined);
-        if(progress)await write(db,id,progress);return true;
+        if(active.task_type==="operation"){
+          const fact=readResearchProgressFact(event?.researchProgressFact);
+          if(fact)await projectAgUiOperationResearchProgress(db,id,fact);
+        }else if(progress)await write(db,id,progress);
+        return true;
       });},
       async cancelStep(id:string,cancellation:Payload,event?:Payload){return transaction(async db=>{
         const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">>(`SELECT t.task_type FROM runtime_tasks t JOIN runtime_steps s ON t.id=s.id

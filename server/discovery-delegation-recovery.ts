@@ -1,6 +1,7 @@
 import {discoveryDelegationLookupPath,discoveryRequestFingerprint} from "./discovery-request-fingerprint";
 import {skillRequestKind,skillResultKind} from "./observation-check-contract";
 import {observationResearchKind} from "./observation-research-contract";
+import type {DurableDelegation} from "./runtime-step";
 
 export type DiscoverySubmissionIdentity = {
   messageId:string;
@@ -9,6 +10,20 @@ export type DiscoverySubmissionIdentity = {
   taskId?:string;
 };
 export type DiscoveryRecovery = {state:"accepted";taskId:string}|{state:"missing"}|{state:"unknown"};
+
+/** Fresh admissions use read-only recovery. Explicitly frozen historical
+ * adapters continue using their saved protocol when they admit later phases. */
+export function discoveryRecoveryPolicy(adapterRevision?:string){
+  return adapterRevision===undefined||adapterRevision==="flash-structured.v10"?"lookup-only" as const:undefined;
+}
+
+/** The original request can be audited after its checkpoint is removed.
+ * Retain the request fingerprint and identity without the tool grant or body. */
+export function unconfirmedDiscoverySubmission(entry:DurableDelegation|undefined){
+  if(!entry?.request||entry.binding||!entry.submitted&&!(entry.submissionAttempts&&entry.submissionAttempts>0))return;
+  const {kind,input,taskId}=entry.request;
+  return {messageId:entry.messageId,kind,fingerprint:discoveryRequestFingerprint(kind,input,taskId)};
+}
 
 /** Only the identified receiver can attest whether replay is safe. */
 export async function lookupDiscoveryDelegation(base:string,identity:DiscoverySubmissionIdentity,signal:AbortSignal,

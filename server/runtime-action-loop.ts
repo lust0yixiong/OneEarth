@@ -1,3 +1,4 @@
+import {branchResearchRevision} from "./research-summary";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {buildRuntimeWebTargets} from "./workspace-web-research";
@@ -48,7 +49,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
  metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown};state:string;admission_recovery_deadline:string|null};
-const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(binding.adapter.revision);
+const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7","flash-structured.v8","flash-structured.v9",branchResearchRevision].includes(binding.adapter.revision);
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
  if(call?.state!=="complete"||call.decision!==null||call.ready||call.error?.code!=="EXECUTOR_DECISION_INVALID")return;
@@ -270,7 +271,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...additional}));
 
  function catalogueReceiptsFor(binding:ExecutorBinding,context:RuntimeActionContext,phase:number,all:RuntimeOperation[],saved?:Call){
-  if(!["flash-structured.v8","flash-structured.v9"].includes(binding.adapter.revision))return;
+  if(!["flash-structured.v8","flash-structured.v9",branchResearchRevision].includes(binding.adapter.revision))return;
   // Absence on an existing call is the original empty snapshot. Check only its
   // members on replay, so late independent operations cannot change the input.
   const frozen=(saved?.input as AdditionalCallInput|undefined)?.catalogueReceipts;
@@ -523,11 +524,14 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const quotes=(body.context.attachedScope??[]).filter(item=>item.kind==="reference");
   const answerReferences=quotes.length||sources?.answerReferenceSources
    ?await operations.transaction(db=>bindAnswerReferences(db,body.conversationId,quotes,sources?.answerReferenceSources,sources?.discoveryRunReference)):[];
-  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,["flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(adapter.capabilities.identity.revision));
+  const revision=adapter.capabilities.identity.revision;
+  const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,
+   revision===branchResearchRevision?revision:["flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(revision));
   const datasets=await bindRuntimeDatasets((body.context.attachedScope??[]).filter(item=>item.kind==="dataset"),{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
    paperCitation:readRuntimePaperTableCitation(body.context.citation)});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),
-   ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{}),...(authorized.researchMemory?{researchMemory:authorized.researchMemory}:{})};
+   ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{}),...(authorized.researchMemory?{researchMemory:authorized.researchMemory}:{}),
+   ...(authorized.researchContext?{researchContext:authorized.researchContext}:{})};
   if(authorized.protectedObservationParent&&sources?.discoveryRunReference&&!adapter.capabilities.actions.includes("read_observation"))throw new AgUiInputError("当前执行器版本未注册受保护观测读据复用能力。",422,"EXECUTOR_OBSERVATION_HISTORY_UNSUPPORTED");
   const observationTargets=adapter.capabilities.actions.includes("read_observation")?await buildObservationTargets(body):{};
   const observationAuthorized=Object.keys(observationTargets).length>0;

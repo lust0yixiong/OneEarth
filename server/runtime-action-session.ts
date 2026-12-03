@@ -78,7 +78,7 @@ export async function admitRuntimeActionSession(db:PoolClient,id:string,body:Run
     if(!await operations.waitInTransaction(db,op.operationId,businessWait,row.preparation.checkpoint,{wakeAt:businessWait.kind==="browser"?businessWait.expiresAt:row.preparation.wakeAt,runId:id}))throw new TaskConflict("原确认操作无法继续。");
    }else if(resume.status==="resolved"){
     if(!await operations.rejectHumanInTransaction(db,op.operationId,step.stepId,id,{humanResponse:{status:"not-approved",answer:resume.payload,target:row.action,...(humanReview?{reason:"human-review",reviewOf:{interruptId:resume.interruptId,operationId:op.operationId,stepId:step.stepId}}:{})}}))throw new TaskConflict("原未批准回执无法保存。");
-   }else await operations.cancelInTransaction(db,op.operationId,{actionReceipt:{operationId:op.operationId,stepId:step.stepId,capability:row.action.capability,status:"cancelled"}});
+   }else await operations.cancelInTransaction(db,op.operationId,{actionReceipt:{operationId:op.operationId,stepId:step.stepId,capability:row.action.capability,status:"cancelled"}},{settleWithRun:true});
    if(humanReview){
     const siblings=(await db.query<{operation_id:string;action:unknown;confirmation:{kind:string}}>("SELECT operation_id,action,confirmation FROM runtime_action_admissions WHERE context#>>'{executorBinding,sessionId}'=$1 AND operation_id<>$2",[binding.sessionId,op.operationId])).rows;
     for(const sibling of siblings){
@@ -98,9 +98,10 @@ export async function admitRuntimeActionSession(db:PoolClient,id:string,body:Run
   const rows=await db.query<{operation_id:string}>("SELECT operation_id FROM runtime_action_admissions WHERE context#>>'{executorBinding,sessionId}'=$1",[binding.sessionId]);
   for(const row of rows.rows){const op=await operations.readInTransaction(db,row.operation_id);if(op&&op.input.executorCancelScope!=="independent"&&["queued","running"].includes(op.status))await operations.linkRunInTransaction(db,op.operationId,{runId:id,conversationId:body.conversationId,turnId:body.turnId});}
   if(resume.status==="cancelled"){
+   // Chat admission ends this run after reclaiming all of its operations.
    for(const row of rows.rows){const op=await operations.readInTransaction(db,row.operation_id,true);if(op&&op.input.executorCancelScope!=="independent"&&["queued","running"].includes(op.status)){
     const retained=op.kind==="discover-materials"?(await import("./workspace-discovery-cancellation")).cancelledWorkspaceDiscoveryResult(op):undefined;
-    await operations.cancelInTransaction(db,op.operationId,retained?{result:retained}:op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined));
+    await operations.cancelInTransaction(db,op.operationId,retained?{result:retained}:op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined),{settleWithRun:true});
    }}
   }
   if(resume.operation&&resume.status==="resolved"&&body.clarificationAnswer?.optionId==="approve"){

@@ -12,6 +12,7 @@ import type {HainaRecord} from "../src/domain/haina-record";
 import type {AnswerReference,QuestionCheck,QuestionDecision,SearchQuery,SearchRun,SearchFinding,ToolCall} from "../src/domain/types";
 import {validQuestionDecision} from "../src/domain/question-confirmation";
 import type {HainaCatalogStatus,HainaSearchResult} from "./haina-search";
+import type {ResearchReceiptChannel} from "../src/domain/research-receipt";
 import {validWindow,windowFilters,type UtcWindow} from "../src/domain/time-window";
 import {sourceIdentityInstructions} from "./source-identity";
 import {complementInput,complementPlan,type WebComplementInput,type WebComplementPlan} from "./web-complement";
@@ -48,7 +49,7 @@ export interface DataSearchResult {
   searches:SearchRun[];
   webChecks?:WebComplementPlan;
   issues:string[];
-  sourceStatus:{source:string;status:"done"|"partial"|"failed"|"not_requested";count:number;detail:string}[];
+  sourceStatus:Array<Pick<ResearchReceiptChannel,"source"|"status"|"count"|"truncated">&{detail:string}>;
 }
 
 /** A smaller evidence gap cannot reopen a fallback withheld for the original goal. */
@@ -360,14 +361,14 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
       papers:[],haina:[],searches:[],issues,sourceStatus};
   }
   deps.stage(decision?"按用户确认的问题检索相关依据":"沿用原问题检索相关依据");
-  async function search<T>(source:string,id:string,area:"literature"|"haina"|"web"|undefined,input:unknown,work:()=>Promise<T>|T,count:(value:T)=>number,issue:(value:T)=>string=()=>"",info:(value:T)=>unknown=()=>undefined,timedOut?:(value:T)=>boolean|undefined):Promise<T|undefined>{
+  async function search<T>(source:string,id:string,area:"literature"|"haina"|"web"|undefined,input:unknown,work:()=>Promise<T>|T,count:(value:T)=>number,issue:(value:T)=>string=()=>"",info:(value:T)=>unknown=()=>undefined,timedOut?:(value:T)=>boolean|undefined,cropped?:(value:T)=>boolean):Promise<T|undefined>{
     const call={id,kind:"tool" as const,name:source,input:JSON.stringify(input,null,2)};
     deps.report({...call,status:"running"});
     if(area)deps.progress?.({id,area,status:"running"});
     try{
       const value=await work(),detail=issue(value),n=count(value);
       const status=detail?(n>0?"partial":"failed"):"done";
-      sourceStatus.push({source,status,count:n,detail});
+      sourceStatus.push({source,status,count:n,detail,...(cropped?.(value)?{truncated:true}:{})});
       const progressStatus=status==="failed"&&timedOut?.(value)?"timeout":status;
       if(area)deps.progress?.({id,area,status:progressStatus,...(status==="done"||status==="partial"?{count:n}:{})});
       if(detail)issues.push(source+"："+detail);
@@ -427,7 +428,7 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
         : await deps.paper(plan.paper);
       paperFinding(result.records,!!result.incomplete.length);
       return result;
-    },r=>r.records.length,r=>r.incomplete.length?"未完成调用："+r.incomplete.join("、"):"",r=>({notices:r.notices,truncated:r.truncated}),r=>r.timedOut);
+    },r=>r.records.length,r=>r.incomplete.length?"未完成调用："+r.incomplete.join("、"):"",r=>({notices:r.notices,truncated:r.truncated}),r=>r.timedOut,r=>!!r.truncated);
   });
   const lookupHaina=()=>runSource("haina",()=>search(discoverySourceNames.haina,"source-haina","haina",plan.hainaQueries,async()=>{
     const result=await deps.haina(plan.hainaQueries);hainaFinding(result);return result;
@@ -485,7 +486,7 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
       if(!confirmedZero)blockedSources.set(source,"未请求：先行来源未确认零命中。");
       await tasks[source]();
       const receipt=receiptFor(source);
-      confirmedZero=receipt?.status==="done"&&receipt.count===0;
+      confirmedZero=receipt?.status==="done"&&receipt.count===0&&receipt.truncated!==true;
     }
   }else if(policy?.mode==="restricted"){
     for(const source of policy.sources)if(source!=="constellation")await tasks[source]();

@@ -261,10 +261,10 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
 
   async function cancelLocked(db:PoolClient,op:RuntimeOperation){
     const result=cancelledWorkspaceDiscoveryResult(op);
-    if(!await operations.cancelInTransaction(db,op.operationId,result?{result}:undefined))return false;
-    if(op.input.executorCycle===undefined&&op.activeRunId&&!(await projectRun?.(db,op.activeRunId,"cancelled",result)))
-      throw Error("原资料发现答复无法归档取消回执。");
-    return true;
+    return operations.cancelInTransaction(db,op.operationId,result?{result}:undefined,{project:async(tx,final)=>{
+      if(final.input.executorCycle===undefined&&final.activeRunId&&!(await projectRun?.(tx,final.activeRunId,"cancelled",result)))
+        throw Error("原资料发现答复无法归档取消回执。");
+    }});
   }
   return {
     admitInTransaction,admitExecutorTool,admitExecutorCycleTool,

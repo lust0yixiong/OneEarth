@@ -1,3 +1,4 @@
+import {observationDeliveryView} from "./observation-delivery";
 import {runtimeActionDigest,runtimeActionRequestDigest} from "./runtime-action-admission";
 import {readMapApplicationInTransaction,readControlApplicationInTransaction} from "./workspace-map-application";
 import {isDeepStrictEqual} from "node:util";
@@ -34,7 +35,7 @@ function stepFacts(op:RuntimeOperation,step:RuntimeOperationStep):Record<string,
  const raw=step.receipt?.payload??{};
  if(step.kind==="human")return safe({approved:raw.approved,runId:raw.runId,humanResponse:raw.humanResponse});
  if(step.kind==="browser")return safe(readWorkspaceEffectReceipt(raw)??{});
- if(op.kind==="discover-materials")return safe({batchId:raw.batchId});
+ if(op.kind==="discover-materials")return safe({batchId:raw.batchId,channels:raw.channels,diagnostic:raw.diagnostic,truncated:raw.truncated});
  if(op.kind==="research-web")return safe({webResearch:raw.webResearch});
  if(op.kind==="query-catalogue")return safe({catalogue:raw.catalogue,targetRef:raw.targetRef});
  if(op.kind==="workspace-research-range")return safe({workspaceResearchDecision:raw.workspaceResearchDecision,beforeRevision:raw.beforeRevision,beforeActionId:raw.beforeActionId,actionId:raw.actionId,operationId:raw.operationId,stepId:raw.stepId});
@@ -110,7 +111,7 @@ export function runtimeActionInventory(operations:RuntimeOperationsStore,admissi
    ops.push(op);
   }
   ops.sort((a,b)=>Number(a.input.executorCycle)-Number(b.input.executorCycle)||Number(a.input.executorCallOrder)-Number(b.input.executorCallOrder)||a.operationId.localeCompare(b.operationId));
-  return {conversationId:binding.conversationId,ops,admissions:new Map(rows.map(row=>[row.operation_id,row]))};
+  return {conversationId:binding.conversationId,body:allowed.body,ops,admissions:new Map(rows.map(row=>[row.operation_id,row]))};
  }
  async function view(db:PoolClient,op:RuntimeOperation,row:InventoryAdmission|undefined):Promise<RuntimeOperationInventoryItem>{
   const steps:RuntimeOperationInventoryStep[]=[];
@@ -141,12 +142,32 @@ export function runtimeActionInventory(operations:RuntimeOperationsStore,admissi
   return {operationId:op.operationId,conversationId:op.conversationId,runId:op.runId,turnId:op.turnId,accessRunId:op.runId??op.operationId,kind:op.kind,capability:(op.input.runtimeAction as {capability:RuntimeOperationInventoryItem["capability"]}).capability,status:op.status,
    phase:Number(op.input.executorCycle),callOrder:Number(op.input.executorCallOrder),...(transition?{researchTransition:transition}:{}),...(typeof frozen==="number"&&Number.isSafeInteger(frozen)&&frozen>=0?{frozenResearchRevision:frozen}:{}),...(typeof op.input.query==="string"?{query:safe(op.input.query)}:{}),steps,...(receipt?{receipt:safe(runtimeActionModelReceipt(receipt))}:{}),...(facts?{result:safe(facts)}:{})};
  }
+ function restrictedItem(item:RuntimeOperationInventoryItem):RuntimeOperationInventoryItem{
+  const {operationId,conversationId,runId,turnId,accessRunId,kind,capability,status,phase,callOrder}=item;
+  const steps=item.steps.map(({stepId,kind,state,ordinal,expiresAt})=>({stepId,kind,state,ordinal,expiresAt}));
+  return {operationId,conversationId,runId,turnId,accessRunId,kind,capability,status,phase,callOrder,steps};
+ }
+ async function restrictObservation(body:RuntimeTurnInput,items:RuntimeOperationInventoryItem[]){
+  const observationReceipts=items.flatMap(item=>item.receipt?.capability==="read_observation"?[item.receipt]:[]);
+  return await observationDeliveryView(body,{runtimeActionReceipts:observationReceipts})==="restricted";
+ }
  return {
  async list(runId:string,key:unknown){return operations.transaction(async db=>{
   const found=await members(db,runId,key);if(!found)return;
-  return {version:1 as const,runId,conversationId:found.conversationId,operations:found.ops.filter(op=>op.kind==="discover-materials").map(op=>({version:1,operationId:op.operationId,actionId:op.input.actionId,conversationId:op.conversationId,status:op.status,query:op.input.query,revision:op.input.researchRevision,...(readWorkspaceDiscoveryResult(op.result?.result)?{result:op.result!.result}:{})})),runtimeOperations:await Promise.all(found.ops.map(op=>view(db,op,found.admissions.get(op.operationId))))};
+  const items=await Promise.all(found.ops.map(op=>view(db,op,found.admissions.get(op.operationId))));
+  const restricted=await restrictObservation(found.body,items);
+  return {version:1 as const,runId,conversationId:found.conversationId,operations:restricted?[]:
+   found.ops.filter(op=>op.kind==="discover-materials").map(op=>({version:1,operationId:op.operationId,
+    actionId:op.input.actionId,conversationId:op.conversationId,status:op.status,query:op.input.query,
+    revision:op.input.researchRevision,...(readWorkspaceDiscoveryResult(op.result?.result)?{result:op.result!.result}:{})})),
+   runtimeOperations:restricted?items.map(restrictedItem):items};
  });},
- async read(runId:string,operationId:string,key:unknown){return operations.transaction(async db=>{const found=await members(db,runId,key),op=found?.ops.find(op=>op.operationId===operationId);return op?view(db,op,found!.admissions.get(op.operationId)):undefined;});},
+ async read(runId:string,operationId:string,key:unknown){return operations.transaction(async db=>{
+  const found=await members(db,runId,key),op=found?.ops.find(op=>op.operationId===operationId);
+  if(!found||!op)return;
+  const item=await view(db,op,found.admissions.get(op.operationId));
+  return await restrictObservation(found.body,[item])?restrictedItem(item):item;
+ });},
  async cancel(runId:string,operationId:string,key:unknown){return operations.transaction(async db=>{
   const found=await members(db,runId,key),member=found?.ops.find(op=>op.operationId===operationId);if(!member)return;
   const op=await operations.readInTransaction(db,member.operationId,true);if(!op)return;
@@ -154,7 +175,8 @@ export function runtimeActionInventory(operations:RuntimeOperationsStore,admissi
    const partial=cancelledWorkspaceDiscoveryResult(op);
    await operations.cancelInTransaction(db,op.operationId,partial?{result:partial}:op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined));
   }
-  return view(db,(await operations.readInTransaction(db,op.operationId))!,found!.admissions.get(op.operationId));
+  const item=await view(db,(await operations.readInTransaction(db,op.operationId))!,found!.admissions.get(op.operationId));
+  return await restrictObservation(found!.body,[item])?restrictedItem(item):item;
  });},
  };
 }

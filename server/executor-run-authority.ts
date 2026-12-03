@@ -9,7 +9,8 @@ import type {TaskStore,Task,Payload} from "./task-store";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
-import {readResearchSummary,type ResearchMemory} from "./research-summary";
+import {branchResearchRevision,readResearchSummary,type ResearchBranchContext,type ResearchMemory} from "./research-summary";
+import {projectResearchContext,researchDeliveryVersion,researchObservationHistory,safeResearchValue} from "./runtime-research-context";
 import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
 export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
@@ -19,7 +20,7 @@ type WorkspaceHistoryReceipt=Extract<RuntimeActionReceipt,{capability:"workspace
 type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:WorkspaceHistoryReceipt};
 type ExecutorHistoryEntry={role:"user"|"assistant";text:string};
 type HistoryTurn=Pick<import("./runtime-turn-handoff").RuntimeTurnInput,"conversationId"|"turnId"|"query"|"previousTaskId"|"serverExecutorInput"|"serverRuntimeAction">;
-export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:ExecutorHistoryEntry[];researchMemory?:ResearchMemory};
+export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:ExecutorHistoryEntry[];researchMemory?:ResearchMemory;researchContext?:ResearchBranchContext};
 export const executorAuthoritySchema=`
  CREATE TABLE IF NOT EXISTS runtime_executor_run_authority (
   run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,
@@ -66,12 +67,7 @@ export function executorSourceBinding(op:RuntimeOperation|undefined,conversation
 }
 
 /** A normal parent link is not a fresh grant to expose protected file facts. */
-export function protectedObservationHistory(body:any,result:any):boolean{
- return !!body?.serverExecutorInput?.selectedContext?.observationHistory?.length||!!body?.observationCheck||body?.context?.attachedScope?.some((item:any)=>item?.kind==="observation")||
-  !!result?.observationCheckResult||!!result?.observationCheck||
-  result?.runtimeActionReceipts?.some((receipt:any)=>receipt?.capability==="read_observation")||
-  result?.answerNotes?.references?.some((ref:any)=>ref?.evidenceLevel==="observation-file"||!!ref?.observationEvidence||typeof ref?.id==="string"&&ref.id.startsWith("observation:"));
-}
+export const protectedObservationHistory=researchObservationHistory;
 
 function sourceNotAuthorized():never{
  throw new AgUiInputError("不能核对所选原轮或资料的读取权限。请从同一会话的原档重新引用。",404,"EXECUTOR_SOURCE_NOT_AUTHORIZED");
@@ -117,9 +113,10 @@ async function earlierUserQuestions(operations:RuntimeOperationsStore,tasks:Task
  return (privateAt<0?history:history.slice(0,privateAt)).reverse();
 }
 
-type ResearchHistoryRow={id:string;turn_id:string;access_hash:string;depth:number;body:HistoryTurn;terminal:Payload|null;summary:unknown};
+type ResearchHistoryRow={id:string;turn_id:string;access_hash:string;parent_run_id:string|null;depth:number;
+ body:HistoryTurn;status:Task["status"];terminal:Payload|null;summary:unknown;delivery:Parameters<typeof projectResearchContext>[1]|null};
 
-async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:Task,body:HistoryTurn,parentRunId:string|null,hashes:string[]){
+async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:Task,body:HistoryTurn,parentRunId:string|null,hashes:string[],useBranchContext:boolean){
  // Match each recorded edge against the stored submission and terminal AG-UI
  // identity. Resume tasks may store their terminal payload in the worker log.
  const rows=await operations.transaction(async db=>(await db.query<ResearchHistoryRow>(`
@@ -139,12 +136,14 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
     AND COALESCE(worker.status,chat.status) IN ('complete','failed','cancelled')
     AND saved.body->>'conversationId'=source.conversation_id::text AND saved.body->>'turnId'=source.turn_id::text
   )
-  SELECT link.id,source.turn_id,source.access_hash,link.depth,saved.body,ending.terminal,memory.summary
+  SELECT link.id,source.turn_id,source.access_hash,source.parent_run_id,link.depth,saved.body,COALESCE(worker.status,chat.status) AS status,ending.terminal,memory.summary,
+   to_jsonb(delivery) AS delivery
   FROM ancestry link
   JOIN runtime_executor_run_authority source ON source.run_id=link.id AND source.conversation_id=$5::uuid
   JOIN runtime_agui_runs agui ON agui.id=source.run_id AND agui.thread_id=source.conversation_id AND agui.turn_id=source.turn_id AND agui.terminal
   JOIN runtime_chat_messages chat ON chat.id=link.id
   LEFT JOIN runtime_tasks worker ON worker.id=link.id
+  LEFT JOIN runtime_research_deliveries delivery ON delivery.run_id=link.id AND delivery.turn_id=source.turn_id
   CROSS JOIN LATERAL (SELECT COALESCE(worker.body,chat.body)::jsonb AS body) saved
   LEFT JOIN LATERAL (
    SELECT payload FROM runtime_events WHERE id=worker.id AND NOT(payload ? 'cancellationReceipt')
@@ -180,9 +179,10 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
  const accessHashes=[...hashes,...branch.map(({row})=>row.access_hash)];
  const history:ExecutorHistoryEntry[]=[];
  let remaining=12_000,researchMemory:ResearchMemory|undefined,includeText=true;
- for(const {row,text} of branch){
-  if(!safeHistoryValue(text,accessHashes))break;
-  if(!researchMemory){
+ const privateAt=branch.findIndex(entry=>!safeHistoryValue(entry.text,accessHashes));
+ const safeBranch=privateAt<0?branch:branch.slice(0,privateAt);
+ for(const {row,text} of safeBranch){
+  if(!useBranchContext&&!researchMemory){
    const summary=readResearchSummary(row.summary);
    if(summary&&safeHistoryValue(summary,accessHashes))researchMemory={sourceRunId:row.id,sourceTurnId:row.turn_id,summary};
   }
@@ -190,15 +190,37 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
   includeText&&=history.length<6&&text.length<=remaining;
   if(includeText){history.push({role:"user",text});remaining-=text.length;}
  }
- return {history:history.reverse(),researchMemory};
+ let researchContext:ResearchBranchContext|undefined;
+ const nearest=safeBranch.find(({row})=>row.status==="complete"&&!row.terminal?.error&&
+  typeof (row.terminal?.result as {message?:unknown}|undefined)?.message==="string")?.row;
+ const message=(nearest?.terminal?.result as {message?:unknown}|undefined)?.message;
+ if(useBranchContext&&nearest&&typeof message==="string"&&!nearest.terminal?.error){
+  const delivered=modelSafeText(message),version=researchDeliveryVersion(nearest.id,nearest.turn_id,delivered);
+  const stored=nearest.delivery;
+  if(stored?.version===version.version&&stored.parent_run_id===(nearest.body.previousTaskId===nearest.parent_run_id?nearest.parent_run_id:null)){
+   const verifiedOrigins=new Map(safeBranch.flatMap(({row})=>{
+    const original=(row.terminal?.result as {message?:unknown}|undefined)?.message;
+    return row.status==="complete"&&typeof original==="string"?
+     [[row.id,researchDeliveryVersion(row.id,row.turn_id,modelSafeText(original)).version] as const]:[];
+   }));
+   researchContext=projectResearchContext(version,stored,verifiedOrigins);
+  }else{
+   // Legacy archives can supply the actual adjacent ending. A rejected draft
+   // summary or an older summary cannot stand in for that ending.
+   const excerpt=Array.from(delivered).slice(0,1800).join("");
+   researchContext={...version,items:[],...(excerpt?{recoveredDelivery:excerpt}:{})};
+  }
+  if(!safeResearchValue(researchContext,accessHashes))researchContext=undefined;
+ }
+ return {history:history.reverse(),researchMemory,researchContext};
 }
 
 /** Source capabilities are consumed before any model dispatch. The resulting
  * snapshot contains no raw key, and never rebinds old operations to this run. */
 export async function executorAuthorizedSources(operations:RuntimeOperationsStore,tasks:TaskStore,
- conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory=false){
+ conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory:boolean|typeof branchResearchRevision=false){
  const sources:ExecutorSourceBinding[]=[],history:ExecutorHistoryEntry[]=[],workspaceHistory:WorkspaceHistoryItem[]=[];
- let protectedObservationParent=false,researchMemory:ResearchMemory|undefined;
+ let protectedObservationParent=false,researchMemory:ResearchMemory|undefined,researchContext:ResearchBranchContext|undefined;
  const add=async(operationId:string,expectedBatchId?:string,hash?:string)=>{
   const binding=executorSourceBinding(await operations.read(operationId),conversationId,expectedBatchId,hash);
   if(!binding)sourceNotAuthorized();
@@ -213,7 +235,7 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
   if(!parent||!["complete","failed","cancelled"].includes(parent.status))sourceNotAuthorized();
   const body=JSON.parse(parent.body);
   if(body.conversationId!==conversationId||await tasks.workspaceDiscoveryArchive?.(previousTaskId))sourceNotAuthorized();
-  const result=(await tasks.terminal(previousTaskId))?.result as {message?:unknown}|undefined;
+  const result=(await tasks.terminal(previousTaskId))?.result as import("../src/domain/types").DiscoveryResponse|undefined;
   if(protectedObservationHistory(body,result))protectedObservationParent=true;
   else {
    if(typeof body.query==="string")history.push({role:"user",text:modelSafeText(body.query)});
@@ -263,14 +285,16 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
    if((receipt?.capability==="workspace_collection"||receipt?.capability==="set_map_control")&&receipt.result)
     workspaceHistory.push({sourceRunId:op.runId,sourceTurnId:op.turnId,receipt});
   }
-  const terminal=await tasks.terminal(run.runId),result=terminal?.result as {message?:unknown}|undefined;
+  const terminal=await tasks.terminal(run.runId),result=terminal?.result as import("../src/domain/types").DiscoveryResponse|undefined;
   if(protectedObservationHistory(body,result))protectedObservationParent=true;
   else {
    if(authority&&previousTaskId===run.runId){
     if(includeResearchMemory){
-     const research=await verifiedResearchHistory(operations,parent,body,authority.parent_run_id,[authority.access_hash,ownHash,...sources.map(source=>source.accessHash)]);
+     const research=await verifiedResearchHistory(operations,parent,body,authority.parent_run_id,[authority.access_hash,ownHash,...sources.map(source=>source.accessHash)],
+      includeResearchMemory===branchResearchRevision);
      history.push(...research.history);
      researchMemory=research.researchMemory;
+     researchContext=research.researchContext;
     }else if(authority.parent_run_id){
      history.push(...await earlierUserQuestions(operations,tasks,conversationId,parent,body,authority.parent_run_id,authority.access_hash));
     }
@@ -280,5 +304,5 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
   }
  }
  if(sources.length>16)throw Error("SOURCE_SNAPSHOT_LIMIT");
- return {sources,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),...(researchMemory?{researchMemory}:{}),materialContexts:modelSafeValue(sources.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(sources.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
+ return {sources,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),...(researchMemory?{researchMemory}:{}),...(researchContext?{researchContext}:{}),materialContexts:modelSafeValue(sources.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(sources.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
 }

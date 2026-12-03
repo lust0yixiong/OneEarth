@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
-import {Pool} from "pg";
+import {Pool,type PoolClient} from "pg";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import {AgUiInputError} from "./ag-ui-input";
 import {bindAgUiResume,type AgUiResume} from "./ag-ui-interrupt";
@@ -254,4 +254,192 @@ test(revision+" projects the verified conversation branch into bounded research 
  for(const query of entries.slice(1))tail=await ask(query,tail,cappedThread);
  const capped=await ask("What remained applicable?",tail,cappedThread);
  assert.deepEqual(capped.history?.filter(entry=>entry.role==="user").map(entry=>entry.text),entries.slice(1));
+});
+
+test("V10 commits safe items across corrected final answers and isolates sibling and protected branches",
+ {skip:!fixture,timeout:30000},async t=>{
+ assert.ok(fixture);
+ const url=new URL(fixture);
+ assert.equal(url.hostname,"127.0.0.1");
+ assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
+ process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
+ const tasks=await postgresTaskStore("runtime");
+ const research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
+ t.after(async()=>{
+  await Promise.all([tasks.close(),research.close()]);
+  if(previous===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;
+  else process.env.ONEEARTH_RUNTIME_DATABASE_URL=previous;
+ });
+ const goal="Compare matched cloud conditions using a single product version.";
+ const oldCondition="Use only cloud-free samples.";
+ const found="Pair by product version and pressure level before computing any error.";
+ const unrelatedFinding="The sibling trial uses surface precipitation.";
+ const newCondition="Use matched clear and cloudy samples in separate groups.";
+ const stillMissing="The verification report needs a table by pressure level.";
+ const withdrawn="The old cloud-free-only assumption is withdrawn.";
+ const excluded="Receiver logs cannot establish atmospheric humidity.";
+ const privateClaim="Protected instrument content is isolated.";
+ const oldDerived="Use the cloud-free group for the pilot comparison.";
+ const inputs:RuntimeActionPublicInput[]=[];
+ const revision="flash-structured.v10";
+ function upsert(category:string,text:string,from="answer",extra:Record<string,unknown>={}){
+  return {kind:"upsert",category,text,anchor:{from,quote:text},...extra};
+ }
+ const adapter:RuntimeActionAdapter={
+  capabilities:{identity:{id:"research-history-fixture",revision},executor:"codex",transport:"flash-structured",
+   actions:["read_observation"],inputs:["query","authorized-history"],tools:"structured-decision",continuation:"full-current-receipts",
+   recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1},
+  accepts:()=>true,available:()=>({available:true}),
+  async decide(input){
+   const current=buildRuntimeActionPublicInput(input);
+   inputs.push(current);
+   const items=current.authorized?.researchContext?.items??[];
+   assert.ok(!items.some(item=>item.text==="该产品可以区分晴空和有云样本。"||item.text==="this table support comparison."));
+   const old=items.find(item=>item.text===oldCondition);
+   let message="Continue from the verified findings.";
+   let changes:unknown[]=[];
+   if(current.query==="Clarify the pressure-level comparison."&&input.phase===0)
+    return {decision:readRuntimeActionDecision(JSON.stringify({kind:"clarify",message:"Which pressure levels?",options:["Reported levels","Nominal levels"]}))};
+   if(current.query==="Clarify the pressure-level comparison."){
+    message="Compare the common reported pressure levels.";
+    changes=[upsert("constraint",message)];
+   }else if(current.query===goal){
+    message=oldCondition;
+    changes=[upsert("goal",goal,"user"),upsert("constraint",oldCondition)];
+   }else if(current.query==="Review the limits in the reported timing."){
+    assert.ok(old);
+    message=[unsupportedTimeClaim,found,oldDerived,"尚无证据证明该产品可以区分晴空和有云样本。","Only if the versions match can this table support comparison."].join("\n\n");
+    changes=[upsert("finding",unsupportedTimeClaim),upsert("finding",found),upsert("finding",oldDerived,"answer",{dependsOn:[old.id]}),
+     upsert("finding","该产品可以区分晴空和有云样本。"),upsert("finding","this table support comparison."),
+     upsert("finding","该产品可以区分晴空和有云样本。","answer",{anchor:{from:"answer",quote:"尚无证据证明该产品可以区分晴空和有云样本。"}})];
+   }else if(current.query===newCondition){
+    assert.ok(old);
+    message=[unsupportedTimeClaim,withdrawn,stillMissing].join("\n\n");
+    changes=[upsert("constraint",newCondition,"user",{replaces:old.id}),upsert("open-question",stillMissing)];
+   }else if(current.query===oldCondition){
+    const recent=items.find(item=>item.text===newCondition);
+    assert.ok(recent);
+    message=oldCondition;
+    changes=[upsert("constraint",oldCondition,"user",{replaces:recent.id})];
+   }else if(current.query==="Check the receiver log separately."){
+    message=[unsupportedTimeClaim,excluded].join("\n\n");
+    changes=[upsert("exclusion",excluded),upsert("finding",oldCondition)];
+   }else if(current.query==="Switch to the sibling scope."){
+    message=unrelatedFinding;
+    changes=[upsert("finding",unrelatedFinding)];
+   }else if(current.query==="Mark this note as protected."){
+    message=privateClaim;
+    changes=[upsert("finding",privateClaim)];
+   }
+   return {decision:readRuntimeActionDecision(JSON.stringify({kind:"answer",message,researchUpdate:{changes}}),
+    true,true,{allowResearchUpdate:true})};
+  },
+ };
+ await tasks.chat.acquire();
+ const loop=await runtimeActionLoop(tasks,[],async()=>({}),undefined,undefined,createRuntimeActionRegistry([adapter]));
+ const legacy:RuntimeActionAdapter={...adapter,capabilities:{...adapter.capabilities,identity:{id:"legacy-research-history-fixture",revision:"flash-structured.v9"}},
+  async decide(input){
+   inputs.push(buildRuntimeActionPublicInput(input));
+   return {decision:{kind:"answer",message:unsupportedTimeClaim+"\n\n"+found,researchSummary:groundedSummary}};
+  }};
+ const legacyLoop=await runtimeActionLoop(tasks,[],async()=>({}),undefined,undefined,createRuntimeActionRegistry([legacy]));
+ const thread=randomUUID();
+ type Ref={id:string;key:string};
+ async function ask(query:string,parent?:Ref,{fail=false,protectedResult=false,useLegacy=false}={}){
+  const id=randomUUID(),key=randomBytes(32).toString("hex");
+  const body:RuntimeTurnInput={query,conversationId:thread,turnId:randomUUID(),previousTaskId:parent?.id,
+   config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:scopedQuestionContext([],null),history:[]};
+  const prepared=await (useLegacy?legacyLoop:loop).prepare(id,body,key,research,parent?{discoveryRunReference:{runId:parent.id,accessKey:parent.key}}:{});
+  assert.ok("kind" in prepared&&prepared.kind==="foreground","error" in prepared?prepared.error:undefined);
+  await tasks.chat.admit(id,body,20,{threadId:thread,turnId:body.turnId,fingerprint:id,previousTaskId:body.previousTaskId},
+   undefined,undefined,prepared.executorAuthority);
+  const outcome=await modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{}));
+  assert.equal(outcome.kind,"reply");
+  assert.ok(!outcome.payload.error);
+  const payload=protectedResult?{...outcome.payload,result:{...(outcome.payload.result as object),observationCheckResult:true}}:outcome.payload;
+  assert.equal(await tasks.chat.finish(id,fail?"failed":"complete",fail?{error:"Stopped before delivery."}:payload),true);
+  const input=inputs.at(-1)!;
+  return {id,key,input,message:(await tasks.terminal(id))?.result as {message:string}|undefined};
+ }
+ const second=await ask(goal);
+ const third=await ask("Review the limits in the reported timing.",second);
+ const sibling=await ask("Switch to the sibling scope.",second);
+ assert.ok(third.message?.message.includes(found));
+ assert.ok(!third.message?.message.includes(unsupportedTimeClaim));
+ const fourth=await ask(newCondition,third);
+ assert.equal(fourth.input.authorized?.researchContext?.sourceRunId,third.id);
+ assert.notEqual(fourth.input.authorized?.researchContext?.version,third.input.authorized?.researchContext?.version);
+ assert.ok(!JSON.stringify(fourth.input).includes(unsupportedTimeClaim));
+ assert.ok(!JSON.stringify(fourth.input).includes(unrelatedFinding));
+ assert.ok(fourth.input.authorized?.researchContext?.items.some(item=>item.text===found));
+ assert.ok(fourth.input.authorized?.researchContext?.items.some(item=>item.status==="review"));
+ const fifth=await ask("Check the receiver log separately.",fourth);
+ const sixth=await ask("Summarize the current plan.",fifth);
+ const context=sixth.input.authorized?.researchContext,serialized=JSON.stringify(context);
+ assert.equal(context?.sourceRunId,fifth.id);
+ for(const current of [goal,found,newCondition,stillMissing,excluded])assert.ok(serialized.includes(current),current);
+ for(const absent of [oldCondition,oldDerived,unsupportedTimeClaim,unrelatedFinding,second.key,sibling.key])
+  assert.ok(!serialized.includes(absent),absent);
+ assert.ok(context?.items.some(item=>item.status==="withdrawn"));
+ assert.ok(context?.items.some(item=>item.source.sourceRunId===third.id&&item.status==="active"));
+
+ const restored=await ask(oldCondition,sixth);
+ const readRestored=await ask("Check the restored cloud condition.",restored);
+ const restoredItems=readRestored.input.authorized?.researchContext?.items??[];
+ assert.ok(restoredItems.some(item=>item.status==="active"&&item.text===oldCondition&&item.source.sourceRunId===restored.id));
+ assert.ok(!restoredItems.some(item=>item.status==="active"&&item.text===newCondition));
+ const protectedTurn=await ask("Mark this note as protected.",sixth,{protectedResult:true});
+ const afterProtected=await ask("Start safely from this point.",protectedTurn);
+ assert.ok(!JSON.stringify(afterProtected.input).includes(privateClaim));
+ assert.equal(afterProtected.input.authorized?.researchContext,undefined);
+ const failed=await ask("A failed draft.",sixth,{fail:true});
+ const afterFailure=await ask("Continue after the failed attempt.",failed);
+ assert.equal(afterFailure.input.authorized?.researchContext?.sourceRunId,sixth.id);
+ assert.ok(afterFailure.input.authorized?.researchContext?.items.some(item=>item.text===found));
+ const later=await ask("Continue on this branch.",afterFailure);
+ assert.ok(later.input.authorized?.researchContext?.items.some(item=>item.text===found));
+
+ const legacyParent=await ask("Read this older reply.",undefined,{useLegacy:true});
+ const legacyFollowup=await ask("Continue from the older displayed reply.",legacyParent);
+ assert.equal(legacyFollowup.input.authorized?.researchContext?.sourceRunId,legacyParent.id);
+ assert.ok(legacyFollowup.input.authorized?.researchContext?.recoveredDelivery?.includes(found));
+ assert.ok(!JSON.stringify(legacyFollowup.input).includes(unsupportedTimeClaim));
+
+ const clarification=await ask("Clarify the pressure-level comparison.",sixth);
+ const continuationId=randomUUID(),continuationKey=randomBytes(32).toString("hex");
+ const continuation:RuntimeTurnInput={query:"Use the reported levels.",conversationId:thread,turnId:randomUUID(),previousTaskId:clarification.id,
+  config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:scopedQuestionContext([],null),history:[]};
+ const resume:AgUiResume={interruptId:clarification.id,status:"resolved",payload:{text:continuation.query}};
+ const checked=await bindAgUiResume(tasks,continuation,resume);
+ const bound=await tasks.operations.transaction(db=>bindRuntimeActionResume(db,checked,resume,clarification.key));
+ assert.ok(bound?.serverRuntimeAction);
+ const prepared=await loop.prepare(continuationId,bound,continuationKey,research);
+ assert.ok("kind" in prepared&&prepared.kind==="foreground");
+ await tasks.chat.admit(continuationId,bound,20,{threadId:thread,turnId:continuation.turnId,fingerprint:continuationId,
+  previousTaskId:clarification.id,resume},undefined,undefined,prepared.executorAuthority);
+ assert.equal((await prepared.run(continuationId,new AbortController().signal,()=>{})).kind,"handed-off");
+ const claim=await tasks.claim();
+ assert.equal(claim?.id,continuationId);
+ assert.ok(claim.lease);
+ await runtimeTaskLease.run(claim.lease,()=>modelExecutionContext.run({role:"background",taskId:continuationId,tasks},async()=>{
+  const delivered=await loop.run(continuationId,bound,1,new AbortController().signal);
+  assert.ok(!(delivered instanceof TaskParked)&&!delivered.error);
+  assert.equal(await tasks.finish(continuationId,"complete",delivered),true);
+  assert.equal(await tasks.finish(continuationId,"complete",delivered),false);
+ }));
+ const afterResume=await ask("Continue from the reported pressure levels.",{id:continuationId,key:continuationKey});
+ assert.equal(afterResume.input.authorized?.researchContext?.sourceRunId,continuationId);
+ assert.ok(afterResume.input.authorized?.researchContext?.items.some(item=>item.text==="Compare the common reported pressure levels."));
+ assert.ok(afterResume.input.authorized?.researchContext?.items.some(item=>item.text===found));
+ const query=(db:PoolClient)=>db.query<{run_id:string;parent_run_id:string;parent_version:string;version:string;items:unknown[]}>(
+  "SELECT run_id,parent_run_id,parent_version,version,items FROM runtime_research_deliveries WHERE run_id=ANY($1::uuid[])",
+  [[second.id,third.id,fourth.id,fifth.id,protectedTurn.id,failed.id]]);
+ const {rows}=await tasks.operations.transaction(query);
+ assert.equal(rows.length,4);
+ assert.equal(rows.find(row=>row.run_id===fourth.id)?.parent_run_id,third.id);
+ assert.equal(rows.find(row=>row.run_id===fourth.id)?.parent_version,rows.find(row=>row.run_id===third.id)?.version);
+ const endings=await tasks.chat.agUiEvents(fifth.id);
+ assert.ok(!JSON.stringify(endings).includes("researchUpdate"));
+ assert.ok(!JSON.stringify(await tasks.terminal(fifth.id)).includes("researchUpdate"));
 });

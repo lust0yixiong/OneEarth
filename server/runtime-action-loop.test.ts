@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
-test("Flash v9 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
+test("Flash v10 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(k=>[k,process.env[k]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -44,21 +44,20 @@ test("Flash v9 delivery and recovery preserve v4 in-flight decisions, receipts a
    assert.doesNotMatch(instructions,/Content-Type: text\/markdown/u);
    assert.match(instructions,/每次只输出一个JSON/u);
   }else{
-   assert.equal(input.session.adapter.revision,"flash-structured.v9");
-   const answerExample=instructions.match(/普通科研答复输出 JSON (\{[^\n]+?\}\})。/u)?.[1];
-   assert.ok(answerExample);
-   const answer=readRuntimeActionDecision(answerExample,true,true,{allowResearchSummary:true});
-   assert.equal(answer.kind,"answer");
-   assert.ok(answer.kind==="answer"&&answer.researchSummary);
+   assert.equal(input.session.adapter.revision,"flash-structured.v10");
+   assert.match(instructions,/authorized\.researchContext/u);
+   assert.match(instructions,/普通答复用 \{"kind":"answer","message":"面向用户的答复"\}/u);
    assert.doesNotMatch(instructions,/每次只输出一个JSON/u);
    const contractExamples=instructions.split("\n").filter((line:string)=>line.startsWith('{"kind":'));
    if(correcting){
     assert.equal(input.phase,1);
     assert.ok(["invalid-decision","mixed-answer","invalid-json"].includes(input.session.query));
     assert.deepEqual(input.receipts,[]);
-    assert.deepEqual(contractExamples.slice(-5,-1).map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["answer","clarify","operations","read_receipts"]);
+    const corrected=instructions.split("上一阶段的回复格式未通过校验")[1].split("\n").slice(1,6);
+    assert.deepEqual(corrected.slice(0,4).map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["answer","clarify","operations","read_receipts"]);
+    assert.equal(JSON.parse(corrected[4]).kind,"handoff");
     assert.equal(JSON.parse(contractExamples.at(-1)!).kind,"handoff");
-   }else assert.deepEqual(contractExamples.map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["clarify","operations","read_receipts"]);
+   }else assert.deepEqual(contractExamples.map((line:string)=>JSON.parse(line).kind),["clarify","operations","read_receipts","handoff"]);
   }
   assert.equal(input.targets.catalogueQueries!==undefined,true);
   if(input.session.query.startsWith("read-recording-again")){

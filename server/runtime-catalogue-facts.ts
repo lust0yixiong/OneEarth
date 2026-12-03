@@ -13,7 +13,9 @@ const entryLimit=64;
 const entryByteLimit=28_000;
 const variantLimit=3;
 
+type SourceReceipt={operationId:string;batchId:string};
 export type CatalogueFactSnapshot={
+ sourceReceipt?:SourceReceipt;
  title?:string;
  source?:string;
  sourceUrl?:string;
@@ -190,28 +192,31 @@ function snapshots(input:RuntimeActionAdapterInput){
 /** V8's counts describe the authority available to this decision. The
  * bounded displayed rows are a projection of all counted entries. */
 export function projectCatalogueFacts(input:RuntimeActionAdapterInput):CatalogueFacts|undefined{
- if(!["flash-structured.v8","flash-structured.v9"].includes(input.binding.adapter.revision))return;
+ if(!["flash-structured.v8","flash-structured.v9","flash-structured.v10"].includes(input.binding.adapter.revision))return;
  const batches=snapshots(input);
  if(!batches.size)return;
- const subjects=new Map<string,{identity:CatalogueIdentity;snapshots:Map<string,CatalogueFactSnapshot>}>();
+ const subjects=new Map<string,{identity:CatalogueIdentity;sourceReceipt:{operationId:string;batchId:string};snapshots:Map<string,CatalogueFactSnapshot>}>();
  const counts:CatalogueFacts["counts"]={batches:batches.size,occurrences:0,distinctEntries:0,entriesWithMissingVersion:0,
   entriesWithVersionConflict:0,unverifiedOccurrences:0,literatureOccurrences:0};
- for(const batch of batches.values())for(const occurrences of batch.values()){
+ for(const [batchKey,batch] of batches)for(const occurrences of batch.values()){
   if(occurrences.every(item=>item.kind==="literature")){counts.literatureOccurrences++;continue;}
   counts.occurrences++;
   const verified=occurrences.filter(item=>item.kind==="verified");
   if(verified.length===0||occurrences.some(item=>item.kind==="literature")){counts.unverifiedOccurrences++;continue;}
   for(const item of verified){
    const key=JSON.stringify([item.identity.sourceSystem,item.identity.entryId]);
-   const subject=subjects.get(key)??{identity:item.identity,snapshots:new Map<string,CatalogueFactSnapshot>()};
-   subject.snapshots.set(JSON.stringify(item.snapshot),item.snapshot);
+   const [operationId,batchId]=JSON.parse(batchKey) as [string,string];
+   const subject=subjects.get(key)??{identity:item.identity,sourceReceipt:{operationId,batchId},snapshots:new Map<string,CatalogueFactSnapshot>()};
+   const snapshotKey=JSON.stringify(item.snapshot);
+   if(!subject.snapshots.has(snapshotKey))subject.snapshots.set(snapshotKey,input.binding.adapter.revision==="flash-structured.v10"?
+    {...item.snapshot,sourceReceipt:{operationId,batchId}}:item.snapshot);
    subjects.set(key,subject);
   }
  }
  counts.distinctEntries=subjects.size;
  const entries:CatalogueFactEntry[]=[];
  let bytes=0;
- for(const {identity,snapshots} of subjects.values()){
+ for(const {identity,sourceReceipt,snapshots} of subjects.values()){
   const variants=[...snapshots.values()];
   const versions=new Set(variants.flatMap(value=>value.catalogueVersion?[value.catalogueVersion]:[]));
   const missing=variants.some(value=>!value.catalogueVersion);
@@ -223,6 +228,7 @@ export function projectCatalogueFacts(input:RuntimeActionAdapterInput):Catalogue
    return value!==undefined&&variants.every(item=>JSON.stringify(item[field])===JSON.stringify(value))?[[field,value]]:[];
   })) as CatalogueFactSnapshot;
   const entry:CatalogueFactEntry={ref:entries.length+1,...identity,versionStatus,...common,
+   ...(input.binding.adapter.revision==="flash-structured.v10"&&variants.length===1?{sourceReceipt}:{}),
    ...(variants.length>1?{variants:variants.slice(0,variantLimit)}:{}),
    ...(variants.length>variantLimit?{omittedVariants:variants.length-variantLimit}:{})};
   const size=Buffer.byteLength(JSON.stringify(entry),"utf8")+1;

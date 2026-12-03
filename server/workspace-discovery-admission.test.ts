@@ -10,6 +10,7 @@ import test from "node:test";
 import express from "express";
 import {Pool} from "pg";
 import {EventSchema} from "@ag-ui/core/schemas";
+import {readResearchProgress,readResearchProgressState} from "../src/domain/native-agui-research-progress";
 import {cellAt,emptyFilters,gridSpec} from "../src/domain/spatial";
 import {readWorkspaceDiscoveryAccepted,readWorkspaceDiscoveryView,workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
 import {createRuntimeApi} from "./runtime-api-service";
@@ -55,12 +56,22 @@ test("independent workspace and native Chat discovery share admission, durable e
       searches:[],sourceStatus:[{source:"海纳资料",status:"done",count:1}],issues:[],
       ...(wait?{clarification:"请补充原观测季节。"}:{})
     });
-    const task=(row:NonNullable<ReturnType<typeof remote.get>>)=>({
-      id:row.id,contextId:row.contextId,status:{state:row.state},
-      artifacts:row.state==="TASK_STATE_COMPLETED"||row.state==="TASK_STATE_INPUT_REQUIRED"
-        ?[{artifactId:"native-result",parts:[{data:{kind:"oneearth.discovery.event.v1",
-          event:{seq:1,result:material(String(row.input.query),row.state==="TASK_STATE_INPUT_REQUIRED")}}}]}]:[],
-    });
+    const progressArtifact=(seq:number,fact:Record<string,unknown>)=>({artifactId:"progress-"+seq,
+      parts:[{data:{kind:"oneearth.discovery.event.v1",event:{seq,researchProgressFact:fact}}}]});
+    const haina={id:"PRIVATE_HAINA_ACTION",area:"haina"},literature={id:"PRIVATE_LITERATURE_ACTION",area:"literature"};
+    const task=(row:NonNullable<ReturnType<typeof remote.get>>)=>{
+      const complete=row.state==="TASK_STATE_COMPLETED"||row.state==="TASK_STATE_INPUT_REQUIRED";
+      const artifacts:unknown[]=row.input.query===query?[
+        progressArtifact(1,{...haina,status:"running"}),
+        progressArtifact(2,{...haina,status:"running"}),
+        progressArtifact(3,{...literature,status:"running"}),
+        progressArtifact(4,{id:"invented-catalogue",area:"catalog",status:"done",count:99}),
+        ...(complete?[progressArtifact(5,{...haina,status:"done",count:1})]:[]),
+      ]:[];
+      if(complete)artifacts.push({artifactId:"native-result",parts:[{data:{kind:"oneearth.discovery.event.v1",
+        event:{seq:6,result:material(String(row.input.query),row.state==="TASK_STATE_INPUT_REQUIRED")}}}]});
+      return {id:row.id,contextId:row.contextId,status:{state:row.state},artifacts};
+    };
     upstream.post("/message:send",async(req,res)=>{
       const {message}=req.body,{messageId}=message,{kind,input}=message.parts[0].data;
       if(kind==="oneearth.paper.query.v1"||kind==="oneearth.haina.catalog.query.v1"){
@@ -73,7 +84,7 @@ test("independent workspace and native Chat discovery share admission, durable e
       }
       assert.equal(kind,"oneearth.discovery.request.v1");
       const existing=remote.get(messageId);
-      const row=existing??{id:randomUUID(),contextId:randomUUID(),input,state:input.query===cancelQuery
+      const row=existing??{id:randomUUID(),contextId:randomUUID(),input,state:(input.query===cancelQuery||input.query===query)
         ?"TASK_STATE_WORKING":input.query==="缺少观测季节的资料发现"?"TASK_STATE_INPUT_REQUIRED":"TASK_STATE_COMPLETED"};
       remote.set(messageId,row);
       posts.push({messageId,input,id:row.id});
@@ -209,6 +220,19 @@ test("independent workspace and native Chat discovery share admission, durable e
     assert.equal((await exited)[1],"SIGKILL");letFirstReturn();
     const replacement=startWorker();
     assert.notEqual(firstWorker.pid,replacement.pid);
+    const liveProgress=await until(async()=>{
+      const response=await execute("/api/tasks/"+native.runId,"GET",undefined,chatKey);
+      assert.equal(response.status,200);
+      const progress=readResearchProgress((await response.json()).researchProgress,native.runId);
+      return progress?.actions.length===2?progress:undefined;
+    },"the original workspace run did not expose both live channel facts");
+    assert.equal(liveProgress.revision,2);
+    assert.deepEqual(liveProgress.actions.map(({area,status,count})=>[area,status,count]),[
+      ["haina","running",undefined],["literature","running",undefined],
+    ]);
+    assert.doesNotMatch(JSON.stringify(liveProgress),/PRIVATE_/u);
+    await until(async()=>posts.length===2?true:undefined,"both original delegates did not start");
+    for(const row of remote.values())if(row.input.query===query)row.state="TASK_STATE_COMPLETED";
     const getResult=async(id:string,key:string)=>await until(async()=>{
       const response=await execute(opPath(id),"GET",undefined,key);
       const view=readWorkspaceDiscoveryView(await response.json());
@@ -228,6 +252,14 @@ test("independent workspace and native Chat discovery share admission, durable e
     const nativeFrames=frames(await stream.text());
     assert.equal(nativeFrames.filter(f=>f.type==="RUN_FINISHED"||f.type==="RUN_ERROR").length,1);
     assert.equal(nativeFrames.at(-1).type,"RUN_FINISHED");
+    const progressSnapshots=nativeFrames.filter(frame=>frame.type==="STATE_SNAPSHOT")
+      .map(frame=>readResearchProgressState(frame.snapshot,native.runId)).filter(value=>value!==undefined);
+    assert.deepEqual(progressSnapshots.map(({revision})=>revision),[1,2,3,4]);
+    const terminalProgress=progressSnapshots.at(-1)!;
+    assert.deepEqual(terminalProgress.actions.map(({id,area,status,count})=>[id,area,status,count]),[
+      [liveProgress.actions[0].id,"haina","done",1],[liveProgress.actions[1].id,"literature","failed",undefined],
+    ]);
+    assert.doesNotMatch(JSON.stringify(nativeFrames),/PRIVATE_|invented-catalogue/u);
     assert.deepEqual(nativeFrames.at(-1).result.oneearth.response.workspaceDiscovery,{operationId:linked.operationId,...chatResult});
     assert.doesNotMatch(JSON.stringify(nativeFrames),new RegExp(chatKey));
     assert.doesNotMatch(JSON.stringify(await (await execute(opPath(direct.operationId)+"/record","GET",undefined,watch)).json()),new RegExp(watch));
