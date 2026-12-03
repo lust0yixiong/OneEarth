@@ -61,7 +61,7 @@ export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:s
  targets:{webResearch?:import("./workspace-web-research").RuntimeWebTargets;catalogueQueries:Record<string,unknown>;ranges:Record<string,unknown>;catalogues:Record<string,unknown>;navigation?:Record<string,unknown>;observations?:ReturnType<typeof publicObservationTargets>;collections?:{kinds:string[];candidates:{id:string;label:string}[]};mapControls?:import("../src/domain/workspace-view-context").WorkspaceViewContext["activeLayer"]};
  prior:Array<{phase:number;decisionSummary?:unknown;receiptSummaries:ReturnType<typeof runtimeReceiptSummary>[];humanAnswer?:unknown}>;
  receipts:RuntimeActionReceipt[];requestedReceipts?:RuntimeActionReceipt[];humanAnswer?:unknown};
-export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput,hideResearchDraft=false):RuntimeActionPublicInput{
+export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput,hideResearchDraft=false,independentMethod=false):RuntimeActionPublicInput{
  const {binding,context}=input,authorized=context.body?.serverExecutorInput;
  const originalResearch=authorized?.researchContext;
  const researchArchive=originalResearch?.archive;
@@ -83,13 +83,26 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput,hi
   prior:prior.map((row,index)=>{const old=row.input as {receipts?:RuntimeActionReceipt[];humanAnswer?:unknown;researchCheck?:RuntimeActionAdapterInput["researchCheck"]};
    const originals=namedReceipts?savedReceipts(binding,row):old.receipts;
    return {phase:row.phase,
-   ...(supportsEvidenceContinuity(binding.adapter.revision)&&index>=prior.length-2&&old.researchCheck?{researchCheck:old.researchCheck}:{}),
-   ...(!hideResearchDraft||row.decision?.kind!=="review_research_answer"?{
+   ...(!independentMethod&&supportsEvidenceContinuity(binding.adapter.revision)&&index>=prior.length-2&&old.researchCheck?{researchCheck:old.researchCheck}:{}),
+   ...(!independentMethod&&(!hideResearchDraft||row.decision?.kind!=="review_research_answer")?{
     decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision}:{}),
    receiptSummaries:(originals??[]).map(receipt=>runtimeReceiptSummary(receipt,["flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9",...branchResearchRevisions].includes(binding.adapter.revision)?row.phase:undefined,supportsWorkPlanResearch(binding.adapter.revision))),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
   receipts:input.receipts.map(receipt=>decisionReceipt(receipt,supportsWorkPlanResearch(binding.adapter.revision))),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(receipt=>decisionReceipt(receipt,supportsWorkPlanResearch(binding.adapter.revision)))}:{}),
-  ...(input.researchCheck?{researchCheck:input.researchCheck}:{}),...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));
+  ...(!independentMethod&&input.researchCheck?{researchCheck:input.researchCheck}:{}),...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));
  const text=JSON.stringify(projected);
  for(const value of [context.accessHash,context.pageHash])if(value&&value.length>=32&&text.includes(value))throw Error("Protected runtime identity cannot enter model context.");
  assertModelContextSafe(text);return projected as RuntimeActionPublicInput;
+}
+
+const researchRequestProse=new Set(["query","delegationQuery","requestedQuery","planningQuery","exactQuery"]);
+
+/** Strip delegated prose at the wire boundary after server-side receipt and
+ * evidence identities have been formed. The user's query and history stay. */
+export function stringifyIndependentMechanismInput(input:RuntimeActionPublicInput, researchEvidence:unknown){
+ const envelope={...input,researchEvidence};
+ return JSON.stringify(envelope,function(this:{kind?:unknown},key,value:unknown){
+  if(researchRequestProse.has(key)&&this!==envelope&&this!==input.session)return;
+  if(key==="requestUrl"&&this.kind!=="source-read")return;
+  return value;
+ });
 }

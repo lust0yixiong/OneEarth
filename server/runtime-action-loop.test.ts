@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,candidateMaterialRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision,scientificMethodRevision} from "./research-summary";
+import {auditedMethodRevision,candidateMaterialRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,independentMechanismRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision,scientificMethodRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -128,12 +128,44 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   {object:"独立混合采样",usableWhen:"两条等式的系数行独立",mechanism:"利用两条独立观测可解各总装未知量",failsWhen:"系数行成比例时不能单独解"},
   {object:"未观测部件细分",usableWhen:"需能区分细分取值的观测",mechanism:"同一总装值可以来自多个不同部件组合",failsWhen:"仅有总装值不能恢复逐件值"},
  ];
+ const independentLookup="新取件关键词附带一阶段特有的主张标记";
+ const independentCountingMethod=["ONEEARTH_INDEPENDENT_MECHANISM","OBSERVABLE: 两条已知比例的混合观测。",
+  "TARGET: 两种总装输入的值。","GRANULARITY: 总装批级；不外推到批内单件。","CONDITION: 至少有一条纯样记录。",
+  "RELATION: necessary","FIXED: 固定无损线性模型及混合系数的记录精度。",
+  "CASE_1: present target | 一个纯样加另一条含第二成分的观测可解两量。",
+  "CASE_2: absent target | 两条都是混合观测，若两组系数线性独立仍可解两量。",
+  "LIMITS: 整批混合前的单件未知，实际算法和误差待原件。","FALSIFIER: 查采样记录以核两组系数是否成比例。",
+  "WORK: 索取两次混合的比例原表与采样记录。","DELIVERABLE: 带批号、采样对象和两组比例的核对表。"].join("\n");
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
   const revision=input.session.adapter.revision;
   const query=input.session.query;
+  if(revision===independentMechanismRevision&&query===observableQuestion){
+   let output:unknown;
+   if(input.phase===0)output={kind:"operations",operations:[{action:{capability:"find_materials",query:independentLookup}}]};
+   else if(input.phase===1){
+    assert.ok(visibleInput.includes(independentLookup));
+    output=proposedMechanism;
+   }else{
+    assert.match(instructions,/从用户原问题、授权上下文和实际回执独立核对/u);
+    assert.doesNotMatch(visibleInput,/无纯样不适用|record_research_audit/u);
+    assert.ok(!visibleInput.includes(independentLookup));
+    assert.ok(input.prior.every((stage:{decisionSummary?:unknown})=>stage.decisionSummary===undefined));
+    assert.match(visibleInput,/现场计量点原始记录索引/u);
+    assert.equal(input.query,observableQuestion);
+    const check=input.phase===2?independentCountingMethod.replace(/\nCASE_2:[^\n]+/u,""):independentCountingMethod;
+    if(input.phase===3)assert.match(instructions,/上一份核对格式或内容未达要求/u);
+    output={kind:"reviewed_answer",review:{method:"limited",evidence:"not_applicable",context:"supported",action:"limited",
+     check:"两条独立混合观测可形成必要性的反例。"},answer:{kind:"independent_mechanism",ref:"M1",sources:[],check}};
+   }
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"independent-mechanism",output_index:0,content_index:0,
+     text:typeof output==="string"?output:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(revision===scientificMethodRevision&&[readinessQuestion,observableQuestion].includes(query)){
    let output:unknown;
    if(query===readinessQuestion){
@@ -1402,7 +1434,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
        {kind:"dataset",id:"haina:1003",title:"现场检验留出资料索引",source:"固定出版方",
         url:"https://cn.zero2x.org/data-hub/portal/dataset?id=1003&lang=zh",
         catalogue:{level:"catalogue-metadata",version:"F1",reportedYears:[2022,2024]}},
-      ]:op.input.query===candidateCatalogueQuery?[
+      ]:[candidateCatalogueQuery,independentLookup].includes(String(op.input.query))?[
        {kind:"dataset",id:"haina:1001",title:"现场计量点原始记录索引",source:"固定出版方",
         url:"https://cn.zero2x.org/data-hub/portal/dataset?id=1001&lang=zh",
         catalogue:{level:"catalogue-metadata",version:"D3",reportedYears:[2020,2022]}},
@@ -1650,6 +1682,22 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  assert.deepEqual(storedMethod.rows.map(row=>row.decision.kind),["check_linear_target","record_research_audit","answer"]);
  assert.deepEqual(storedMethod.rows[1].input.researchCheck.result,{status:"identified",rank:2,value:"1",oneSolution:["1","2"]});
  assert.equal(calls-beforeMethod,6);
+
+ process.env.ONEEARTH_R2_INDEPENDENT_MECHANISM_ENABLED="true";
+ const v28Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_INDEPENDENT_MECHANISM_ENABLED;
+ const v28=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v28Registry);
+ const independentStart:number=calls;
+ const mechanismTurn=await start(observableQuestion,undefined,undefined,v28);
+ const independentlyReviewed=await driveRouted(mechanismTurn.id,v28,true);
+ const checkedMechanism=(independentlyReviewed.result as {message:string}).message;
+ assert.match(checkedMechanism,/两条都是混合观测[^]*必要性的反例[^]*索取两次混合的比例原表/u);
+ assert.doesNotMatch(checkedMechanism,/无纯样不适用/u);
+ const independentLedger=await db.query("SELECT decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[mechanismTurn.id]);
+ assert.deepEqual(independentLedger.rows.map(row=>row.decision?.kind??null),["operations","record_research_audit",null,"answer"]);
+ assert.equal(independentLedger.rows[2].error.code,"EXECUTOR_DECISION_INVALID");
+ assert.equal(calls-independentStart,4);
+
 
 
 

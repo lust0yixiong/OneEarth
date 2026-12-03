@@ -1,3 +1,4 @@
+import {independentMechanismInstructions} from "./research-independent-mechanism";
 import {linearTargetCheckInstructions} from "./runtime-research-check";
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
@@ -164,7 +165,7 @@ export function parseResearchReviewOutput(raw:string):unknown{
 
 /** A model audit records which checks ran. Only the public answer and reusable
  * state go through the ordinary answer pipeline. */
-export function readResearchAnswerReview(raw:string,checkedMethod=false):
+export function readResearchAnswerReview(raw:string,checkedMethod=false,independentMethod=false):
  {raw:string;review?:ResearchAnswerReview}|undefined{
  const value=parseResearchReviewOutput(raw) as {kind?:string;review?:ResearchAnswerReview;answer?:{kind:string}}|null|undefined;
  if(value?.kind!=="reviewed_answer"){
@@ -176,7 +177,7 @@ export function readResearchAnswerReview(raw:string,checkedMethod=false):
  if(Object.keys(value).length!==3||!review||typeof review!=="object"||Array.isArray(review)||
     Object.keys(review).length!==axes.length+1||!axes.every(axis=>outcomes.includes(review[axis]))||
     typeof review.check!=="string"||!review.check.trim()||Buffer.byteLength(review.check)>640||modelSafeText(review.check)!==review.check||
-    !answer||!(checkedMethod?answer.kind==="audited_method":["answer","handoff"].includes(answer.kind)))return;
+    !answer||!(independentMethod?answer.kind==="independent_mechanism":checkedMethod?answer.kind==="audited_method":["answer","handoff"].includes(answer.kind)))return;
  return {raw:JSON.stringify(answer),review};
 }
 
@@ -245,6 +246,16 @@ export const documentEvidenceInstructions=`
 有 documentReading 的已读原件，在 sources 中用 {ref,document:{title,revision},witness:{quote,locator?}} 选择其原句；交接的来源表单还填写 use。title 与 revision 逐字复制同一个来源给出的值，缺失照填 null。quote 逐字复制原件同一连续正文片段。已按章节定位时可给相同的 section locator；工具排版的表格、公式和拼接标头仅供定位。普通 answer 引用原站原句时，改用带 sources 的交接表单。不填链接、产品身份或 claim。文档修订仅标识原件，实际链接由运行时填写。选中原句仅表示原件有该原句。判断机制、阈值和偏差仍需核对是否直接说明同一对象、适用条件和目标量。只出现相同术语时，保留通用机制的条件式判断。
 没有 documentReading 的网页仅作为定位来源，省略 witness。观测记录可通过实际字段见证支持明确的可核事实；记录版本仅描述该记录。sources 不接收 product。
 `;
+
+export function independentMechanismReviewPrompt(correcting=false){
+ const correction=correcting?"上一份核对格式或内容未达要求。检查 JSON 字符串的换行和所有字段后完整重交。\n":"";
+ return correction+`
+本阶段从用户原问题、授权上下文和实际回执独立核对。当前轮之前的模型分析不提供给你。先区分读到的量与研究要推断的量，再明确一个会改变取材、适用性或放行的条件。请构造可以检验其必要性或充分性的具体反例，分别说明由观测能确定什么和仍不能确定什么。
+返回单个 JSON 对象，其余字段一律省略。
+{"kind":"reviewed_answer","review":{"method":"limited","evidence":"not_applicable","context":"supported","action":"limited","check":"一句可重现的核对结论"},"answer":{"kind":"independent_mechanism","ref":"M1","sources":[],"check":"把下述完整核查记录作为 JSON 字符串，逐行填写"}}
+sources 用原 researchEvidence 的 ref。没有实读原件或观测就省略见证。不要把构造例、现有目录或缓存历史写成真实的观测。保留用户提出的不同对象、方法、目标量或检验条件，能独立说明的部分条件性交付。在固定其余相关假设时，自行寻找会推翻该条件必要性或充分性的例子，并说明例子成立所依赖的假设。
+`+independentMechanismInstructions+documentEvidenceInstructions;
+}
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
  const remaining=researchAuditReadsRemaining(input);
