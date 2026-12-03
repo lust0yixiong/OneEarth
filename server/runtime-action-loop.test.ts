@@ -21,11 +21,11 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,compactResearchHandoffRevision,evidenceContinuityRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
+import {auditedMethodRevision,compactResearchHandoffRevision,evidenceContinuityRevision,factorCheckRevision,researchBlindAuditRevision,researchReviewRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
- const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED"];
+ const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED","ONEEARTH_R2_FACTOR_CHECK_ENABLED"];
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY",...reviewFlags].map(k=>[k,process.env[k]]));
  for(const flag of reviewFlags)delete process.env[flag];
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -94,6 +94,40 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
+  if(input.session.adapter.revision===factorCheckRevision){
+   const query=input.session.query;
+   const factorFrame="ONEEARTH_FACTOR_AUDIT\nTARGET: 核查因素 X 对优先次序的影响，余项单列。\nMEASURE: 同一输入的排序。\nLIMITS: 原决策函数和完整记录尚待核实。";
+   const mechanismFrame=[
+    "ONEEARTH_MECHANISM_AUDIT","TARGET: 比较同窗净进线量和楼内总耗电。","MEASURE: 同一时间窗的楼内耗电量。",
+    "CHOICE_1: 断开发电的单进线 || 无储能及其他流项 || 唯一的有符号净进线覆盖楼内用电 || 接入另一能量来源时不能这样计算",
+    "CHOICE_2: 同窗接入分布式发电 || 单一净表且没有发电读数 || 净量只识别并网交换，零净量可以对应零用电零发电或两者均为 3 kWh || 缺独立发电读数不能识别总耗电",
+    "CHOICE_3: 净表加独立发电表 || 同窗且无其他流项 || 净进口加本地发电由守恒恢复总耗电 || 时间窗不对齐或储能未核时无法按此相加",
+    "LIMITS: 具体产品的符号、适用范围和测量精度需原件单独核验。","WORK: 核对同窗净表、发电表、其他流项及计量符号。",
+    "DELIVERABLE: 两块表的同窗原始记录及流项核对单。","READY_WHEN: 同一时间窗、能量单位和进出口方向均可核对。",
+   ].join("\n");
+   let output:unknown;
+   if(instructions.includes('"kind":"audited_method","ref":"M1"')){
+    assert.deepEqual(input.capabilities,[]);
+    output={kind:"reviewed_answer",review:{method:"limited",evidence:"not_applicable",context:"supported",action:"supported",check:"保持核定范围。"},
+     answer:{kind:"audited_method",ref:"M1",sources:[]}};
+   }else if(query==="factor-mechanism"){
+    assert.match(instructions,/ONEEARTH_MECHANISM_AUDIT/u);
+    output=mechanismFrame;
+   }else if(input.phase===0){
+    assert.match(instructions,/"kind":"check_factor_transform"/u);
+    output={kind:"check_factor_transform",factor:"X",transform:"weight",from:1,to:4,
+     ...(query==="factor-plan"?{}:{example:{algorithm:"weighted_rank",factors:["X","Y"],rows:[[2,0],[1,3]],weights:[1,1]}})};
+   }else{
+    assert.equal(input.researchCheck?.kind,"check_factor_transform");
+    assert.match(instructions,/ONEEARTH_FACTOR_AUDIT/u);
+    assert.doesNotMatch(instructions,/ONEEARTH_METHOD_AUDIT|ONEEARTH_LIMITED_AUDIT|"kind":"operations"/u);
+    output=query==="factor-bypass"&&!correcting?fixedMethodFrame.join("\n"):factorFrame;
+   }
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"factor",output_index:0,content_index:0,text:typeof output==="string"?output:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(input.session.adapter.revision===auditedMethodRevision){
    const scoped=input.session.query.includes(methodURL);
    const limited=input.session.query.startsWith("method-limits");
@@ -916,6 +950,52 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    assert.match(message,/本轮无可验证的实测/u);
    assert.doesNotMatch(message,/已读依据/u);
   }
+ }
+
+ process.env.ONEEARTH_R2_FACTOR_CHECK_ENABLED="true";
+ const v17Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_FACTOR_CHECK_ENABLED;
+ const v17=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v17Registry);
+ for(const query of ["factor-proof","factor-plan","factor-bypass","factor-mechanism"]){
+  const before:number=calls;
+  const pending=await start(query,undefined,undefined,v17);
+  assert.equal(pending.body.serverRuntimeAction?.binding.adapter.revision,factorCheckRevision);
+  assert.equal(await tasks.terminal(pending.id),undefined);
+  let task=await tasks.claim();
+  while(task&&task.id!==pending.id){
+   const item=task;
+   await runtimeTaskLease.run(item.lease,()=>tasks.park!(item.id,item.checkpoint??{},Date.now()+60000));
+   task=await tasks.claim();
+  }
+  assert.ok(task?.lease);
+  const active=task;
+  await runtimeTaskLease.run(active.lease,async()=>{
+   const payload=await modelExecutionContext.run({role:"background",taskId:pending.id,tasks},
+    ()=>v17.run(pending.id,active.body,Number(active.checkpoint?.phase),new AbortController().signal));
+   assert.equal(await tasks.finish(pending.id,"complete",payload as import("./task-store").Payload),true);
+  });
+  const terminal=await tasks.terminal(pending.id);
+  assert.ok(terminal?.result);assert.equal(terminal.error,undefined);
+  const message=(terminal.result as {message:string}).message;
+  assert.match(message,/本轮无可验证的实测/u);
+  assert.doesNotMatch(JSON.stringify({terminal,events:await tasks.chat.agUiEvents(pending.id)}),/ONEEARTH_FACTOR_AUDIT|ONEEARTH_MECHANISM_AUDIT|record_research_audit/u);
+  const {rows:stored}=await db.query("SELECT phase,decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[pending.id]);
+  if(query==="factor-mechanism"){
+   assert.deepEqual(stored.map(row=>row.decision?.kind),["record_research_audit","answer"]);
+   assert.match(message,/条件性机制判断[^]*唯一的有符号净进线[^]*净量只识别并网交换[^]*守恒恢复总耗电[^]*实测精度/u);
+  }else{
+   const expected=query==="factor-bypass"?["check_factor_transform",null,"record_research_audit","answer"]:
+    ["check_factor_transform","record_research_audit","answer"];
+   assert.deepEqual(stored.map(row=>row.decision?.kind??null),expected);
+   if(query==="factor-bypass")assert.equal(stored[1].error?.code,"EXECUTOR_DECISION_INVALID");
+   assert.match(message,/只改「X」[^]*1 → 4[^]*删项检验[^]*统一标准化[^]*其余列的原值、尺度和权重/u);
+   if(query==="factor-plan")assert.match(message,/没有原决策函数[^]*不能声称实际分类或排序会变化/u);
+   else assert.match(message,/构造示例的运行结果[^]*基线 2 > 1；单因素对照 1 > 2/u);
+   const {rows:[delivery]}=await db.query("SELECT work_plan FROM runtime_research_deliveries WHERE run_id=$1",[pending.id]);
+   assert.match(delivery?.work_plan?.work,/只将「X」[^]*其余列的原值、尺度和权重/u);
+  }
+  assert.equal(calls,before+stored.length);
+  assert.deepEqual(await tasks.operations.listForRun(pending.id),[]);
  }
 
 });

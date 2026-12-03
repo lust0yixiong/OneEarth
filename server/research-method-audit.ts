@@ -1,4 +1,5 @@
 import {invalidResearchEvidence,researchDecisionObject,researchDecisionText} from "./research-handoff-evidence";
+import {renderAdditionalMethod,type AdditionalAuditMethod} from "./research-applicability-audit";
 
 const frameMarker="ONEEARTH_METHOD_AUDIT";
 const fields=["TARGET","RELATION","CONDITION","OBJECT","MEASURE","FIXED","CASE_1","CASE_2","LIMITS","WORK","DELIVERABLE","READY_WHEN"] as const;
@@ -77,8 +78,9 @@ function interpret(method:MethodIntervention){
  return "两个例设的结果不同。须先核对是否仅改变了待核条件，再以原对象、度量和适用尺度实测；目前不能据此归因。";
 }
 
-export function renderAuditedMethod(method:MethodIntervention|LimitedMethodDelivery,target:string,limits:string,hasWitness:boolean){
+export function renderAuditedMethod(method:MethodIntervention|LimitedMethodDelivery|AdditionalAuditMethod,target:string,limits:string,hasWitness:boolean){
  const evidence=hasWitness?"实际核验仅限随附原回执所显示的对象、版本、日期、字段和单位。":"本轮无可验证的实测。下列首步用于取得或核对所需条件。";
+ if(method.kind==="factor_attribution"||method.kind==="mechanism_applicability")return renderAdditionalMethod(method,target,limits,evidence);
  if(method.kind==="limited_delivery"){
   // An exact witness proves what a receipt says. Its relevance to the full
   // research task requires the scope and continuation checks below.

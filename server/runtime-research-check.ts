@@ -1,14 +1,17 @@
 import {assertModelContextSafe,modelSafeText} from "./model-context-safety";
 import {verifyCalculationRequests,type CalculationOperation} from "./verified-calculation";
 import type {ResearchContextVersion} from "./research-summary";
+import {readFactorTransform,runFactorTransform,type FactorTransform} from "./research-factor-check";
 
 export type HistoricalResearchDelivery=ResearchContextVersion&{paragraphs:string[]};
 export type ResearchCheck=
  | {kind:"read_research_history";version:string;paragraphs:number[]}
- | {kind:"calculate_example";operation:CalculationOperation;arguments:string};
+ | {kind:"calculate_example";operation:CalculationOperation;arguments:string}
+ | FactorTransform;
 const calculationOperations:CalculationOperation[]=["arithmetic","normalizeCompare","classify","rankReversalExample"];
 
-export function parseResearchCheck(value:Record<string,unknown>):ResearchCheck|undefined{
+export function parseResearchCheck(value:Record<string,unknown>,allowFactorTransform=false):ResearchCheck|undefined{
+ if(value.kind==="check_factor_transform")return allowFactorTransform?readFactorTransform(value):undefined;
  if(value.kind==="read_research_history"){
   const {version,paragraphs}=value;
   if(Object.keys(value).length!==3||typeof version!=="string"||!(/^[0-9a-f]{64}$/u).test(version)||
@@ -23,7 +26,7 @@ export function parseResearchCheck(value:Record<string,unknown>):ResearchCheck|u
 }
 
 export function isResearchCheck(input:{kind:string}):input is ResearchCheck{
- return input.kind==="read_research_history"||input.kind==="calculate_example";
+ return input.kind==="read_research_history"||input.kind==="calculate_example"||input.kind==="check_factor_transform";
 }
 
 export function researchArchiveIndex(archive:HistoricalResearchDelivery[]|undefined){
@@ -33,6 +36,7 @@ export function researchArchiveIndex(archive:HistoricalResearchDelivery[]|undefi
 }
 
 export function runResearchCheck(check:ResearchCheck,archive:HistoricalResearchDelivery[]|undefined){
+ if(check.kind==="check_factor_transform")return runFactorTransform(check);
  if(check.kind==="calculate_example"){
   assertModelContextSafe(check.arguments);
   const [report]=verifyCalculationRequests([{operation:check.operation,arguments:check.arguments,scope:"example",sourceRefs:[]}],0);

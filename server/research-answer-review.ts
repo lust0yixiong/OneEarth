@@ -1,6 +1,9 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
-import {auditedMethodRevision,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsResearchReview} from "./research-summary";
+import {isDeepStrictEqual} from "node:util";
+import {factorCheckRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsResearchReview} from "./research-summary";
+import {factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
+import {isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
 import {compactOrdinaryAnswerEvidenceInstructions,compactResearchHandoffSchema} from "./research-handoff-skill";
 import {isLimitedMethodDelivery,isMethodIntervention,methodAuditInstructions,readMethodAuditFrame,type LimitedMethodDelivery,type MethodIntervention} from "./research-method-audit";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
@@ -20,7 +23,7 @@ export type HeldResearchAnswer={kind:"review_research_answer";draft:ExecutorLoop
 type AuditScenario={explanation:string;expectedOutcome:string};
 type AuditMethod={kind:"contrast";criterion:string;scenarios:[AuditScenario,AuditScenario];judgment:string}|{kind:"limits";judgment:string};
 export type ResearchAudit={kind:"record_research_audit";brief:{
- target:string;method:AuditMethod|MethodIntervention|LimitedMethodDelivery;evidence:{claims:string;limits:string};action:string
+ target:string;method:AuditMethod|MethodIntervention|LimitedMethodDelivery|AdditionalAuditMethod;evidence:{claims:string;limits:string};action:string
 }};
 export type ResearchReviewCheckpoint=HeldResearchAnswer|ResearchAudit;
 
@@ -31,7 +34,7 @@ export function isResearchReviewCheckpoint(decision:RuntimeActionDecision|null|u
 export function researchReviewStage(input:RuntimeActionAdapterInput){
  const revision=input.binding.adapter.revision;
  if(!supportsResearchReview(revision))return;
- if(revision===auditedMethodRevision)return boundMethodAudit(input)?"review":"audit";
+ if(supportsAuditedResearchMethod(revision))return boundMethodAudit(input)?"review":"audit";
  const blind=supportsBlindResearchAudit(revision);
  const draft=input.prior.find(row=>row.decision?.kind==="review_research_answer"&&(!blind||row.ready===true)&&readBoundCataloguePriorInput(input,row));
  if(!draft)return "draft";
@@ -41,22 +44,33 @@ export function researchReviewStage(input:RuntimeActionAdapterInput){
 }
 
 export function boundMethodAudit(input:RuntimeActionAdapterInput){
- if(input.binding.adapter.revision!==auditedMethodRevision)return;
+ const revision=input.binding.adapter.revision;
+ if(!supportsAuditedResearchMethod(revision))return;
  for(const row of input.prior){
   if(row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
-  const audit=readResearchAudit(row.decision,true);
+  const audit=readResearchAudit(row.decision,true,revision===factorCheckRevision);
+  if(audit?.brief.method.kind==="factor_attribution"&&!isDeepStrictEqual(audit.brief.method.report,boundFactorCheck(input,row.phase)))continue;
   if(audit)return audit;
  }
 }
 
-const auditReadKinds=["read_receipts","read_research_history","calculate_example"];
+export function boundFactorCheck(input:RuntimeActionAdapterInput,before=input.phase){
+ if(input.binding.adapter.revision!==factorCheckRevision)return;
+ for(const row of input.prior){
+  if(row.phase>=before||row.ready!==true||!readBoundCataloguePriorInput(input,row))continue;
+  const request=readFactorTransform(row.decision);
+  if(request)return runFactorTransform(request);
+ }
+}
+
+const auditReadKinds=["read_receipts","read_research_history","calculate_example","check_factor_transform"];
 export function isResearchAuditRead(kind:unknown){
  return typeof kind==="string"&&auditReadKinds.includes(kind);
 }
 export const researchAuditReadLimit=2;
 export function researchAuditReadsRemaining(input:RuntimeActionAdapterInput){
  const draft=input.prior.find(row=>row.ready===true&&row.decision?.kind==="review_research_answer"&&readBoundCataloguePriorInput(input,row));
- const firstPhase=input.binding.adapter.revision===auditedMethodRevision?-1:draft?.phase;
+ const firstPhase=supportsAuditedResearchMethod(input.binding.adapter.revision)?-1:draft?.phase;
  return researchAuditReadLimit-(firstPhase===undefined?0:input.prior.filter(row=>row.phase>firstPhase&&row.ready===true&&
   isResearchAuditRead(row.decision?.kind)&&readBoundCataloguePriorInput(input,row)).length);
 }
@@ -72,14 +86,14 @@ function auditMethod(value:unknown):value is AuditMethod{
   auditText(value.criterion)&&auditText(value.judgment)&&Array.isArray(value.scenarios)&&value.scenarios.length===2&&
   value.scenarios.every(scenario=>objectWithKeys(scenario,["explanation","expectedOutcome"])&&auditText(scenario.explanation)&&auditText(scenario.expectedOutcome));
 }
-export function readResearchAudit(value:unknown,methodOnly=false):ResearchAudit|undefined{
+export function readResearchAudit(value:unknown,methodOnly=false,allowAdditional=false):ResearchAudit|undefined{
  if(!objectWithKeys(value,["kind","brief"])||value.kind!=="record_research_audit")return;
  const {brief}=value;
  if(!objectWithKeys(brief,["target","method","evidence","action"])||!auditText(brief.target)||
   !objectWithKeys(brief.evidence,["claims","limits"])||!auditText(brief.evidence.claims)||!auditText(brief.evidence.limits)||!auditText(brief.action))return;
  let method:ResearchAudit["brief"]["method"];
  if(methodOnly){
-  if(!isMethodIntervention(brief.method)&&!isLimitedMethodDelivery(brief.method))return;
+  if(!isMethodIntervention(brief.method)&&!isLimitedMethodDelivery(brief.method)&&!(allowAdditional&&isAdditionalAuditMethod(brief.method)))return;
   method=brief.method;
  }else{
   if(!auditMethod(brief.method))return;
@@ -89,8 +103,11 @@ export function readResearchAudit(value:unknown,methodOnly=false):ResearchAudit|
   evidence:{claims:brief.evidence.claims,limits:brief.evidence.limits},action:brief.action}};
 }
 
-export function readUnanchoredMethodAudit(raw:string){
- return readResearchAudit(readMethodAuditFrame(raw),true);
+export function readUnanchoredMethodAudit(raw:string,input:RuntimeActionAdapterInput){
+ const extended=input.binding.adapter.revision===factorCheckRevision;
+ const report=boundFactorCheck(input);
+ const additional=extended?readAdditionalAuditFrame(raw,report):undefined;
+ return readResearchAudit(additional??(report?undefined:readMethodAuditFrame(raw)),true,extended);
 }
 
 export function readLabelledResearchAudit(raw:string):ResearchAudit|undefined{
@@ -192,16 +209,21 @@ sources 最多 6 项，字段只有 ref 和可选 witness。ref 取当前 resear
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
  const remaining=researchAuditReadsRemaining(input);
- const v16=input.binding.adapter.revision===auditedMethodRevision;
+ const auditedMethod=supportsAuditedResearchMethod(input.binding.adapter.revision);
+ const extended=input.binding.adapter.revision===factorCheckRevision;
  const compact=supportsCompactResearchHandoff(input.binding.adapter.revision);
  const correction=input.decisionCorrection?
   compact&&stage==="audit"?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
    "\n上一阶段的回复格式未通过校验。只按当前阶段的格式重新提交一个 JSON 对象。\n":"";
  const handoffInstructions=compact?compactFinalHandoffInstructions:legacyFinalHandoffInstructions;
  const sealed=boundMethodAudit(input);
- const stageInstructions=stage==="audit"?(v16?methodAuditInstructions:compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat):
-  sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="intervention"?"M1":"L1"):
-   blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
+ let stageInstructions;
+ if(stage==="review")stageInstructions=sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="limited_delivery"?"L1":"M1"):
+  blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
+ else if(auditedMethod){
+  if(boundFactorCheck(input))stageInstructions=factorAuditFrameInstructions;
+  else stageInstructions=(extended?factorCheckInstructions+mechanismAuditInstructions:"")+methodAuditInstructions;
+ }else stageInstructions=compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat;
  const reads=remaining>0?`
 仅当原输入不足以核关键判断时，可提交以下一种只读决定。回执、版本与段落编号取服务端已给出的原引用。
 {"kind":"read_receipts","references":[{"phase":0,"operationIds":["对应原回执的操作编号"]}]}

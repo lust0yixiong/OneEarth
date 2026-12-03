@@ -1,5 +1,5 @@
-import {isResearchAuditRead,isResearchReviewCheckpoint,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {auditedMethodRevision,branchResearchRevisions,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity} from "./research-summary";
+import {boundFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
+import {branchResearchRevisions,factorCheckRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity} from "./research-summary";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
 import {buildRuntimeWebTargets} from "./workspace-web-research";
@@ -312,11 +312,16 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const active=await actionSessionForRun(db,id);
    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))
     throw new TaskConflict("原执行器会话所有权已改变。");
+   const input={binding,context:active.context,phase,callId:"phase."+phase,receipts:[],prior};
+   const revision=binding.adapter.revision;
    if(isResearchReviewCheckpoint(decision)){
-    const stage=researchReviewStage({binding,context:active.context,phase,callId:"phase."+phase,receipts:[],prior});
-    if(decision.kind==="review_research_answer"?stage!=="draft":stage!=="audit"||!readResearchAudit(decision,binding.adapter.revision===auditedMethodRevision))
+    const stage=researchReviewStage(input);
+    if(decision.kind==="review_research_answer"?stage!=="draft":stage!=="audit"||
+       !readResearchAudit(decision,supportsAuditedResearchMethod(revision),revision===factorCheckRevision))
      throw new TaskConflict("原科研核对决定与已确认阶段不符。");
    }
+   if(decision.kind==="check_factor_transform"&&(revision!==factorCheckRevision||researchReviewStage(input)!=="audit"||boundFactorCheck(input)))
+    throw new TaskConflict("单因素检验与原核查阶段不符。");
    const saved=await db.query(`UPDATE runtime_action_calls SET ready=true
     WHERE session_id=$1 AND phase=$2 AND state='complete' AND error IS NULL AND decision=$3::jsonb`,
     [binding.sessionId,phase,JSON.stringify(decision)]);
@@ -352,15 +357,21 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    ...(correction?{decisionCorrection:correction.marker}:{})};
   const reviewStage=researchReviewStage(adapterInput);
   const blind=supportsBlindResearchAudit(binding.adapter.revision);
-  const methodPlanning=binding.adapter.revision===auditedMethodRevision&&reviewStage==="audit";
+  const revision=binding.adapter.revision;
+  const auditedMethod=supportsAuditedResearchMethod(revision);
+  const factor=boundFactorCheck(adapterInput);
+  const methodPlanning=auditedMethod&&reviewStage==="audit"&&!factor;
   function bindResearchReview(decision:RuntimeActionDecision):RuntimeActionDecision{
    if(decision.kind==="review_research_answer"){
     if(reviewStage==="draft")return decision;
    }else if(decision.kind==="record_research_audit"){
-    if(reviewStage==="audit"&&readResearchAudit(decision,methodPlanning))return decision;
+    const audit=readResearchAudit(decision,auditedMethod,revision===factorCheckRevision);
+    if(reviewStage==="audit"&&audit&&(!factor||audit.brief.method.kind==="factor_attribution"&&isDeepStrictEqual(audit.brief.method.report,factor)))return decision;
    }else if(decision.kind==="answer"){
     if(reviewStage==="draft")return {kind:"review_research_answer",draft:decision};
     if(!reviewStage||reviewStage==="review"&&decision.researchReview)return decision;
+   }else if(decision.kind==="check_factor_transform"){
+    if(revision===factorCheckRevision&&methodPlanning&&researchAuditReadsRemaining(adapterInput)>0)return decision;
    }else if(!blind||reviewStage==="draft"||methodPlanning&&(decision.kind==="operations"||decision.kind==="clarify")||
      isResearchAuditRead(decision.kind)&&researchAuditReadsRemaining(adapterInput)>0)return decision;
    throw new RuntimeActionDecisionInvalid("科研复核决定不符合当前阶段或可用核对次数。","invalid-shape","decision-kind");
