@@ -1,6 +1,6 @@
 import {resolveStandaloneFactorCheck,runtimeFactorDelivery} from "./research-factor-delivery";
 import {boundFactorCheck,canAcquireAfterFactorCheck,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,groundedFactorRevision,supportsFactorResult,researchWorkflowRevision,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck} from "./research-summary";
+import {branchResearchRevisions,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute} from "./research-summary";
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
@@ -333,7 +333,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    }
    if(decision.kind==="check_factor_transform"&&(!supportsFactorCheck(revision)||researchReviewStage(input)!=="audit"||boundFactorCheck(input)))
     throw new TaskConflict("单因素检验与原核查阶段不符。");
-   if(decision.kind==="check_factor_transform"&&revision===groundedFactorRevision){
+   if(decision.kind==="check_factor_transform"&&supportsGroundedFactor(revision)){
     const {rows:[row]}=await db.query<{resolution:unknown}>(
      "SELECT metadata->'factorResolution' AS resolution FROM runtime_action_calls WHERE session_id=$1 AND phase=$2 AND metadata ? 'factorResolution'",
      [binding.sessionId,phase]);
@@ -681,7 +681,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   }
   if(observationHistory.length)body.serverExecutorInput.selectedContext.observationHistory=observationHistory.map(({sourceRunId,sourceTurnId,operationId,stepId,evidence})=>({sourceRunId,sourceTurnId,...(operationId?{operationId}:{}),...(stepId?{stepId}:{}),evidence:modelObservationEvidence(evidence)}));
   validateRuntimeExecutorInputs(body,adapter.capabilities);
-  const workflow=revision===researchWorkflowRevision||supportsFactorResult(revision)?classifyResearchWorkflow(body.query):undefined;
+  const workflow=supportsResearchWorkflowRoute(revision)?classifyResearchWorkflow(body.query):undefined;
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
    ...(workflow?{researchWorkflow:workflow}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&

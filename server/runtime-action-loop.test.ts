@@ -21,11 +21,11 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,compactResearchHandoffRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
+import {auditedMethodRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
- const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED","ONEEARTH_R2_FACTOR_CHECK_ENABLED","ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED","ONEEARTH_R2_FACTOR_ROUTE_ENABLED"];
+ const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED","ONEEARTH_R2_FACTOR_CHECK_ENABLED","ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED","ONEEARTH_R2_FACTOR_ROUTE_ENABLED","ONEEARTH_R2_DOCUMENT_EVIDENCE_ENABLED","ONEEARTH_R2_FACTOR_RESULT_ENABLED","ONEEARTH_R2_INTEGRATED_EVIDENCE_ENABLED","ONEEARTH_R2_GROUNDED_FACTOR_ENABLED","ONEEARTH_R2_RECOVERED_EVIDENCE_ENABLED"];
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY",...reviewFlags].map(k=>[k,process.env[k]]));
  for(const flag of reviewFlags)delete process.env[flag];
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -57,6 +57,13 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const methodURL="https://public.example/r1-calibration.pdf";
  const productURL="https://public.example/same-name-device.pdf",productTitle="同名仪器原件说明";
  const productQuote="R1：字段 researchEvidence 记录有符号净交换量，不能换算整栋耗电。";
+ const originalURL="https://public.example/same-name-device.html",actualURL="https://docs.public.example/current/meter.html";
+ const originalTitle="计量器应用说明",originalRevision="D7";
+ const originalQuote="第 3 节表明：研究字段 researchEvidence 所列净交换量只描述该接线条件。";
+ const legacyDocumentQuery="legacy-document-reader "+originalURL;
+ const documentFollowupQuery="Read the original manual and continue with the preceding plan "+originalURL;
+ const documentCases=["document-correct","document-version-mismatch","document-passage-mismatch","document-product-mismatch","document-unversioned",
+  "document-unsigned-product-mismatch","document-unsigned-quote-mismatch"];
  const testDate="2026-01-08";
  const verifiedRows=[{id:"K5",a:5,b:5.1},{id:"K6",a:6,b:6}].map(({id,a,b})=>{
   const difference=Math.abs(a-b).toFixed(1);
@@ -100,15 +107,17 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const compoundQuestion="Find the original calibration sheet first. Does changing the units of soil_depth affect the cluster result?";
  const needsNoClarification="Does changing the units of AirTemp_C affect grouping?";
  const unboundModelSelection="Would changing the weight of dwell_time affect ranking?";
+ const factorDocumentQuestion=partitionQuestion+" Read the original calibration manual first at "+originalURL;
+ const clarificationCases=[needsNoClarification,unboundModelSelection,routedUnclear,compoundQuestion];
  const continuationQuestion="What source fields are still missing before I can run it?";
  const routedQuota="If I reweight uptime, would the final ranking change? Verify the baseline sum first.";
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
-  if(input.session.adapter.revision===groundedFactorRevision){
-   const query=input.session.query;
-   assert.ok([needsNoClarification,unboundModelSelection,routedUnclear,compoundQuestion].includes(query));
+  const revision=input.session.adapter.revision;
+  const query=input.session.query;
+  if([groundedFactorRevision,recoveredEvidenceRevision].includes(revision)&&clarificationCases.includes(query)){
    const output=query===unboundModelSelection?{kind:"check_factor_transform",factor:"initial_score",transform:"weight",from:1,to:2,
     delivery:{kind:"method-only",comparison:"ranking"}}:{kind:"clarify_factor_transform"};
    res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
@@ -116,10 +125,12 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
     "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
    return;
   }
-  if([researchWorkflowRevision,factorResultRevision].includes(input.session.adapter.revision)){
-   const sealedResult=input.session.adapter.revision===factorResultRevision;
-   const query=input.session.query;
-   const partition=[partitionQuestion,compoundQuestion].includes(query);
+  if(revision===researchWorkflowRevision||revision===factorResultRevision&&query!==legacyDocumentQuery||
+     [documentEvidenceRevision,integratedEvidenceRevision,recoveredEvidenceRevision].includes(revision)&&[routedQuestion,factorDocumentQuestion].includes(query)){
+   const sealedResult=[factorResultRevision,integratedEvidenceRevision,recoveredEvidenceRevision].includes(revision);
+   const usesWeb=query===factorDocumentQuestion;
+   const evidenceAfterFactor=query===compoundQuestion||usesWeb;
+   const partition=[partitionQuestion,compoundQuestion,factorDocumentQuestion].includes(query);
    const routed=query!==routedMetadata&&query!==continuationQuestion;
    const tool={kind:"check_factor_transform",factor:query===routedQuestion?"cycle_time":query===routedRetrieval?"packing_time":
     query===routedQuota?"uptime":partition?"soil_depth":input.humanAnswer?.text?"burn_rate":"weights",transform:query===routedQuestion||partition?"scale":"weight",from:1,to:2,
@@ -133,23 +144,30 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
     assert.ok(context?.items.some((item:{category:string;text?:string})=>item.category==="open-question"&&item.text?.includes("进入决策前的变换顺序")));
     assert.match(context?.previousWorkPlan?.work??"",/soil_depth/u);
    }
-   if(sealedResult&&query!==routedRetrieval&&query!==compoundQuestion&&input.researchCheck?.kind==="check_factor_transform")output="This HTTP response must not be requested.";
+   if(sealedResult&&query!==routedRetrieval&&!evidenceAfterFactor&&input.researchCheck?.kind==="check_factor_transform")output="This HTTP response must not be requested.";
    else if(instructions.includes('"kind":"audited_method"')){
     const ref=routed?"M1":"L1";
     assert.ok(instructions.includes('"kind":"audited_method","ref":"'+ref+'"'));
+    const quote=revision===recoveredEvidenceRevision&&!correcting?"Unsupported compound conclusion.":originalQuote;
+    const sources=usesWeb?[{ref:"W1",document:{title:originalTitle,revision:originalRevision},witness:{quote}}]:[];
+    if(usesWeb)assert.deepEqual(input.researchEvidence[0]?.documentReading,
+     {title:originalTitle,revision:originalRevision,requestedUrl:originalURL,actualUrl:actualURL});
     output={kind:"reviewed_answer",review:{method:"limited",evidence:"not_applicable",context:"supported",action:"supported",check:"当前范围已经核对。"},
-     answer:{kind:"audited_method",ref,sources:[]}};
+     answer:{kind:"audited_method",ref,sources}};
    }else if(!routed){
     assert.match(instructions,/ONEEARTH_LIMITED_AUDIT/u);
     output=frame;
-   }else if(sealedResult&&query===compoundQuestion&&input.phase===1){
+   }else if(sealedResult&&evidenceAfterFactor&&input.phase===1){
     assert.equal(input.researchCheck?.kind,"check_factor_transform");
-    assert.ok(input.capabilities.includes("find_materials"));
-    output={kind:"operations",operations:[{action:{capability:"find_materials",query:"原计分表"}}]};
-   }else if(input.researchCheck?.kind==="check_factor_transform"||sealedResult&&query===compoundQuestion&&input.phase===2){
+    const action=usesWeb?{capability:"research_web",proposal:{mode:"read",sources:[{url:originalURL}]}}:
+     {capability:"find_materials",query:"原计分表"};
+    assert.ok(input.capabilities.includes(action.capability));
+    output={kind:"operations",operations:[{action}]};
+   }else if(input.researchCheck?.kind==="check_factor_transform"||sealedResult&&evidenceAfterFactor&&input.phase===2){
     assert.doesNotMatch(instructions,/ONEEARTH_METHOD_AUDIT|ONEEARTH_LIMITED_AUDIT/u);
-    if(query===compoundQuestion){
-     assert.equal(input.receipts[0]?.result?.items[0]?.title,"原计分表资料");
+    if(evidenceAfterFactor){
+     if(usesWeb)assert.equal(input.receipts[0]?.result?.searches[0]?.hits[0]?.pageExcerpt,originalQuote);
+     else assert.equal(input.receipts[0]?.result?.items[0]?.title,"原计分表资料");
      assert.deepEqual(input.capabilities,[]);
     }
     output=factorFrame;
@@ -180,19 +198,48 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
     "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
    return;
   }
-  if(input.session.adapter.revision===evidenceBoundsRevision){
-   const query=input.session.query;
+  if([evidenceBoundsRevision,documentEvidenceRevision,integratedEvidenceRevision,recoveredEvidenceRevision].includes(revision)||query===legacyDocumentQuery){
+   const documentTest=[documentEvidenceRevision,integratedEvidenceRevision,recoveredEvidenceRevision].includes(revision);
+   const legacyDocument=query===legacyDocumentQuery;
+   if(legacyDocument)assert.doesNotMatch(visibleInput,/sourceRevision|sourceDocumentTitle|documentReading/u);
+   if(query===documentFollowupQuery){
+    assert.equal(revision,recoveredEvidenceRevision);
+    assert.match(input.authorized.researchContext?.previousWorkPlan?.work??"",/AirTemp_C/u);
+   }
+   const unsignedDocument=query.startsWith("document-unsigned-");
    const factorTest=query==="bound-factor";
    const productTest=query.includes(productURL);
    let output:unknown;
-   if(instructions.includes('"kind":"audited_method","ref":"M1"')){
-    assert.match(instructions,/同一产品名称、同一版本的实际原件见证/u);
+   const methodRef=unsignedDocument?"L1":"M1";
+   if(instructions.includes('"kind":"audited_method","ref":"'+methodRef+'"')){
+    if(documentTest)assert.doesNotMatch(instructions,/同一产品名称、同一版本的实际原件见证/u);
+    else assert.match(instructions,/同一产品名称、同一版本的实际原件见证/u);
     const wrongVersion=query.startsWith("bound-version-mismatch")&&!correcting;
     const wrongMechanism=query.startsWith("bound-mechanism-mismatch")&&!correcting;
     const product={title:productTitle,version:wrongVersion?"R2":"R1"};
-    const sources=productTest?[{ref:"W1",product,witness:{quote:wrongMechanism?"公共算法可复原总耗电并保证固定偏差。":productQuote}}]:[];
+    let sources:unknown[]=productTest?[{ref:"W1",product,witness:{quote:wrongMechanism?"公共算法可复原总耗电并保证固定偏差。":productQuote}}]:[];
+    if(legacyDocument){
+     assert.equal(input.researchEvidence[0]?.version,"R1");
+     sources=[{ref:"W1",product,witness:{quote:originalQuote}}];
+    }
+    if(documentTest){
+     const revision=query.startsWith("document-unversioned")?null:originalRevision;
+     assert.deepEqual(input.researchEvidence[0]?.documentReading,unsignedDocument?undefined:
+      {title:originalTitle,revision,requestedUrl:originalURL,actualUrl:actualURL});
+     assert.match(instructions,/document:\{title,revision\}/u);
+     const document={title:originalTitle,revision:query.startsWith("document-version-mismatch")&&!correcting?"D6":revision};
+     const witness={quote:query.startsWith("document-passage-mismatch")&&!correcting?"同名计量器都能恢复耗电量。":originalQuote};
+     sources=query.startsWith("document-product-mismatch")&&!correcting?
+      [{ref:"W1",product:{title:productTitle,version:"R1"},witness}]:[{ref:"W1",document,witness}];
+     if(unsignedDocument){
+      assert.equal(input.researchEvidence[0]?.kind,"web-lead");
+      assert.equal(input.researchEvidence[0]?.version,undefined);
+      sources=correcting?[{ref:"W1"}]:[{ref:"W1",witness,
+       ...(query.includes("-product-")?{product:{title:productTitle,version:"R1"}}:{})}];
+     }
+    }
     output={kind:"reviewed_answer",review:{method:"limited",evidence:"limited",context:"supported",action:"supported",check:"核对具体版本见证。"},
-     answer:{kind:"audited_method",ref:"M1",sources}};
+     answer:{kind:"audited_method",ref:methodRef,sources}};
    }else if(factorTest){
     if(input.phase===0)output={kind:"check_factor_transform",factor:"因素 X",transform:"scale",from:1,to:0.1};
     else{
@@ -201,8 +248,10 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
       "MEASURE: 对齐对象分组，注意 signal phase 和 receiver capabilities。（已记录的单因素核对：factor=X，status=plan_only）。",
       "COMPARE: partition","LIMITS: 本轮仅依据 phase 2 输入判读；尚无 receiptSummaries、researchEvidence、materials/materialContexts、capabilities，且单因素核对仅为 plan_only。"].join("\n");
     }
-   }else if(productTest&&input.phase===0){
-    output={kind:"operations",operations:[{action:{capability:"research_web",proposal:{mode:"read",sources:[{url:productURL}]}}}]};
+   }else if((productTest||documentTest||legacyDocument)&&input.phase===0){
+    output={kind:"operations",operations:[{action:{capability:"research_web",proposal:{mode:"read",sources:[{url:documentTest||legacyDocument?originalURL:productURL}]}}}]};
+   }else if(unsignedDocument){
+    output=limitedMethodFrame.join("\n");
    }else{
     assert.match(instructions,/CHOICE 中写一般物理或算法的假设情形/u);
     output=["ONEEARTH_MECHANISM_AUDIT","TARGET: 核对同名设备在原任务的适用范围。","MEASURE: 同窗净交换量与总用电。",
@@ -1125,9 +1174,34 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const v18Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
  delete process.env.ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED;
  const v18=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v18Registry);
- for(const query of ["bound-factor","bound-unwitnessed","bound-valid "+productURL,"bound-version-mismatch "+productURL,"bound-mechanism-mismatch "+productURL]){
-  const active=await start(query,undefined,undefined,v18);
-  assert.equal(active.body.serverRuntimeAction?.binding.adapter.revision,evidenceBoundsRevision);
+ process.env.ONEEARTH_R2_DOCUMENT_EVIDENCE_ENABLED="true";
+ const v20Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_DOCUMENT_EVIDENCE_ENABLED;
+ const v20=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v20Registry);
+ process.env.ONEEARTH_R2_INTEGRATED_EVIDENCE_ENABLED="true";
+ const v22Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_INTEGRATED_EVIDENCE_ENABLED;
+ const v22=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v22Registry);
+ process.env.ONEEARTH_R2_RECOVERED_EVIDENCE_ENABLED="true";
+ const v24Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_RECOVERED_EVIDENCE_ENABLED;
+ const v24=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v24Registry);
+ process.env.ONEEARTH_R2_FACTOR_RESULT_ENABLED="true";
+ const v21Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_FACTOR_RESULT_ENABLED;
+ const v21=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,transport,v21Registry);
+ const documentQueries=documentCases.map(item=>item+" "+originalURL);
+ const v18Queries=["bound-factor","bound-unwitnessed","bound-valid "+productURL,"bound-version-mismatch "+productURL,"bound-mechanism-mismatch "+productURL];
+ const v22DocumentQueries=documentQueries.filter(query=>/document-(?:correct|unversioned|unsigned-quote-mismatch)\b/u.test(query));
+ async function driveDocumentCase(query:string,runtime:typeof v24,expectedRevision:string,
+  historySource?:{conversationId:string;runId:string;key:string}){
+  const factorDocument=query===factorDocumentQuestion;
+  const documentTest=documentQueries.includes(query)||factorDocument||query===documentFollowupQuery;
+  const unversioned=query.startsWith("document-unversioned");
+  const legacyDocument=query===legacyDocumentQuery;
+  const unsignedDocument=query.startsWith("document-unsigned-");
+  const active=await start(query,undefined,undefined,runtime,historySource);
+  assert.equal(active.body.serverRuntimeAction?.binding.adapter.revision,expectedRevision);
   for(let attempt=0;attempt<24&&!await tasks.terminal(active.id);attempt++){
    const task=await tasks.claim();
    if(!task){await new Promise(resolve=>setTimeout(resolve,50));continue;}
@@ -1139,7 +1213,12 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
       assert.equal(op.kind,"research-web");assert.ok(op.currentStepId);
       const dispatch=await tasks.operations.prepareDispatch(op.operationId,op.currentStepId);
       assert.ok(dispatch);
-      const webResearch={mode:"read",complete:true,searches:[{engine:"本地原件夹具",query:productURL,status:"done",hits:[{
+      const webResearch=documentTest||legacyDocument?{mode:"read",complete:true,receiptVersion:1,searches:[{
+       engine:unsignedDocument?"DeepSeek Fetch":"原站读取",query:originalURL,requestUrl:actualURL,status:"done",hits:[{
+        title:productTitle,url:originalURL,version:"R1",snippet:"本地构造原件",stage:"page-excerpt",readBy:"platform",pageExcerpt:originalQuote,
+        ...(unversioned?{sourceDocumentTitle:originalTitle}:{sourceRevision:{title:originalTitle,version:originalRevision,resolvedUrl:actualURL,basis:"original-html-metadata"}}),
+       }],
+      }]}:{mode:"read",complete:true,searches:[{engine:"本地原件夹具",query:productURL,status:"done",hits:[{
        title:productTitle,url:productURL,version:"R1",snippet:"原件夹具",stage:"pdf-excerpt",readBy:"platform",pageExcerpt:productQuote,
       }]}]};
       await tasks.operations.transaction(async tx=>{
@@ -1155,7 +1234,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
      return;
     }
     const payload=await modelExecutionContext.run({role:"background",taskId:active.id,tasks},
-     ()=>v18.run(active.id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
+     ()=>(documentTest||legacyDocument?v24:runtime).run(active.id,task.body,Number(task.checkpoint?.phase),new AbortController().signal));
     if(payload.constructor.name==="TaskParked")return;
     assert.equal(await tasks.finish(active.id,"complete",payload as import("./task-store").Payload),true);
    });
@@ -1163,9 +1242,34 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   const terminal=await tasks.terminal(active.id);
   assert.ok(terminal?.result);assert.equal(terminal.error,undefined);
   const message=(terminal.result as {message:string}).message;
-  const {rows}=await db.query("SELECT phase,decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
-  const invalid=query.includes("mismatch");
-  if(query==="bound-factor"){
+  const {rows}=await db.query("SELECT phase,decision,error,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
+  const invalid=query.includes("mismatch")||factorDocument&&expectedRevision===recoveredEvidenceRevision;
+  if(documentTest){
+   assert.deepEqual(rows.map(row=>row.decision?.kind??null),factorDocument?
+    ["check_factor_transform","operations","record_research_audit",...(invalid?[null]:[]),"answer"]:
+    invalid?["operations","record_research_audit",null,"answer"]:
+    ["operations","record_research_audit","answer"]);
+   if(invalid)assert.equal(rows[factorDocument?3:2].error?.code,"EXECUTOR_DECISION_INVALID");
+   if(unsignedDocument){
+    assert.match(message,/本轮无可验证的实测[^]*取件线索/u);
+    assert.doesNotMatch(message,/原件摘引|可以整理下文实际列出的已核记录/u);
+    assert.ok(!message.includes(originalQuote));
+   }else{
+    assert.ok(message.includes(`[${originalTitle}](${actualURL})`));
+    assert.ok(message.includes(originalQuote));
+    assert.ok(message.includes(unversioned?"未保存原件声明的文档修订":"原件声明的文档修订 D7"));
+    if(factorDocument){
+     assert.match(message,/单因素对照[^]*本轮无可验证的实测/u);
+     assert.equal(rows.at(-1).metadata?.factorResultPhase,undefined);
+    }else assert.match(message,/待核机制假设[^]*本轮无可验证的实测/u);
+   }
+   assert.doesNotMatch(message,/版本 R1|文档修订 D6|都能恢复耗电量|Unsupported compound conclusion/u);
+  }else if(legacyDocument){
+   assert.deepEqual(rows.map(row=>row.decision?.kind),["operations","record_research_audit","answer"]);
+   assert.match(message,/已读依据[^]*同名仪器原件说明[^]*版本 R1/u);
+   assert.ok(message.includes(originalQuote));
+   assert.doesNotMatch(message,/原件摘引|文档修订 D7/u);
+  }else if(query==="bound-factor"){
    assert.deepEqual(rows.map(row=>row.decision?.kind),["check_factor_transform","record_research_audit","answer"]);
    assert.match(message,/交叉表[^]*ARI[^]*相对主导/u);
    assert.match(message,/signal phase 和 receiver capabilities/u);
@@ -1183,6 +1287,15 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    assert.doesNotMatch(message,/版本 R2|公共算法可复原总耗电/u);
   }
  }
+ for(const {query,runtime,revision} of [
+  ...v18Queries.map(query=>({query,runtime:v18,revision:evidenceBoundsRevision})),
+  ...documentQueries.map(query=>({query,runtime:v20,revision:documentEvidenceRevision})),
+  ...v22DocumentQueries.map(query=>({query,runtime:v22,revision:integratedEvidenceRevision})),
+  {query:factorDocumentQuestion,runtime:v22,revision:integratedEvidenceRevision},
+  {query:factorDocumentQuestion,runtime:v24,revision:recoveredEvidenceRevision},
+  {query:"document-version-mismatch "+originalURL,runtime:v24,revision:recoveredEvidenceRevision},
+  {query:legacyDocumentQuery,runtime:v21,revision:factorResultRevision},
+ ])await driveDocumentCase(query,runtime,revision);
 
  process.env.ONEEARTH_R2_FACTOR_ROUTE_ENABLED="true";
  const v19Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
@@ -1274,17 +1387,16 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  assert.deepEqual(afterClarification.map(row=>row.decision?.kind),["clarify","check_factor_transform","record_research_audit","answer"]);
  assert.ok(afterClarification.every(row=>row.binding.researchWorkflow==="factor-transform-required"));
 
- process.env.ONEEARTH_R2_FACTOR_RESULT_ENABLED="true";
- const v21Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
- delete process.env.ONEEARTH_R2_FACTOR_RESULT_ENABLED;
- const v21=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v21Registry);
- for(const query of [routedQuestion,partitionQuestion,routedRetrieval,compoundQuestion]){
+ for(const {query,runtime,revision:expectedRevision} of [
+  ...[routedQuestion,partitionQuestion,routedRetrieval,compoundQuestion].map(query=>({query,runtime:v21,revision:factorResultRevision})),
+  {query:routedQuestion,runtime:v22,revision:integratedEvidenceRevision},
+ ]){
   const previousCalls:number=calls;
-  const active=await start(query,undefined,undefined,v21);
+  const active=await start(query,undefined,undefined,runtime);
   const binding=active.body.serverRuntimeAction?.binding;
-  assert.equal(binding?.adapter.revision,factorResultRevision);
+  assert.equal(binding?.adapter.revision,expectedRevision);
   assert.equal(binding.researchWorkflow,"factor-transform-required");
-  const terminal=await driveRouted(active.id,v21);
+  const terminal=await driveRouted(active.id,v24);
   const message=(terminal.result as {message:string}).message;
   assert.match(message,/单因素对照[^]*相对主导/u);
   const {rows}=await db.query("SELECT phase,decision,error,ready,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
@@ -1315,7 +1427,6 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    assert.ok(await driveRouted(continuation.id,v21));
   }
  }
-
  process.env.ONEEARTH_R2_GROUNDED_FACTOR_ENABLED="true";
  const v23Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
  delete process.env.ONEEARTH_R2_GROUNDED_FACTOR_ENABLED;
@@ -1327,16 +1438,22 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  assert.equal(beforeRecovery.metadata.factorResolution.origin,"requested");
  tasks.chat.release();
  await waitForReleasedChatOwner(db);
- await tasks.chat.acquire((id,body)=>v23.recoverPlanning(id,body));
+ await tasks.chat.acquire((id,body)=>v24.recoverPlanning(id,body));
  assert.equal((await db.query("SELECT ready FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[interrupted.id])).rows[0].ready,true);
- assert.ok(await driveRouted(interrupted.id,v23,true));
+ assert.ok(await driveRouted(interrupted.id,v24,true));
  assert.equal(calls-recoveryStart,1);
- for(const query of [needsNoClarification,unboundModelSelection,routedUnclear,compoundQuestion]){
+ const replayed=await db.query("SELECT input->'binding'->'adapter'->>'revision' AS revision FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[interrupted.id]);
+ assert.deepEqual(replayed.rows.map(row=>row.revision),[groundedFactorRevision,groundedFactorRevision]);
+ let recoveredParent:{conversationId:string;runId:string;key:string}|undefined;
+ for(const {query,runtime,revision} of clarificationCases.flatMap(query=>[
+  {query,runtime:v23,revision:groundedFactorRevision},
+  {query,runtime:v24,revision:recoveredEvidenceRevision},
+ ])){
   const before:number=calls;
-  const active=await start(query,undefined,undefined,v23);
-  assert.equal(active.body.serverRuntimeAction?.binding.adapter.revision,groundedFactorRevision);
+  const active=await start(query,undefined,undefined,runtime);
+  assert.equal(active.body.serverRuntimeAction?.binding.adapter.revision,revision);
   const hasStandalone=query===needsNoClarification||query===unboundModelSelection;
-  const terminal=hasStandalone?await driveRouted(active.id,v23,true):await tasks.terminal(active.id);
+  const terminal=hasStandalone?await driveRouted(active.id,v24,true):await tasks.terminal(active.id);
   assert.ok(terminal?.result);
   assert.equal(calls-before,1);
   const {rows}=await db.query("SELECT decision,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[active.id]);
@@ -1346,13 +1463,22 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
    assert.equal(rows[0].decision.factor,query===needsNoClarification?"AirTemp_C":"dwell_time");
    assert.equal(rows[1].metadata.factorResultPhase,0);
    assert.match((terminal.result as {message:string}).message,/单因素对照[^]*相对主导/u);
+   if(revision===recoveredEvidenceRevision&&query===needsNoClarification)
+    recoveredParent={conversationId:active.body.conversationId,runId:active.id,key:active.key};
   }else{
    assert.deepEqual(rows.map(row=>row.decision.kind),["clarify"]);
    assert.equal(rows[0].metadata?.factorResolution,undefined);
    assert.ok((await tasks.chat.agUiInterrupt(active.id))?.runtimeAction);
   }
  }
+ assert.ok(recoveredParent);
+ await driveDocumentCase(documentFollowupQuery,v24,recoveredEvidenceRevision,recoveredParent);
 
-
-
+ const routedV20=await start(routedQuestion,undefined,undefined,v20);
+ assert.equal(routedV20.body.serverRuntimeAction?.binding.researchWorkflow,"factor-transform-required");
+ const deliveredV20=await driveRouted(routedV20.id,v24);
+ assert.match((deliveredV20.result as {message:string}).message,/单因素对照[^]*cycle_time[^]*名次/u);
+ const {rows:v20RoutedCalls}=await db.query("SELECT decision,error FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[routedV20.id]);
+ assert.deepEqual(v20RoutedCalls.map(row=>row.decision?.kind??null),[null,"check_factor_transform","record_research_audit","answer"]);
+ assert.equal(v20RoutedCalls[0].error?.code,"EXECUTOR_DECISION_INVALID");
 });

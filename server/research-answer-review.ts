@@ -1,7 +1,7 @@
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
 import {isDeepStrictEqual} from "node:util";
-import {supportsFactorResult,supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsEvidenceBounds,supportsFactorCheck,supportsResearchReview} from "./research-summary";
+import {supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsDocumentEvidence,supportsEvidenceBounds,supportsFactorCheck,supportsFactorResult,supportsResearchReview} from "./research-summary";
 import {routedFactorEvidenceInstructions,routedFactorInstructions} from "./research-workflow-route";
 import {boundedFactorAuditFrameInstructions,factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
 import {boundedMechanismAuditInstructions,isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
@@ -222,13 +222,17 @@ const compactFinalHandoffInstructions=compactOrdinaryAnswerEvidenceInstructions+
  "\n交接结构必须置于 reviewed_answer.answer 内。"+compactResearchHandoffSchema;
 const finalResearchStateInstructions=`可选的 retainedFindings 仅列授权的 active 判断 ID。只在需要补记或撤回时给 researchUpdate.changes。新增写 {kind:"upsert",category,anchor:{from:"answer",quote}}，category 取 goal、constraint、finding、exclusion 或 open-question。quote 逐字取正文唯一完整句，目标与约束也可使用本轮用户原话。撤回写 {kind:"retract",target,anchor:{from:"user",quote}}，逐字引本轮明确更正。
 `;
-const checkedMethodFinalInstructions=(ref:"M1"|"L1")=>`
+const checkedMethodFinalInstructions=(ref:"M1"|"L1",documents=false)=>`
 你现在负责提交本轮已核记录及证据。当前 record_research_audit 的编号为 ${ref}。运行时按所选记录装配适用范围、结论和首步。终稿只选择实际能支持本轮适用范围的原证据，省略无关条目、正文、放行条件和研究状态更新。
 {"kind":"reviewed_answer","review":{"method":"limited","evidence":"not_applicable","context":"supported","action":"supported","check":"原方法项及回执边界已逐一对照"},"answer":{"kind":"audited_method","ref":"${ref}","sources":[]}}
-sources 最多 6 项，字段只有 ref 和可选 witness。ref 取当前 researchEvidence。缺 witness 的来源只作定位。网页或 PDF 的实读给原回执存在的 {quote,locator?}，观测给 {field}，运行时绑定实际值。仅选在本题具体对象、版本、介质和日期范围内的记录。有合格子集时逐条选入，缺资料用空数组。review 的字段与原四项相同，check 不超过 640 UTF-8 字节。
+sources 最多 6 项，${documents?"每项提供 ref，并按下述来源规则填写见证。":"字段只有 ref 和可选 witness。"}ref 取当前 researchEvidence。缺 witness 的来源只作定位。网页或 PDF 的实读给原回执存在的 {quote,locator?}，观测给 {field}，运行时绑定实际值。仅选在本题具体对象、版本、介质和日期范围内的记录。有合格子集时逐条选入，缺资料用空数组。review 的字段与原四项相同，check 不超过 640 UTF-8 字节。
 `;
 const versionedProductFinalInstructions=`
 涉及具体产品或版本自身的算法、阈值、误差方向或精度时，只可选择同一产品名称、同一版本的实际原件见证。sources 中用 {ref,product:{title,version},witness}，title 和 version 精确取自该条 researchEvidence，witness 要确实包含拟展示的原文或实测字段。只有定位线索、同名异版本、其它产品的机制或无确切见证时，省略这个产品项。通用机制仍作为条件性判断交付。运行时只装配原文原值和原版本，不能在字段中补写产品自己没有给出的结论。
+`;
+export const documentEvidenceInstructions=`
+有 documentReading 的已读原件，在 sources 中用 {ref,document:{title,revision},witness:{quote,locator?}} 选择其原句；交接的来源表单还填写 use。title 与 revision 逐字复制同一个来源给出的值，缺失照填 null。quote 逐字复制原件同一连续正文片段。已按章节定位时可给相同的 section locator；工具排版的表格、公式和拼接标头仅供定位。普通 answer 引用原站原句时，改用带 sources 的交接表单。不填链接、产品身份或 claim。文档修订仅标识原件，实际链接由运行时填写。选中原句仅表示原件有该原句。判断机制、阈值和偏差仍需核对是否直接说明同一对象、适用条件和目标量。只出现相同术语时，保留通用机制的条件式判断。
+没有 documentReading 的网页仅作为定位来源，省略 witness。观测记录可通过实际字段见证支持明确的可核事实；记录版本仅描述该记录。sources 不接收 product。
 `;
 
 export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeActionAdapterInput){
@@ -237,8 +241,10 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
  const auditedMethod=supportsAuditedResearchMethod(input.binding.adapter.revision);
  const revision=input.binding.adapter.revision;
  const extended=supportsFactorCheck(revision),bounded=supportsEvidenceBounds(revision);
+ const documents=supportsDocumentEvidence(revision);
  const compact=supportsCompactResearchHandoff(input.binding.adapter.revision);
- const resultProposal=supportsFactorResult(revision)&&stage==="audit"&&
+ const factorResult=supportsFactorResult(revision);
+ const resultProposal=factorResult&&stage==="audit"&&
   input.binding.researchWorkflow==="factor-transform-required"&&!boundFactorCheck(input);
  const correction=input.decisionCorrection?
   compact&&stage==="audit"&&!resultProposal?"\n上一阶段的回复格式未通过校验。按下文顺序提交完整简报，逐行填写，勿增减字段。\n":
@@ -246,15 +252,16 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
  const handoffInstructions=compact?compactFinalHandoffInstructions:legacyFinalHandoffInstructions;
  const sealed=boundMethodAudit(input);
  let stageInstructions;
- if(stage==="review")stageInstructions=sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="limited_delivery"?"L1":"M1")+(bounded?versionedProductFinalInstructions:""):
-  blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions;
+ if(stage==="review")stageInstructions=(sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="limited_delivery"?"L1":"M1",documents)+
+  (bounded&&!documents?versionedProductFinalInstructions:""):
+  blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions)+(documents?documentEvidenceInstructions:"");
  else if(auditedMethod){
   if(boundFactorCheck(input)){
    stageInstructions=(bounded?boundedFactorAuditFrameInstructions:factorAuditFrameInstructions)+(canAcquireAfterFactorCheck(input)?
     "\n若原问题还有明确的取证子任务，现可先提交一次获准且等待回执的 operations，收到回执后再填简报。"+routedFactorEvidenceInstructions:"");
   }
   else if(input.binding.researchWorkflow==="factor-transform-required"){
-   stageInstructions=routedFactorInstructions(supportsFactorResult(revision));
+   stageInstructions=routedFactorInstructions(factorResult);
   }
   else stageInstructions=(extended?factorCheckInstructions+(bounded?boundedMechanismAuditInstructions:mechanismAuditInstructions):"")+methodAuditInstructions;
  }else stageInstructions=compact?labelledBlindAuditInstructions+labelledBlindAuditFormat:blindAuditInstructions+jsonBlindAuditFormat;

@@ -2,7 +2,7 @@ import {workPlanHeading} from "./research-work-plan";
 import {executorAnswer} from "./product-executor";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {handoffLiteral} from "./research-handoff-answer";
-import {invalidResearchEvidence,readResearchEvidence,readResearchEvidenceSelections,researchDecisionObject,researchDecisionText,type projectResearchEvidence} from "./research-handoff-evidence";
+import {invalidResearchEvidence,readResearchEvidence,readResearchEvidenceSelections,researchDecisionObject,researchDecisionText,webLocatorUse,type projectResearchEvidence} from "./research-handoff-evidence";
 import {readResearchSummary,readResearchUpdate} from "./research-summary";
 import {projectHandoffReferences} from "./research-handoff-reference";
 import type {CatalogueFacts} from "./runtime-catalogue-facts";
@@ -92,14 +92,23 @@ export const compactResearchHandoffSkill=researchHandoffV12Skill
 // catalogue marker grammar while retaining their display in Markdown.
 const evidenceLiteral=(text:string)=>handoffLiteral(text).replace(/[［］【】()（）]/gu,char=>`&#${char.charCodeAt(0)};`);
 const webEvidenceLink=(url:string,title:string)=>`[${title}](${url.replace(/[()|\[\]]/gu,ch=>"%"+ch.charCodeAt(0).toString(16))})`;
+const originalLiteral=(text:string)=>text.replace(/[&<>`*_~|\\$!#{}\[\]()（）［］【】〔〕]/gu,char=>`&#${char.charCodeAt(0)};`);
 
 function formatEvidence(rows:ReturnType<typeof readResearchEvidence>){
  return rows.map(({use,entry})=>{
-  const {witness,level}=use;
+  const {witness,level,document}=use;
+  if(document&&witness&&"quote" in witness){
+   const title=document.title?originalLiteral(document.title):"未保存原件声明题名";
+   const identity=webEvidenceLink(document.actualUrl,title)+(document.revision?
+    `（原件声明的文档修订 ${originalLiteral(document.revision)}）`:"（未保存原件声明的文档修订）");
+   const location=witness.locator?`（${{page:"页",section:"章节",table:"表",figure:"图",equation:"公式"}[witness.locator.kind]} ${originalLiteral(witness.locator.value)}）`:"";
+   const quote=originalLiteral(witness.quote).replace(/\r?\n/gu,"\n  ");
+   return `- 原件摘引 · ${identity}${location}“${quote}”。${use.use}`;
+  }
   const title=evidenceLiteral(entry.title);
   const named=entry.url&&!entry.citationNumber?webEvidenceLink(entry.url,title):title;
   const source=entry.catalogueRef?`[[来源:${entry.catalogueRef}]]`:named+
-   (entry.version?`（版本 ${evidenceLiteral(entry.version)}）`:"")+
+   (entry.version&&!entry.documentReading?`（版本 ${evidenceLiteral(entry.version)}）`:"")+
    (entry.citationNumber?`〔${entry.citationNumber}〕`:"");
   const type=level==="observed"?"已读依据":level==="context"?"背景依据":"取件线索";
   const detail=witness&&"quote" in witness?
@@ -110,8 +119,13 @@ function formatEvidence(rows:ReturnType<typeof readResearchEvidence>){
  });
 }
 
-export function attachResearchEvidence(answer:ResearchContinuityAnswer,evidence:unknown,records:EvidenceRecords,allowClaim=false):ResearchContinuityAnswer{
+export function attachResearchEvidence(answer:ResearchContinuityAnswer,evidence:unknown,records:EvidenceRecords,allowClaim=false,allowDocuments=false):ResearchContinuityAnswer{
  const rows=readResearchEvidence(evidence,records,allowClaim?answer.message:undefined);
+ if(allowDocuments)for(const {use} of rows){
+  if(use.origin.kind!=="web")continue;
+  if(use.level!=="locator"||use.witness)invalidResearchEvidence();
+  use.use=webLocatorUse;
+ }
  if(!rows.length)return answer;
  const message=checkedResearchMessage([answer.message,"**证据和用途**\n"+formatEvidence(rows).join("\n")]);
  return {...answer,message,researchEvidence:rows.map(row=>row.use)};
@@ -123,12 +137,12 @@ export function readResearchHandoffV10(value:Record<string,unknown>,records:Evid
 }
 
 export function readCompactResearchHandoff(value:Record<string,unknown>,records:EvidenceRecords,retainedFindingIds:ReadonlySet<string>,
- catalogueFacts:CatalogueFacts|undefined):ResearchContinuityAnswer{
- return readTypedResearchHandoff(value,records,true,retainedFindingIds,{catalogueFacts});
+ catalogueFacts:CatalogueFacts|undefined,allowDocuments=false):ResearchContinuityAnswer{
+ return readTypedResearchHandoff(value,records,true,retainedFindingIds,{catalogueFacts,allowDocuments});
 }
 
 function readTypedResearchHandoff(value:Record<string,unknown>,records:EvidenceRecords,captureWorkPlan:boolean,
- retainedFindingIds:ReadonlySet<string>|undefined,compact?:{catalogueFacts:CatalogueFacts|undefined}):ResearchContinuityAnswer{
+ retainedFindingIds:ReadonlySet<string>|undefined,compact?:{catalogueFacts:CatalogueFacts|undefined;allowDocuments:boolean}):ResearchContinuityAnswer{
  const step=value.firstAction;
  const fields=["kind","message","researchUpdate","firstAction",...(retainedFindingIds?["retainedFindings"]:[])];
  if(Object.keys(value).some(key=>!fields.includes(key))||
@@ -142,7 +156,7 @@ function readTypedResearchHandoff(value:Record<string,unknown>,records:EvidenceR
   for(const text of [value.message,step.purpose,step.work,step.deliverable,step.readyWhen,...rawGaps])
    projectHandoffReferences(text,invalidResearchEvidence,invalidResearchEvidence);
  }
- const rows=compact?readResearchEvidenceSelections(step.sources,records,value.message):
+ const rows=compact?readResearchEvidenceSelections(step.sources,records,value.message,compact.allowDocuments):
   readResearchEvidence(step.evidence,records,retainedFindingIds?value.message:undefined);
  if(compact)for(const {use} of rows)projectHandoffReferences(use.use,invalidResearchEvidence,invalidResearchEvidence);
  const gaps=rawGaps.map(gap=>gap.trim().replace(/\s+/gu," "));

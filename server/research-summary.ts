@@ -57,14 +57,26 @@ export const auditedMethodRevision="flash-structured.v16";
 export const factorCheckRevision="flash-structured.v17";
 export const evidenceBoundsRevision="flash-structured.v18";
 export const researchWorkflowRevision="flash-structured.v19";
+export const documentEvidenceRevision="flash-structured.v20";
 export const factorResultRevision="flash-structured.v21";
+export const integratedEvidenceRevision="flash-structured.v22";
 export const groundedFactorRevision="flash-structured.v23";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,factorResultRevision,groundedFactorRevision] as const;
+export const recoveredEvidenceRevision="flash-structured.v24";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision,researchReviewRevision,researchBlindAuditRevision,compactResearchHandoffRevision,auditedMethodRevision,factorCheckRevision,evidenceBoundsRevision,researchWorkflowRevision,documentEvidenceRevision,factorResultRevision,integratedEvidenceRevision,groundedFactorRevision,recoveredEvidenceRevision] as const;
+export function supportsDocumentEvidence(revision:unknown){
+ return revision===documentEvidenceRevision||revision===integratedEvidenceRevision||revision===recoveredEvidenceRevision;
+}
+export function supportsGroundedFactor(revision:unknown){
+ return revision===groundedFactorRevision||revision===recoveredEvidenceRevision;
+}
 export function supportsFactorResult(revision:unknown){
- return revision===factorResultRevision||revision===groundedFactorRevision;
+ return revision===factorResultRevision||revision===integratedEvidenceRevision||supportsGroundedFactor(revision);
+}
+export function supportsResearchWorkflowRoute(revision:unknown){
+ return revision===researchWorkflowRevision||supportsDocumentEvidence(revision)||supportsFactorResult(revision);
 }
 export function supportsEvidenceBounds(revision:unknown){
- return revision===evidenceBoundsRevision||revision===researchWorkflowRevision||supportsFactorResult(revision);
+ return revision===evidenceBoundsRevision||supportsResearchWorkflowRoute(revision);
 }
 export function supportsFactorCheck(revision:unknown){
  return revision===factorCheckRevision||supportsEvidenceBounds(revision);

@@ -7,6 +7,7 @@ import type {AnyNode} from "domhandler";
 import type {WebHit} from '../src/domain/types';
 import {fetchSource, type SourceRequest} from './source-fetch';
 import {publicPage, usefulPageText} from './fetch-pages';
+import {modelSafeText} from './model-context-safety';
 
 function sourceAlternates($:CheerioAPI,base:string):NonNullable<WebHit["sourceAlternates"]>{
   const candidates:NonNullable<WebHit["sourceAlternates"]>=[];
@@ -25,6 +26,24 @@ function sourceAlternates($:CheerioAPI,base:string):NonNullable<WebHit["sourceAl
       add($(el).attr("href"),"application/xml","alternate");
   });
   return candidates;
+}
+
+/** A declared document revision is kept separate from lookup metadata.
+ * It describes this source file and does not infer the version of a product
+ * mentioned in its contents. Lack of a declared revision leaves this absent. */
+function originalHtmlMetadata($:CheerioAPI,rawResolvedUrl:string):Pick<WebHit,"sourceRevision"|"sourceDocumentTitle">{
+  const declared=(selector:string)=>[...new Set($(selector).toArray()
+    .map(el=>($(el).attr("content")??$(el).text()).replace(/\s+/gu," ").trim()).filter(Boolean))];
+  const safe=(values:string[],limit:number)=>{
+    const [value]=values;
+    return values.length===1&&Buffer.byteLength(value)<=limit&&modelSafeText(value)===value?value:undefined;
+  };
+  const version=safe(declared('head > meta[name="citation_version"],head > meta[name="document-version"]'),120);
+  const explicitTitle=declared('head > meta[name="citation_title"]');
+  const title=safe(explicitTitle.length?explicitTitle:declared("head > title"),360);
+  const resolvedUrl=publicPage(rawResolvedUrl);
+  if(title&&version&&resolvedUrl)return {sourceRevision:{title,version,resolvedUrl,basis:"original-html-metadata"}};
+  return title?{sourceDocumentTitle:title}:{};
 }
 
 /** Public text only: the transport revalidates/pins DNS and every redirect, with no cookies or auth. */
@@ -50,7 +69,10 @@ export async function readOriginPage(hit:WebHit,address:string,signal:AbortSigna
   const charset=type.match(/charset\s*=\s*["']?([^;\s"']+)/i)?.[1] || 'utf-8';
   let body:string;
   try{body=new TextDecoder(charset).decode(response.bytes);}catch{body=new TextDecoder().decode(response.bytes);}
-  let text=body, availableLocators:WebHit["availableLocators"], sourceHit=hit;
+  // A caller can provide a locator and lookup labels. Only the original
+  // response below can provide the declared revision of its own file.
+  const {sourceRevision:_lookupRevision,sourceDocumentTitle:_lookupTitle,...lookupHit}=hit;
+  let text=body, availableLocators:WebHit["availableLocators"], sourceHit=lookupHit;
   if(!/^text\/plain(?:;|$)/i.test(type)){
     if(xml&&(response.truncated||response.bytes.length>1_000_000||/<!ENTITY\b/i.test(body)||
       !/^\s*(?:<\?xml\b|<!DOCTYPE\s+article\b|<article(?:\s|>))/i.test(body)))
@@ -61,13 +83,13 @@ export async function readOriginPage(hit:WebHit,address:string,signal:AbortSigna
         throw Error("XML 未识别为 JATS 文章。");
       const dois=[...new Set($('article > front > article-meta > article-id[pub-id-type="doi"]')
         .map((_,node)=>$(node).text().trim()).get().filter(doi=>/^10\.\d{4,9}\/[^\s<>]+$/i.test(doi)))];
-      if(dois.length===1)sourceHit={...hit,doi:dois[0]};
+      if(dois.length===1)sourceHit={...sourceHit,doi:dois[0]};
     }
     if(/^(just a moment|access denied|attention required|request rejected|robot check|verify you are human|forbidden)\b/i.test($('title').first().text().trim()) || $('#challenge-form,.cf-challenge-running').length)
       throw Error('原站要求验证或限制自动读取，未取得正文。');
     if(!xml){
       const alternates=sourceAlternates($,response.url);
-      if(alternates.length)sourceHit={...sourceHit,sourceAlternates:alternates};
+      sourceHit={...sourceHit,...(alternates.length?{sourceAlternates:alternates}:{}),...originalHtmlMetadata($,response.url)};
     }
     $('script,style,noscript,iframe,svg,nav,header,footer,form,aside,template,button,[hidden],[aria-hidden=true]').remove();
     const main=$(xml?'article,book-part':'main,article,[role="main"]').first();
@@ -76,7 +98,7 @@ export async function readOriginPage(hit:WebHit,address:string,signal:AbortSigna
     availableLocators=located.availableLocators;
     if(locators){
       if(xml||located.pageExcerpt||usefulPageText(node.text(),hit))keep();
-      return {hits:[located],requestUrl:response.url,...cacheEvidence,warning:(located.locatorResults?.every(item=>item.status==="found")
+      return {hits:[located.pageExcerpt?{...located,readBy:"platform"}:located],requestUrl:response.url,...cacheEvidence,warning:(located.locatorResults?.every(item=>item.status==="found")
         ? "已从指定公开来源提取定位内容。"
         : "部分指定位置没有可核实的正文或数值；未读取链接附件。")+
         (availableLocators?.length?locatorIndexNotice:"")};
@@ -89,11 +111,11 @@ export async function readOriginPage(hit:WebHit,address:string,signal:AbortSigna
       warning:"本页未取得可用正文。仅保留页面声明的其他公开格式入口，内容与访问授权仍待核实。"};
     throw Error('原站未取得可用正文，可能只有登录、验证或导航内容。');
   }
-  if(locators)return {hits:[{...hit,locatorResults:locators.map(locator=>({...locator,status:"unsupported" as const}))}],
+  if(locators)return {hits:[{...lookupHit,locatorResults:locators.map(locator=>({...locator,status:"unsupported" as const}))}],
     requestUrl:response.url,...cacheEvidence,warning:"纯文本来源缺少可核验的结构化位置。"};
   const excerpt=text.slice(0,5200);
   keep();
-  return {hits:[{...sourceHit,pageExcerpt:excerpt,...(availableLocators?.length?{availableLocators}:{})}],requestUrl:response.url,...cacheEvidence,
+  return {hits:[{...sourceHit,pageExcerpt:excerpt,readBy:"platform",...(availableLocators?.length?{availableLocators}:{})}],requestUrl:response.url,...cacheEvidence,
     warning:'DeepSeek Fetch 未取得正文，已从公开原站读取文本片段；未读取链接附件。'+(response.truncated||text.length>5200?'正文仅保留有界片段。':'')+
       (availableLocators?.length?locatorIndexNotice:'')};
 }

@@ -5,6 +5,7 @@ import {projectWebSearches} from "./research-receipt-projection";
 import {projectResearchEvidence,readResearchEvidence,readResearchEvidenceSelections} from "./research-handoff-evidence";
 import {renderEvidenceHandoff} from "./research-handoff-answer";
 import {attachResearchEvidence,readCompactResearchHandoff,readResearchHandoffV10} from "./research-handoff-skill";
+import {readAuditedMethodSources} from "./research-method-audit";
 import type {RuntimeActionPublicInput} from "./runtime-action-public-input";
 
 const invalid={code:"EXECUTOR_DECISION_INVALID",issue:"invalid-shape",shapeIssue:"answer-fields"};
@@ -129,6 +130,19 @@ test("compact evidence selections derive level and values from bound original re
   {ref:"O1",use:"伪造裁剪后的判断。",witness:{field:"unit"},claim:"记录的单位是米。"},
   {ref:"C99",use:"选择授权范围外的条目。"},
  ])assert.throws(()=>readResearchEvidenceSelections([bad],records,message),invalid);
+});
+
+test("V20 still delivers an authorized observation's exact field and artifact version",()=>{
+ const {records}=projectResearchEvidence(projected,true);
+ const raw={kind:"audited_method",ref:"M1",sources:[{ref:"O1",witness:{field:"unit"}}]};
+ const build=(decision:unknown)=>readAuditedMethodSources(decision,"M1",undefined,false,true);
+ const [verified]=readResearchEvidenceSelections(build(raw),records,"核对观测的单位。",true);
+ assert.deepEqual(verified.use.witness,{field:"unit",value:"m"});
+ assert.equal(verified.use.origin.version,rawEvidence.version);
+ assert.equal(verified.use.document,undefined);
+ assert.throws(()=>build({...raw,sources:[{...raw.sources[0],product:{title:"附件",version:rawEvidence.version}}]}),invalid);
+ assert.throws(()=>readResearchEvidenceSelections(build({...raw,sources:[{ref:"O1",witness:{field:"unit",value:"km"}}]}),
+  records,"核对观测的单位。",true),invalid);
 });
 
 test("compact handoff renders verified links, levels, field values and catalogue counts",()=>{

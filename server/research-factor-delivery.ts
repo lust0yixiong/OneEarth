@@ -1,7 +1,7 @@
 import {boundFactorTransform} from "./research-answer-review";
 import {factorPlan,renderFactorResult,runFactorTransform,type FactorTransform} from "./research-factor-check";
 import {readCompactResearchHandoff} from "./research-handoff-skill";
-import {groundedFactorRevision,supportsFactorResult} from "./research-summary";
+import {supportsFactorResult,supportsGroundedFactor} from "./research-summary";
 import {groundedFactorName,groundedStandaloneFactorComparison,methodOnlyFactorComparison,readStandaloneFactorQuestion} from "./research-workflow-route";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 
@@ -24,7 +24,7 @@ function standaloneFactorBody(input:RuntimeActionAdapterInput,hasOperations:bool
 }
 
 export function resolveStandaloneFactorCheck(input:RuntimeActionAdapterInput,hasOperations:boolean):FactorTransform|undefined{
- if(input.binding.adapter.revision!==groundedFactorRevision||boundFactorTransform(input))return;
+ if(!supportsGroundedFactor(input.binding.adapter.revision)||boundFactorTransform(input))return;
  const body=standaloneFactorBody(input,hasOperations);
  const authorized=body?.serverExecutorInput;
  if(!body||body.previousTaskId||authorized?.history?.length||authorized?.workspaceHistory?.length)return;
@@ -41,7 +41,7 @@ export function runtimeFactorDelivery(input:RuntimeActionAdapterInput,hasOperati
  const {request,phase}=source??{};
  if(phase!==input.phase-1||!request||request.delivery?.kind!=="method-only"||
     !groundedFactorName(request.factor,body.query,input.humanAnswer))return;
- const verifyComparison=input.binding.adapter.revision===groundedFactorRevision?groundedStandaloneFactorComparison:methodOnlyFactorComparison;
+ const verifyComparison=supportsGroundedFactor(input.binding.adapter.revision)?groundedStandaloneFactorComparison:methodOnlyFactorComparison;
  const comparison=verifyComparison(body.query,request.factor,request.transform);
  if(!comparison||request.delivery.comparison!==comparison)return;
  const report=runFactorTransform(request);

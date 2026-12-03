@@ -10,6 +10,8 @@ import express from "express";
 import {Pool} from "pg";
 import {runtimeWebToolStore,WebToolAccessError,type WebGrantInput} from "./runtime-web-tool-store";
 import {runtimeWebToolChannel} from "./runtime-web-tool-router";
+import {discoveryWebTools} from "./discovery-web-tools";
+import {runWebTool} from "./runtime-web-tool-adapter";
 import {webToolPath,type WebToolCall,type WebToolReceipt} from "./web-tool-contract";
 import {postgresTaskStore} from "./postgres-task-store";
 import {workTasks,type TaskStore} from "./task-store";
@@ -114,6 +116,37 @@ test("isolated PG runtime web receipts, authority, lifecycle and production-work
       await tasks.finish(f.g.researchTaskId,"cancelled",{code:"cancelled"});release();await until(async()=>!!(await sql.query("SELECT 1 FROM runtime_web_tool_calls WHERE call_id=$1 AND state='failed'",[c.callId])).rowCount);
       assert.equal((await post(f.token,c)).status,403);assert.equal(peak,1);const late=(await sql.query("SELECT receipt FROM runtime_web_tool_calls WHERE call_id=$1",[c.callId])).rows[0].receipt;assert.equal(late.state,"failed");assert.equal(late.value,undefined);
     }finally{release();await channel.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));await apiStore.close();}
+  });
+
+  await t.test("the existing granted tool channel delivers document metadata from the bytes actually read",async testCase=>{
+    const url="https://example.org/meter-manual",title="Released Meter Manual";
+    const paragraph="Meter Hazel v2 records signed import under the declared calibration conditions.";
+    const html='<html><head><title>'+title+'</title><meta name="document-version" content="7"></head><body><main>'+
+      '<p>'+paragraph+'</p><p>The published reference describes sensor and reporting conditions separately, '+
+      'including the time window, sign convention, and required calibration metadata.</p></main></body></html>';
+    const apiStore=await runtimeWebToolStore({now:()=>now});let sourceReads=0;
+    const channel=await runtimeWebToolChannel(apiStore,{pollMs:10,run:(operation,signal)=>runWebTool(operation,signal,{
+      sourceRequest:async target=>{
+        assert.equal(target.href,url);sourceReads++;
+        return {url,status:200,headers:{"content-type":"text/html"},bytes:Buffer.from(html),truncated:false};
+      },
+    })});
+    const app=express();app.use(channel.router);const server=app.listen(0,"127.0.0.1");await once(server,"listening");
+    const address=server.address();assert.ok(address&&typeof address!=="string");
+    try{
+      const {g,token,taskId}=await authorized(testCase,{kind:"source-read",allowSearch:false,urls:[url]});
+      const client=discoveryWebTools("http://127.0.0.1:"+address.port,{messageId:g.messageId,taskId},token,false);
+      const actual=await client.originRead({url,title:url,snippet:"lookup",version:"caller hint"},url,AbortSignal.timeout(6000));
+      assert.equal(sourceReads,1);
+      assert.equal(actual.requestUrl,url);
+      assert.deepEqual(actual.hits[0].sourceRevision,{title,version:"7",resolvedUrl:url,basis:"original-html-metadata"});
+      assert.match(actual.hits[0].pageExcerpt??"",/Meter Hazel v2 records signed import/u);
+      const other="https://example.org/other-manual";
+      await assert.rejects(client.originRead({url:other,title:other,snippet:"lookup"},other,AbortSignal.timeout(3000)),/403/u);
+      assert.equal(sourceReads,1);
+    }finally{
+      await channel.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await apiStore.close();
+    }
   });
 
   await t.test("the actual research worker can await A2A while the separate runtime API channel executes and returns its tool receipt",async()=>{

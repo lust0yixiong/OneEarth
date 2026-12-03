@@ -95,18 +95,18 @@ export function renderAuditedMethod(method:MethodIntervention|LimitedMethodDeliv
 }
 
 /** The final can select verified records. It cannot supply new method or plan text. */
-export function readAuditedMethodSources(value:unknown,ref:"M1"|"L1",matchesProduct?:(ref:string,product:unknown)=>boolean,requireVersionedWitness=false){
+export function readAuditedMethodSources(value:unknown,ref:"M1"|"L1",matchesProduct?:(ref:string,product:unknown)=>boolean,requireBoundWitness=false,allowDocuments=false){
  if(!researchDecisionObject(value)||Object.keys(value).length!==3||value.kind!=="audited_method"||value.ref!==ref||
   !Array.isArray(value.sources)||value.sources.length>6)invalidResearchEvidence();
  return value.sources.map(row=>{
-  if(!researchDecisionObject(row)||Object.keys(row).some(key=>key!=="ref"&&key!=="witness"&&!(matchesProduct&&key==="product"))||
+  if(!researchDecisionObject(row)||Object.keys(row).some(key=>key!=="ref"&&key!=="witness"&&!(matchesProduct&&key==="product")&&!(allowDocuments&&key==="document"))||
     typeof row.ref!=="string")invalidResearchEvidence();
-  const product=Object.hasOwn(row,"product"),hasWitness=Object.hasOwn(row,"witness");
+  const product=Object.hasOwn(row,"product"),document=Object.hasOwn(row,"document"),hasWitness=Object.hasOwn(row,"witness");
   if(product&&(!hasWitness||!matchesProduct?.(row.ref,row.product)))invalidResearchEvidence();
-  if(requireVersionedWitness&&hasWitness&&!product)invalidResearchEvidence();
+  if(document&&(!hasWitness||product)||requireBoundWitness&&hasWitness&&!product&&!document)invalidResearchEvidence();
   return {ref:row.ref,use:product?"仅核本产品、本版本的原文或字段；不得合并为其他产品版本的判断。":
    hasWitness?"核对原记录中实际可核的字段或节选。":"定位原件并核对争议条件。",
-   ...(Object.hasOwn(row,"witness")?{witness:row.witness}:{})};
+   ...(hasWitness?{witness:row.witness}:{}),...(document?{document:row.document}:{})};
  });
 }
 

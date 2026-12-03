@@ -248,6 +248,8 @@ export interface WebHit {
   referenceType?:CitationType;
   title:string;url:string;snippet:string;
   doi?:string;version?:string;publisher?:string;landingUrl?:string;
+  sourceRevision?:{title:string;version:string;resolvedUrl:string;basis:"original-html-metadata"};
+  sourceDocumentTitle?:string;
   relatedIdentifiers?:Array<{relatedIdentifier:string;relatedIdentifierType:string;relationType:string}>;
   relatedIdentifiersTotal?:number;relatedIdentifiersOmitted?:number;
 }

@@ -69,7 +69,7 @@ function receiptText(value:unknown,limit:number){
 function receiptUrl(value:unknown){
  if(typeof value==="string"&&value.length<=2500&&value===modelUrlLocator(value))return publicPage(value);
 }
-function projectHit(hit:WebHit):WebHit|undefined{
+function projectHit(hit:WebHit,originalReadUrl:string|undefined):WebHit|undefined{
  const url=receiptUrl(hit?.url),title=receiptText(hit?.title,240);
  if(!url||!title)return;
  const stage=hit.stage;
@@ -94,6 +94,14 @@ function projectHit(hit:WebHit):WebHit|undefined{
   return [{url:locator,mediaType:item.mediaType,relation:item.relation}];
  }):undefined;
  const version=receiptText(hit.version,120),doi=receiptText(hit.doi,160),publisher=receiptText(hit.publisher,160);
+ const revision=originalReadUrl&&stage==="page-excerpt"&&excerpt&&hit.sourceRevision?.basis==="original-html-metadata"?hit.sourceRevision:undefined;
+ const revisionTitle=receiptText(revision?.title,360),revisionValue=receiptText(revision?.version,120);
+ const resolvedUrl=receiptUrl(revision?.resolvedUrl);
+ const sourceRevision=revision&&revisionTitle&&revisionTitle===revision.title&&revisionValue&&revisionValue===revision.version&&
+  resolvedUrl&&resolvedUrl===originalReadUrl?
+  {title:revisionTitle,version:revisionValue,resolvedUrl,basis:"original-html-metadata" as const}:undefined;
+ const declaredTitle=originalReadUrl&&stage==="page-excerpt"&&excerpt&&hit.readBy==="platform"?receiptText(hit.sourceDocumentTitle,360):undefined;
+ const sourceDocumentTitle=declaredTitle===hit.sourceDocumentTitle?declaredTitle:undefined;
  const evidenceNotice=receiptText(hit.evidenceNotice,800);
  const readAt=excerpt&&typeof hit.readAt==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/u.test(hit.readAt)?hit.readAt:undefined;
  const originalLength=count(hit.previousSourceExcerptLength)?hit.previousSourceExcerptLength:
@@ -104,10 +112,11 @@ function projectHit(hit:WebHit):WebHit|undefined{
   ...(hit.readBy==="user"||hit.readBy==="platform"?{readBy:hit.readBy}:{}),
   ...(hit.discoveredBy==="user"||hit.discoveredBy==="assistant"?{discoveredBy:hit.discoveredBy}:{}),
   ...(hit.previousRead===true?{previousRead:true}:{}),
-  ...(locatorResults?.length?{locatorResults}:{}),...(availableLocators?.length?{availableLocators}:{}),...(readAt?{readAt}:{}),
+  ...(locatorResults&&(locatorResults.length||originalReadUrl&&hit.readBy==="platform")?{locatorResults}:{}),
+  ...(availableLocators?.length?{availableLocators}:{}),...(readAt?{readAt}:{}),
   ...(sourceAlternates?.length?{sourceAlternates}:{}),...(evidenceNotice?{evidenceNotice}:{}),
   ...(index&&names?{manifestIndex:{...index,names,namesComplete:index.namesComplete&&names.length===index.names.length}}:{}),
-  ...(version?{version}:{}),...(doi?{doi}:{}),...(publisher?{publisher}:{}),
+  ...(version?{version}:{}),...(sourceRevision?{sourceRevision}:{}),...(sourceDocumentTitle?{sourceDocumentTitle}:{}),...(doi?{doi}:{}),...(publisher?{publisher}:{}),
   ...(hit.referenceType==="data"||hit.referenceType==="paper"||hit.referenceType==="web"?{referenceType:hit.referenceType}:{})};
 }
 
@@ -121,7 +130,12 @@ export function projectWebSearches(input:unknown){
   const kind=readEngines.includes(run.engine)?"source-read":"search";
   const query=kind==="source-read"?receiptUrl(run.query):receiptText(run.query,1200);
   if(!query){truncated=true;continue;}
-  const hits=run.hits.slice(0,remaining).flatMap(hit=>{const saved=projectHit(hit);return saved?[saved]:[];});
+  const requestUrl=receiptUrl(run.requestUrl);
+  const originalRead=run.engine==="原站读取"&&(run.status==="done"||run.status==="partial");
+  const hits=run.hits.slice(0,remaining).flatMap(hit=>{
+   const saved=projectHit(hit,originalRead&&publicPage(hit?.url)===query?requestUrl:undefined);
+   return saved?[saved]:[];
+  });
   remaining-=hits.length;
   const found=kind==="search"?run.hits.length:run.hits.filter(hit=>!!hit?.pageExcerpt&&(hit.stage==="page-excerpt"||hit.stage==="pdf-excerpt")).length;
   const resultCount=count(run.resultCount)?run.resultCount:found;
@@ -131,7 +145,6 @@ export function projectWebSearches(input:unknown){
   const diagnostic=readResearchReceiptDiagnostic(run.diagnostic)??(run.status==="failed"?researchFailure(kind,run.error)
    :kind==="source-read"&&(run.status==="done"||run.status==="partial")?(hits.some(hit=>hit.locatorResults?.some(location=>location.status!=="found"))
     ?{stage:kind,reason:"locations-incomplete"} as const:(resultCount??found)===0?{stage:kind,reason:"not-read"} as const:undefined):undefined);
-  const requestUrl=receiptUrl(run.requestUrl);
   const status=kind==="source-read"&&run.status==="done"&&diagnostic?.reason==="locations-incomplete"&&found>0?"partial":run.status;
   searches.push({engine:run.engine,query,status,hits,...(requestUrl?{requestUrl}:{}),
    kind,resultCount,...(clipped?{truncated:true}:{}),...(diagnostic?{diagnostic}:{}),
