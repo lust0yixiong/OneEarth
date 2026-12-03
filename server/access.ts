@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { Request,RequestHandler } from "express";
 import {BlockList, isIPv4} from "node:net";
 import {networkInterfaces} from "node:os";
 
@@ -21,6 +21,10 @@ export const ipv4LoopbackOnly: RequestHandler = (req, res, next) => {
   }
   res.status(404).json({error:"未找到对应接口。"});
 };
+
+export function allowsPersonalModelRequest(req:Pick<Request,"secure"|"socket">){
+  return req.secure || ["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress??"");
+}
 
 /** Resolve only the explicitly selected interface, with one private IPv4 address. */
 export function workbenchLan(name:string|undefined, interfaces=networkInterfaces()):WorkbenchLan|undefined {

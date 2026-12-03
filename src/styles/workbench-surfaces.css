@@ -356,5 +356,18 @@
 }
 
 .runtime-executor-settings .provider-settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-.runtime-executor-settings label input { min-width: 0; width: 100%; }
+.runtime-executor-settings label input:not([type="checkbox"]) { min-width: 0; width: 100%; }
 .runtime-executor-settings code { overflow-wrap: anywhere; }
+.runtime-executor-settings .model-lan-access {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+  border: 1px solid var(--workbench-divider);
+  border-radius: 8px;
+}
+.runtime-executor-settings .model-lan-access label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}

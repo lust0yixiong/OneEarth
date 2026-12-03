@@ -5,6 +5,7 @@ import {validModelProfileOwner,type userModelProfiles} from "./user-model-profil
 import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import {modelConnectionPolicy,modelEndpointFromBase,providerProbe} from "./user-model-transport";
 import {AgUiInputError} from "./ag-ui-input";
+import {allowsPersonalModelRequest} from "./access";
 
 export function userModelProfileRoutes(store:ReturnType<typeof userModelProfiles>,configured:ReadonlyArray<RuntimeModel>){
  const router=Router();
@@ -17,7 +18,7 @@ export function userModelProfileRoutes(store:ReturnType<typeof userModelProfiles
   try{
    if(!draft||!validModelProfileOwner(owner)||typeof executor!=="string"||!Object.hasOwn(chatExecutorLabels,executor))
     throw new AgUiInputError("请核对模型服务名称、Base URL、模型 ID 和 API 格式。",400,"MODEL_PROFILE_INVALID");
-   if(!req.secure&&!["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress??""))
+   if(!allowsPersonalModelRequest(req))
     throw new AgUiInputError("请通过 HTTPS 或在服务器本机配置模型服务凭据。",403,"MODEL_SETTINGS_SECURE_ACCESS");
    const target=modelEndpointFromBase(draft.baseUrl,draft.protocol);
    const approvedLocal=configured.some(model=>model.protocol===draft.protocol&&runtimeModelEndpoint(model).href===target.href);

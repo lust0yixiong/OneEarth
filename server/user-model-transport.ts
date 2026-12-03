@@ -1,8 +1,10 @@
 import http from "node:http";
 import https from "node:https";
 import {lookup} from "node:dns";
+import {readFileSync} from "node:fs";
 import {BlockList,isIP} from "node:net";
 import {Readable} from "node:stream";
+import tls from "node:tls";
 import {isSecureProviderUrl,isLoopbackProviderBaseUrl} from "../vendor/open-science-providers/transport/url-security";
 import {normalizeMessagesRootUrl,appendChatCompletionsPath} from "../vendor/open-science-providers/protocols/endpoints";
 import {createResponsesAdapter} from "../vendor/open-science-providers/responses/adapter";
@@ -19,19 +21,50 @@ privateAddresses.addSubnet("2001::",23,"ipv6");
 privateAddresses.addSubnet("2001:db8::",32,"ipv6");
 privateAddresses.addSubnet("2002::",16,"ipv6");
 
+const localNetworkAddresses=new BlockList();
+localNetworkAddresses.addSubnet("10.0.0.0",8);
+localNetworkAddresses.addSubnet("172.16.0.0",12);
+localNetworkAddresses.addSubnet("192.168.0.0",16);
+localNetworkAddresses.addSubnet("fc00::",7,"ipv6");
+
+function localNetworkAddress(address:string){
+ const family=isIP(address);
+ return family!==0&&localNetworkAddresses.check(address,family===6?"ipv6":"ipv4");
+}
+
 function publicAddress(address:string){
  const family=isIP(address);
  return family===4?!privateAddresses.check(address):
   family===6&&globalV6.check(address,"ipv6")&&!privateAddresses.check(address,"ipv6");
 }
-const publicLookup:typeof lookup=((host:string,options:{family?:number;all?:boolean},callback:(...args:any[])=>void)=>{
+function checkedLookup(accept:(address:string)=>boolean):typeof lookup{
+ return ((host:string,options:{family?:number;all?:boolean},callback:(...args:any[])=>void)=>{
  lookup(host,{all:true,verbatim:true,family:options.family??0},(error,addresses)=>{
   if(error)return callback(error);
-  if(!addresses.length||addresses.some(row=>!publicAddress(row.address)))
-   return callback(Object.assign(Error("Model address is not public."),{code:"MODEL_ADDRESS_BLOCKED"}));
+  if(!addresses.length||addresses.some(row=>!accept(row.address)))
+   return callback(Object.assign(Error("Model address is outside its permitted network."),{code:"MODEL_ADDRESS_BLOCKED"}));
   return options.all?callback(null,addresses):callback(null,addresses[0].address,addresses[0].family);
  });
-}) as typeof lookup;
+ }) as typeof lookup;
+}
+
+const publicLookup=checkedLookup(publicAddress);
+const localNetworkLookup=checkedLookup(localNetworkAddress);
+const addressHost=(url:URL)=>url.hostname.replace(/^\[|\]$/gu,"");
+
+export function approvedLanModelBase(draft:Pick<ModelProfileDraft,"baseUrl"|"lanAccess">,allowlist=process.env.ONEEARTH_MODEL_LAN_BASE_URLS){
+ if(!draft.lanAccess)return false;
+ function baseKey(value:string){
+  try{
+   const url=new URL(value.trim()),host=addressHost(url);
+   if(url.protocol!==draft.lanAccess+":"||url.username||url.password||url.search||url.hash||
+    isLoopbackProviderBaseUrl(url.href)||(isIP(host)>0&&!localNetworkAddress(host)))return;
+   return url.origin+url.pathname.replace(/\/+$/u,"");
+  }catch{return;}
+ }
+ const requested=baseKey(draft.baseUrl);
+ return !!requested&&!!allowlist?.split(",").some(entry=>baseKey(entry)===requested);
+}
 
 export function modelEndpointFromBase(base:string,protocol:ModelApiFormat):URL {
  if(protocol==="messages")return new URL(normalizeMessagesRootUrl(base)+"/v1/messages");
@@ -43,9 +76,14 @@ export function modelEndpointFromBase(base:string,protocol:ModelApiFormat):URL {
 
 export function modelConnectionPolicy(draft:ModelProfileDraft,token:string|undefined,approvedLocal:boolean){
  const url=new URL(draft.baseUrl),loopback=isLoopbackProviderBaseUrl(url.href);
+ if(draft.lanAccess){
+  if(!approvedLanModelBase(draft))throw new AgUiInputError("请核对局域网开关与 Base URL 的协议，并让管理员登记该地址。",422,"MODEL_LAN_SERVICE_UNAPPROVED");
+  if(!token)throw new AgUiInputError("局域网模型服务需要填写 API Key。",400,"MODEL_KEY_REQUIRED");
+  return true;
+ }
  if(!isSecureProviderUrl(url))throw new AgUiInputError("远程模型服务必须使用 HTTPS。",400,"MODEL_URL_SCHEME");
  if(loopback&&!approvedLocal)throw new AgUiInputError("此回环地址尚未登记为 OneEarth 模型服务。",422,"MODEL_LOCAL_SERVICE_UNAPPROVED");
- const host=url.hostname.replace(/^\[|\]$/gu,"");
+ const host=addressHost(url);
  if(!loopback&&((isIP(host)&&!publicAddress(host))||host.endsWith(".local")||!host.includes(".")&&!host.includes(":")))
   throw new AgUiInputError("请输入模型服务的公网地址。",422,"MODEL_ADDRESS_BLOCKED");
  if(!loopback&&!token)throw new AgUiInputError("远程模型服务需要填写 API Key。",400,"MODEL_KEY_REQUIRED");
@@ -55,8 +93,20 @@ export function modelConnectionPolicy(draft:ModelProfileDraft,token:string|undef
 export function configuredProviderRequest(target:URL,options:http.RequestOptions,personal:boolean,allowedLocal:boolean,callback:(reply:http.IncomingMessage)=>void,onTransportEntered?:()=>void){
  const transport=target.protocol==="https:"?https.request:http.request;
  if(personal&&!allowedLocal&&target.protocol!=="https:")throw Error("Remote model address must be HTTPS.");
+ if(!personal){
+  onTransportEntered?.();
+  return transport(target,options,callback);
+ }
+ const lan=allowedLocal&&!isLoopbackProviderBaseUrl(target.href);
+ const host=addressHost(target);
+ if(isIP(host)>0&&!(lan?localNetworkAddress(host):allowedLocal||publicAddress(host)))
+  throw Object.assign(Error("Model address is outside its permitted network."),{code:"MODEL_ADDRESS_BLOCKED"});
+ const caFile=lan&&target.protocol==="https:"?process.env.ONEEARTH_MODEL_LAN_CA_FILE:undefined;
+ const ca=caFile?[...(tls.getCACertificates?.("default")??tls.rootCertificates),readFileSync(caFile,"utf8")]:undefined;
+ // Personal requests must resolve under this profile policy, even for a shared hostname.
  onTransportEntered?.();
- return transport(target,{...options,...(personal&&!allowedLocal?{lookup:publicLookup}:{})},callback);
+ return transport(target,{...options,agent:false,hostname:host,...(lan?{lookup:localNetworkLookup}:!allowedLocal?{lookup:publicLookup}:{}),
+  ...(target.protocol==="https:"?{rejectUnauthorized:true,...(ca?{ca}:{})}:{})},callback);
 }
 
 export async function providerProbe(draft:ModelProfileDraft,token:string|undefined,allowedLocal:boolean,bridge=false){
@@ -96,7 +146,8 @@ export async function providerProbe(draft:ModelProfileDraft,token:string|undefin
  }catch(error){
   if(error instanceof AgUiInputError)throw error;
   const code=(error as NodeJS.ErrnoException).code;
-  throw new AgUiInputError(code==="MODEL_ADDRESS_BLOCKED"?"模型域名解析到了非公网地址。":
+  throw new AgUiInputError(code==="MODEL_ADDRESS_BLOCKED"?(draft.lanAccess?"模型地址不在允许的局域网范围。":"模型域名解析到了非公网地址。"):
+   /^CERT_|^ERR_TLS_|^UNABLE_TO_VERIFY_|^SELF_SIGNED_|^DEPTH_ZERO_SELF_SIGNED_CERT$/u.test(code??"")?"无法验证模型服务的 HTTPS 证书，请检查证书信任和地址匹配。":
    signal.aborted?"模型服务连接超时。":"无法完成模型连接测试，请检查 Base URL 和 API 格式。",422,"MODEL_PROBE_NETWORK");
  }finally{adapter?.dispose();}
 }
