@@ -130,6 +130,9 @@ test("current receipts retain source/version/full fact while older phases have e
  const original=input(),value=buildRuntimeActionPublicInput(original) as any;
  assert.deepEqual(value.receipts,[receipt]);assert.equal(value.prior[0].receiptSummaries[0].originalReference.operationId,receipt.operationId);
  assert.equal(value.prior[0].receiptSummaries[0].observedRows,undefined);
+ assert.equal(value.prior[0].receiptSummaries[0].originalReference.phase,undefined);
+ const v5=buildRuntimeActionPublicInput({...original,binding:{...binding,adapter:{...binding.adapter,revision:"flash-structured.v5"}}});
+ assert.deepEqual(v5.prior[0].receiptSummaries[0].originalReference,{phase:1,operationId:receipt.operationId,stepId:receipt.stepId});
  assert.equal(value.targets.catalogueQueries["scope:original"].scope.coverageScope.id,undefined);
  assert.doesNotMatch(JSON.stringify(value),/privatehash|private.example|protected-scope-handle|binaryPath|private\/secret/);
  assert.equal(original.context.catalogueQueryTargets!["scope:original"].scope.coverageScope.id,"protected-scope-handle");

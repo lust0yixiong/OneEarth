@@ -136,9 +136,12 @@ test("successive web failures keep both partial discovery summaries and their ex
     {action:{capability:"research_web",proposal:{mode:"read",sources:[{url:publicSource}]}}},
    ]};
   }else if(input.phase===2){
-   const original=input.prior.find(call=>call.phase===1)?.receiptSummaries.map(receipt=>receipt.originalReference?.operationId);
+   const original=input.prior.find(call=>call.phase===1)?.receiptSummaries.map(receipt=>receipt.originalReference);
    assert.equal(original?.length,2);
-   decision={kind:"read_receipts",references:[{phase:1,operationIds:original}]};
+   const [first,second]=original!;
+   assert.ok(first&&second);
+   decision={kind:"read_receipts",references:[{phase:first.phase,operationIds:[first.operationId]},
+    {phase:0,operationIds:[second.operationId]}]};
   }else{
    assert.equal(input.phase,3);
    decision={kind:"answer",message:"Completed the comparison of the original returns and evidence gaps."};
@@ -196,7 +199,7 @@ test("successive web failures keep both partial discovery summaries and their ex
  assert.equal(inputs[2].receipts[1].result,undefined);
  const earlier=inputs[2].prior.find(call=>call.phase===1)?.receiptSummaries;
  assert.deepEqual(earlier,returned.map(receipt=>({operationId:receipt.operationId,stepId:receipt.stepId,capability:"find_materials",status:"complete",
-  facts:{batchId:receipt.result?.batchId,savedCatalogueCandidateCount:15,complete:false,channels},originalReference:{operationId:receipt.operationId,stepId:receipt.stepId},
+  facts:{batchId:receipt.result?.batchId,savedCatalogueCandidateCount:15,complete:false,channels},originalReference:{phase:1,operationId:receipt.operationId,stepId:receipt.stepId},
  })));
  assert.match(promptInstructions[2],/候选数不能用作已验证适用资料数或实际配对数/u);
  assert.doesNotMatch(JSON.stringify(earlier),/Original catalogue item|Saved catalogue description|example\.org\/catalogue\//u);

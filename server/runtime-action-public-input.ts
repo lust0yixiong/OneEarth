@@ -20,7 +20,7 @@ export function publicRuntimeActionReceipt(receipt:RuntimeActionReceipt):Runtime
  const projected=receipt.capability==="read_observation"&&receipt.result?.evidence?{...receipt,result:{evidence:modelObservationEvidence(receipt.result.evidence)}}:runtimeActionModelReceipt(receipt);
  return modelSafeValue(publicValue(projected)) as RuntimeActionReceipt;
 }
-export function runtimeReceiptSummary(receipt:RuntimeActionReceipt){
+export function runtimeReceiptSummary(receipt:RuntimeActionReceipt,savedPhase?:number){
  const r=publicRuntimeActionReceipt(receipt),result=r.result as Record<string,unknown>|undefined;
  const discovery=receipt.capability==="find_materials"?readWorkspaceDiscoveryResult(receipt.result):undefined;
  const facts=discovery?modelSafeValue({batchId:discovery.batchId,savedCatalogueCandidateCount:discovery.items.length,
@@ -28,7 +28,7 @@ export function runtimeReceiptSummary(receipt:RuntimeActionReceipt){
   Object.fromEntries(Object.entries(result??{}).filter(([k])=>["revision","status","source","sourceRunId","sourceTurnId","sourceBatchId","coverageRevision","publishedRevision"].includes(k)));
  return {operationId:r.operationId,stepId:r.stepId,capability:r.capability,status:r.status,
   ...(r.humanResponse?{humanResponse:r.humanResponse}:{}),
-  ...(result?{facts,originalReference:{operationId:r.operationId,stepId:r.stepId}}:{})};
+  ...(result?{facts,originalReference:{...(savedPhase===undefined?{}:{phase:savedPhase}),operationId:r.operationId,stepId:r.stepId}}:{})};
 }
 export type RuntimeActionPublicInput={session:{originRunId:string;originTurnId:string;sessionId:string;conversationId:string;query?:string;adapter:{id:string;revision:string};model:string};query?:string;
  authorized?:(Omit<import("./executor-run-authority").ExecutorAuthorizedContext,"scope">&{researchState:{revision:number;scope?:unknown}});phase:number;capabilities:RuntimeActionCapability[];limits:typeof runtimeActionPhaseLimits;
@@ -47,7 +47,7 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput):R
   targets:{...(context.webTargets?{webResearch:context.webTargets}:{}),...(binding.capabilities.includes("workspace_collection")&&collection&&context.pageHash?{collections:{kinds:collection.targets.map(target=>target.kind),candidates:workspace?.workspaceView?.candidateItems??[]}}:{}),...(binding.capabilities.includes("set_map_control")&&context.body?.context.workspaceView?.surface==="earth"&&context.body.context.workspaceView.activeLayer?{mapControls:context.body.context.workspaceView.activeLayer}:{}),...(context.observationTargets?{observations:publicObservationTargets(context.observationTargets)}:{}),...(context.navigationTargets?{navigation:context.navigationTargets}:{}),catalogueQueries:context.catalogueQueryTargets??{},ranges:context.rangeTargets??{},catalogues:Object.fromEntries(Object.entries(context.catalogueTargets??{}).map(([ref,t])=>[ref,{sourceRunId:t.sourceRunId,sourceTurnId:t.sourceTurnId,sourceBatchId:t.sourceBatchId}]))},
   prior:input.prior.map(row=>{const old=row.input as {receipts?:RuntimeActionReceipt[];humanAnswer?:unknown};return {phase:row.phase,
    decisionSummary:row.decision?.kind==="operations"?{kind:"operations",actions:row.decision.operations.map(op=>op.action)}:row.decision,
-   receiptSummaries:(old.receipts??[]).map(runtimeReceiptSummary),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
+   receiptSummaries:(old.receipts??[]).map(receipt=>runtimeReceiptSummary(receipt,binding.adapter.revision==="flash-structured.v5"?row.phase:undefined)),...(old.humanAnswer!==undefined?{humanAnswer:old.humanAnswer}:{})};}),
   receipts:input.receipts.map(publicRuntimeActionReceipt),...(input.requestedReceipts?{requestedReceipts:input.requestedReceipts.map(publicRuntimeActionReceipt)}:{}),
   ...(input.humanAnswer!==undefined?{humanAnswer:input.humanAnswer}:{})}));
  const text=JSON.stringify(projected);

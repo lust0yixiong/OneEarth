@@ -248,14 +248,14 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
  const callInput=(binding:ExecutorBinding,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],humanAnswer:unknown,requestedReceipts?:RuntimeActionReceipt[])=>JSON.parse(JSON.stringify({binding,phase,receipts,humanAnswer:humanAnswer??null,context,...(requestedReceipts?{requestedReceipts}:{})}));
  async function priorCalls(sessionId:string,phase:number){return operations.transaction(async db=>(await db.query<RuntimeActionPriorCall>("SELECT phase,input,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase<$2 ORDER BY phase",[sessionId,phase])).rows);}
 
- async function requestedReceipts(binding:ExecutorBinding,phase:number,prior?:RuntimeActionPriorCall[]){
+ async function requestedReceipts(binding:ExecutorBinding,phase:number,all:RuntimeOperation[],prior?:RuntimeActionPriorCall[]){
   const rows=prior??await priorCalls(binding.sessionId,phase),last=rows.at(-1);
-  return last?.decision?.kind==="read_receipts"?readOriginalRuntimeReceipts(binding,rows,last.decision.references,phase):undefined;
+  return last?.decision?.kind==="read_receipts"?readOriginalRuntimeReceipts(binding,rows,last.decision.references,last.phase,{operations:all,receipt:admission.receipt}):undefined;
  }
- async function advanceRead(id:string,body:RuntimeTurnInput,phase:number,decision:Extract<RuntimeActionDecision,{kind:"read_receipts"}>,recovering=false){
+ async function advanceRead(id:string,body:RuntimeTurnInput,phase:number,decision:Extract<RuntimeActionDecision,{kind:"read_receipts"}>,all:RuntimeOperation[],recovering=false){
   const binding=body.serverRuntimeAction!.binding,prior=await priorCalls(binding.sessionId,phase);
   if(binding.adapter.revision===runtimeActionAdapterRevision)throw new TaskConflict("原执行器版本未注册内部回执读取。");
-  readOriginalRuntimeReceipts(binding,prior,decision.references,phase);
+  readOriginalRuntimeReceipts(binding,prior,decision.references,phase,{operations:all,receipt:admission.receipt});
   await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,recovering);await db.query("UPDATE runtime_action_calls SET ready=true WHERE session_id=$1 AND phase=$2",[binding.sessionId,phase]);await queue(db,id,phase+1);});
  }
  function phaseReceipts(all:RuntimeOperation[],phase:number){
@@ -264,9 +264,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   for(const op of all.filter(op=>op.input.executorCycle===previous&&op.input.executorCompletion!=="independent")){const r=admission.receipt(op);if(!r)return;receipts.push(r);}
   return receipts;
  }
- async function decide(id:string,body:RuntimeTurnInput,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],signal:AbortSignal,allowDispatch:boolean){
+ async function decide(id:string,body:RuntimeTurnInput,phase:number,context:RuntimeActionContext,receipts:RuntimeActionReceipt[],signal:AbortSignal,allowDispatch:boolean,all:RuntimeOperation[]=[]){
   const binding=body.serverRuntimeAction!.binding,prior=await priorCalls(binding.sessionId,phase);
-  const requested=await requestedReceipts(binding,phase,prior),input=callInput(binding,phase,context,receipts,body.serverRuntimeAction?.humanAnswer,requested);
+  const requested=await requestedReceipts(binding,phase,all,prior),input=callInput(binding,phase,context,receipts,body.serverRuntimeAction?.humanAnswer,requested);
   const adapter=registry.resolve(binding);if(!adapter)throw new TaskConflict("原执行器版本不可用。");
   await assertObservationContextGranted(context);
   const adapterInput:RuntimeActionAdapterInput={binding,context,phase,callId:"phase."+phase,receipts,prior,...(requested?{requestedReceipts:requested}:{}),...(body.serverRuntimeAction?.humanAnswer!==undefined?{humanAnswer:body.serverRuntimeAction.humanAnswer}:{})};
@@ -365,11 +365,11 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(id===data.binding.originRunId&&phase===data.phase&&!durable)return deliverFailure(context,all,{error:"原首阶段决策无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"});
   if(durable?.error)return deliverFailure(context,all,durable.error);
   let decision:RuntimeActionDecision|undefined;
-  try{decision=await decide(id,body,phase,context,receipts,signal,allowDispatch);}
+  try{decision=await decide(id,body,phase,context,receipts,signal,allowDispatch,all);}
   catch(error){if(error instanceof ModelCapacityUnavailable)return park();const saved=await readCall(data.binding.sessionId,phase);if(saved?.error)return deliverFailure(context,all,saved.error);if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);if(error instanceof TaskConflict)return deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RESUME_BINDING_INVALID"});if(saved&&!saved.decision)return park();throw error;}
   if(!decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"},executorRecovery:{state:"unconfirmed",code:"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"}});return park();}
   if(decision.kind==="read_receipts"){
-   try{await advanceRead(id,body,phase,decision,!allowDispatch);}catch(error){if(error instanceof TaskConflict)return deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"});throw error;}
+   try{await advanceRead(id,body,phase,decision,all,!allowDispatch);}catch(error){if(error instanceof TaskConflict)return deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"});throw error;}
    if(!await tasks.saveStep?.(id,{kind:runtimeActionCheckpointKind,phase:phase+1}))return new TaskParked();
    return run(id,body,phase+1,signal,true);
   }
@@ -473,7 +473,13 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    let decision:RuntimeActionDecision|undefined;
    try{decision=await decide(id,body,0,executionContext,[],signal,true);}catch(error){if(error instanceof ObservationAuthorizationChanged)return {kind:"reply",payload:observationRefusal(await sessionOps(binding.sessionId),error)};const failed=await readCall(binding.sessionId,0);if(failed?.error)return {kind:"reply",payload:await deliverFailure(executionContext,await sessionOps(binding.sessionId),failed.error)};if(failed&&!failed.decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"}});return {kind:"handed-off"};}throw error;}
    if(!decision){await tasks.chat.append(id,{runtimePhase:{phase:"waiting-executor"}});return {kind:"handed-off"};}
-   if(decision.kind==="read_receipts"){await advanceRead(id,body,0,decision);return {kind:"handed-off"};}
+   if(decision.kind==="read_receipts"){
+    try{await advanceRead(id,body,0,decision,[]);}catch(error){
+     if(error instanceof TaskConflict)return {kind:"reply",payload:await deliverFailure(executionContext,[],{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"})};
+     throw error;
+    }
+    return {kind:"handed-off"};
+   }
    if(decision.kind==="operations"){try{await settle(id,body,0,executionContext,decision);}catch(error){
     const refused=admissionRefusal(error);
     if(refused){
@@ -501,12 +507,12 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    try{
     context=withCitationReferences(await phaseContextFor(original.context,all,data.phase),all,call);
     const receipts=phaseReceipts(all,data.phase);
-    if(!receipts||call&&!isDeepStrictEqual(call.input,callInput(data.binding,data.phase,context,receipts,data.humanAnswer,await requestedReceipts(data.binding,data.phase))))throw new TaskConflict("原持久决策调用输入无法核对。");
+    if(!receipts||call&&!isDeepStrictEqual(call.input,callInput(data.binding,data.phase,context,receipts,data.humanAnswer,await requestedReceipts(data.binding,data.phase,all))))throw new TaskConflict("原持久决策调用输入无法核对。");
    }catch{
     await tasks.chat.finish(id,"failed",await deliverFailure(original.context,all,{error:"原持久决策的阶段上下文或回执无法核对。",code:"EXECUTOR_RESUME_BINDING_INVALID"}));return true;
    }
    if(call&&!call.decision&&!call.error){
-    try{await decide(id,body,data.phase,context,phaseReceipts(all,data.phase)!,AbortSignal.timeout(5000),false);}catch(error){
+    try{await decide(id,body,data.phase,context,phaseReceipts(all,data.phase)!,AbortSignal.timeout(5000),false,all);}catch(error){
      const saved=await readCall(data.binding.sessionId,data.phase);
      if(!saved?.error){
       if(error instanceof TaskConflict){await tasks.chat.finish(id,"failed",error instanceof ObservationAuthorizationChanged?observationRefusal(all,error):await deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RESUME_BINDING_INVALID"}));return true;}
@@ -519,7 +525,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    if(call!.error){await tasks.chat.finish(id,"failed",await deliverFailure(context,all,call!.error));return true;}
    if(!call?.decision)return true;
    if(call.decision.kind==="read_receipts"){
-    try{await advanceRead(id,body,data.phase,call.decision,true);}catch(error){if(error instanceof TaskConflict)await tasks.chat.finish(id,"failed",{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"});else throw error;}return true;
+    try{await advanceRead(id,body,data.phase,call.decision,all,true);}catch(error){if(error instanceof TaskConflict)await tasks.chat.finish(id,"failed",await deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RECEIPT_REFERENCE_REJECTED"}));else throw error;}return true;
    }
    if(call.decision.kind==="operations"){
     try{await settle(id,body,data.phase,context,call.decision,true);}catch(error){

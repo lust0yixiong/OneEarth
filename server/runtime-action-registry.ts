@@ -35,13 +35,13 @@ const flashV5DecisionContract=`
 - answer：必填 kind 和非空字符串 message。正文、分节、局限、出处和后续建议都写进 message，不添加其他 JSON 字段。message 最多 48000 UTF-8 字节。
 - clarify：必填 kind 和非空字符串 message。只有 options 可选，省略时无需占位。不提供原生工具字段或选项 ID。
 - operations：必填 kind 和非空 operations 数组。每项只写 action 以及可省略的 completion、cancelScope。action 只用下文所示字段，find_materials 的 query 为最多 1200 字符的非空字符串。省略 completion 与 cancelScope 分别默认为 await-result 和 run。仅 find_materials 支持独立完成和取消。目标引用逐字取自对应 targets。没有该目标时不得提该动作。
-- read_receipts：只有输入的 prior 中有需要读回的原回执引用时才选。必填 kind 和非空 references 数组，每项只写 phase 和 operationIds，使用 prior 中的原值。
+- read_receipts：只有 prior 的 receiptSummaries 中有需要读回的 originalReference 时才选。每项只写 phase 和 operationIds，把 originalReference.phase 与同一条引用的 operationId 原样对应。phase 是保存完整回执的输入阶段，不能用 decisionSummary 提议操作的阶段，也不能引用当前或未来阶段。
 JSON 动作由应用审核，无需调用供应商工具。提出动作或读回时不附答复或澄清字段。
 完整格式示例（示意值按实际输入替换）：
 {"kind":"answer","message":"正文、出处与局限。"}
 {"kind":"clarify","message":"请问要核对哪一版？","options":["原版","修订版"]}
 {"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"按用户所限渠道查公开资料"}}]}
-{"kind":"read_receipts","references":[{"phase":0,"operationIds":["00000000-0000-4000-8000-000000000001"]}]}
+{"kind":"read_receipts","references":[{"phase":1,"operationIds":["00000000-0000-4000-8000-000000000001"]}]}
 operations 的 action 只取以下字段组合：
 - find_materials：{capability,query}。将主题和渠道约束写入 query 字符串，应用按原用户约束核验；不添加 sourcePolicy、sources、targetRef 或其他字段。
 - query_catalogue、adopt_research_range、clear_research_range、present_catalogue、read_observation：{capability,targetRef}，不附完整目标对象。
@@ -74,7 +74,7 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const instructions=acceptsMarkdown ? runtimeDecisionAuthority+"\n"+runtimeDecisionCapabilities : runtimeActionInstructions;
    const decisionContract=acceptsMarkdown ? flashV5DecisionContract : flashV4DecisionContract;
    const researchInstructions=acceptsMarkdown ? runtimeResearchEvidenceInstructions : originalResearchEvidenceInstructions;
-   const receiptRequest=acceptsMarkdown ? "如需原文且 prior 中确有对应原引用，输出 read_receipts。" : originalReceiptExample;
+   const receiptRequest=acceptsMarkdown ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
    let prompt:string;
    try{
     prompt=instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+
