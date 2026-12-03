@@ -121,7 +121,7 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
  },receipt(op){
   if(op.kind!=="research-web"||!["complete","failed","cancelled"].includes(op.status))return;
   const result=readSavedWebResearch(op);
-  return {capability:"research_web",operationId:op.operationId,stepId:op.currentStepId??String(op.input.webResearchStepId??op.checkpoint?.stepId),
+  return {capability:"research_web",operationId:op.operationId,stepId:op.currentStepId??String(op.input.webResearchStepId??op.checkpoint?.stepId??op.input.runtimeActionStepId),
    status:op.status as "complete"|"failed"|"cancelled",...(result?{result}:{})};
  }};
 }

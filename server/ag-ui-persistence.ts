@@ -189,7 +189,8 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
   // An incrementally delivered message is append-only. Never report success
   // for a different repaired/fallback draft under that same message identity.
   if(!message.startsWith(run.public_text))throw Error("公开正文与已保存终稿不一致，未宣布成功。");
-  if(payload.runtimeActionSession===true)await saveResearchDelivery(db,id,run.turn_id,run.thread_id,response);
+  const researchDelivery=payload.runtimeActionSession===true?
+   await saveResearchDelivery(db,id,run.turn_id,run.thread_id,response):undefined;
   if(!run.message_open)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_START",messageId:id,role:"assistant"});
   if(message.length>run.public_text.length)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_CONTENT",messageId:id,delta:message.slice(run.public_text.length)});
   await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_END",messageId:id});
@@ -213,7 +214,7 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
    await writeAgUiEvent(db,id,{type:"TOOL_CALL_ARGS",toolCallId:call.id,delta:call.function.arguments});
    await writeAgUiEvent(db,id,{type:"TOOL_CALL_END",toolCallId:call.id});
   }
-  await writeAgUiEvent(db,id,{type:"RUN_FINISHED",threadId:run.thread_id,runId:id,...(interrupt?{outcome:{type:"interrupt",interrupts:[interrupt]}}:call?{outcome:{type:"success",pendingToolCallIds:[call.id]}}:{}),result:{oneearth:{version:1,messageId:id,response}}});
+  await writeAgUiEvent(db,id,{type:"RUN_FINISHED",threadId:run.thread_id,runId:id,...(interrupt?{outcome:{type:"interrupt",interrupts:[interrupt]}}:call?{outcome:{type:"success",pendingToolCallIds:[call.id]}}:{}),result:{oneearth:{version:1,messageId:id,response,...(researchDelivery?{researchDelivery}:{})}}});
  }else{
   if(run.message_open)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_END",messageId:id});
   const decisionIssue=payload.code==="EXECUTOR_DECISION_INVALID"&&runtimeActionDecisionIssueMessage((payload.decisionDiagnostic as {reason?:unknown}|undefined)?.reason);

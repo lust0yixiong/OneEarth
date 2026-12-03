@@ -1,5 +1,6 @@
 import {PROTOCOL_VERSION} from "@ag-ui/core";
 import {validClarificationPrompt,type ClarificationAnswer,type ClarificationPrompt} from "./clarification";
+import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
 import type {DiscoveryResponse,QuestionCheck} from "./types";
 export type {WorkspaceDiscoveryRunReference} from "./workspace-discovery";
 
@@ -22,6 +23,7 @@ export type OneEarthAgUiResult = {
     version: typeof oneEarthAgUiVersion;
     messageId: string;
     response: DiscoveryResponse;
+    researchDelivery?: ResearchDelivery;
   };
 };
 
@@ -66,10 +68,17 @@ export function readOneEarthAgUiSubmission(forwardedProps: unknown): JsonRecord 
   return isRecord(submission) ? submission : undefined;
 }
 
-export function readOneEarthAgUiResult(result: unknown, messageId: string): DiscoveryResponse | undefined {
+export function readOneEarthAgUiEnding(result: unknown, messageId: string) {
   const envelope = readOneEarthEnvelope(result);
   if (envelope?.messageId !== messageId || !isRecord(envelope.response) || typeof envelope.response.message !== "string") return;
-  return envelope.response as unknown as DiscoveryResponse;
+  const researchDelivery=readResearchDelivery(envelope.researchDelivery);
+  if(envelope.researchDelivery!==undefined&&!researchDelivery)return;
+  const response=envelope.response as unknown as DiscoveryResponse;
+  return {response,...(researchDelivery?{researchDelivery}:{})};
+}
+
+export function readOneEarthAgUiResult(result: unknown, messageId: string): DiscoveryResponse | undefined {
+  return readOneEarthAgUiEnding(result,messageId)?.response;
 }
 
 export function readOneEarthAgUiInterruptRecord(value: unknown, runId: string): OneEarthAgUiInterruptRecord | undefined {

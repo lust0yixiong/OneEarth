@@ -1,3 +1,4 @@
+import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
 import {matchesTaskIdentity,readTaskLifecycle,type TaskLifecycle} from "./task-lifecycle-client";
 import type {DiscoveryAttempt,DiscoveryResponse,Message,RunTrace} from "./types";
 import {validBrowserWorkspaceReceipt,type BrowserWorkspaceReceipt,type WorkspaceReceipt} from "./turn-context";
@@ -94,6 +95,7 @@ export interface ResearchRecord {
   workspaceReceipt?:WorkspaceReceipt;
   taskLifecycle?:TaskLifecycle;
   researchProgress?:unknown;
+  researchDelivery?:ResearchDelivery;
   cataloguePresentation?:unknown;
   researchRange?:Extract<import("./question-scope").ScopeItem,{kind:"grid"}>;
 }
@@ -108,7 +110,9 @@ export async function loadResearchRecord(id:string,signal?:AbortSignal):Promise<
   const record:ResearchRecord=await response.json();
   if(record.id!==id||typeof record.question!=="string"||typeof record.conversationId!=="string"||
     typeof record.turnId!=="string"||typeof record.result?.message!=="string")throw Error("研究记录格式无效。");
-  return {...record,taskLifecycle:readTaskLifecycle(record)};
+  const researchDelivery=readResearchDelivery(record.researchDelivery);
+  if(record.researchDelivery!==undefined&&!researchDelivery)throw Error("研究交付记录格式无效。");
+  return {...record,...(researchDelivery?{researchDelivery}:{}),taskLifecycle:readTaskLifecycle(record)};
 }
 
 

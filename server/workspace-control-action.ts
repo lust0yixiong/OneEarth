@@ -67,7 +67,7 @@ export function workspaceControlActionDomain():RuntimeActionDomain{
   const command=op.input.control as WorkspaceControlCommand|undefined;
   if(op.kind!=="workspace-map"||!command||!["complete","failed","cancelled"].includes(op.status))return;
   const receipt=readWorkspaceEffectReceipt(op.result?.control);
-  return {operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId),capability:"set_map_control",
+  return {operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId??op.input.runtimeActionStepId),capability:"set_map_control",
    status:op.status as "complete"|"failed"|"cancelled",...(receipt?.kind==="workspace-control"?{result:{...receipt,action:command.action}}:{})};
  }};
 }

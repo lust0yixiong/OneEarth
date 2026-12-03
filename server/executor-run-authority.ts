@@ -6,6 +6,7 @@ import {createHash,timingSafeEqual} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {Pool,PoolClient} from "pg";
 import {readWorkspaceDiscoveryResult,validWorkspaceDiscoveryKey,type WorkspaceDiscoveryReference,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+import type {DiscoveryResponse} from "../src/domain/types";
 import type {RuntimeActionReceipt} from "../src/domain/runtime-action";
 import type {RuntimeOperation,RuntimeOperationsStore} from "./runtime-operations";
 import type {TaskStore,Task,Payload} from "./task-store";
@@ -13,7 +14,7 @@ import {TaskConflict,taskIdPattern} from "./task-store";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import {branchResearchRevisions,branchResearchRevision,supportsBranchResearch,supportsWorkPlanResearch,supportsEvidenceContinuity,readResearchSummary,type ResearchBranchContext,type ResearchMemory} from "./research-summary";
-import {projectResearchContext,researchDeliveryVersion,researchObservationHistory,safeResearchValue} from "./runtime-research-context";
+import {projectResearchContext,validResearchDelivery,requiresUnifiedResearchDelivery,researchDeliveryVersion,researchObservationHistory,safeResearchValue} from "./runtime-research-context";
 import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerReferenceSource,type PriorCatalogueSource} from "./executor-answer-references";
 
 export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
@@ -205,11 +206,14 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
  if(useBranchContext&&nearest&&typeof message==="string"&&!nearest.terminal?.error){
   const delivered=modelSafeText(message),version=researchDeliveryVersion(nearest.id,nearest.turn_id,delivered);
   const stored=nearest.delivery;
-  const storedMatches=stored?.version===version.version&&stored.parent_run_id===(nearest.body.previousTaskId===nearest.parent_run_id?nearest.parent_run_id:null);
+  const requiresSeal=requiresUnifiedResearchDelivery(nearest.body,nearest.terminal?.result as Partial<DiscoveryResponse>|undefined);
+  const storedMatches=stored?.version===version.version&&validResearchDelivery(stored,requiresSeal)&&stored.parent_run_id===(nearest.body.previousTaskId===nearest.parent_run_id?nearest.parent_run_id:null);
+  if(requiresSeal&&!storedMatches)return {history:history.reverse(),researchMemory};
   if(storedMatches){
    const verifiedOrigins=new Map(safeBranch.flatMap(({row})=>{
     const original=(row.terminal?.result as {message?:unknown}|undefined)?.message;
-    return row.status==="complete"&&typeof original==="string"?
+    const requiresSourceSeal=requiresUnifiedResearchDelivery(row.body,row.terminal?.result as Partial<DiscoveryResponse>|undefined);
+    return row.status==="complete"&&typeof original==="string"&&(!requiresSourceSeal||validResearchDelivery(row.delivery,true))?
      [[row.id,researchDeliveryVersion(row.id,row.turn_id,modelSafeText(original)).version] as const]:[];
    }));
    if(evidenceContinuity&&projectWorkspace){
@@ -253,8 +257,10 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
   }
   if(evidenceContinuity){
    const archive=safeBranch.slice(0,4).flatMap(({row})=>{
-    const response=row.terminal?.result as {message?:string;clarification?:boolean;clarificationPrompt?:unknown}|undefined;
-    if(row.status!=="complete"||row.terminal?.error||response?.clarification||response?.clarificationPrompt||typeof response?.message!=="string")return [];
+    const response=row.terminal?.result as Partial<DiscoveryResponse>|undefined;
+    const requiresSourceSeal=requiresUnifiedResearchDelivery(row.body,response);
+    if(row.status!=="complete"||row.terminal?.error||response?.clarification||response?.clarificationPrompt||typeof response?.message!=="string"||
+     requiresSourceSeal&&!validResearchDelivery(row.delivery,true))return [];
     const original=modelSafeText(response.message);
     if(!safeResearchValue(original,accessHashes))return [];
     const paragraphs=original.split(/\n[ \t]*\n+/u).filter(block=>block.trim()&&Buffer.byteLength(block)<=2400).slice(0,32);

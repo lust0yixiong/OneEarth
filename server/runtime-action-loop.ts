@@ -3,7 +3,7 @@ import {canPrepareReadinessFromCatalogue,candidatePlanCanAcquire,candidatePlanCa
 import {readCandidateMaterialPlan,readReadinessPreparationPlan} from "./research-candidate-materials";
 import {resolveStandaloneFactorCheck,runtimeFactorDelivery} from "./research-factor-delivery";
 import {boundFactorCheck,canAcquireAfterFactorCheck,canCheckLinearTarget,isResearchAuditRead,isResearchReviewCheckpoint,ordinaryResearchAuditReadsRemaining,readResearchAudit,researchAuditReadsRemaining,researchReviewStage,type ResearchReviewCheckpoint} from "./research-answer-review";
-import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateMaterialPlan,supportsDiscoverySourceAuthority,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute,supportsScientificMethodChecks} from "./research-summary";
+import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateMaterialPlan,supportsDiscoverySourceAuthority,supportsBlindResearchAudit,supportsBranchResearch,supportsEvidenceContinuity,supportsFactorCheck,supportsFactorResult,supportsGroundedFactor,supportsResearchWorkflowRoute,supportsScientificMethodChecks,supportsWorkPlanResearch} from "./research-summary";
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
@@ -725,6 +725,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    }):undefined;
   const discoveryScope=freezesDiscoveryScope?discoverySourceAuthority(body.query,authorized.history,parentDiscoveryScope):undefined;
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
+   ...(supportsWorkPlanResearch(revision)&&process.env.ONEEARTH_R2_UNIFIED_DELIVERY_ENABLED==="true"?{researchDelivery:"unified-v1"}:{}),
    ...(workflow?{researchWorkflow:workflow}:{}),...(discoveryScope?{discoverySourceAuthority:discoveryScope}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&
    !explicitDiscoverySourcePolicy(body.query)&&!releasesDiscoverySourcePolicy(body.query);

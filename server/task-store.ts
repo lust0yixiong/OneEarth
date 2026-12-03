@@ -215,6 +215,7 @@ type TaskStatusRouteOptions = {
   readWorkspaceTool?:(id:string)=>Promise<NativeWorkspaceToolRecord | undefined>;
   readCataloguePresentation?:(id:string)=>Promise<import("../src/domain/catalogue-presentation").CataloguePresentation|undefined>;
   readWorkspaceEffect?:(id:string,token?:string)=>Promise<WorkspaceActionEffect|undefined>;
+  readResearchDelivery?:(id:string,message?:string)=>Promise<import("../src/domain/research-delivery").ResearchDelivery|undefined>;
   readWorkspaceEffects?:(id:string)=>Promise<WorkspaceActionEffect[]|undefined>;
   onCancelled?:(id:string)=>void;
 };
@@ -262,11 +263,14 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
       if (typeof conversationId === "string") identity.conversationId = conversationId;
       if (typeof turnId === "string") identity.turnId = turnId;
     }
-    const [runtimeStatus,researchProgress,workspaceEffect]=await Promise.all([store.runtimeStatus?.(task.id),store.researchProgress?.(task.id),
-      options.readWorkspaceEffect?.(task.id,task.status==="queued"||task.status==="running"?req.get(workspacePageHeader):undefined)]);
-    const view=(workspaceEffect||researchProgress)?await options.observationView?.(task):undefined;
+    const [runtimeStatus,researchProgress,workspaceEffect,researchDelivery]=await Promise.all([
+      store.runtimeStatus?.(task.id),store.researchProgress?.(task.id),
+      options.readWorkspaceEffect?.(task.id,task.status==="queued"||task.status==="running"?req.get(workspacePageHeader):undefined),
+      task.status==="complete"?options.readResearchDelivery?.(task.id):undefined,
+    ]);
+    const view=(workspaceEffect||researchProgress||researchDelivery)?await options.observationView?.(task):undefined;
     res.json({id:task.id,status:task.status,created:task.created,updated:task.updated,...identity,
-      ...(view==="restricted"?{runtimePhase:runtimeStatus?.runtimePhase}:{...runtimeStatus,researchProgress,workspaceEffect})});
+      ...(view==="restricted"?{runtimePhase:runtimeStatus?.runtimePhase}:{...runtimeStatus,researchProgress,workspaceEffect,researchDelivery})});
   });
   if(options.researchRecords)router.get(base+"/:taskId/record",async(req,res)=>{
     const id=String(req.params.taskId);
@@ -279,9 +283,9 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
     const {query,turnId,conversationId,context,serverWorkspaceResearch}=JSON.parse(task.body);
     const workspaceResearch=readWorkspaceResearchReference(serverWorkspaceResearch);
     const researchRange=archivedResearchRange(context,result as DiscoveryResponse,workspaceResearch);
-    const [workspaceReceipt,interrupt,workspaceTool,researchProgress,legacyPresentation,workspaceEffect,workspaceEffects]=await Promise.all([
+    const [workspaceReceipt,interrupt,workspaceTool,researchProgress,legacyPresentation,workspaceEffect,workspaceEffects,researchDelivery]=await Promise.all([
       store.workspaceReceipt?.(id),options.readInterrupt?.(id),options.readWorkspaceTool?.(id),store.researchProgress?.(id),
-      options.readCataloguePresentation?.(id),options.readWorkspaceEffect?.(id),options.readWorkspaceEffects?.(id),
+      options.readCataloguePresentation?.(id),options.readWorkspaceEffect?.(id),options.readWorkspaceEffects?.(id),options.readResearchDelivery?.(id,(result as DiscoveryResponse).message),
     ]);
     const view=await options.observationView?.(task,result);
     if(view==="restricted"){
@@ -292,7 +296,7 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
     const receipt=workspaceEffect?.receipt;
     const cataloguePresentation=receipt?.kind==="catalogue-presentation"?{runId:id,...receipt.presentation}:legacyPresentation;
     res.json({id,question:query,turnId,conversationId,created:task.created,updated:task.updated,
-      result:view==="authorized"?{...result,observationView:view}:result,workspaceReceipt,interrupt,workspaceTool,researchProgress,researchRange,workspaceResearch,cataloguePresentation,workspaceEffect,workspaceEffects});
+      result:view==="authorized"?{...result,observationView:view}:result,workspaceReceipt,interrupt,workspaceTool,researchProgress,researchRange,workspaceResearch,cataloguePresentation,workspaceEffect,workspaceEffects,researchDelivery});
   });
   router.delete(base + "/:taskId", async (req, res) => {
     const id=String(req.params.taskId);

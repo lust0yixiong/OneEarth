@@ -184,6 +184,7 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
         observationView:(task,result)=>taskObservationDeliveryView(tasks,task,result,
           async()=>!!await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id))),
         readInterrupt:id=>tasks.chat.agUiInterrupt(id),
+        readResearchDelivery:tasks.chat.researchDelivery,
         readWorkspaceTool:id=>tasks.chat.agUiWorkspaceRecord(id),
         readCataloguePresentation:tasks.cataloguePresentation.read,
         readWorkspaceEffect:async(...input)=>(await mapOperations.read(...input))??tasks.workspaceEffects.read(...input),

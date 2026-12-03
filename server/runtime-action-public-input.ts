@@ -65,7 +65,8 @@ export function buildRuntimeActionPublicInput(input:RuntimeActionAdapterInput,hi
  const {binding,context}=input,authorized=context.body?.serverExecutorInput;
  const originalResearch=authorized?.researchContext;
  const researchArchive=originalResearch?.archive;
- const publicResearch=originalResearch&&(({archive:_archive,...visible})=>visible)(originalResearch);
+ const publicResearch=originalResearch&&(({archive:_archive,delivery,...visible})=>
+  binding.researchDelivery==="unified-v1"&&delivery?{...visible,delivery}:visible)(originalResearch);
  const researchContext=publicResearch&&!supportsWorkPlanResearch(binding.adapter.revision)?
   (({previousWorkPlan:_plan,latestDelivery:_excerpt,branchOpeningQuestion:_opening,...legacy})=>legacy)(publicResearch):publicResearch;
  const workspace=context.body?.context,collection=workspace?.workspaceCollection;

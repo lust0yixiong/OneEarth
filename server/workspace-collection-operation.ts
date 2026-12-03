@@ -54,7 +54,7 @@ export function workspaceCollectionActionDomain():RuntimeActionDomain{
   const command=op.input.collection as WorkspaceCollectionCommand|undefined;
   if(op.kind!=="workspace-map"||!command||!["complete","failed","cancelled"].includes(op.status))return;
   const receipt=readWorkspaceEffectReceipt(op.result?.collection);
-  return {operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId),capability:"workspace_collection",
+  return {operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId??op.input.runtimeActionStepId),capability:"workspace_collection",
    status:op.status as "complete"|"failed"|"cancelled",...(receipt?.kind==="workspace-collection"?{result:{...receipt,operation:command.target.kind,
     items:command.target.items.map(({id,version,publicationVersion})=>({id,version,...(publicationVersion!==undefined?{publicationVersion}:{})}))}}:{})};
  }};

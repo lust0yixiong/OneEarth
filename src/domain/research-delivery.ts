@@ -1,7 +1,9 @@
+import type {RuntimeActionCapability,RuntimeActionReceipt} from "./runtime-action";
 import type {AnswerDelivery,AnswerReference,DiscoveryResponse,WebHit} from "./types";
 import type {ResearchProgress} from "./native-agui-research-progress";
 import {validPaperRecord} from "./paper-record";
 import {hasReadWebExcerpt,webUrl} from "./web-preview";
+import {workspaceIdPattern} from "./workspace-research-state";
 
 export function answerDeliveryLabel(delivery:AnswerDelivery){
   const reason=delivery.reason==="timeout"?"回答整理超时":"回答整理未完成";
@@ -57,4 +59,40 @@ export function retainedWebReadings(result:DiscoveryResponse,delivery?:AnswerDel
   if(!retained.length)return [];
   return [...new Map([...(result.answerNotes?.webSources??[]),...retained]
     .map(hit=>[webUrl(hit.url)?.href??hit.url,hit])).values()];
+}
+
+/** A receipt describes the operation's ending. A completed operation can
+ * still report that the requested material was unavailable. */
+export type ResearchDeliveryReceipt = Pick<RuntimeActionReceipt, "operationId" | "stepId" | "capability" | "status">;
+
+export type ResearchDelivery = {
+  schema: 1;
+  version: string;
+  parent?: {runId: string; version: string};
+  receipts: ResearchDeliveryReceipt[];
+};
+
+const deliveryVersion=/^[a-f0-9]{64}$/u;
+const receiptCapabilities:Record<RuntimeActionCapability,true>={
+  find_materials:true,navigate_map:true,set_map_control:true,workspace_collection:true,research_web:true,
+  adopt_research_range:true,clear_research_range:true,present_catalogue:true,query_catalogue:true,read_observation:true,
+};
+const isDeliveryId=(value:unknown):value is string=>typeof value==="string"&&workspaceIdPattern.test(value);
+const isDeliveryVersion=(value:unknown):value is string=>typeof value==="string"&&deliveryVersion.test(value);
+
+export function readResearchDelivery(value:unknown):ResearchDelivery|undefined {
+  if(!value||typeof value!=="object")return;
+  const {schema,version,parent,receipts}=value as Partial<ResearchDelivery>;
+  if(schema!==1||!isDeliveryVersion(version)||!Array.isArray(receipts)||
+    parent!==undefined&&(!parent||!isDeliveryId(parent.runId)||!isDeliveryVersion(parent.version)))return;
+  const projected:ResearchDeliveryReceipt[]=[];
+  const seen=new Set<string>();
+  for(const item of receipts){
+    if(!item||!isDeliveryId(item.operationId)||!isDeliveryId(item.stepId)||!Object.hasOwn(receiptCapabilities,item.capability)||
+      !["complete","failed","cancelled"].includes(item.status)||seen.has(item.operationId))return;
+    seen.add(item.operationId);
+    const {operationId,stepId,capability,status}=item;
+    projected.push({operationId,stepId,capability,status});
+  }
+  return {schema,version,...(parent?{parent:{runId:parent.runId,version:parent.version}}:{}),receipts:projected};
 }

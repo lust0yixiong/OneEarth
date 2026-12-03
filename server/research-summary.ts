@@ -192,6 +192,7 @@ export function isResearchJudgment(item:{category:ResearchCategory}){
 }
 export type ResearchBranchContext=ResearchContextVersion&{
  items:ResearchContextItem[];
+ delivery?:import("../src/domain/research-delivery").ResearchDelivery;
  /** Present when the older turn has a readable ending but no V10 state. */
  recoveredDelivery?:string;
  previousWorkPlan?:DeliveredResearchWorkPlan;

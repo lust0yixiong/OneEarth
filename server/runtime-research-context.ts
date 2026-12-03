@@ -1,10 +1,14 @@
 import {createHash} from "node:crypto";
-import type {PoolClient} from "pg";
+import {isDeepStrictEqual} from "node:util";
+import type {Pool,PoolClient} from "pg";
+import type {ResearchDelivery,ResearchDeliveryReceipt} from "../src/domain/research-delivery";
 import type {DiscoveryResponse} from "../src/domain/types";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {assertModelContextSafe,modelSafeText} from "./model-context-safety";
 import {branchResearchRevisions,supportsEvidenceContinuity,isResearchJudgment,supportsWorkPlanResearch,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion,type StoredResearchEvidenceUse} from "./research-summary";
 import {matchDeliveredWorkPlan,matchesDeliveredPlanEvidence,type DeliveredResearchWorkPlan} from "./research-work-plan";
+import {runtimeActionDigest} from "./runtime-action-admission";
+import {bindResearchDeliveryReceipts} from "./runtime-research-delivery-receipts";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict} from "./task-store";
@@ -15,7 +19,9 @@ export const researchDeliverySchema=`
   turn_id uuid NOT NULL, version text NOT NULL, parent_run_id uuid, parent_version text,
   items jsonb NOT NULL, work_plan jsonb
  );
- ALTER TABLE runtime_research_deliveries ADD COLUMN IF NOT EXISTS work_plan jsonb;`;
+ ALTER TABLE runtime_research_deliveries ADD COLUMN IF NOT EXISTS work_plan jsonb;
+ ALTER TABLE runtime_research_deliveries ADD COLUMN IF NOT EXISTS receipt_refs jsonb;
+ ALTER TABLE runtime_research_deliveries ADD COLUMN IF NOT EXISTS delivery_seal text;`;
 
 const digest=(value:string)=>createHash("sha256").update(value).digest("hex");
 export const researchDeliveryVersion=(sourceRunId:string,sourceTurnId:string,message:string):ResearchContextVersion=>({
@@ -56,7 +62,51 @@ export function researchObservationHistory(saved:unknown,terminal:unknown){
 }
 
 type StoredResearchItem=ResearchContextItem&{contentHash:string};
-type ResearchDeliveryRow={version:string;turn_id:string;parent_run_id:string|null;parent_version:string|null;items:StoredResearchItem[];work_plan?:DeliveredResearchWorkPlan|null};
+type ResearchDeliveryRow={
+ version:string;turn_id:string;parent_run_id:string|null;parent_version:string|null;items:StoredResearchItem[];
+ work_plan?:DeliveredResearchWorkPlan|null;receipt_refs?:ResearchDeliveryReceipt[]|null;delivery_seal?:string|null;
+};
+
+function sealResearchDelivery(row:ResearchDeliveryRow){
+ return runtimeActionDigest({schema:1,version:row.version,turnId:row.turn_id,parentRunId:row.parent_run_id,
+  parentVersion:row.parent_version,items:row.items,workPlan:row.work_plan??null,receipts:row.receipt_refs});
+}
+
+function awaitingResearchInput(response:Partial<DiscoveryResponse>|undefined){
+ return !!(response?.clarification||response?.clarificationPrompt||response?.questionCheck);
+}
+
+export function requiresUnifiedResearchDelivery(body:Partial<RuntimeTurnInput>|null|undefined,response:Partial<DiscoveryResponse>|undefined){
+ return body?.serverRuntimeAction?.binding.researchDelivery==="unified-v1"&&!awaitingResearchInput(response);
+}
+
+export function validResearchDelivery(row:ResearchDeliveryRow|null|undefined,required=false){
+ if(!row)return false;
+ if(row.receipt_refs==null&&row.delivery_seal==null)return !required;
+ return Array.isArray(row.receipt_refs)&&row.delivery_seal===sealResearchDelivery(row);
+}
+
+function researchDeliveryView(row:ResearchDeliveryRow):ResearchDelivery|undefined{
+ if(!row.receipt_refs||!validResearchDelivery(row))return;
+ const parent=row.parent_run_id&&row.parent_version?{runId:row.parent_run_id,version:row.parent_version}:undefined;
+ return {schema:1,version:row.version,...(parent?{parent}:{}),receipts:row.receipt_refs};
+}
+
+export async function readResearchDelivery(db:Pool,id:string,archivedMessage?:string){
+ const {rows:[row]}=await db.query<ResearchDeliveryRow&{published:ResearchDelivery;message:string}>(`
+  SELECT delivery.*,ending.event#>'{result,oneearth,researchDelivery}' AS published,
+   ending.event#>>'{result,oneearth,response,message}' AS message
+  FROM runtime_research_deliveries delivery
+  JOIN runtime_agui_runs agui ON agui.id=delivery.run_id AND agui.turn_id=delivery.turn_id AND agui.terminal
+  JOIN runtime_agui_events ending ON ending.run_id=agui.id AND ending.event->>'type'='RUN_FINISHED'
+   AND ending.event#>>'{result,oneearth,messageId}'=agui.id::text
+  WHERE delivery.run_id=$1 AND delivery.receipt_refs IS NOT NULL
+ `,[id]);
+ if(!row||typeof row.message!=="string"||(archivedMessage!==undefined&&modelSafeText(archivedMessage)!==row.message)||
+  researchDeliveryVersion(id,row.turn_id,row.message).version!==row.version)return;
+ const view=researchDeliveryView(row);
+ if(view&&isDeepStrictEqual(view,row.published))return view;
+}
 
 export function projectResearchContext(version:ResearchContextVersion,stored:ResearchDeliveryRow,safeOrigins:ReadonlyMap<string,string>,evidenceContinuity=false,verifiedUse?:(use:StoredResearchEvidenceUse)=>boolean):ResearchBranchContext{
  const items=stored.items.filter(item=>safeOrigins.get(item.source.sourceRunId)===item.source.version).map(({contentHash:_hash,evidenceUses,...item})=>{
@@ -67,7 +117,8 @@ export function projectResearchContext(version:ResearchContextVersion,stored:Res
    return withoutContent(item,"review");
   return {...item,...(validUses?.length?{evidenceUses:validUses}:{})};
  });
- return {...version,items:reviewDependencies(items)};
+ const delivery=researchDeliveryView(stored);
+ return {...version,items:reviewDependencies(items),...(delivery?{delivery}:{})};
 }
 
 function withoutContent<T extends ResearchContextItem>(item:T,status:"review"|"withdrawn"):T{
@@ -171,12 +222,12 @@ function applyResearchUpdate(parent:StoredResearchItem[],version:ResearchContext
 
 type DeliveryInput={
  body:RuntimeTurnInput;access_hash:string;parent_run_id:string|null;parent_version:string|null;decision:ExecutorLoopAnswer|null;
- parent_turn_id:string|null;parent_body:RuntimeTurnInput|null;parent_terminal:{result?:DiscoveryResponse}|null;parent_items:StoredResearchItem[]|null;
+ parent_turn_id:string|null;parent_body:RuntimeTurnInput|null;parent_terminal:{result?:DiscoveryResponse}|null;parent_delivery:ResearchDeliveryRow|null;
 };
 
 async function readDeliveredBaseline(db:PoolClient,context:ResearchBranchContext,conversationId:string){
- const {rows:[stored]}=await db.query<{body:RuntimeTurnInput;terminal:{result?:DiscoveryResponse}|null;items:StoredResearchItem[]}>(`
-  SELECT COALESCE(worker.body,chat.body)::jsonb AS body,COALESCE(ending.payload,chat.terminal) AS terminal,delivery.items
+ const {rows:[stored]}=await db.query<{body:RuntimeTurnInput;terminal:{result?:DiscoveryResponse}|null;delivery:ResearchDeliveryRow}>(`
+  SELECT COALESCE(worker.body,chat.body)::jsonb AS body,COALESCE(ending.payload,chat.terminal) AS terminal,to_jsonb(delivery) AS delivery
   FROM runtime_research_deliveries delivery
   JOIN runtime_agui_runs agui ON agui.id=delivery.run_id AND agui.turn_id=delivery.turn_id AND agui.terminal
   JOIN runtime_executor_run_authority authority ON authority.run_id=agui.id AND authority.conversation_id=agui.thread_id AND authority.turn_id=agui.turn_id
@@ -192,16 +243,17 @@ async function readDeliveredBaseline(db:PoolClient,context:ResearchBranchContext
  `,[context.sourceRunId,context.sourceTurnId,context.version,conversationId]);
  const message=stored?.terminal?.result?.message;
  if(!stored||typeof message!=="string"||researchObservationHistory(stored.body,stored.terminal?.result)||
+  !validResearchDelivery(stored.delivery,requiresUnifiedResearchDelivery(stored.body,stored.terminal?.result))||
   researchDeliveryVersion(context.sourceRunId,context.sourceTurnId,modelSafeText(message)).version!==context.version)
   throw new TaskConflict("已核对的分支研究状态已改变。");
- return stored.items;
+ return stored.delivery.items;
 }
 
 export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:string,conversationId:string,response:DiscoveryResponse){
  const {rows:[current]}=await db.query<DeliveryInput>(`
   SELECT saved.body,authority.access_hash,authority.parent_run_id,prior.version AS parent_version,
    prior_agui.turn_id AS parent_turn_id,prior_body.body AS parent_body,
-   COALESCE(prior_ending.payload,prior_chat.terminal) AS parent_terminal,prior.items AS parent_items,call.decision
+   COALESCE(prior_ending.payload,prior_chat.terminal) AS parent_terminal,to_jsonb(prior) AS parent_delivery,call.decision
   FROM runtime_executor_run_authority authority
   JOIN runtime_chat_messages chat ON chat.id=authority.run_id
   LEFT JOIN runtime_tasks worker ON worker.id=authority.run_id
@@ -245,9 +297,13 @@ export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:str
  // The parent snapshot exposed to this phase is an upper bound. A clarification
  // resume has the original session's input and can carry only its delivered parent.
  const directBaseline=priorVersion&&current.parent_version===priorVersion&&(isContinuation||expected?.version===priorVersion);
- const baseline=directBaseline?current.parent_items??[]:
+ if(directBaseline&&!validResearchDelivery(current.parent_delivery,
+  requiresUnifiedResearchDelivery(current.parent_body,current.parent_terminal?.result)))
+  throw new TaskConflict("原分支研究交付内容无法核对。");
+ const baseline=directBaseline?current.parent_delivery?.items??[]:
   expected?.items.length&&originalParent&&expected.sourceRunId!==originalParent?await readDeliveredBaseline(db,expected,conversationId):[];
- const revision=current.body.serverRuntimeAction?.binding.adapter.revision;
+ const binding=current.body.serverRuntimeAction?.binding;
+ const revision=binding?.adapter.revision;
  const evidenceContinuity=supportsEvidenceContinuity(revision);
  const inherited=baseline.flatMap(item=>{
   if(isContinuation&&!evidenceContinuity)return [item];
@@ -268,7 +324,18 @@ export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:str
  if(workPlan&&evidenceContinuity&&decision?.researchEvidence&&matchesDeliveredPlanEvidence(decision.message,response.message)){
   workPlan.evidenceUses=snapshotEvidence(decision.researchEvidence,[current.access_hash]);
  }
- await db.query(`INSERT INTO runtime_research_deliveries(run_id,turn_id,version,parent_run_id,parent_version,items,work_plan)
-  VALUES($1,$2,$3,$4,$5,$6,$7)`,[runId,turnId,version.version,originalParent,priorVersion,JSON.stringify(items),
-   workPlan&&safeResearchValue(workPlan,[current.access_hash])?JSON.stringify(workPlan):null]);
+ const workPlanToStore=workPlan&&safeResearchValue(workPlan,[current.access_hash])?workPlan:null;
+ const unified=requiresUnifiedResearchDelivery(current.body,response);
+ if(unified&&!decision)throw new TaskConflict("本轮科研终稿缺少已确认的模型决定。");
+ const receiptRefs=unified&&binding?
+  await bindResearchDeliveryReceipts(db,runId,turnId,binding,response.runtimeActionReceipts??[]):null;
+ const row:ResearchDeliveryRow={version:version.version,turn_id:turnId,parent_run_id:originalParent,parent_version:priorVersion,
+  items,work_plan:workPlanToStore,receipt_refs:receiptRefs};
+ // The existing version binds the run and delivered text. The seal checks the
+ // immutable state associated with that version without changing legacy IDs.
+ row.delivery_seal=receiptRefs?sealResearchDelivery(row):null;
+ await db.query(`INSERT INTO runtime_research_deliveries(run_id,turn_id,version,parent_run_id,parent_version,items,work_plan,receipt_refs,delivery_seal)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[runId,turnId,row.version,row.parent_run_id,row.parent_version,JSON.stringify(row.items),
+  row.work_plan?JSON.stringify(row.work_plan):null,receiptRefs?JSON.stringify(receiptRefs):null,row.delivery_seal]);
+ return researchDeliveryView(row);
 }

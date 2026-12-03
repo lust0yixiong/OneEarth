@@ -612,7 +612,7 @@ export function catalogueActionDomain():RuntimeActionDomain{
       source:{sourceRunId:source.sourceRunId,sourceTurnId:source.sourceTurnId,sourceBatchId:source.sourceBatchId,coverageRevision:target.coverageRevision,items:target.items},
       ...(presentation?{presentation}:{}),businessApplication:{state:business==="applied"?"applied":business==="not-applied"?"not-applied":"unconfirmed",batchId:source.sourceBatchId},
       rendering:{state:status,items:presentation?.items??[]}};
-    return {operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId),capability:"present_catalogue",
+    return {operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId??op.input.runtimeActionStepId),capability:"present_catalogue",
       status:op.status as "complete"|"failed"|"cancelled",result:fact};
   }};
 }

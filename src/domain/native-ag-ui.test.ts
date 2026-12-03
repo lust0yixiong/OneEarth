@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { EventSchema, RunAgentInputSchema } from "@ag-ui/core/schemas";
 import {
-  nativeAgUiProtocolVersion, oneEarthAgUiVersion, readOneEarthAgUiResult,
+  nativeAgUiProtocolVersion, oneEarthAgUiVersion, readOneEarthAgUiResult, readOneEarthAgUiEnding,
   readOneEarthAgUiInterruptRecord, readOneEarthAgUiSubmission, type OneEarthAgUiForwardedProps, type OneEarthAgUiResult,
 } from "./native-ag-ui";
 
@@ -61,6 +61,18 @@ test("the native AG-UI terminal response is bound to its assistant message", () 
   assert.deepEqual(readOneEarthAgUiResult(event.result,"run"),response);
   assert.equal(readOneEarthAgUiResult(event.result,"other-run"),undefined);
   assert.equal(readOneEarthAgUiResult({oneearth:{version:1,messageId:"run",response:{message:3}}},"run"),undefined);
+
+  const delivery={
+    schema:1,version:"a".repeat(64),parent:{runId:"11111111-1111-4111-8111-111111111111",version:"b".repeat(64)},
+    receipts:[{operationId:"22222222-2222-4222-8222-222222222222",stepId:"33333333-3333-4333-8333-333333333333",
+      capability:"query_catalogue",status:"failed"}],
+  };
+  const ending=(researchDelivery:unknown)=>({oneearth:{...result.oneearth,researchDelivery}});
+  assert.deepEqual(readOneEarthAgUiEnding(ending(delivery),"run"),{response,researchDelivery:delivery});
+  assert.equal(readOneEarthAgUiEnding(ending(delivery),"other-run"),undefined);
+  assert.equal(readOneEarthAgUiEnding(ending({...delivery,receipts:[...delivery.receipts,...delivery.receipts]}),"run"),undefined);
+  assert.equal(readOneEarthAgUiEnding(ending({...delivery,version:"invalid"}),"run"),undefined);
+  assert.deepEqual(readOneEarthAgUiEnding(result,"run"),{response});
 });
 
 

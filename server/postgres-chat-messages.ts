@@ -9,6 +9,7 @@ import type {WorkspaceEffectCommand} from "../src/domain/workspace-action-effect
 import {readAgUiWorkspaceRecord,pendingAgUiWorkspaceCalls,bindAgUiWorkspaceReplies,agUiWorkspaceResults,type AgUiWorkspaceReply} from "./postgres-ag-ui-workspace";
 import {readAgUiInterrupt,pendingAgUiInterrupt,readAgUiOperationInterrupt} from "./postgres-ag-ui-interrupt";
 import {agUiSchema,admitAgUi,appendAgUiText,finishAgUi,projectAgUiProgress,projectAgUiResearchProgress,projectAgUiSummary,type AgUiAdmission} from "./ag-ui-persistence";
+import {readResearchDelivery} from "./runtime-research-context";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {RuntimeStepState} from "./runtime-step";
@@ -447,6 +448,7 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
     checkAgUiWorkspace:(threadId:string,previousTaskId:string|undefined,replies:AgUiWorkspaceReply[])=>bindAgUiWorkspaceReplies(pool,threadId,previousTaskId,replies),
     agUiWorkspaceResults:(runId:string,threadId:string)=>agUiWorkspaceResults(pool,runId,threadId),
     async agUiFingerprint(id:string){return (await pool.query<{fingerprint:string}>("SELECT fingerprint FROM runtime_agui_runs WHERE id=$1",[id])).rows[0]?.fingerprint;},
+    researchDelivery:(id:string,message?:string)=>readResearchDelivery(pool,id,message),
     agUiInterrupt:(id:string)=>readAgUiInterrupt(pool,id),
     agUiPending:(threadId:string)=>pendingAgUiInterrupt(pool,threadId),
     agUiOperationInterrupt:(threadId:string,operation:OneEarthOperationReply)=>readAgUiOperationInterrupt(pool,threadId,operation),

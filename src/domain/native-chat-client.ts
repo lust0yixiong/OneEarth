@@ -8,8 +8,9 @@ import {ChatResponseError,type ChatPhase} from "./chat-response";
 import {readResearchProgress,readResearchProgressState,type ResearchProgress} from "./native-agui-research-progress";
 import {nativeAgUiStepLabel,type NativeAgUiStep} from "./native-agui-progress";
 import type {RuntimePhase} from "./runtime-status";
-import {nativeAgUiPath, nativeAgUiProtocolVersion, oneEarthAgUiVersion, readOneEarthAgUiInterruptRecord, readOneEarthAgUiResult,
+import {nativeAgUiPath, nativeAgUiProtocolVersion, oneEarthAgUiVersion, readOneEarthAgUiInterruptRecord, readOneEarthAgUiResult,readOneEarthAgUiEnding,
   type OneEarthAgUiForwardedProps, type OneEarthAgUiInterruptRecord} from "./native-ag-ui";
+import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
 import {loadResearchRecord,readRecordWorkspaceReceipt,researchRecordId,type ResearchRecord} from "./runtime-client";
 import {matchesWorkspaceToolCall,nativeWorkspaceTool,nativeWorkspaceToolName,readPendingWorkspaceTools,readWorkspaceToolRecord,
   unverifiedWorkspaceToolResult,workspaceToolCall,workspaceToolCallId,workspaceToolCallsPath,workspaceToolResult} from "./native-workspace-tool";
@@ -35,7 +36,7 @@ function effectsFromSnapshot(snapshot:unknown,run:ChatRun) {
 
 
 export type ChatRun = {threadId: string; runId: string; turnId: string};
-type CompletedChat = {response: DiscoveryResponse; interrupt?: OneEarthAgUiInterruptRecord; record?: ResearchRecord; workspaceCall?:ToolCall};
+type CompletedChat = {response: DiscoveryResponse; interrupt?: OneEarthAgUiInterruptRecord; record?: ResearchRecord; researchDelivery?:ResearchDelivery; workspaceCall?:ToolCall};
 type ResumeConflict = {conflict: true; locationId?: string};
 type WorkspaceConflict = {workspaceConflict:true; pendingRuns:string[]};
 type PublicStepProgress = {phase:ChatPhase;runtimePhase:RuntimePhase};
@@ -274,8 +275,9 @@ export async function submitNativeChat<T extends object>(
         return;
       }
       if (terminal.outcome !== "success") return;
-      const response = readOneEarthAgUiResult(terminal.result, runId);
-      if(!textEnded || !response || response.message!==draft)return;
+      const ending=readOneEarthAgUiEnding(terminal.result,runId);
+      if(!textEnded||!ending||ending.response.message!==draft)return;
+      const {response}=ending;
       const outcome=terminal.event.outcome;
       const offered=outcome?.type==="success" ? outcome.pendingToolCallIds : undefined;
       const expected=workspaceToolCall(runId,response);
@@ -283,7 +285,7 @@ export async function submitNativeChat<T extends object>(
         ? {id:tool.id,type:"function",function:{name:nativeWorkspaceToolName,arguments:tool.args}} : undefined;
       const workspaceCall=!invalidTool && offered?.length===1 && offered[0]===expected?.id &&
         actual && expected && matchesWorkspaceToolCall(actual,expected) ? expected : undefined;
-      result={response,workspaceCall};
+      result={...ending,workspaceCall};
     },
     onRunErrorEvent: ({event}) => {
       if(!started)return;
@@ -349,7 +351,7 @@ async function readNativeArchive(run:ChatRun,signal:AbortSignal):Promise<Complet
   if((record.interrupt!==undefined && !interrupt) ||
     (interrupt?.kind==="question-check" && interrupt.questionCheck.originalQuestion!==record.question))
     throw Error("原任务的追问记录无效。");
-  return {response:record.result,interrupt,record};
+  return {response:record.result,interrupt,record,researchDelivery:record.researchDelivery};
 }
 
 export async function loadNativeWorkspaceMessages(threadId:string,anchors:(string|undefined)[],signal:AbortSignal) {
@@ -439,7 +441,9 @@ export async function recoverNativeChat(
       if(task.status==="failed")throw new ChatResponseError("本轮任务未完成。","run_failed");
       if(task.status==="complete"){
         const completed=await readNativeArchive(run,signal);
-        if(completed)return completed;
+        const announced=readResearchDelivery(task.researchDelivery);
+        if(completed&&(task.researchDelivery===undefined||announced)&&
+          JSON.stringify(announced)===JSON.stringify(completed.researchDelivery))return completed;
       }
     }
     await waitForTaskRead(delay,signal);
