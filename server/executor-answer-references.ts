@@ -53,6 +53,7 @@ function referenceAt(result:DiscoveryResponse,number:number){
  const web=notes?.webSources?.[number-1];
  return web?{kind:"web" as const,title:web.title,url:web.url}:undefined;
 }
+export const savedWebExcerptLimit=4000;
 function savedWebSource(result:DiscoveryResponse,reference:AnswerReference,exact?:{hit?:WebHit;verifiedRead:boolean}):WebHit|undefined{
  if(reference.kind!=="web")return;
  const url=webUrl(reference.url);
@@ -66,7 +67,7 @@ function savedWebSource(result:DiscoveryResponse,reference:AnswerReference,exact
   retained?{excerpt:retained.excerpt,stage:retained.stage,readAt:retained.readAt,truncated:retained.excerptTruncated}:undefined;
  if(!evidence?.excerpt)return;
  const {excerpt,stage,readAt,truncated}=evidence;
- const maxExcerpt=4000;
+ const maxExcerpt=savedWebExcerptLimit;
  const readBy=hit?.readBy??(exact?.verifiedRead?"platform":retained?.readBy);
  const version=hit?.version;
  return {title:reference.title,url:reference.url,snippet:"",pageExcerpt:excerpt.slice(0,maxExcerpt),previousRead:true,

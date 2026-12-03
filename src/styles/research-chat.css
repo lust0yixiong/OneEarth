@@ -213,6 +213,10 @@
 .chat-panel .chat-scroll {margin-top:39px;padding-top:3px}
 .chat-scroll[data-following="true"] {overflow-anchor:none}
 .chat-scroll-content {display:flow-root}
+.chat-return-latest {position:relative;flex:none;height:0;z-index:1}
+.chat-return-latest button {position:absolute;bottom:8px;left:50%;transform:translateX(-50%);display:flex;
+  align-items:center;gap:5px;white-space:nowrap;padding:5px 10px;border:1px solid #c4d6cc;border-radius:18px;
+  background:#fff;color:#315944;font-size:12px;box-shadow:0 2px 6px #173e261a}
 .chat-panel .messages {margin-top:8px}
 .compose-bottom .web-mode {margin-left:auto;height:28px;padding:2px 5px;font-size:12px;color:#595959;border:1px solid transparent;border-radius:6px;background:transparent;max-width:104px}
 .search-steps {margin:6px 0;padding:0;list-style:none}

@@ -31,6 +31,7 @@ export type ExecutorLoopAnswer={
  kind:"answer";message:string;
  researchSummary?:import("./research-summary").ResearchSummary;
  researchUpdate?:import("./research-summary").ResearchUpdate;
+ retainedFindings?:string[];
  researchWorkPlan?:import("./research-work-plan").ResearchWorkPlan;
  researchEvidence?:import("./research-handoff-evidence").ResearchEvidenceUse[];
 };

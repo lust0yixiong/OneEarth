@@ -4,17 +4,18 @@ import {paperRecords} from "./paper-record";
 import {observationById} from "./push-observations";
 import type {AnswerReference,DatasetMetadataFact,EvidenceDocument,Message,CitationType,AnswerNotes} from "./types";
 import {referenceCitationType} from "./citation-types";
-import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage} from "./web-preview";
+import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage,webUrl} from "./web-preview";
 import {webMaterial} from "./web-material";
 
-export interface CitationDetails {type:CitationType;channel:string;evidence:string;nature?:string;material?:string}
-export function citationDetails(ref:AnswerReference,notes?:Partial<AnswerNotes>):CitationDetails{
+type CitationEvidence = "catalogue" | "saved-read";
+export interface CitationDetails {type:CitationType;channel:string;evidence:string;nature?:string;material?:string;level?:CitationEvidence}
+export function citationDetails(ref:AnswerReference,notes?:Partial<AnswerNotes>,showReadExcerpt=true):CitationDetails{
   if(ref.kind==="web"){
     const matches=notes?.searches?.filter(run=>run.hits.some(h=>h.url===ref.url)) || [];
     const search=matches.find(run=>run.engine==="DataCite") || matches[0];
     const hit=notes?.webSources?.find(h=>h.url===ref.url) || search?.hits.find(h=>h.url===ref.url);
     const dataCite=search?.engine==="DataCite";
-    const read=hasReadWebExcerpt(hit);
+    const read=showReadExcerpt && hasReadWebExcerpt(hit);
     const previous=read && hit.previousRead;
     const excerpt=read ? (hit.stage ? webEvidenceStage(hit.stage) : "网页摘录（采集阶段未记录）") : "";
     const evidence=previous ? "此前已读摘录 · "+excerpt+(hit.readAt?" · "+hit.readAt:"") :
@@ -46,9 +47,40 @@ export function citationDetails(ref:AnswerReference,notes?:Partial<AnswerNotes>)
 }
 
 export function messageCitationDetails(ref:AnswerReference,message:Message,number?:number) {
-  if(ref.kind!=="web"||!message.answerReferenceFacts?.length)return citationDetails(ref,message.answerNotes);
-  const saved=numberedAnswerReference(message,number)?.savedSource;
-  return citationDetails(ref,saved?{webSources:[saved]}:undefined);
+  if(ref.kind==="asset"){
+    const details=citationDetails(ref,message.answerNotes);
+    if(ref.evidenceLevel==="observation-file" && ref.observationEvidence)return {...details,level:"saved-read"} as const;
+    if(ref.evidenceLevel==="catalogue-record" || savedDatasetForReference(message,ref.id,number))
+      return {...details,level:"catalogue",evidence:"目录元数据 · 未读取原文件"} as const;
+    return details;
+  }
+  const href=webUrl(ref.url)?.href;
+  const numbered=numberedAnswerReference(message,number);
+  const candidates=numbered ? [numbered.savedSource] : message.answerReferenceFacts?.length
+    ? [] : message.answerNotes?.webSources ?? [];
+  const read=candidates.find(hit=>href!==undefined && webUrl(hit?.url)?.href===href && hasReadWebExcerpt(hit));
+  const notes=message.answerReferenceFacts?.length ? undefined : message.answerNotes;
+  const details=read ? citationDetails(ref,{webSources:[{...read,url:ref.url}]}) : citationDetails(ref,notes,false);
+  if(read){
+    const when=read.previousRead?"此前已读":"已读";
+    const extent=read.manifestIndex?"文件清单 · 文件内容未读":
+      read.stage==="abstract"?"摘要 · 未核正文":
+      read.stage==="pdf-excerpt"?" PDF 原文摘录":
+      read.stage==="page-excerpt"?"网页摘录":"摘录 · 采集阶段未记录";
+    return {...details,level:"saved-read",evidence:when+extent} as const;
+  }
+  const catalogueItem=message.workspaceDiscoveries?.flatMap(batch=>batch.items).find(item=>
+    item.catalogue && href!==undefined && webUrl(item.url)?.href===href && item.title===ref.title);
+  const dataCite=message.answerNotes?.searches?.some(run=>run.engine==="DataCite" &&
+    run.hits.some(hit=>href!==undefined && webUrl(hit.url)?.href===href));
+  if(catalogueItem || dataCite)
+    return {...details,level:"catalogue",channel:catalogueItem?.source ?? "DataCite",evidence:
+      (catalogueItem?.catalogue?.level==="literature-index"?"文献索引":
+        catalogueItem?"目录元数据":"数据集 DOI 元数据")+" · 未保存原文摘录"} as const;
+  const material=webMaterial(ref.url);
+  if(material?.kind==="catalogue" || material?.kind==="metadata")
+    return {...details,level:"catalogue",evidence:material.label+"入口 · 未保存原文摘录"} as const;
+  return {...details,evidence:details.evidence+" · 未保存原文摘录"};
 }
 
 export function sourcesFor(m:Message) {

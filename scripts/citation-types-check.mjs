@@ -42,8 +42,9 @@ try{
   assert.ok(Math.abs(sourceRect.x+sourceRect.width-chatRect.x-chatRect.width)<2);
   assert.ok(chatRect.width-sourceRect.width>=16 && chatRect.width-sourceRect.width<=37);
   const tabs=sources.locator('nav button');
-  assert.deepEqual(await tabs.evaluateAll(nodes=>nodes.map(n=>[n.dataset.referenceType,n.innerText.trim()])),[['data','本地数据集 1'],['paper','文献依据 1'],['web','网页来源 3']]);
+  assert.deepEqual(await tabs.evaluateAll(nodes=>nodes.map(n=>[n.dataset.referenceType,n.innerText.trim()])),[['catalogue','目录线索 1'],['data','本地数据集 1'],['paper','文献依据 1'],['web','网页来源 2']]);
   await sources.locator('nav').screenshot({path:out+'/source-tabs.png'});
+  assert.match(await sources.locator('.oe-web-source[data-evidence-level="catalogue"]').innerText(),/数据集 DOI 元数据 · 未保存原文摘录/);
   for(const [type,icon] of [['data','database'],['paper','book-open'],['web','globe']]){
     const tab=sources.locator('nav button[data-reference-type="'+type+'"]');
     assert.equal(await tab.locator('svg.lucide-'+icon).count(),1);
@@ -76,6 +77,6 @@ try{
   assert.ok(await mobileSources.evaluate(el=>el.scrollWidth<=el.clientWidth));
   await page.screenshot({path:'/tmp/oneearth-source-drawer-mobile.png'});
   await mobileSources.getByRole('button',{name:'关闭来源与依据',exact:true}).click();
-  await page.keyboard.press('Escape');assert.deepEqual(errors,[]);console.log('PASS acquisition-source categories, assertion datasets as literature, network papers/DataCite as web, held Haina entities as local, hover/keyboard detail, Escape, scroll dismissal, original data/web actions, no popups, grouped title/number and mobile fit.');
+  await page.keyboard.press('Escape');assert.deepEqual(errors,[]);console.log('PASS acquisition-source categories, assertion datasets as literature, DataCite directory leads, network papers as web, held Haina entities as local, hover/keyboard detail, Escape, scroll dismissal, original data/web actions, no popups, grouped title/number and mobile fit.');
 }catch(error){console.error(error);await page.screenshot({path:'/tmp/oneearth-citation-types-error.png',timeout:5000}).catch(()=>{});throw error;}
 finally{await browser.close();}

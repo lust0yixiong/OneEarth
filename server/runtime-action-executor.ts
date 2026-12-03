@@ -1,3 +1,4 @@
+import {parseResearchCheck,type ResearchCheck} from "./runtime-research-check";
 import {readResearchSummary,readResearchUpdate} from "./research-summary";
 import {TaskConflict} from "./task-store";
 import {ModelRequestNotSent} from "./model-request-delivery";
@@ -30,21 +31,36 @@ export function assertRuntimeActionPhase(decision:RuntimeActionDecision){
   throw new RuntimeActionPhaseUnsupported("当前执行器每阶段只支持一项目录呈现。请读取原呈现回执后，在下一阶段提出另一项。");
 }
 export type RuntimeReceiptRead={kind:"read_receipts";references:Array<{phase:number;operationIds:string[]}>};
-export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
+export type RuntimeActionDecision=ExecutorLoopAnswer|ExecutorLoopClarification|RuntimeReceiptRead|ResearchCheck|{kind:"operations";operations:Array<{action:RuntimeActionProposal;completion:"await-result"|"independent";cancelScope:"run"|"independent"}>};
+export type ResearchContinuityAnswer=ExecutorLoopAnswer&{retainedFindings?:string[]};
 type AnswerReaders={
+ allowResearchChecks?:boolean;
  allowResearchSummary?:boolean;
  allowResearchUpdate?:boolean;
  allowAnchorOnlyResearchUpdate?:boolean;
- readAnswerEvidence?:(answer:ExecutorLoopAnswer,evidence:unknown)=>ExecutorLoopAnswer;
+ retainedFindingIds?:ReadonlySet<string>;
+ readAnswerEvidence?:(answer:ResearchContinuityAnswer,evidence:unknown)=>ResearchContinuityAnswer;
  readHandoff?:(value:Record<string,unknown>)=>ExecutorLoopAnswer;
 };
+export function readRetainedFindings(value:unknown,allowedIds:ReadonlySet<string>):string[]{
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>32||new Set(value).size!==value.length||
+    !value.every(id=>typeof id==="string"&&allowedIds.has(id)))invalidDecision("invalid-shape","answer-fields");
+ return value;
+}
 export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{
- allowResearchSummary=false,allowResearchUpdate=false,allowAnchorOnlyResearchUpdate=false,readAnswerEvidence,readHandoff,
+ allowResearchChecks=false,allowResearchSummary=false,allowResearchUpdate=false,allowAnchorOnlyResearchUpdate=false,retainedFindingIds,readAnswerEvidence,readHandoff,
 }:AnswerReaders={}):RuntimeActionDecision{
  let parsed;
  try{parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
  catch{invalidDecision("invalid-json");}
  if(parsed?.kind==="handoff"&&readHandoff)return readHandoff(parsed);
+ if(parsed?.kind==="read_research_history"||parsed?.kind==="calculate_example"){
+  if(!allowResearchChecks)invalidDecision("unsupported-capability");
+  const check=parseResearchCheck(parsed);
+  if(!check)invalidDecision("invalid-shape","operation-action");
+  return check;
+ }
  if(parsed?.kind==="read_receipts"){
   if(!allowReceiptRead)invalidDecision("unsupported-capability");
   if(Object.keys(parsed).some(k=>!["kind","references"].includes(k))||!Array.isArray(parsed.references)||!parsed.references.length||parsed.references.length>16)invalidDecision("invalid-shape","receipt-envelope");
@@ -53,15 +69,19 @@ export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allo
  }
  if(parsed?.kind!=="operations"){
   if(parsed?.kind!=="answer"&&parsed?.kind!=="clarify")invalidDecision("invalid-shape","decision-kind");
-  if(parsed.kind==="answer"&&(allowResearchSummary||allowResearchUpdate||readAnswerEvidence)){
+  if(parsed.kind==="answer"&&(allowResearchSummary||allowResearchUpdate||retainedFindingIds||readAnswerEvidence)){
    const fields=["kind","message",...(allowResearchSummary?["researchSummary"]:[]),
-    ...(allowResearchUpdate?["researchUpdate"]:[]),...(readAnswerEvidence?["evidence"]:[])];
+    ...(allowResearchUpdate?["researchUpdate"]:[]),...(retainedFindingIds?["retainedFindings"]:[]),...(readAnswerEvidence?["evidence"]:[])];
    if(Object.keys(parsed).some(key=>!fields.includes(key)))invalidDecision("invalid-shape","answer-fields");
-   let decision:ExecutorLoopAnswer;
+   let decision:ResearchContinuityAnswer;
    try{decision=executorAnswer(parsed.message);}
    catch{invalidDecision("invalid-shape","answer-message");}
    const summary=allowResearchSummary?readResearchSummary(parsed.researchSummary):undefined;
    const update=allowResearchUpdate?readResearchUpdate(parsed.researchUpdate,allowAnchorOnlyResearchUpdate):undefined;
+   if(retainedFindingIds){
+    if(Object.hasOwn(parsed,"researchUpdate")&&!update)invalidDecision("invalid-shape","answer-fields");
+    decision.retainedFindings=readRetainedFindings(parsed.retainedFindings,retainedFindingIds);
+   }
    if(summary)decision.researchSummary=summary;
    if(update)decision.researchUpdate=update;
    return readAnswerEvidence&&Object.hasOwn(parsed,"evidence")?readAnswerEvidence(decision,parsed.evidence):decision;

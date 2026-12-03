@@ -49,9 +49,13 @@ export function readResearchSummary(value:unknown):ResearchSummary|undefined{
 
 export const branchResearchRevision="flash-structured.v10";
 export const workPlanResearchRevision="flash-structured.v11";
-export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision] as const;
+export const evidenceContinuityRevision="flash-structured.v12";
+export const branchResearchRevisions=[branchResearchRevision,workPlanResearchRevision,evidenceContinuityRevision] as const;
+export function supportsWorkPlanResearch(revision:unknown){
+ return revision===workPlanResearchRevision||revision===evidenceContinuityRevision;
+}
 export function supportsBranchResearch(revision:unknown):revision is typeof branchResearchRevisions[number]{
- return revision===branchResearchRevision||revision===workPlanResearchRevision;
+ return revision===branchResearchRevision||supportsWorkPlanResearch(revision);
 }
 const categories=["goal","constraint","finding","exclusion","open-question"] as const;
 type ResearchCategory=typeof categories[number];
@@ -119,12 +123,18 @@ export type ResearchContextItem={
  replaces?:string;
  dependsOn?:string[];
  evidence?:import("./research-handoff-evidence").ResearchEvidenceUse["origin"][];
+ evidenceUses?:StoredResearchEvidenceUse[];
 };
+export type StoredResearchEvidenceUse=Pick<import("./research-handoff-evidence").ResearchEvidenceUse,"origin"|"level"|"use">;
+export function isResearchJudgment(item:{category:ResearchCategory}){
+ return item.category==="finding"||item.category==="exclusion";
+}
 export type ResearchBranchContext=ResearchContextVersion&{
  items:ResearchContextItem[];
  /** Present when the older turn has a readable ending but no V10 state. */
  recoveredDelivery?:string;
  previousWorkPlan?:DeliveredResearchWorkPlan;
+ archive?:import("./runtime-research-check").HistoricalResearchDelivery[];
  latestDelivery?:string;
  branchOpeningQuestion?:{text:string;sourceRunId:string;sourceTurnId:string};
 };

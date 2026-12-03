@@ -11,6 +11,8 @@ import {buildRuntimeActionPublicInput,publicRuntimeActionReceipt} from "./runtim
 import {readOriginalRuntimeReceipts} from "./runtime-action-receipt-read";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import type {ExecutorBinding} from "./runtime-action-domain";
+import {evidenceContinuityRevision,workPlanResearchRevision,type ResearchBranchContext} from "./research-summary";
+import type {ResearchContinuityAnswer} from "./runtime-action-executor";
 const id=randomUUID(),binding:ExecutorBinding={version:2,originRunId:id,originTurnId:randomUUID(),conversationId:randomUUID(),sessionId:id,budgetOwnerId:id,
  adapter:{kind:"codex",id:"flash-structured",revision:"flash-structured.v3",metadata:{binaryPath:"/private/secret"}},config:{executor:"codex",model:"deepseek-flash",provider:"deepseek",endpoint:"https://private.example"},capabilities:["find_materials"]};
 const receipt={operationId:randomUUID(),stepId:randomUUID(),capability:"present_catalogue" as const,status:"complete" as const,result:{status:"applied",sourceRunId:randomUUID(),publishedRevision:"original-version",sourceBatchId:randomUUID(),observedRows:[{id:"row-original",value:42}]}};
@@ -28,7 +30,7 @@ test("independent model directory routes across executors by protocol and capabi
   ({...flashModel,modelServiceId:service,modelId:id,serviceLabel:service,protocol,capabilities});
  const catalog=createRuntimeModelCatalog([flashModel,model("relay","both","responses",["tool-calling","structured-text"]),
   model("relay","another","responses",["tool-calling"]),model("second-relay","both","messages",["tool-calling"])]);
- const flash=flashRuntimeActionAdapters(undefined,catalog).find(adapter=>adapter.capabilities.identity.revision==="flash-structured.v11")!;
+ const flash=flashRuntimeActionAdapters(undefined,catalog).find(adapter=>adapter.capabilities.identity.revision===evidenceContinuityRevision)!;
  const native=(kind:"codex"|"claude",protocol:"responses"|"messages"):typeof flash=>({...flash,
   capabilities:{...flash.capabilities,identity:{id:kind+"-native",revision:"native.v1"},executor:kind,transport:kind==="codex"?"codex-app-server":"claude-stream-json"},
   selection:{executorId:kind,requires:{protocol,capability:"tool-calling"}},
@@ -53,7 +55,7 @@ test("independent model directory routes across executors by protocol and capabi
  assert.deepEqual(createRuntimeActionRegistry([codex]).executors()[0].availability,{state:"available"});
  assert.throws(()=>unavailable.configForSelection(input("oneearth","deepseek","deepseek-flash")),{code:"EXECUTOR_ADAPTER_UNAVAILABLE",message:"服务端未配置"});
 });
-test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decisions",async()=>{
+test("versioned Flash adapters preserve legacy decisions and bind V12 evidence, updates and retained findings",async()=>{
  let fixedOutput="";
  const wires:Array<{input:Array<{content:Array<{text:string}>}>;text?:unknown;response_format?:unknown}>=[];
  const transport=((_options:unknown,receive:(response:IncomingMessage)=>void)=>{
@@ -79,9 +81,9 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  const catalog=loadRuntimeModelCatalog({DEEPSEEK_API_KEY:"fixture-only"});
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport,catalog),catalog);
  const config=registry.configForSelection({executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"});
- assert.equal(registry.select(config).capabilities.identity.revision,"flash-structured.v11");
+ assert.equal(registry.select(config).capabilities.identity.revision,evidenceContinuityRevision);
  const original=input();
- async function decide(revision:"flash-structured.v4"|"flash-structured.v5"|"flash-structured.v6"|"flash-structured.v7"|"flash-structured.v8"|"flash-structured.v9"|"flash-structured.v10"|"flash-structured.v11",output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
+ async function decide(revision:string,output:string,decisionCorrection?:RuntimeActionAdapterInput["decisionCorrection"]){
   fixedOutput=output;
   const binding={...original.binding,config,adapter:{kind:"codex" as const,id:"flash-structured",revision}};
   const adapter=registry.resolve(binding);
@@ -205,6 +207,62 @@ test("Flash v5 Markdown has an explicit answer carrier while v4 keeps JSON decis
  assert.ok(empty.kind==="answer"&&empty.message.includes("归档机构")&&!empty.message.includes("证据和用途"));
  // V4 instructions captured from 284e3da through the same fixed Responses transport.
  assert.equal(createHash("sha256").update(prompts[2]).digest("hex"),"323026559b70d91e61f039ed3497a31d4e33a7f12a63fa1446664cc4a545ac9e");
+
+ const v11=workPlanResearchRevision,v12=evidenceContinuityRevision;
+ assert.deepEqual(await decide(v11,heading+"\n\n"+example),{kind:"answer",message:example});
+ for(const raw of [example,heading+"\n\n"+example])await assert.rejects(decide(v12,raw),
+  {code:"EXECUTOR_DECISION_INVALID",issue:"invalid-json"});
+ assert.deepEqual(await decide(v12,json,corrected),{kind:"answer",message:example,retainedFindings:[]});
+ assert.match(lastPrompt(),/上一阶段的回复格式未通过校验/u);
+ assert.match(lastPrompt(),/Markdown 写在 message 内/u);
+ const source={version:"v".repeat(64),sourceRunId:randomUUID(),sourceTurnId:randomUUID()};
+ const items:ResearchBranchContext["items"]=Array.from({length:37},(_,index)=>({
+  source,id:(index+1).toString(16).padStart(24,"0"),category:index===0?"exclusion":index===1?"open-question":index===5?"constraint":"finding",
+  status:index===2?"review":index===3?"withdrawn":"active",...(index===4?{}:{text:"已交付的原研究判断。"}),
+ }));
+ original.context.body!.serverExecutorInput!.researchContext={...source,items};
+ const active=items.filter(item=>item.status==="active"&&item.category!=="open-question"&&item.text).map(item=>item.id);
+ const retainedFindings=active.slice(0,32);
+ const boundEvidence={...checkField,claim:judgement};
+ const update={changes:[{kind:"upsert",category:"finding",anchor:{from:"answer",quote:judgement}}]};
+ const continuityAnswer={kind:"answer",message:judgement,researchUpdate:update,evidence:[boundEvidence],retainedFindings};
+ const continuity=await decide(v12,JSON.stringify(continuityAnswer));
+ assert.ok(continuity.kind==="answer");
+ assert.deepEqual((continuity as ResearchContinuityAnswer).retainedFindings,retainedFindings);
+ assert.equal(continuity.researchEvidence?.[0].claim,judgement);
+ assert.equal(continuity.researchEvidence?.[0].use,checkField.use);
+ assert.deepEqual(continuity.researchUpdate,updates);
+ assert.equal(continuity.message.split(judgement).length,2,"claim is not repeated by the evidence renderer");
+ assert.doesNotMatch(continuity.message,new RegExp(retainedFindings[0],"u"));
+ for(const rejected of [null,"active",[...active],[active[0],active[0]],...items.slice(1,5).map(item=>[item.id]),["f".repeat(24)]]){
+  await assert.rejects(decide(v12,JSON.stringify({...continuityAnswer,retainedFindings:rejected})),
+   {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ }
+ for(const [message,evidence] of [
+  ["附件正式名称仍待核。",[boundEvidence]],
+  ["仅假设"+judgement,[boundEvidence]],
+  [judgement+judgement,[boundEvidence]],
+  ["观测阈值为 1.5 m。",[{...boundEvidence,claim:"观测阈值为 1."}]],
+  [judgement,[{...boundEvidence,level:"locator"}]],
+  [judgement,[{...boundEvidence,witness:{field:"unit",value:"mm"}}]],
+  ["核对附件。",[{...boundEvidence,use:judgement}]],
+ ] as const)await assert.rejects(decide(v12,JSON.stringify({...continuityAnswer,message,evidence})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ await assert.rejects(decide(v11,JSON.stringify(continuityAnswer)),{code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ await assert.rejects(decide(v11,JSON.stringify({kind:"answer",message:judgement,evidence:[boundEvidence]})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ await assert.rejects(decide(v12,JSON.stringify({...continuityAnswer,researchUpdate:{changes:null}})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ const handoffWithClaim={...route,message:judgement,retainedFindings:[active[0]],firstAction:{...route.firstAction,evidence:[boundEvidence]}};
+ const continuityHandoff=await decide(v12,JSON.stringify(handoffWithClaim));
+ assert.ok(continuityHandoff.kind==="answer");
+ assert.deepEqual((continuityHandoff as ResearchContinuityAnswer).retainedFindings,[active[0]]);
+ assert.equal(continuityHandoff.researchWorkPlan?.work,route.firstAction.work);
+ assert.equal(continuityHandoff.researchEvidence?.[0].claim,judgement);
+ await assert.rejects(decide(v12,JSON.stringify({...handoffWithClaim,retainedFindings:[items[2].id]})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
+ await assert.rejects(decide(v12,JSON.stringify({...handoffWithClaim,message:"仍需核原件。",firstAction:{...handoffWithClaim.firstAction,work:judgement}})),
+  {code:"EXECUTOR_DECISION_INVALID",shapeIssue:"answer-fields"});
 });
 test("new internal read protocol cannot change old v2 decision parser",()=>{
  const raw=JSON.stringify({kind:"read_receipts",references:[{phase:1,operationIds:[receipt.operationId]}]});assert.throws(()=>readRuntimeActionDecision(raw));

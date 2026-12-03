@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {webDocumentType,referenceCitationType,referenceChannel,citationTypeLabels} from "./citation-types";
-import {citationDetails} from "./answer-sources";
+import {citationDetails,messageCitationDetails} from "./answer-sources";
 import {assets} from "./datasets";
 import {AnswerContent} from "../components/AnswerContent";
 import {parseDataCitePage} from "../../server/datacite-search";
-import type {AnswerReference} from "./types";
+import type {AnswerReference,Message,WebHit} from "./types";
 
 test("document metadata identifies publications without turning network papers into assertion-library citations",()=>{
   for(const url of ['https://isprs-archives.copernicus.org/articles/XLVIII-4-W7-2023/11/2023/',
@@ -73,4 +73,36 @@ test('recorded acquisition survives registry eviction without trusting legacy do
  assert.equal(citationDetails(ref).type,'data');
  assert.equal(citationDetails({...ref,sourceChannel:undefined,referenceType:'data'}).type,'web');
  assert.equal(citationDetails({...ref,sourceChannel:'assertion',referenceType:'data'}).type,'paper');
+});
+
+test("numbered directory citations do not borrow a saved original excerpt from a different citation",()=>{
+ const url="https://example.org/record",ref={kind:"web",title:"Dataset record",url} as const;
+ const savedSource:WebHit={title:ref.title,url,snippet:"",stage:"pdf-excerpt",pageExcerpt:"Downloaded method excerpt."};
+ const message:Message={
+  id:"reply",role:"assistant",time:0,text:"目录〔1〕 原文〔2〕",
+  workspaceDiscoveries:[{operationId:"operation",batchId:"batch",query:"dataset",complete:true,items:[
+   {id:"dataset",kind:"dataset",title:ref.title,source:"Publisher catalogue",url,catalogue:{level:"catalogue-metadata"}},
+  ]}],
+  answerNotes:{references:[ref,ref],webSources:[savedSource],sources:[],limitation:"",followUp:"",reviewed:2,elapsedMs:0,executor:"fixture"},
+  answerReferenceFacts:[
+   {sourceRunId:"run",sourceTurnId:"turn",number:1,citationNumber:1,reference:ref},
+   {sourceRunId:"run",sourceTurnId:"turn",number:2,citationNumber:2,reference:ref,savedSource},
+  ],
+ };
+ assert.equal(messageCitationDetails(ref,message,1).evidence,"目录元数据 · 未保存原文摘录");
+ assert.equal(messageCitationDetails(ref,message,1).level,"catalogue");
+ assert.equal(messageCitationDetails(ref,message,2).evidence,"已读 PDF 原文摘录");
+ assert.equal(messageCitationDetails(ref,message,2).level,"saved-read");
+ message.answerReferenceFacts![1].savedSource={...savedSource,stage:"page-excerpt",
+  manifestIndex:{names:["data.csv"],sourceTotal:1,namesComplete:true,contentsRead:false}};
+ assert.equal(messageCitationDetails(ref,message,2).evidence,"已读文件清单 · 文件内容未读");
+});
+
+test("archived Haina catalogue links retain their purpose without claiming saved catalogue contents",()=>{
+ const message:Message={id:"reply",role:"assistant",time:0,text:"旧记录"};
+ const url="https://cn.zero2x.org/data-hub/portal/dataset?id=1825076&lang=zh";
+ const ref={kind:"web",title:"人口资料",url} as const;
+ assert.equal(messageCitationDetails(ref,message).level,"catalogue");
+ assert.equal(messageCitationDetails(ref,message).evidence,"海纳数据目录入口 · 未保存原文摘录");
+ assert.equal(messageCitationDetails({...ref,url:url.replace("cn.zero2x.org","cn.zero2x.org.example")},message).level,undefined);
 });

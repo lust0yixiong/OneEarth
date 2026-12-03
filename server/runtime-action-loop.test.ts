@@ -20,8 +20,9 @@ import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
+import {evidenceContinuityRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
-test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
+test("Flash V12 delivery and recovery preserve v4 in-flight decisions, receipts and clarification",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(k=>[k,process.env[k]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
@@ -44,14 +45,14 @@ test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts 
    assert.doesNotMatch(instructions,/Content-Type: text\/markdown/u);
    assert.match(instructions,/每次只输出一个JSON/u);
   }else{
-   assert.equal(input.session.adapter.revision,"flash-structured.v11");
+   assert.equal(input.session.adapter.revision,evidenceContinuityRevision);
    assert.match(instructions,/authorized\.researchContext/u);
    assert.match(instructions,/普通答复用 \{"kind":"answer","message":"面向用户的答复"\}/u);
    assert.doesNotMatch(instructions,/每次只输出一个JSON/u);
    const contractExamples=instructions.split("\n").filter((line:string)=>line.startsWith('{"kind":'));
    if(correcting){
     assert.equal(input.phase,1);
-    assert.ok(["invalid-decision","mixed-answer","invalid-json"].includes(input.session.query));
+    assert.ok(["invalid-decision","mixed-answer","invalid-json","bare-markdown"].includes(input.session.query));
     assert.deepEqual(input.receipts,[]);
     const corrected=instructions.split("上一阶段的回复格式未通过校验")[1].split("\n").slice(1,6);
     assert.deepEqual(corrected.slice(0,4).map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["answer","clarify","operations","read_receipts"]);
@@ -68,6 +69,27 @@ test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts 
    assert.ok(!input.authorized.history.some((entry:{role:string})=>entry.role==="assistant"));
    assert.deepEqual(input.receipts,[]);
   }
+  if(input.session.query==="history-then-calculate"){
+   const entry=input.authorized.researchArchiveIndex[0];
+   assert.ok(entry.version&&entry.paragraphs[0].number===1);
+   assert.equal(input.authorized.researchContext.archive,undefined);
+   if(input.phase===1){
+    assert.equal(input.researchCheck?.status,"completed");
+    assert.equal(input.researchCheck.source.version,entry.version);
+    assert.equal(input.researchCheck.paragraphs[0].text,scientificText);
+   }
+   if(input.phase===2){
+    assert.equal(input.prior[1].researchCheck.paragraphs[0].text,scientificText);
+    assert.equal(input.researchCheck?.scope,"example");
+    assert.equal(input.researchCheck?.result?.value,5);
+   }
+   const result=input.phase===0?{kind:"read_research_history",version:entry.version,paragraphs:[1]}:
+    input.phase===1?{kind:"calculate_example",operation:"arithmetic",arguments:JSON.stringify({expression:"(2+4+9)/3"})}:
+    {kind:"answer",message:"已回读前轮说明。示例平均值为 5。"};
+   res.writeHead(200,{"content-type":"text/event-stream"});
+   res.end("data: "+JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"one",output_index:0,content_index:0,text:JSON.stringify(result)})+"\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(input.session.query==="unknown"){
    // Close the transport before any HTTP response identifies the outcome.
    res.destroy();return;
@@ -75,7 +97,8 @@ test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts 
   const decision=input.session.query==="multi-present"?{kind:"operations",operations:[{query:"不应先受理的公开查找"},{action:{capability:"present_catalogue",targetRef:"one"}},{action:{capability:"present_catalogue",targetRef:"two"}}]}:input.session.query==="clarify-late"&&input.phase===1?{kind:"clarify",message:"回执后选择资料方向",options:["原始方向","另一个方向"]}:input.session.query==="local-rejection"?{kind:"operations",operations:[{action:{capability:"query_catalogue",targetRef:"scope:local"}}]}:input.session.query==="invalid-decision"?{kind:"operations",operations:[{action:{capability:"present_catalogue",target:{unsafe:true}}}]}:input.session.query==="clarify"?(input.phase===0?{kind:"clarify",message:"选择资料方向",options:["原始方向","另一个方向"]}:(assert.equal(input.humanAnswer?.optionId,"option-1"),{kind:"answer",message:"已经读到当前补答"})):input.phase===0?{kind:"operations",operations:[{query:"原问题一",...(input.session.query==="independent"?{completion:"independent",cancelScope:"independent"}:{})},{query:"原问题二",...(input.session.query==="independent"?{completion:"independent",cancelScope:"independent"}:{})}]}:{kind:"answer",message:"已读取原始两份真实回执"};
   if(input.session.query==="clarify-late"&&input.phase===2)assert.equal(input.humanAnswer?.optionId,"option-1");
   if(input.phase===1&&!correcting&&input.session.query!=="clarify"){assert.equal(input.receipts.length,2);assert.ok(input.receipts.every((r:any)=>r.result?.items[0]?.title==="固定资料"));}
-  const raw=input.session.query==="markdown-science"?"Content-Type: text/markdown\r\n\r\n"+scientificText:
+  const raw=input.session.query==="markdown-science"?JSON.stringify({kind:"answer",message:scientificText}):
+   input.session.query==="bare-markdown"?"Content-Type: text/markdown\r\n\r\n"+scientificText:
    input.session.query==="invalid-json"?"{RAW_PRIVATE_MARKER":input.session.query==="mixed-answer"?
    JSON.stringify({kind:"answer",message:"RAW_PRIVATE_MARKER",limitations:["RAW_PRIVATE_MARKER"]}):input.session.query==="unavailable-capability"?
    JSON.stringify({kind:"operations",operations:[{action:{capability:"RAW_PRIVATE_MARKER"}}]}):input.session.query==="approved-evidence-gap"?
@@ -184,6 +207,7 @@ test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts 
  for(const [query,reason,notice,shapeIssue] of [["invalid-decision","invalid-shape",/字段或内容不符合格式/u,"operation-action"],
   ["mixed-answer","invalid-shape",/字段或内容不符合格式/u,"answer-fields"],
   ["invalid-json","invalid-json",/没有返回可读取的 JSON/u,undefined],
+  ["bare-markdown","invalid-json",/没有返回可读取的 JSON/u,undefined],
   ["unavailable-capability","unsupported-capability",/本轮未启用的能力/u,undefined]] as const){
   const before:number=calls,invalid=await start(query);
   assert.equal(calls,before+1);
@@ -248,7 +272,7 @@ test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts 
  assert.ok(proseEvents.every(event=>!String(event.type).startsWith("TOOL_CALL")));
  assert.deepEqual(await tasks.operations.listForRun(prose.id),[]);
  const storedText=await db.query("SELECT decision FROM runtime_action_calls WHERE session_id=$1",[prose.id]);
- assert.deepEqual(storedText.rows,[{decision:{kind:"answer",message:scientificText}}]);
+ assert.deepEqual(storedText.rows,[{decision:{kind:"answer",message:scientificText,retainedFindings:[]}}]);
  const approved=await start("approved-evidence-gap");
  assert.match(String(((await tasks.chat.terminal(approved.id))?.result as {message?:string})?.message),/缺实际记录/u);
  assert.deepEqual(await tasks.operations.listForRun(approved.id),[]);
@@ -366,5 +390,26 @@ test("Flash v11 delivery and recovery preserve v4 in-flight decisions, receipts 
   assert.match(originalDecision.message,/19 小时/u);
  }
  assert.equal(calls,beforeFollowUps+2,"each next turn reads saved history and returns one model decision");
+
+ const beforeChecks=calls;
+ const checks=await start("history-then-calculate",undefined,undefined,loop,{conversationId:prose.body.conversationId,runId:prose.id,key:prose.key});
+ let checkWorker=await tasks.claim();
+ while(checkWorker&&checkWorker.id!==checks.id){
+  const pending=checkWorker;
+  await runtimeTaskLease.run(pending.lease,()=>tasks.park!(pending.id,pending.checkpoint??{},Date.now()+60000));
+  checkWorker=await tasks.claim();
+ }
+ assert.ok(checkWorker?.lease);
+ const claimedChecks=checkWorker;
+ await runtimeTaskLease.run(claimedChecks.lease,async()=>{
+  const answer=await modelExecutionContext.run({role:"background",taskId:checks.id,tasks},
+   ()=>loop.run(checks.id,claimedChecks.body,1,new AbortController().signal));
+  assert.match((answer as {result:{message:string}}).result.message,/示例平均值为 5/u);
+  await tasks.finish(checks.id,"complete",answer as import("./task-store").Payload);
+ });
+ assert.equal(calls,beforeChecks+3);
+ assert.deepEqual(await tasks.operations.listForRun(checks.id),[]);
+ const inspected=await db.query("SELECT input->'researchCheck' AS receipt FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[checks.id]);
+ assert.deepEqual(inspected.rows.map(row=>row.receipt?.kind),[undefined,"read_research_history","calculate_example"]);
 
 });

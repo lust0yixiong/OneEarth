@@ -145,7 +145,7 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
   const currentAction=working && !cancelling && researchProgress?.actions.slice().reverse().find(action=>action.status==="running");
   const elapsed=Math.max(0,Math.floor((now-(trace?.started||now))/1000));
   if(!researchProgress && !calls.length && !stages.length && !reasoning.length && !trace?.findings?.length){
-    return working ? <><p className="oe-chat-wait-status" role="status">{processStatus ?? "正在处理本轮"}</p>{notices}</> : null;
+    return working ? <><p className="oe-chat-wait-status" data-chat-progress-status="" role="status">{processStatus ?? "正在处理本轮"}</p>{notices}</> : null;
   }
   const findings=trace?.findings?.length ? <section className="oe-findings" aria-label="阶段发现" aria-live={working?"polite":"off"}>
     {trace.findings.map(f=><div key={f.id}>
@@ -161,8 +161,9 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
       <CallHistory calls={calls} runs={runs} working={working} failed={failed}/>
     </div>}
   </> : null;
-  const summary=currentAction ? (currentAction.topic ?? researchProgressAreas[currentAction.area].label)+" · "+elapsed+" 秒"
-    : working ? processStatus ?? "已用时 "+elapsed+" 秒"
+  const summary=working ? processStatus ?? (currentAction
+    ? (currentAction.topic ?? researchProgressAreas[currentAction.area].label)+" · "+elapsed+" 秒"
+    : "已用时 "+elapsed+" 秒")
     : researchProgress ? researchProgress.actions.length+" 项操作" : undefined;
   return <details className="oe-run" open={open} onToggle={e=>{
     const expanded=e.currentTarget.open;
@@ -170,7 +171,8 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
     onOpenChange?.(expanded);
   }}>
     <summary><Clock3 size={14}/><span>{working || researchProgress ? "执行过程" : "思考过程"}</span>
-      {summary && <span className="oe-research-progress-summary" aria-live={working && !currentAction?"polite":undefined}>{summary}</span>}
+      {summary && <span className="oe-research-progress-summary" role={working && processStatus?"status":undefined}
+        data-chat-progress-status={working?"":undefined}>{summary}</span>}
       <ChevronDown size={13}/>
     </summary>
     {notices}

@@ -1,5 +1,7 @@
+import {executorAccessHash} from "./executor-run-authority";
+import {workspaceWebResearchDomain} from "./workspace-web-research";
 import assert from "node:assert/strict";
-import {randomBytes,randomUUID} from "node:crypto";
+import {createHash,randomBytes,randomUUID} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {Pool} from "pg";
@@ -9,7 +11,7 @@ import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {modelExecutionContext} from "./model-execution-context";
 import {postgresTaskStore} from "./postgres-task-store";
 import {readResearchHandoffV10} from "./research-handoff-skill";
-import {branchResearchRevision,workPlanResearchRevision} from "./research-summary";
+import {branchResearchRevision,evidenceContinuityRevision,workPlanResearchRevision} from "./research-summary";
 import type {RuntimeActionAdapter} from "./runtime-action-adapter-contract";
 import {runtimeActionLoop} from "./runtime-action-loop";
 import {buildRuntimeActionPublicInput,type RuntimeActionPublicInput} from "./runtime-action-public-input";
@@ -26,8 +28,8 @@ const scopes={purpose:"确认历史图纸能对应同一批档案。",work:"先�
  deliverable:"带档案号的图纸清单。",readyWhen:"图纸与修订签名可以逐一对应。",evidence:[]};
 const plan=(firstAction=scopes,capture=true)=>readResearchHandoffV10({kind:"handoff",message:"可开始准备核验。",firstAction},new Map(),capture);
 
-for(const fromArchive of [false,true])test(fromArchive?"offline replay of the original published V10 handoffs and rejected statement":"V11 commits and reads only the authorized parent's delivered work plan",
- {skip:!fixture||fromArchive&&!replay,timeout:20000},async t=>{
+for(const mode of ["current","archive","evidence"])test(mode==="evidence"?"V12 preserves qualified evidence and applies user correction to the authorized branch":mode==="archive"?"offline replay of the original published V10 handoffs and rejected statement":"V11 commits and reads only the authorized parent's delivered work plan",
+ {skip:!fixture||mode==="archive"&&!replay,timeout:20000},async t=>{
  assert.ok(fixture);
  const url=new URL(fixture);
  assert.equal(url.hostname,"127.0.0.1");
@@ -54,7 +56,7 @@ for(const fromArchive of [false,true])test(fromArchive?"offline replay of the or
     return {decision:decisions.get(input.binding.originRunId)!};
    }};
  }
- const active=await runtimeActionLoop(tasks,[],async()=>({}),undefined,undefined,createRuntimeActionRegistry([adapter(workPlanResearchRevision)]));
+ const active=await runtimeActionLoop(tasks,[workspaceWebResearchDomain()],async()=>({}),undefined,undefined,createRuntimeActionRegistry([adapter(mode==="evidence"?evidenceContinuityRevision:workPlanResearchRevision)]));
  const historical=await runtimeActionLoop(tasks,[],async()=>({}),undefined,undefined,createRuntimeActionRegistry([adapter(branchResearchRevision)]));
  const thread=randomUUID();
  type Ref={id:string;key:string};
@@ -63,11 +65,27 @@ for(const fromArchive of [false,true])test(fromArchive?"offline replay of the or
   const id=original?.runId??randomUUID(),key=randomBytes(32).toString("hex");
   const body:RuntimeTurnInput={query,conversationId:thread,turnId:original?.turnId??randomUUID(),previousTaskId:parent?.id,
    config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:scopedQuestionContext([],null),history:[]};
-  decisions.set(id,decision);
+  decisions.set(id,mode==="evidence"&&decision.researchEvidence?{...decision,researchEvidence:decision.researchEvidence.map(use=>({
+    ...use,origin:{...use.origin,sourceRunId:id,sourceTurnId:body.turnId},
+  }))}:decision);
   const prepared=await (old?historical:active).prepare(id,body,key,research,parent?{discoveryRunReference:{runId:parent.id,accessKey:parent.key}}:{});
   assert.ok("kind" in prepared&&prepared.kind==="foreground");
   await tasks.chat.admit(id,body,20,{threadId:thread,turnId:body.turnId,fingerprint:id,previousTaskId:body.previousTaskId},
    undefined,undefined,prepared.executorAuthority);
+  for(const proof of mode==="evidence"?decision.researchEvidence??[]:[]){
+   const {operationId,stepId,materialId:url,version}=proof.origin;
+   assert.ok(operationId&&stepId&&proof.witness&&"quote" in proof.witness);
+   const excerpt=proof.witness.quote;
+   const proposal={mode:"read",sources:[{url}]};
+   await tasks.operations.transaction(async db=>{
+    await tasks.operations.createInTransaction(db,{operationId,runId:id,turnId:body.turnId,kind:"research-web",conversationId:thread,
+     input:{accessHash:executorAccessHash(key),runtimeAction:{capability:"research_web",proposal},webResearchStepId:stepId,webResearch:{proposal}}});
+    const result={webResearch:{mode:"read",complete:true,searches:[{engine:"test",query:url,status:"done",hits:[
+     {url,version,title:"原说明",snippet:excerpt,stage:"page-excerpt",pageExcerpt:excerpt},
+    ]}]}};
+    assert.equal(await tasks.operations.completeFromRunInTransaction(db,operationId,id,result),true);
+   });
+  }
   const outcome=await modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{}));
   assert.equal(outcome.kind,"reply");
   assert.ok(!outcome.payload.error);
@@ -77,7 +95,62 @@ for(const fromArchive of [false,true])test(fromArchive?"offline replay of the or
   return {id,key,turnId:body.turnId,input:inputs.get(id),message:payload.result.message};
  }
  const plain={kind:"answer" as const,message:"这个问题需要另行核对出处。"};
- if(fromArchive){
+ if(mode==="evidence"){
+  const claim="同站号与单位已经核对，第二期仪器尚未核定。";
+  const assumption="仅在核实仪器一致后，两期观测才可以直接合并。";
+  const quote="Station A, degrees C.";
+  const observed={origin:{kind:"web" as const,materialId:"https://example.org/records",version:"2",operationId:randomUUID(),stepId:randomUUID(),
+   contentDigest:createHash("sha256").update(JSON.stringify([quote,[]])).digest("hex")},level:"observed" as const,
+   use:"原文确认证据只覆盖站号与单位",witness:{quote},claim};
+  const second={...observed,origin:{...observed.origin,materialId:"https://example.org/period-b",operationId:randomUUID(),stepId:randomUUID()},
+   use:"第二份原文确认证据只覆盖站号与单位"};
+  const constraint="使用两个期间的原站点材料。";
+  const handoff=plan();
+  const recordedHandoff=handoff.message.slice(handoff.message.indexOf("\n\n")).replace(
+   "\n\n**尚待取得或核对**","\n\n**证据和用途**\n- 已读依据。原文确认证据只覆盖站号与单位。\n\n**尚待取得或核对**");
+  const root=await ask(constraint,{
+   ...handoff,message:claim+"\n\n"+assumption+recordedHandoff,
+   researchEvidence:[observed,second],
+   researchUpdate:{changes:[
+    ...[claim,assumption].map(text=>({kind:"upsert" as const,category:"finding" as const,text,anchor:{from:"answer" as const,quote:text}})),
+    {kind:"upsert",category:"constraint",text:constraint,anchor:{from:"user",quote:constraint}},
+   ]},
+  });
+  const confirm=await ask("沿用站号和单位，有什么还没核对？",plain,root);
+  const context=confirm.input?.authorized?.researchContext;
+  const fact=context?.items.find(item=>item.text===claim);
+  assert.ok(fact?.status==="active");
+  assert.deepEqual(fact.evidenceUses?.map(({use,level,origin})=>[use,level,origin.version]),[[observed.use,"observed","2"],[second.use,"observed","2"]]);
+  assert.ok(context?.items.some(item=>item.text===assumption&&item.status==="review"));
+  assert.deepEqual(context?.previousWorkPlan?.evidenceUses?.map(use=>use.use),[observed.use,second.use]);
+  assert.equal(context?.latestDelivery,undefined);
+  assert.equal(context?.archive,undefined,"internal archival contents require a scoped read decision");
+  const scope=context?.items.find(item=>item.category==="constraint");
+  assert.ok(scope?.status==="active");
+  const keep=await ask("继续核同一站号和单位。",{...plain,retainedFindings:[fact.id,scope.id]},root);
+  const correctionText="这次只使用第二期。请撤回上轮的合并判断，先做取件和仪器核对。";
+  const neutral=await ask(correctionText,plain,keep);
+  assert.equal(neutral.input?.authorized?.researchContext?.items.find(item=>item.id===fact.id)?.status,"active");
+  const after=await ask("把当前状态交给同事。",plain,neutral);
+  assert.equal(after.input?.authorized?.researchContext?.items.find(item=>item.id===fact.id)?.status,"review");
+  assert.ok(after.input?.authorized?.history?.some(item=>item.text===correctionText));
+  assert.equal(after.input?.authorized?.researchContext?.items.find(item=>item.id===scope.id)?.status,"review");
+  const explicitText="撤回上轮的比较结论。";
+  const explicit=await ask(explicitText,{...plain,retainedFindings:[fact.id],
+   researchUpdate:{changes:[{kind:"retract",target:fact.id,anchor:{from:"user",quote:explicitText}}]}},keep);
+  const retracted=await ask("再说一次当前状态。",plain,explicit);
+  assert.equal(retracted.input?.authorized?.researchContext?.items.find(item=>item.id===fact.id)?.status,"withdrawn");
+  const other=await ask("原分支当前状态。",plain,keep);
+  assert.equal(other.input?.authorized?.researchContext?.items.find(item=>item.id===fact.id)?.status,"active");
+  await tasks.operations.transaction(db=>db.query(
+   `UPDATE runtime_operations SET result=jsonb_set(result,'{webResearch,searches,0,hits,0,version}','"3"') WHERE operation_id=$1`,
+   [second.origin.operationId]));
+  const changed=await ask("资料原回执版本变化后再核对。",plain,root);
+  const changedContext=changed.input?.authorized?.researchContext;
+  assert.equal(changedContext?.items.find(item=>item.id===fact.id)?.status,"review");
+  assert.deepEqual(changedContext?.previousWorkPlan?.evidenceUses?.map(use=>use.use),[observed.use]);
+  assert.equal(changedContext?.previousWorkPlan?.evidenceRequiresReview,true);
+ }else if(mode==="archive"){
   const originals=JSON.parse(await readFile(replay!,"utf8")) as OriginalAnswer[];
   assert.equal(originals.length,3);
   let checkedPlans=0;

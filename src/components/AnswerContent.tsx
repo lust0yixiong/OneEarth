@@ -81,11 +81,11 @@ export function AnswerContent({quote,selectedReferenceNumbers,text,references,de
   return <div className="answer-prose">{prose.map((b,i)=>{
     const available=limit-offset,raw=blockText(b);offset+=raw.length;
     if(available<=0)return null;
-    return <Fragment key={i}><div className={i===lead && b.kind==="paragraph"?"oe-answer-lead":"oe-answer-block"}>{render(b,available)}{b.kind!=="code" && available>=raw.length && sourceButton(raw)}</div>
+    return <Fragment key={i}><div data-answer-start={i===lead?"":undefined} className={i===lead && b.kind==="paragraph"?"oe-answer-lead":"oe-answer-block"}>{render(b,available)}{b.kind!=="code" && available>=raw.length && sourceButton(raw)}</div>
       {i===lead && available>=raw.length && limitationBlock}</Fragment>;
   })}
     {evidence && <>
-      {!prose.length && <><p>目录中的时间口径需逐条核对。</p>{limitationBlock}</>}
+      {!prose.length && <><p data-answer-start="">目录中的时间口径需逐条核对。</p>{limitationBlock}</>}
       <details className="chat-role catalogue-time-evidence">
         <summary>{evidence.title}<ChevronDown size={12} aria-hidden="true"/></summary>
         <div className="chat-role-body">

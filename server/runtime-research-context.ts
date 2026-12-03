@@ -3,8 +3,8 @@ import type {PoolClient} from "pg";
 import type {DiscoveryResponse} from "../src/domain/types";
 import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import {assertModelContextSafe,modelSafeText} from "./model-context-safety";
-import {branchResearchRevisions,workPlanResearchRevision,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion} from "./research-summary";
-import {matchDeliveredWorkPlan,type DeliveredResearchWorkPlan} from "./research-work-plan";
+import {branchResearchRevisions,evidenceContinuityRevision,isResearchJudgment,supportsWorkPlanResearch,readResearchUpdate,type ResearchBranchContext,type ResearchContextItem,type ResearchContextVersion,type StoredResearchEvidenceUse} from "./research-summary";
+import {matchDeliveredWorkPlan,matchesDeliveredPlanEvidence,type DeliveredResearchWorkPlan} from "./research-work-plan";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict} from "./task-store";
@@ -58,14 +58,27 @@ export function researchObservationHistory(saved:unknown,terminal:unknown){
 type StoredResearchItem=ResearchContextItem&{contentHash:string};
 type ResearchDeliveryRow={version:string;turn_id:string;parent_run_id:string|null;parent_version:string|null;items:StoredResearchItem[];work_plan?:DeliveredResearchWorkPlan|null};
 
-export function projectResearchContext(version:ResearchContextVersion,stored:ResearchDeliveryRow,safeOrigins:ReadonlyMap<string,string>):ResearchBranchContext{
- const items=stored.items.filter(item=>safeOrigins.get(item.source.sourceRunId)===item.source.version).map(({contentHash:_hash,...item})=>item);
+export function projectResearchContext(version:ResearchContextVersion,stored:ResearchDeliveryRow,safeOrigins:ReadonlyMap<string,string>,evidenceContinuity=false,verifiedUse?:(use:StoredResearchEvidenceUse)=>boolean):ResearchBranchContext{
+ const items=stored.items.filter(item=>safeOrigins.get(item.source.sourceRunId)===item.source.version).map(({contentHash:_hash,evidenceUses,...item})=>{
+  if(!evidenceContinuity)return item;
+  const validUses=evidenceUses?.filter(use=>use.level!=="observed"||verifiedUse?.(use));
+  const observed=evidenceUses?.filter(use=>use.level==="observed")??[];
+  if(item.status==="active"&&isResearchJudgment(item)&&(!observed.length||observed.some(use=>!verifiedUse?.(use))))
+   return withoutContent(item,"review");
+  return {...item,...(validUses?.length?{evidenceUses:validUses}:{})};
+ });
  return {...version,items:reviewDependencies(items)};
 }
 
 function withoutContent<T extends ResearchContextItem>(item:T,status:"review"|"withdrawn"):T{
- const {text:_text,evidence:_evidence,...rest}=item;
+ const {text:_text,evidence:_evidence,evidenceUses:_uses,...rest}=item;
  return {...rest,status} as T;
+}
+
+function snapshotEvidence(uses:NonNullable<ExecutorLoopAnswer["researchEvidence"]>,hashes:string[]):StoredResearchEvidenceUse[]{
+ return uses.filter(use=>use.origin.kind!=="observation")
+  .map(({use,level,origin})=>({use,level,origin}))
+  .filter(use=>safeResearchValue(use,hashes));
 }
 
 function reviewDependencies<T extends ResearchContextItem>(items:T[]):T[]{
@@ -92,9 +105,12 @@ function exactOnce(text:string,quote:string){
 const inheritedItemLimit=32;
 
 function applyResearchUpdate(parent:StoredResearchItem[],version:ResearchContextVersion,query:string,decision:ExecutorLoopAnswer|undefined,
- message:string,hashes:string[]):StoredResearchItem[]{
+ message:string,hashes:string[],evidenceContinuity:boolean):StoredResearchItem[]{
  const items=new Map(parent.map(item=>[item.id,item]));
  const changes=readResearchUpdate(decision?.researchUpdate)?.changes??[];
+ // Retractions and replacements below still address the original IDs.
+ const retained=new Set(decision?.retainedFindings??[]);
+ const inheritedIds=new Set(items.keys());
  for(const [index,change] of changes.entries()){
   if(!safeResearchValue(change,hashes))continue;
   const {from,quote}=change.anchor;
@@ -111,6 +127,21 @@ function applyResearchUpdate(parent:StoredResearchItem[],version:ResearchContext
   const previous=change.replaces?items.get(change.replaces):undefined;
   if(change.replaces&&(!previous||previous.category!==change.category))continue;
   const contentHash=digest(change.text);
+  const declaredUses=evidenceContinuity&&accepted&&isResearchJudgment(change)?
+   decision?.researchEvidence?.filter(entry=>entry.claim===quote):undefined;
+  const supportedUses=declaredUses&&snapshotEvidence(declaredUses,hashes);
+  const observedCount=declaredUses?.filter(use=>use.level==="observed").length??0;
+  const sufficient=observedCount>0&&supportedUses?.filter(use=>use.level==="observed").length===observedCount;
+  if(sufficient){
+   const same=[...items.values()].find(item=>item.status!=="withdrawn"&&item.category===change.category&&item.contentHash===contentHash&&
+    (!change.replaces||change.replaces===item.id));
+   if(same){
+    items.set(same.id,{...same,source:version,text:change.text,status:"active",dependsOn:change.dependsOn??same.dependsOn,
+     evidenceUses:supportedUses});
+    retained.add(same.id);
+    continue;
+   }
+  }
   const confirmedReplacement=accepted&&from==="user"&&previous?.status==="active";
   if([...items.values()].some(item=>item.category===change.category&&item.contentHash===contentHash&&
     item.id!==previous?.id&&(item.status==="active"||!confirmedReplacement)))continue;
@@ -120,18 +151,22 @@ function applyResearchUpdate(parent:StoredResearchItem[],version:ResearchContext
   const id=digest(version.sourceRunId+":"+index).slice(0,24);
   if(accepted&&change.category==="goal"&&[...items.values()].some(item=>item.category==="goal"&&item.status==="active"&&item.id!==previous?.id))continue;
   if(previous)items.set(previous.id,withoutContent(previous,accepted?"withdrawn":"review"));
-  const evidence=accepted?decision?.researchEvidence?.flatMap(entry=>{
+  const evidence=accepted&&!evidenceContinuity?decision?.researchEvidence?.flatMap(entry=>{
    // A verified evidence use must refer to this same delivered statement.
    return entry.origin.kind!=="observation"&&quote.includes(entry.use)&&safeResearchValue(entry.origin,hashes)?[entry.origin]:[];
   }).slice(0,6):undefined;
-  items.set(id,{id,category:change.category,status:accepted?"active":"review",source:version,contentHash,
+  const eligible=accepted&&(!evidenceContinuity||!isResearchJudgment(change)||sufficient);
+  items.set(id,{id,category:change.category,status:eligible?"active":"review",source:version,contentHash,
    ...(accepted?{text:change.text}:{}),...(previous?{replaces:previous.id}:{}),
-   ...(change.dependsOn?{dependsOn:change.dependsOn}:{}),...(evidence?.length?{evidence}:{})});
+   ...(change.dependsOn?{dependsOn:change.dependsOn}:{}),...(evidence?.length?{evidence}:{}),
+   ...(supportedUses?.length?{evidenceUses:supportedUses}:{})});
  }
- const retained=[...items.values()];
+ const remaining=[...items.values()].map(item=>
+  evidenceContinuity&&inheritedIds.has(item.id)&&item.category!=="open-question"&&item.status==="active"&&!retained.has(item.id)?
+   (isResearchJudgment(item)?withoutContent(item,"review"):{...item,status:"review" as const}):item);
  const priority=(item:StoredResearchItem)=>item.status==="active"&&(item.category==="goal"||item.category==="constraint")?2:
   item.status==="active"?1:0;
- return reviewDependencies(retained.sort((a,b)=>priority(a)-priority(b)).slice(-inheritedItemLimit));
+ return reviewDependencies(remaining.sort((a,b)=>priority(a)-priority(b)).slice(-inheritedItemLimit));
 }
 
 type DeliveryInput={
@@ -212,18 +247,27 @@ export async function saveResearchDelivery(db:PoolClient,runId:string,turnId:str
  const directBaseline=priorVersion&&current.parent_version===priorVersion&&(isContinuation||expected?.version===priorVersion);
  const baseline=directBaseline?current.parent_items??[]:
   expected?.items.length&&originalParent&&expected.sourceRunId!==originalParent?await readDeliveredBaseline(db,expected,conversationId):[];
+ const revision=current.body.serverRuntimeAction?.binding.adapter.revision;
+ const evidenceContinuity=revision===evidenceContinuityRevision;
  const inherited=baseline.flatMap(item=>{
-  if(isContinuation)return [item];
+  if(isContinuation&&!evidenceContinuity)return [item];
   const exposed=expected?.items.find(value=>value.id===item.id);
-  if(exposed)return [exposed.status==="review"?withoutContent(item,"review"):item];
+  if(exposed){
+   if(!evidenceContinuity)return [exposed.status==="review"?withoutContent(item,"review"):item];
+   const {evidenceUses:_oldUses,evidence:_oldOrigins,...remaining}=item;
+   return [{...remaining,status:exposed.status,text:exposed.text,...(exposed.evidenceUses?.length?{evidenceUses:exposed.evidenceUses}:{})}];
+  }
   return [];
  });
  const items=applyResearchUpdate(inherited,version,modelSafeText(current.body.query),
-  response.clarification?undefined:current.decision??undefined,response.message,[current.access_hash]);
+  response.clarification?undefined:current.decision??undefined,response.message,[current.access_hash],evidenceContinuity);
  const decision=current.decision;
- const workPlan=current.body.serverRuntimeAction?.binding.adapter.revision===workPlanResearchRevision&&
+ const workPlan:DeliveredResearchWorkPlan|undefined=supportsWorkPlanResearch(revision)&&
   !response.clarification&&!response.clarificationPrompt&&decision?.researchWorkPlan?
   matchDeliveredWorkPlan(decision.message,response.message,version,decision.researchWorkPlan):undefined;
+ if(workPlan&&evidenceContinuity&&decision?.researchEvidence&&matchesDeliveredPlanEvidence(decision.message,response.message)){
+  workPlan.evidenceUses=snapshotEvidence(decision.researchEvidence,[current.access_hash]);
+ }
  await db.query(`INSERT INTO runtime_research_deliveries(run_id,turn_id,version,parent_run_id,parent_version,items,work_plan)
   VALUES($1,$2,$3,$4,$5,$6,$7)`,[runId,turnId,version.version,originalParent,priorVersion,JSON.stringify(items),
    workPlan&&safeResearchValue(workPlan,[current.access_hash])?JSON.stringify(workPlan):null]);

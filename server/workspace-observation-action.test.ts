@@ -14,6 +14,7 @@ import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-
 import {buildRuntimeActionPublicInput,publicRuntimeActionReceipt} from "./runtime-action-public-input";
 import {executorAuthorizedSources,protectedObservationHistory} from "./executor-run-authority";
 import {nativeTools} from "./native-executors/protocol";
+import {evidenceContinuityRevision} from "./research-summary";
 
 // A small original classic NetCDF file: four real time slots, one fill marker.
 function classic(){
@@ -66,10 +67,11 @@ async function storeFixture(f:Awaited<ReturnType<typeof fixture>>,options:{befor
  return {store,op,step,facts,run,finished:()=>finished,queries:()=>queries};
 }
 
-test("v11 admits new observation rounds, exact earlier revisions remain resolvable and native revision does not invent a tool",()=>{
+test("the current Flash adapter admits observation rounds, earlier revisions remain resolvable and native adds no tool",()=>{
  const registry=createRuntimeActionRegistry(flashRuntimeActionAdapters());
  for(const revision of ["flash-structured.v2","flash-structured.v3","flash-structured.v4","flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9","flash-structured.v10","flash-structured.v11"]){const adapter=registry.resolve({adapter:{id:"flash-structured",revision}} as any)!;assert.ok(adapter);assert.equal(adapter.capabilities.actions.includes("read_observation"),["flash-structured.v4","flash-structured.v5","flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9","flash-structured.v10","flash-structured.v11"].includes(revision));}
- assert.equal(registry.profiles().filter(p=>p.id==="flash-structured").length,1);assert.equal(registry.profiles()[0].adapter.revision,"flash-structured.v11");
+ assert.equal(registry.profiles().filter(p=>p.id==="flash-structured").length,1);assert.equal(registry.profiles()[0].adapter.revision,evidenceContinuityRevision);
+ assert.ok(registry.resolve({adapter:{id:"flash-structured",revision:evidenceContinuityRevision}} as any)?.capabilities.actions.includes("read_observation"));
  assert.equal(nativeTools({capabilities:["read_observation"]} as any,{observationTargets:{any:{}}} as any,false).some(tool=>tool.name==="read_observation"),false);
 });
 test("server binds original artifact, variable set and digest; changed model grant or expanded variables cannot reuse it",async t=>{

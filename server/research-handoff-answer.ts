@@ -2,7 +2,7 @@ import type {ExecutorLoopAnswer} from "./executor-loop-contract";
 import type {CatalogueFactEntry,CatalogueFacts} from "./runtime-catalogue-facts";
 import {readResearchSummary} from "./research-summary";
 import {executorAnswer} from "./product-executor";
-import {RuntimeActionDecisionInvalid} from "./runtime-action-executor";
+import {RuntimeActionDecisionInvalid,type ResearchContinuityAnswer} from "./runtime-action-executor";
 import {projectHandoffReferences} from "./research-handoff-reference";
 
 export const researchHandoffInstructions=`
@@ -53,7 +53,7 @@ export function renderResearchHandoff(answer:ExecutorLoopAnswer,facts:CatalogueF
  return renderAnswer(answer,render);
 }
 
-export function renderEvidenceHandoff(answer:ExecutorLoopAnswer,facts:CatalogueFacts|undefined):ExecutorLoopAnswer{
+export function renderEvidenceHandoff(answer:ResearchContinuityAnswer,facts:CatalogueFacts|undefined):ResearchContinuityAnswer{
  return renderAnswer(answer,(text,withLink)=>projectHandoffReferences(text,reference=>{
   if(!facts)return invalidReference();
   if(reference.kind==="source"){
@@ -65,15 +65,16 @@ export function renderEvidenceHandoff(answer:ExecutorLoopAnswer,facts:CatalogueF
  },invalidReference));
 }
 
-function renderAnswer(answer:ExecutorLoopAnswer,render:(text:string,withLink:boolean)=>string):ExecutorLoopAnswer{
+function renderAnswer(answer:ResearchContinuityAnswer,render:(text:string,withLink:boolean)=>string):ResearchContinuityAnswer{
  const message=render(answer.message,true);
- let checked:ExecutorLoopAnswer;
+ let checked:ResearchContinuityAnswer;
  try{checked=executorAnswer(message);}catch{return invalidReference();}
  if(answer.researchUpdate)checked.researchUpdate=answer.researchUpdate;
  const plan=answer.researchWorkPlan;
  if(plan)checked.researchWorkPlan={purpose:render(plan.purpose,true).trim(),work:render(plan.work,true).trim(),
   deliverable:render(plan.deliverable,true).trim(),readyWhen:render(plan.readyWhen,true).trim(),gaps:plan.gaps.map(gap=>render(gap,true))};
  if(answer.researchEvidence)checked.researchEvidence=answer.researchEvidence;
+ if(answer.retainedFindings)checked.retainedFindings=answer.retainedFindings;
  const note=answer.researchSummary;
  if(!note)return checked;
  // An optional note can be discarded independently of an otherwise valid answer.

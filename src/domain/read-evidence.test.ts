@@ -119,5 +119,5 @@ test("numbered historical excerpts remain distinct for the same URL after serial
  assert.notEqual(first?.id,second?.id);
  assert.equal(savedWebDocument(reference,message,3),undefined);
  assert.equal(savedWebDocument(reference,message),undefined);
- assert.equal(messageCitationDetails(reference,message,3).evidence,"标题与来源链接");
+ assert.equal(messageCitationDetails(reference,message,3).evidence,"标题与来源链接 · 未保存原文摘录");
 });

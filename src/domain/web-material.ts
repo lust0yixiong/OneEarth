@@ -5,6 +5,10 @@ export function webMaterial(raw:string):WebMaterial|undefined {
   let url:URL;
   try { url=new URL(raw); } catch { return; }
   if (!["http:","https:"].includes(url.protocol) || url.username || url.password) return;
+  const hainaIds=url.searchParams.getAll("id");
+  if(url.host==="cn.zero2x.org" && url.pathname==="/data-hub/portal/dataset" &&
+    hainaIds.length===1 && /^[1-9]\d*$/.test(hainaIds[0]))
+    return {kind:"catalogue",label:"海纳数据目录"};
   const route=/(?:^|\/)thredds\/(iso|ncml|uddc|catalog|dodsC|dap4|ncss|wcs|wms|fileServer)(?=\/|\.html$|$)/i.exec(url.pathname)?.[1].toLowerCase();
   switch (route) {
     case "iso": return {kind:"metadata",label:"THREDDS ISO 19115 元数据"};

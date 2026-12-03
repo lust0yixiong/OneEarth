@@ -5,7 +5,7 @@ import {handoffLiteral} from "./research-handoff-answer";
 import {invalidResearchEvidence,readResearchEvidence,researchDecisionObject,researchDecisionText,type projectResearchEvidence} from "./research-handoff-evidence";
 import {readResearchSummary,readResearchUpdate} from "./research-summary";
 import type {CatalogueFacts} from "./runtime-catalogue-facts";
-import {RuntimeActionDecisionInvalid} from "./runtime-action-executor";
+import {readRetainedFindings,RuntimeActionDecisionInvalid,type ResearchContinuityAnswer} from "./runtime-action-executor";
 
 /** An optional, read-only decision. The same adapter revision owns the skill
  * instructions, the accepted schema and its translation into an ordinary answer. */
@@ -59,6 +59,14 @@ export const researchHandoffV11Skill=researchHandoffV10Skill.replace(
 authorized.researchContext.branchOpeningQuestion 是本分支起始问题的已核原话，供理解仍相关的目标和限定条件。先用当前请求、最后明确更正和已交付的有效目标判断哪些条件延续。交接时逐一核对仍有效的目标观测量或变量、可开始的具体取件对象和可辨认渠道、以及实际仍缺的材料。渠道没有核定时说明未定位，并给可识别的发布方、文档类型或记录标识及下一步确认方式。
 先按本轮目标观测量或变量、分析尺度或粒度、关键比较条件筛选候选。题名、系列标签和目录宣称不能单独确定原件的实际变量、细粒度记录、上游谱系或样本独立性。背景及方法来源可以帮助定义对照或定位原件，用于实证取数时要有适用的原件和可核字段。已有案例能解释方法时交代它与当前研究对象的差别。缺少合适原件，首步优先给能判定可继续与否的具体取件或核报告路径，指出发布方、待确认的版本、文档或字段，以及取到后用于作决定的核验条件。`;
 
+export const researchHandoffV12Skill=researchHandoffV11Skill.replace(
+ '每项只写 {ref,use,level}，use 是该证据对判断或操作的具体作用。',
+ '每项写 {ref,use,level}，可按下文加 witness 和 claim。use 说明证据对判断或操作的具体用途。',
+)+`
+answer 和 handoff 均输出单一 JSON 对象，Markdown 写在 message 内。重要的发现或排除理由各自在 message 写成独立、完整的普通文本句子，标明适用对象及版本、关键条件、限定和否定，保留句末标点。发现依赖仪器、处理或比较条件时，在同一句里保留这些条件，或将待核的仪器、配置和验收条件写进 firstAction。
+需要沿用新的实证发现或排除判断时，researchUpdate 的 anchor.quote 与支持它的 observed evidence 的 claim 都逐字复制 message 中同一完整句。claim 只允许用于 observed evidence，仍须提供真实原文 quote 或已核回执字段 witness。use 描述证据的科研用途，claim 指明它直接支持的判断。区分取件线索、背景记录、原件实读、方法推论和待核假设。缺少直接已读证据时，将结果写成有明确条件或缺口的判断，研究记录只供复核。
+answer 或 handoff 可附 retainedFindings，最多 32 个不同 ID，取自 authorized.researchContext.items 里已公开给本轮且 status="active" 的 goal、constraint、finding 或 exclusion。逐一对照本轮问题、用户更正和新回执，只列经本轮核对仍适用且有依据的项。不符合条件或无法核证的项留待复核；受影响的依赖判断也需复核。用户明确更正时，用 researchUpdate 的 retract 和 {from:"user",quote} 逐字引用本轮明确更正并指向旧项，按新条件重新判断。有替换关系的项用 replaces，有真正依赖的项用 dependsOn，不继承已撤回判断的前提。previousWorkPlan.evidenceRequiresReview 为 true 时，计划有依据需要复核，不应照旧执行。`;
+
 type EvidenceRecords=ReturnType<typeof projectResearchEvidence>["records"];
 
 // Evidence content is copied from receipts. Keep literal brackets out of the
@@ -83,22 +91,24 @@ function formatEvidence(rows:ReturnType<typeof readResearchEvidence>){
  });
 }
 
-export function attachResearchEvidence(answer:ExecutorLoopAnswer,evidence:unknown,records:EvidenceRecords):ExecutorLoopAnswer{
- const rows=readResearchEvidence(evidence,records);
+export function attachResearchEvidence(answer:ResearchContinuityAnswer,evidence:unknown,records:EvidenceRecords,allowClaim=false):ResearchContinuityAnswer{
+ const rows=readResearchEvidence(evidence,records,allowClaim?answer.message:undefined);
  if(!rows.length)return answer;
  const message=checkedResearchMessage([answer.message,"**证据和用途**\n"+formatEvidence(rows).join("\n")]);
  return {...answer,message,researchEvidence:rows.map(row=>row.use)};
 }
 
-export function readResearchHandoffV10(value:Record<string,unknown>,records:EvidenceRecords,captureWorkPlan=false):ExecutorLoopAnswer{
+export function readResearchHandoffV10(value:Record<string,unknown>,records:EvidenceRecords,captureWorkPlan=false,
+ retainedFindingIds?:ReadonlySet<string>):ResearchContinuityAnswer{
  const step=value.firstAction;
- if(Object.keys(value).some(key=>!["kind","message","researchUpdate","firstAction"].includes(key))||
+ const fields=["kind","message","researchUpdate","firstAction",...(retainedFindingIds?["retainedFindings"]:[])];
+ if(Object.keys(value).some(key=>!fields.includes(key))||
     !researchDecisionText(value.message,48_000)||!researchDecisionObject(step)||
     Object.keys(step).some(key=>!["purpose","work","deliverable","readyWhen","gaps","evidence"].includes(key))||
     !researchDecisionText(step.purpose,1200)||!researchDecisionText(step.work,2400)||
     !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400)||
     !Array.isArray(step.gaps)||step.gaps.length>6||!step.gaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence();
- const rows=readResearchEvidence(step.evidence,records);
+ const rows=readResearchEvidence(step.evidence,records,retainedFindingIds?value.message:undefined);
  const gaps=step.gaps.map(gap=>gap.trim().replace(/\s+/gu," "));
  const plan={purpose:step.purpose,work:step.work,deliverable:step.deliverable,readyWhen:step.readyWhen,gaps};
  const parts=[value.message,workPlanHeading.purpose+plan.purpose,workPlanHeading.work+plan.work];
@@ -106,8 +116,11 @@ export function readResearchHandoffV10(value:Record<string,unknown>,records:Evid
  if(gaps.length)parts.push(workPlanHeading.gaps+gaps.map(gap=>"- "+gap).join("\n"));
  parts.push(workPlanHeading.deliverable+plan.deliverable,workPlanHeading.readyWhen+plan.readyWhen);
  const researchUpdate=readResearchUpdate(value.researchUpdate,captureWorkPlan);
+ if(retainedFindingIds&&Object.hasOwn(value,"researchUpdate")&&!researchUpdate)invalidResearchEvidence();
+ const retainedFindings=retainedFindingIds?readRetainedFindings(value.retainedFindings,retainedFindingIds):undefined;
  return {kind:"answer",message:checkedResearchMessage(parts),...(researchUpdate?{researchUpdate}:{}),
-  ...(captureWorkPlan?{researchWorkPlan:plan}:{}),...(rows.length?{researchEvidence:rows.map(row=>row.use)}:{})};
+  ...(retainedFindings?{retainedFindings}:{}),...(captureWorkPlan?{researchWorkPlan:plan}:{}),
+  ...(rows.length?{researchEvidence:rows.map(row=>row.use)}:{})};
 }
 
 function checkedResearchMessage(parts:string[]){

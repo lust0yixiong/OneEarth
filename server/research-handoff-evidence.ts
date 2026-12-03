@@ -4,7 +4,8 @@ import {parseSourceReadLocator,type SourceReadLocator} from "../src/domain/sourc
 import type {WebHit} from "../src/domain/types";
 import {hasReadWebExcerpt} from "../src/domain/web-preview";
 import {publicPage} from "./fetch-pages";
-import {modelSafeText} from "./model-context-safety";
+import {savedWebExcerptLimit} from "./executor-answer-references";
+import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {validModelObservationEvidence,type ModelObservationEvidence} from "./observation-research-contract";
 import {RuntimeActionDecisionInvalid} from "./runtime-action-executor";
 import type {RuntimeActionPublicInput} from "./runtime-action-public-input";
@@ -14,7 +15,7 @@ type EvidenceOrigin=SourceIdentity&{kind:"catalogue"|"web"|"observation";materia
 type Scalar=string|number|boolean;
 type TextWitness={quote:string;locator?:SourceReadLocator};
 type FieldWitness={field:string;value:Scalar};
-export type ResearchEvidenceUse={use:string;level:"locator"|"context"|"observed";origin:EvidenceOrigin;witness?:TextWitness|FieldWitness};
+export type ResearchEvidenceUse={use:string;level:"locator"|"context"|"observed";origin:EvidenceOrigin;witness?:TextWitness|FieldWitness;claim?:string};
 
 type EvidencePromptEntry={ref:string;kind:"catalogue"|"web-lead"|"web-excerpt"|"observation";title:string;
  catalogueRef?:number;operationId?:string;citationNumber?:number;url?:string;version?:string;variable?:string;
@@ -30,6 +31,22 @@ export const researchDecisionText=(value:unknown,maxBytes:number):value is strin
  Buffer.byteLength(value)<=maxBytes&&modelSafeText(value)===value;
 export function invalidResearchEvidence():never{
  throw new RuntimeActionDecisionInvalid("研究交接的步骤、证据用途或原件定位无法核对。","invalid-shape","answer-fields");
+}
+
+export function verifiedWebEvidenceOrigin(origin:EvidenceOrigin,receipt:RuntimeActionPublicInput["receipts"][number]){
+ if(!origin.sourceRunId||!origin.sourceTurnId||!origin.contentDigest||receipt.capability!=="research_web"||
+    receipt.operationId!==origin.operationId||receipt.stepId!==origin.stepId||receipt.result?.mode!=="read")return false;
+ const snapshot={
+  session:{originRunId:origin.sourceRunId,originTurnId:origin.sourceTurnId},receipts:[receipt],targets:{},
+ } as RuntimeActionPublicInput;
+ const matches=(input:RuntimeActionPublicInput)=>
+  [...projectResearchEvidence(input).records.values()].some(record=>isDeepStrictEqual(record.origin,origin));
+ if(matches(snapshot))return true;
+ // Reattached citations expose the same bounded prefix as the original readback.
+ const bounded=modelSafeValue({...receipt,result:{...receipt.result,searches:receipt.result.searches.map(run=>({
+  ...run,hits:run.hits.map(hit=>({...hit,pageExcerpt:hit.pageExcerpt?.slice(0,savedWebExcerptLimit)})),
+ }))}});
+ return matches({...snapshot,receipts:[bounded]});
 }
 
 export function projectResearchEvidence(input:RuntimeActionPublicInput){
@@ -138,17 +155,36 @@ function fieldWitness(value:unknown,evidence:Extract<NonNullable<EvidenceRecord[
  if(measured===value.value&&!(typeof measured==="string"&&redactedText.test(measured)))return {field:value.field,value:measured};
 }
 
-export function readResearchEvidence(value:unknown,records:Map<string,EvidenceRecord>){
+const sentenceTerminal=/[。！？.!?]$/u;
+const sentenceSegmenter=new Intl.Segmenter(undefined,{granularity:"sentence"});
+function completeClaim(message:string,claim:string){
+ const index=message.indexOf(claim);
+ if(index<0||message.indexOf(claim,index+1)>=0||!sentenceTerminal.test(claim)||
+    Array.from(sentenceSegmenter.segment(claim)).length!==1)return false;
+ const next=message[index+claim.length];
+ if(next&&/[.!?]$/u.test(claim)&&!/\s/u.test(next))return false;
+ const before=message.slice(0,index),linePrefix=before.slice(before.lastIndexOf("\n")+1);
+ return /^\s*(?:[-*+] |\d+[.)] )?$/u.test(linePrefix)||/[。！？]$/u.test(before.trimEnd())||/[.!?]\s+$/u.test(before);
+}
+
+// A supplied message enables V12 claim binding before evidence or the work plan is rendered.
+export function readResearchEvidence(value:unknown,records:Map<string,EvidenceRecord>,claimMessage?:string){
  if(!Array.isArray(value)||value.length>useLimit)invalidResearchEvidence();
+ const fields=["ref","use","level","witness",...(claimMessage!==undefined?["claim"]:[])];
  return value.map(row=>{
-  if(!researchDecisionObject(row)||Object.keys(row).some(key=>!["ref","use","level","witness"].includes(key))||
+  if(!researchDecisionObject(row)||Object.keys(row).some(key=>!fields.includes(key))||
    typeof row.ref!=="string"||!researchDecisionText(row.use,600)||!(row.level==="locator"||row.level==="context"||row.level==="observed"))invalidResearchEvidence();
   const record=records.get(row.ref);
   if(!record||row.level==="context"&&record.prompt.kind==="web-lead")invalidResearchEvidence();
   const proof=record.evidence;
   const witness=proof?.kind==="text"?textWitness(row.witness,proof):proof?.kind==="fields"?fieldWitness(row.witness,proof):undefined;
   if(row.level==="observed"&&!witness||Object.hasOwn(row,"witness")&&!witness)invalidResearchEvidence();
-  const use:ResearchEvidenceUse={use:row.use.trim(),level:row.level,origin:record.origin,...(witness?{witness}:{})};
+  const claim=row.claim;
+  if(Object.hasOwn(row,"claim")&&(row.level!=="observed"||!researchDecisionText(claim,500)||
+   claim!==claim.trim()||/[\u0000-\u001f\u007f\u2028\u2029]/u.test(claim)||redactedText.test(claim)||
+   claimMessage===undefined||!completeClaim(claimMessage,claim)))invalidResearchEvidence();
+  const use:ResearchEvidenceUse={use:row.use.trim(),level:row.level,origin:record.origin,
+   ...(witness?{witness}:{}),...(typeof claim==="string"?{claim}:{})};
   return {use,entry:record.prompt};
  });
 }

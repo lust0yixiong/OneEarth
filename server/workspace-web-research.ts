@@ -1,3 +1,4 @@
+import {evidenceContinuityRevision} from "./research-summary";
 import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
@@ -105,12 +106,14 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
   const input:WebOperationInput={proposal:action.proposal,question:body.query,config:body.config,tools:body.deepseekTools,
    urls:action.proposal.mode==="read"?action.proposal.sources.map(source=>source.url):[],scope:context.frozen.scope,
    ...(context.webTargets?.confirmedFallback===true?{confirmedFallback:true}:{})};
-  return {kind:"research-web",input:{webResearch:input,...(recovery?{discoveryRecovery:recovery}:{})},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
+  return {kind:"research-web",input:{webResearch:input,
+   ...(context.executorBinding?.adapter.revision===evidenceContinuityRevision?{webResearchStepId:context.stepId}:{}),
+   ...(recovery?{discoveryRecovery:recovery}:{})},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
    request:{capability:"research_web",mode:action.proposal.mode},expiresAt},wakeAt:now};
  },receipt(op){
   if(op.kind!=="research-web"||!["complete","failed","cancelled"].includes(op.status))return;
   const result=readSavedWebResearch(op);
-  return {capability:"research_web",operationId:op.operationId,stepId:op.currentStepId??String(op.checkpoint?.stepId),
+  return {capability:"research_web",operationId:op.operationId,stepId:op.currentStepId??String(op.input.webResearchStepId??op.checkpoint?.stepId),
    status:op.status as "complete"|"failed"|"cancelled",...(result?{result}:{})};
  }};
 }

@@ -29,6 +29,7 @@ import { sceneDocument } from "../domain/earth-search";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   ArrowUp,
+  ArrowDown,
   ArrowUpRight,
   MapPin,
 
@@ -65,6 +66,16 @@ function isAtChatBottom(viewport:HTMLDivElement) {
 
 function chatScrollPosition(viewport:HTMLDivElement) {
   return {top:viewport.scrollTop,height:viewport.scrollHeight,viewportHeight:viewport.clientHeight};
+}
+
+function latestChatPosition(viewport:HTMLDivElement, conversation:HTMLDivElement|null) {
+  const latest=conversation?.lastElementChild;
+  const target=latest?.querySelector("[data-answer-start]") ?? latest?.querySelector("[data-chat-progress-status]");
+  const bottom=Math.max(0,viewport.scrollHeight-viewport.clientHeight);
+  if(!target)return bottom;
+  const top=target.getBoundingClientRect().top-viewport.getBoundingClientRect().top+
+    viewport.scrollTop-viewport.clientTop-8;
+  return Math.max(0,Math.min(bottom,top));
 }
 
 function hasObservation(message:Message) {
@@ -273,14 +284,31 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
   const scrollContent = useRef<HTMLDivElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [following,setFollowing]=useState(true);
   const lastScroll = useRef<ReturnType<typeof chatScrollPosition> | undefined>(undefined);
+  const changeFollow=useCallback((next:boolean)=>{
+    follow.current=next;
+    if(scrollViewport.current)scrollViewport.current.dataset.following=String(next);
+    setFollowing(next);
+  },[]);
+  const updateScroll=useCallback(()=>{
+    const viewport=scrollViewport.current;
+    if(!viewport?.clientHeight)return;
+    if(follow.current)viewport.scrollTop=latestChatPosition(viewport,conversation.current);
+    lastScroll.current=chatScrollPosition(viewport);
+  },[]);
   const locateQuestion=useCallback((id:string)=>{
     const question=document.getElementById("message-"+id);
     if(!question || !conversation.current?.contains(question))return;
-    follow.current=false;
+    changeFollow(false);
     question.scrollIntoView({block:"center",behavior:"instant"});
     question.focus({preventScroll:true});
-  },[]);
+  },[changeFollow]);
+  const returnToLatest=useCallback(()=>{
+    changeFollow(true);
+    updateScroll();
+    scrollViewport.current?.focus({preventScroll:true});
+  },[changeFollow,updateScroll]);
   const input = useRef<HTMLTextAreaElement>(null);
   const replyTargets=useMemo(()=>new Map(s.messages.flatMap(message=>{
     const interrupt=message.nativeInterrupt;
@@ -342,20 +370,15 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
   useLayoutEffect(() => {
     const viewport=scrollViewport.current,content=scrollContent.current;
     if(!viewport || !content)return;
-    follow.current=true;
-    viewport.dataset.following="true";
-    lastScroll.current=undefined;
-    const update=()=>{
-      if(!viewport.clientHeight)return;
-      if(follow.current)viewport.scrollTop=viewport.scrollHeight;
-      lastScroll.current=chatScrollPosition(viewport);
-    };
-    update();
-    const observer=new ResizeObserver(update);
+    changeFollow(true);
+    const observer=new ResizeObserver(updateScroll);
     observer.observe(viewport);
     observer.observe(content);
     return ()=>observer.disconnect();
-  },[s.chatOpen,s.sessionId]);
+  },[changeFollow,s.chatOpen,s.sessionId,updateScroll]);
+  // A stream draft and its settled answer can have the same total height.
+  // Lay out the new anchor even when ResizeObserver has no resize to report.
+  useLayoutEffect(updateScroll);
   const regionsByQuestion=useMemo(()=>{
     const regions=new Map(s.messages.flatMap(m=>m.replyTo && m.researchRegion?[[m.replyTo,m.researchRegion] as const]:[]));
     if(s.researchRegion)regions.set(s.researchRegion.messageId,s.researchRegion.region);
@@ -612,7 +635,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         {chat.waitingForOriginalPage && <p role="status">地图操作在等待原页面确认。此页面可查看原任务或取消本轮。</p>}
         {chat.cancelError && <p role="alert">{chat.cancelError}</p>}
       </div>
-      {chat.draftText && <div className="chat-stream-draft" data-stream-message-id={chat.id} aria-live="off">
+      {chat.draftText && <div className="chat-stream-draft" data-answer-start="" data-stream-message-id={chat.id} aria-live="off">
         {chat.draftText.split(/(\n{2,})/).map((part,index)=>index%2 ? part : part && <p key={index}>{part}</p>)}
       </div>}
     </article>,chat.userMessageId);
@@ -683,27 +706,27 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
           ))}
         </section>
       )}
-      <div className="chat-scroll" ref={scrollViewport} onClick={previewWeb} onWheel={event=>{
+      <div className="chat-scroll" ref={scrollViewport} tabIndex={0} role="region" aria-label="对话记录" onClick={previewWeb} onWheel={event=>{
         const viewport=event.currentTarget;
-        if(!follow.current || event.deltaY>=0 || viewport.scrollTop<=0 || event.ctrlKey)return;
+        if(!follow.current || event.deltaY===0 || event.ctrlKey ||
+          (event.deltaY<0 ? viewport.scrollTop<=0 : isAtChatBottom(viewport)))return;
         // A nested progress log consumes its own scroll first.
         let target=event.target instanceof Element ? event.target : null;
         while(target && target!==viewport){
-          if(target.scrollTop>0 && /^(auto|scroll)$/.test(getComputedStyle(target).overflowY))return;
+          if(/^(auto|scroll)$/.test(getComputedStyle(target).overflowY) &&
+            (event.deltaY<0 ? target.scrollTop>0 : target.scrollHeight-target.clientHeight-target.scrollTop>2))return;
           target=target.parentElement;
         }
-        follow.current=false;
-        viewport.dataset.following="false";
+        changeFollow(false);
       }} onScroll={event=>{
         const viewport=event.currentTarget;
         const previous=lastScroll.current;
         const next=chatScrollPosition(viewport);
-        if(isAtChatBottom(viewport))follow.current=true;
         // Draft replacement and the sources row can resize the scroller in
         // separate commits. Clamping during those commits is not user input.
-        else if(previous && previous.height===next.height && previous.viewportHeight===next.viewportHeight &&
-          next.top<previous.top-1)follow.current=false;
-        viewport.dataset.following=String(follow.current);
+        if(previous && previous.height===next.height && previous.viewportHeight===next.viewportHeight &&
+          Math.abs(next.top-previous.top)>1)
+          changeFollow(Math.abs(next.top-latestChatPosition(viewport,conversation.current))<=2);
         lastScroll.current=next;
       }}>
         <div className="chat-scroll-content" ref={scrollContent}>
@@ -748,6 +771,9 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
           )}
         </div>
       </div>
+      {!following && <div className="chat-return-latest">
+        <button type="button" onClick={returnToLatest}><ArrowDown size={14} aria-hidden="true"/>回到最新位置</button>
+      </div>}
       <div className="chat-compose">
         {s.sessionError && <p className="session-storage-error" role="alert">{s.sessionError} <button onClick={() => void retrySessionSave()}>重试保存会话</button></p>}
         {(s.researchRange || canAdoptCurrentSelection(s) || (s.researchRangeActionId===null && s.legacyResearchRange)) &&
