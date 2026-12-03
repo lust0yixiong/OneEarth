@@ -1,7 +1,8 @@
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {RuntimeActionDecisionInvalid,type RuntimeActionDecision} from "./runtime-action-executor";
 import type {RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
 import {projectCatalogueFacts,readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
-import {supportsCandidateMaterialPlan,supportsDiscoverySourceAuthority} from "./research-summary";
+import {supportsCandidateMaterialPlan,supportsDiscoverySourceAuthority,supportsScientificMethodChecks} from "./research-summary";
 
 /** The material shortlist can prepare a study from directory facts. It
  * cannot answer a request to analyze original data or execute the study. */
@@ -20,6 +21,41 @@ export function requestsCandidateMaterialPlan(question:string){
   .map(clause=>clause.trim()).filter(Boolean);
  const selects=(clause:string)=>selectionRequest.test(clause)&&materialObjects.test(clause);
  return clauses.some(selects)&&clauses.every(clause=>selects(clause)||catalogueDetails.test(clause)||catalogueContext.test(clause)||holdoutDesign.test(clause));
+}
+
+export function requestsReadinessPreparation(question:string){
+ const text=question.normalize("NFKC").trim().replace(/“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|«[^»]*»|"[^"]*"|'[^']*'/gu," ");
+ if(/^(?:请\s*)?(?:翻译|转述|改写|润色|释义)|^(?:please\s+)?(?:translate|paraphrase|reword|rewrite)\b/iu.test(text)||needsFullWorkflow.test(text))return false;
+ const intent=/开工判断|判断.{0,15}(?:能否|能不能|是否可以)开工|(?:现在|目前|现有(?:资料|数据|证据)).{0,15}(?:能否|能不能|是否(?:够|足以|可以)|够不够).{0,12}(?:开工|比较|配对|开始|复算)|\b(?:readiness (?:assessment|decision)|(?:are we|are these .{0,30}) ready to (?:compare|start|begin|pair|match|reproduce)|(?:is|are) (?:the |this |current |our )?.{0,25} (?:enough|sufficient) to (?:compare|start|begin|pair|match|reproduce))\b/iu;
+ const supportingDetail=/^(?:(?:请|并|再|也)\s*)*(?:(?:列|列出|说明|指出|核对|确认|包括)\s*)?(?:可先用|可以先用|哪些|还缺|还需|尚缺|所缺|暂时不能|现在不能|需要补|仍要补|为(?:何|什么)还不能|当前限制|现有限制)|^(?:(?:list|show|note|state|identify)\s+)?(?:available (?:records|materials|data|evidence)|remaining (?:gaps|requirements)|missing (?:records|material|data|evidence)|what (?:is still missing|is missing|we still need|can already be used))\b/iu;
+ const clauses=text.split(/[。！？!?；;，,]+|\.(?=\s|$)|\s+(?:and|also|then)\s+|(?:并且|以及|并|然后|另外)(?=逐|进|把|请|列|说|问|需|解|暂)/iu)
+  .map(clause=>clause.trim()).filter(Boolean);
+ return clauses.some(clause=>intent.test(clause))&&clauses.every(clause=>intent.test(clause)||supportingDetail.test(clause));
+}
+
+export function canPrepareReadinessFromCatalogue(body:RuntimeTurnInput){
+ if(!requestsReadinessPreparation(body.query)||body.context.citation||body.context.attachedScope?.length)return false;
+ const supplied=body.serverExecutorInput;
+ if(Object.keys(supplied?.selectedContext??{}).length||
+    supplied?.researchContext?.items.some(item=>item.evidenceUses?.some(use=>use.level==="observed"))||
+    supplied?.researchContext?.previousWorkPlan?.evidenceUses?.some(use=>use.level==="observed"))return false;
+ // A documented or user-supplied quantitative comparison stays in the richer flow.
+ return ![body.query,...(supplied?.history??[]).filter(item=>item.role==="user").map(item=>item.text)]
+  .some(text=>{
+   const normalized=text.normalize("NFKC");
+   const figures=normalized.match(/(?<![\p{Script=Latin}\p{N}_])\d+(?:\.\d+)?/gu)?.length??0;
+   const spelledCounts=normalized.match(/[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)?(?=\s*(?:页|行|条|项|次|个|篇|份|件|人|米|秒|分钟|小时|天|度|%))/gu)?.length??0;
+   return figures+spelledCounts>=2;
+  });
+}
+
+export function isReadinessPreparation(input:RuntimeActionAdapterInput){
+ return supportsScientificMethodChecks(input.binding.adapter.revision)&&input.binding.researchWorkflow==="readiness-preparation"&&
+  !!input.context.body&&input.humanAnswer===undefined;
+}
+
+export function readinessPlanCatalogueFacts(input:RuntimeActionAdapterInput){
+ return isReadinessPreparation(input)?projectCatalogueFacts(input):undefined;
 }
 
 export function candidatePlanCatalogueFacts(input:RuntimeActionAdapterInput){

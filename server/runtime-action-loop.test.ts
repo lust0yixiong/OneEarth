@@ -21,7 +21,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
-import {auditedMethodRevision,candidateMaterialRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision} from "./research-summary";
+import {auditedMethodRevision,candidateMaterialRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision,scientificMethodRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
@@ -116,12 +116,50 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  const candidateCatalogueQuery="固定候选资料检索";
  const continuationQuestion="What source fields are still missing before I can run it?";
  const routedQuota="If I reweight uptime, would the final ranking change? Verify the baseline sum first.";
+ const readinessQuestion="用现有材料给一个开工判断，哪些记录还能补齐？";
+ const observableQuestion="两条混合采样能推回总装批次的值吗？";
+ const observableCheck={kind:"check_linear_target",coefficients:[[1,1],[1,2]],observed:[3,5],target:[1,0]};
+ const proposedMechanism=["ONEEARTH_MECHANISM_AUDIT","TARGET: 说明可恢复的装配值。","MEASURE: 同一工件的总量与部件值。",
+  "CHOICE_1: 混合采样 || 有纯样 || 从一个纯样直读 || 无纯样不适用",
+  "CHOICE_2: 部件细分 || 有逐件读数 || 直接读取 || 无逐件读数待核",
+  "LIMITS: 此处只说明例设。","WORK: 获取当批实际观测。","DELIVERABLE: 记录抽样粒度。",
+  "READY_WHEN: 核对当批数据和测量粒度。"].join("\n");
+ const revisedMechanisms=[
+  {object:"独立混合采样",usableWhen:"两条等式的系数行独立",mechanism:"利用两条独立观测可解各总装未知量",failsWhen:"系数行成比例时不能单独解"},
+  {object:"未观测部件细分",usableWhen:"需能区分细分取值的观测",mechanism:"同一总装值可以来自多个不同部件组合",failsWhen:"仅有总装值不能恢复逐件值"},
+ ];
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
   const correcting=instructions.includes("上一阶段的回复格式未通过校验");
   const revision=input.session.adapter.revision;
   const query=input.session.query;
+  if(revision===scientificMethodRevision&&[readinessQuestion,observableQuestion].includes(query)){
+   let output:unknown;
+   if(query===readinessQuestion){
+    assert.equal(input.phase,0);
+    assert.deepEqual(input.capabilities,[]);
+    assert.match(instructions,/分析继续条件由运行时生成/u);
+    output={kind:"candidate_material_plan",items:[],firstAction:{kind:"request-original",artifact:"comparison-records"},
+     analysis:{kind:"comparison",prerequisites:["alignment-specification"]}};
+   }else if(input.phase===0){
+    assert.match(instructions,/check_linear_target/u);
+    output=observableCheck;
+   }else if(input.phase===1){
+    assert.doesNotMatch(instructions,/check_linear_target/u);
+    assert.equal(input.researchCheck?.result?.value,"1");
+    output=proposedMechanism;
+   }else{
+    assert.match(instructions,/mechanismCases/u);
+    output={kind:"reviewed_answer",review:{method:"revised",evidence:"not_applicable",context:"supported",action:"limited",check:"原机制的必要条件无法成立，已用独立等式核对。"},
+     answer:{kind:"audited_method",ref:"M1",sources:[],mechanismCases:revisedMechanisms}};
+   }
+   res.writeHead(200,{"content-type":"text/event-stream"}).end("data: "+
+    JSON.stringify({type:"response.output_text.done",sequence_number:0,item_id:"scientific-method",output_index:0,content_index:0,
+     text:typeof output==="string"?output:JSON.stringify(output)})+
+    "\n\ndata: "+JSON.stringify({type:"response.completed",sequence_number:1,response:{status:"completed"}})+"\n\n");
+   return;
+  }
   if(revision===candidateMaterialRevision){
    assert.ok([materialRequest,materialHandoff,materialAlternative].includes(query));
    const afterDiscovery=instructions.includes("candidate_material_plan");
@@ -616,7 +654,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
   if(crashAfter===-1)tasks.chat.handoffRuntimeActionInTransaction=async()=>{throw Error("forced before factor confirmation handoff");};
   if(crashAfter!==undefined&&crashAfter>=0)tasks.operations.createInTransaction=async(...args)=>{if(admitted++===crashAfter)throw Error("forced first/partial admission interruption");return originalCreate(...args);};
   try{if(crashAfter===0||crashAfter===-1)await assert.rejects(modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{})));
-  else {const outcome=await modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{}));if(outcome.kind==="reply")await tasks.chat.finish(id,outcome.payload.error?"failed":"complete",outcome.payload);}}
+  else {const outcome=await modelExecutionContext.run({role:"foreground",taskId:id,tasks},()=>prepared.run(id,new AbortController().signal,()=>{}));if(outcome.kind==="reply"&&crashAfter!==-2)await tasks.chat.finish(id,outcome.payload.error?"failed":"complete",outcome.payload);}}
   finally{tasks.operations.createInTransaction=originalCreate;tasks.chat.handoffRuntimeActionInTransaction=originalHandoff;}
   return {id,body,key};
  }
@@ -1573,6 +1611,46 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  assert.equal(alternativeLedger.rows[1].metadata.candidateMaterialPlan.holdout.ref,undefined);
  assert.equal((await tasks.operations.listForRun(alternativeTurn.id)).length,1);
  assert.equal(calls-beforePlan,6);
+
+ process.env.ONEEARTH_R2_SCIENTIFIC_METHOD_ENABLED="true";
+ const v27Registry=createRuntimeActionRegistry(flashRuntimeActionAdapters(transport));
+ delete process.env.ONEEARTH_R2_SCIENTIFIC_METHOD_ENABLED;
+ const v27=await runtimeActionLoop(tasks,[],async()=>({}),undefined,transport,v27Registry);
+ const beforeMethod:number=calls;
+ const readyTurn=await start(readinessQuestion,undefined,undefined,v27);
+ assert.equal(readyTurn.body.serverRuntimeAction?.binding.researchWorkflow,"readiness-preparation");
+ const readyDone=await driveRouted(readyTurn.id,v27,true);
+ assert.match((readyDone.result as {message:string}).message,/实证开工条件仍待逐项核实[^]*实际开始比较或配对/u);
+ const storedReadiness=await db.query("SELECT decision,metadata FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[readyTurn.id]);
+ assert.deepEqual(storedReadiness.rows.map(row=>row.decision.kind),["answer"]);
+ assert.equal(storedReadiness.rows[0].metadata.candidateMaterialPlan.kind,"candidate_material_plan");
+ assert.equal((await tasks.operations.listForRun(readyTurn.id)).length,0);
+
+ const absentPlan=await start(readinessQuestion,-2,undefined,v27);
+ const alteredAnswer=await start(readinessQuestion,-2,undefined,v27);
+ await db.query("UPDATE runtime_action_calls SET metadata=metadata - 'candidateMaterialPlan' WHERE session_id=$1",[absentPlan.id]);
+ await db.query("UPDATE runtime_action_calls SET decision=jsonb_set(decision,'{message}',to_jsonb($2::text)) WHERE session_id=$1",
+  [alteredAnswer.id,"原材料足够，立即开始实际配对。"]);
+ tasks.chat.release();
+ await waitForReleasedChatOwner(db);
+ await tasks.chat.acquire((id,body)=>v27.recoverPlanning(id,body));
+ for(const interrupted of [absentPlan,alteredAnswer]){
+  const blocked=await tasks.terminal(interrupted.id);
+  assert.equal((await tasks.chat.get(interrupted.id))?.status,"failed");
+  assert.equal(blocked?.code,"EXECUTOR_RESUME_BINDING_INVALID");
+ }
+
+
+ const observableTurn=await start(observableQuestion,undefined,undefined,v27);
+ const observable=await driveRouted(observableTurn.id,v27,true);
+ const observText=(observable.result as {message:string}).message;
+ assert.match(observText,/独立混合采样[^]*未观测部件细分/u);
+ assert.doesNotMatch(observText,/无纯样不适用/u);
+ const storedMethod=await db.query("SELECT input,decision FROM runtime_action_calls WHERE session_id=$1 ORDER BY phase",[observableTurn.id]);
+ assert.deepEqual(storedMethod.rows.map(row=>row.decision.kind),["check_linear_target","record_research_audit","answer"]);
+ assert.deepEqual(storedMethod.rows[1].input.researchCheck.result,{status:"identified",rank:2,value:"1",oneSolution:["1","2"]});
+ assert.equal(calls-beforeMethod,6);
+
 
 
 });

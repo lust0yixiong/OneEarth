@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readAuditedMethodSources,readMethodAuditFrame,renderAuditedMethod} from "./research-method-audit";
+import {readAuditedMethodSources,readMechanismReview,readMethodAuditFrame,renderAuditedMethod} from "./research-method-audit";
+import {readAdditionalAuditFrame} from "./research-applicability-audit";
 
 function intervention(relation:string,absent:string,present:string){
  return ["ONEEARTH_METHOD_AUDIT","TARGET: 区分处理影响与背景差异。","RELATION: "+relation,"CONDITION: 施加一次处理。",
@@ -33,4 +34,26 @@ test("bounded delivery cannot acquire free text or reuse a method ID from anothe
  assert.throws(()=>readAuditedMethodSources(tracked,"M1"),{code:"EXECUTOR_DECISION_INVALID"});
  assert.throws(()=>readAuditedMethodSources({...tracked,message:"整批直接放行"},"L1"),{code:"EXECUTOR_DECISION_INVALID"});
  assert.throws(()=>readAuditedMethodSources({...tracked,sources:[{ref:"W1",use:"整批直接放行"}]},"L1"),{code:"EXECUTOR_DECISION_INVALID"});
+});
+
+test("a mechanism correction changes conditional cases and leaves original evidence selection bound",()=>{
+ const audit=readAdditionalAuditFrame([
+  "ONEEARTH_MECHANISM_AUDIT","TARGET: 识别工件总值。","MEASURE: 总装后的尺寸。",
+  "CHOICE_1: 混合测量 || 仅有混合记录 || 先核记录 || 容差待核",
+  "CHOICE_2: 逐件测量 || 有逐件记录 || 分件读数 || 缺件待核",
+  "LIMITS: 原件待验证。","WORK: 读取原表。","DELIVERABLE: 具名原表清单。","READY_WHEN: 按部件核对单位。",
+ ].join("\n"),undefined,true);
+ const method=audit?.brief.method;
+ assert.ok(method?.kind==="mechanism_applicability");
+ const replacement=method.cases.map(row=>({...row,mechanism:row.mechanism+"并说明识别范围"}));
+ const base={kind:"audited_method",ref:"M1",sources:[]};
+ const corrected=readMechanismReview({...base,mechanismCases:replacement},method,true);
+ assert.deepEqual(corrected.sourceSelection,base);
+ assert.deepEqual(corrected.method,{...method,cases:replacement});
+ assert.throws(()=>readMechanismReview({...base,mechanismCases:replacement},method,false),{code:"EXECUTOR_DECISION_INVALID"});
+ assert.throws(()=>readMechanismReview(base,method,true),{code:"EXECUTOR_DECISION_INVALID"});
+ assert.throws(()=>readMechanismReview({...base,mechanismCases:method.cases},method,true),{code:"EXECUTOR_DECISION_INVALID"});
+
+ assert.throws(()=>readMechanismReview({...base,mechanismCases:[{...replacement[0],status:"verified"},replacement[1]]},method,true),
+  {code:"EXECUTOR_DECISION_INVALID"});
 });

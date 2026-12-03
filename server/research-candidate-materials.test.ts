@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readCandidateMaterialPlan} from "./research-candidate-materials";
+import {readCandidateMaterialPlan,readReadinessPreparationPlan} from "./research-candidate-materials";
 import {matchDeliveredWorkPlan,matchesDeliveredPlanEvidence} from "./research-work-plan";
 import type {CatalogueFactEntry,CatalogueFacts} from "./runtime-catalogue-facts";
 
@@ -23,6 +23,15 @@ const replay={
 const documents=facts([entry(1,{reportedYears:[2020,2022],catalogueYears:[2019,null],
  reportedUtcWindow:[Date.UTC(2020,0,1),Date.UTC(2023,0,1)]}),
  entry(2,{title:"Surface wear estimates",resourceType:"Derived estimates",catalogueVersion:"Model R2"})]);
+const contextual={contextualItems:true};
+const wearAssessment={anchor:{field:"title",quote:"wear estimates"},
+ use:"把材料磨损估算作为工位级观测的交叉核验候选",
+ scope:"用北厂区同月记录核对工位温度与磨损口径，再汇总到同一生产线",
+ excludeWhen:"候选只给季度厂级总量，无法验证与工位观测的对应"};
+const inspectionAssessment={anchor:{field:"title",quote:"Inspection sheet"},
+ use:"核对工位检查记录是否是旧分析实际采用的矩阵输入",
+ scope:"同一北厂区、2022年、同一工位和检查批次",
+ excludeWhen:"核不到原运行的输入清单或原表没有工位标识"};
 
 test("candidate plans publish only catalogue values and preserve the original replay prerequisites",()=>{
  const result=readCandidateMaterialPlan(replay,documents);
@@ -110,4 +119,78 @@ test("twelve separately named entries retain their individual links and identity
  for(const row of entries.slice(0,12))assert.ok(result.message.includes(`[${row.title}](${row.sourceUrl})`));
  assert.ok(!result.message.includes("Inspection sheet 13"));
  assert.throws(()=>readCandidateMaterialPlan({...replay,items},facts(entries)),invalid);
+});
+
+test("an empty or negative receipt supports a missing-input plan and cannot authorize pairing",()=>{
+ const draft={kind:"candidate_material_plan",items:[],firstAction:{kind:"request-original",artifact:"comparison-records"},
+  analysis:{kind:"comparison",prerequisites:[]}};
+ const result=readReadinessPreparationPlan(draft,undefined);
+ assert.match(result.message,/当前可做[^]*登记缺件[^]*实证开工条件仍待逐项核实/u);
+ assert.match(result.researchWorkPlan?.gaps[0]??"",/分别取得两侧原始记录[^]*标识、时间、位置、相关层位/u);
+ assert.match(result.researchWorkPlan?.gaps[1]??"",/对齐规则及实际核对结果[^]*时空或层位容差/u);
+ assert.match(result.researchWorkPlan?.readyWhen??"",/逐项核实所有所需原始记录及对齐规则/u);
+ for(const injection of [
+  {...draft,readyWhen:"No field definition is enough to start the pair."},
+  {...draft,analysis:{...draft.analysis,ready:true}},
+  {...draft,firstAction:{...draft.firstAction,work:"Pair the records anyway"}},
+ ])assert.throws(()=>readReadinessPreparationPlan(injection,undefined),invalid);
+});
+
+test("a verified catalogue candidate gives an actionable entrance without satisfying the replay gate",()=>{
+ const readyCheck=readReadinessPreparationPlan({...replay,items:[item(1)]},documents);
+ assert.match(readyCheck.message,/\[Inspection sheet 1\]\(https:\/\/example\.org\/sheets\/1\)/u);
+ assert.match(readyCheck.message,/实证开工条件仍待逐项核实/u);
+ assert.match(readyCheck.researchWorkPlan?.readyWhen??"",/原矩阵和原设置[^]*才开始复算/u);
+ assert.equal(readyCheck.researchEvidence?.[0].level,"locator");
+ const legacy=readCandidateMaterialPlan({...replay,items:[item(1)]},documents);
+ assert.doesNotMatch(legacy.message,/实证开工条件仍待逐项核实/u);
+});
+
+test("contextual handoff visibly separates exact directory text, per-item applicability and both deliverables",()=>{
+ const draft={...replay,items:[
+  {...item(1),assessment:inspectionAssessment},
+  {...item(2,"derived-alternative"),assessment:wearAssessment},
+ ]};
+ const answer=readCandidateMaterialPlan(draft,documents,contextual);
+ assert.match(answer.message,/\[Inspection sheet 1\][^]*目录摘录　题名「Inspection sheet」[^]*候选用途与核验（待验证）[^]*北厂区、2022年、同一工位/u);
+ assert.match(answer.message,/\[Surface wear estimates\][^]*目录摘录　题名「wear estimates」[^]*候选用途与核验（待验证）[^]*同一生产线[^]*季度厂级总量/u);
+ assert.match(answer.researchWorkPlan?.deliverable??"",/逐项来源台账[^]*所选 2 项候选[^]*可比范围[^]*样本 × 变量矩阵、原始设置和运行记录/u);
+ assert.deepEqual(answer.researchEvidence?.map(evidence=>evidence.level),["locator","locator"]);
+ assert.equal(matchesDeliveredPlanEvidence(answer.message,answer.message),true);
+ const comparison=readCandidateMaterialPlan({...draft,analysis:{kind:"comparison",prerequisites:[]}},documents,contextual);
+ assert.match(comparison.researchWorkPlan?.deliverable??"",/逐项来源台账[^]*比较各侧实际记录和对齐核验说明[^]*复算原分析[^]*样本 × 变量矩阵、原始设置/u);
+ assert.throws(()=>readCandidateMaterialPlan(draft,documents),invalid);
+ assert.doesNotMatch(readCandidateMaterialPlan(replay,documents).message,/候选用途与核验|逐项来源台账/u);
+});
+
+test("contextual witnesses cannot borrow text from another row, field, or variant or inject a source link",()=>{
+ const decide=(assessment:unknown)=>readCandidateMaterialPlan({...replay,items:[{...item(1),assessment}]},documents,contextual);
+ assert.throws(()=>decide(undefined),invalid);
+ assert.throws(()=>decide({...inspectionAssessment,anchor:{field:"title",quote:"wear estimates"}}),invalid);
+ assert.throws(()=>decide({...inspectionAssessment,anchor:{field:"source",quote:"Inspection sheet"}}),invalid);
+ assert.throws(()=>decide({...inspectionAssessment,scope:"请用 https://fake.example 作为真实来源"}),invalid);
+ const variants=facts([entry(1,{title:undefined,variants:[
+  {title:"Old yard inventory"},{title:"Current yard inventory"},
+ ]})]);
+ const choose=(variant:number)=>readCandidateMaterialPlan({...replay,items:[{...item(1),assessment:{...inspectionAssessment,
+  anchor:{field:"title",quote:"Current yard",variant}}}]},variants,contextual);
+ assert.match(choose(2).message,/第 2 条目录记录的题名「Current yard」/u);
+ assert.throws(()=>choose(1),invalid);
+ assert.throws(()=>choose(3),invalid);
+ const onlyLocator=readCandidateMaterialPlan({...replay,items:[item(1)]},facts([entry(1,{
+  title:undefined,source:undefined,catalogueVersion:undefined,resourceType:undefined,
+ })]),contextual);
+ assert.match(onlyLocator.message,/暂无可绑定的目录字段/u);
+});
+
+test("V27 assesses paired holdout assignment stability without reference labels and leaves the legacy text pinned",()=>{
+ const draft={...replay,items:[{...item(1),assessment:inspectionAssessment}],
+  holdout:{unit:"spatial-block",criterion:"group-agreement",checks:[]}};
+ const answer=readCandidateMaterialPlan(draft,documents,contextual);
+ assert.match(answer.message,/只用训练样本[^]*相同的留出对象 ID[^]*基线和扰动方案[^]*交叉表或计算 ARI/u);
+ assert.match(answer.message,/稳定性。有适用且同尺度的独立参考标签时，另评外部准确性/u);
+ assert.doesNotMatch(answer.message,/没有既定分组时，报告可归属比例和各组在留出范围的分布/u);
+ const legacy=readCandidateMaterialPlan({...draft,items:[item(1)]},documents);
+ assert.match(legacy.message,/没有既定分组时，报告可归属比例和各组在留出范围的分布/u);
+ assert.doesNotMatch(legacy.message,/相同的留出对象 ID[^]*基线和扰动方案/u);
 });

@@ -37,6 +37,7 @@ type AnswerReaders={
  allowResearchChecks?:boolean;
  allowFactorTransform?:boolean;
  allowFactorDelivery?:boolean;
+ allowLinearTarget?:boolean;
  allowResearchSummary?:boolean;
  allowResearchUpdate?:boolean;
  allowAnchorOnlyResearchUpdate?:boolean;
@@ -51,15 +52,15 @@ export function readRetainedFindings(value:unknown,allowedIds:ReadonlySet<string
  return value;
 }
 export function readRuntimeActionDecision(raw:string,allowReceiptRead=false,allowExtendedActions=false,{
- allowResearchChecks=false,allowFactorTransform=false,allowFactorDelivery=false,allowResearchSummary=false,allowResearchUpdate=false,allowAnchorOnlyResearchUpdate=false,retainedFindingIds,readAnswerEvidence,readHandoff,
+ allowResearchChecks=false,allowFactorTransform=false,allowFactorDelivery=false,allowLinearTarget=false,allowResearchSummary=false,allowResearchUpdate=false,allowAnchorOnlyResearchUpdate=false,retainedFindingIds,readAnswerEvidence,readHandoff,
 }:AnswerReaders={}):RuntimeActionDecision{
  let parsed;
  try{parsed=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/giu,""));}
  catch{invalidDecision("invalid-json");}
  if(parsed?.kind==="handoff"&&readHandoff)return readHandoff(parsed);
- if(parsed?.kind==="read_research_history"||parsed?.kind==="calculate_example"||parsed?.kind==="check_factor_transform"){
+ if(parsed?.kind==="read_research_history"||parsed?.kind==="calculate_example"||parsed?.kind==="check_factor_transform"||parsed?.kind==="check_linear_target"){
   if(!allowResearchChecks||parsed.kind==="check_factor_transform"&&!allowFactorTransform)invalidDecision("unsupported-capability");
-  const check=parseResearchCheck(parsed,allowFactorTransform,allowFactorDelivery);
+  const check=parseResearchCheck(parsed,allowFactorTransform,allowFactorDelivery,allowLinearTarget);
   if(!check)invalidDecision("invalid-shape","operation-action");
   return check;
  }

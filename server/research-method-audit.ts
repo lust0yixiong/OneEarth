@@ -1,5 +1,6 @@
+import {isDeepStrictEqual} from "node:util";
 import {invalidResearchEvidence,researchDecisionObject,researchDecisionText} from "./research-handoff-evidence";
-import {renderAdditionalMethod,type AdditionalAuditMethod} from "./research-applicability-audit";
+import {isMechanismCaseSet,renderAdditionalMethod,type AdditionalAuditMethod} from "./research-applicability-audit";
 
 const frameMarker="ONEEARTH_METHOD_AUDIT";
 const fields=["TARGET","RELATION","CONDITION","OBJECT","MEASURE","FIXED","CASE_1","CASE_2","LIMITS","WORK","DELIVERABLE","READY_WHEN"] as const;
@@ -108,6 +109,16 @@ export function readAuditedMethodSources(value:unknown,ref:"M1"|"L1",matchesProd
    hasWitness?"核对原记录中实际可核的字段或节选。":"定位原件并核对争议条件。",
    ...(hasWitness?{witness:row.witness}:{}),...(document?{document:row.document}:{})};
  });
+}
+
+export function readMechanismReview(value:unknown,method:Extract<AdditionalAuditMethod,{kind:"mechanism_applicability"}>,revised:boolean){
+ if(!researchDecisionObject(value))invalidResearchEvidence();
+ const {mechanismCases,...sourceSelection}=value;
+ if(!revised&&!Object.hasOwn(value,"mechanismCases"))return {sourceSelection,method};
+ if(!revised||!method.hypotheses||!isMechanismCaseSet(mechanismCases)||isDeepStrictEqual(mechanismCases,method.cases))invalidResearchEvidence();
+ // Only the conditional hypotheses may be revised. The target, source
+ // authority and workflow prerequisites remain bound to their original records.
+ return {sourceSelection,method:{...method,cases:mechanismCases}};
 }
 
 export const methodAuditInstructions=`

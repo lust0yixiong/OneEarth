@@ -16,14 +16,17 @@ function compactCase(value:unknown):value is MechanismCase{
  return researchDecisionObject(value)&&Object.keys(value).length===4&&
   text(value.object)&&text(value.usableWhen)&&text(value.mechanism)&&text(value.failsWhen);
 }
+export function isMechanismCaseSet(value:unknown):value is MechanismCase[]{
+ return Array.isArray(value)&&(value.length===2||value.length===3)&&value.every(compactCase)&&
+  new Set(value.map(row=>row.object)).size===value.length;
+}
 function actionPlan(value:unknown):value is ActionPlan{
  return researchDecisionObject(value)&&Object.keys(value).length===3&&text(value.work)&&text(value.deliverable)&&text(value.readyWhen);
 }
 export function isAdditionalAuditMethod(value:unknown):value is AdditionalAuditMethod{
  if(!researchDecisionObject(value)||!text(value.measure)||!actionPlan(value.plan))return false;
  if(value.kind==="mechanism_applicability")
-  return Object.keys(value).length===(value.hypotheses===true?5:4)&&Array.isArray(value.cases)&&(value.cases.length===2||value.cases.length===3)&&value.cases.every(compactCase)&&
-   new Set(value.cases.map(row=>row.object)).size===value.cases.length;
+  return Object.keys(value).length===(value.hypotheses===true?5:4)&&isMechanismCaseSet(value.cases);
  if(value.kind!=="factor_attribution"||!researchDecisionObject(value.report))return false;
  if(Object.hasOwn(value,"comparisonTarget")?!factorComparisonTargets.some(target=>target===value.comparisonTarget)||Object.keys(value).length!==5:
   Object.keys(value).length!==4)return false;

@@ -1,7 +1,8 @@
+import {linearTargetCheckInstructions} from "./runtime-research-check";
 import {readBoundCataloguePriorInput} from "./runtime-catalogue-facts";
 import {modelSafeText} from "./model-context-safety";
 import {isDeepStrictEqual} from "node:util";
-import {supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsDocumentEvidence,supportsEvidenceBounds,supportsFactorCheck,supportsFactorResult,supportsResearchReview} from "./research-summary";
+import {supportsAuditedResearchMethod,supportsBlindResearchAudit,supportsCompactResearchHandoff,supportsDocumentEvidence,supportsEvidenceBounds,supportsFactorCheck,supportsFactorResult,supportsResearchReview,supportsScientificMethodChecks} from "./research-summary";
 import {routedFactorEvidenceInstructions,routedFactorInstructions} from "./research-workflow-route";
 import {boundedFactorAuditFrameInstructions,factorAuditFrameInstructions,factorCheckInstructions,readFactorTransform,runFactorTransform} from "./research-factor-check";
 import {boundedMechanismAuditInstructions,isAdditionalAuditMethod,mechanismAuditInstructions,readAdditionalAuditFrame,type AdditionalAuditMethod} from "./research-applicability-audit";
@@ -78,7 +79,7 @@ export function canAcquireAfterFactorCheck(input:RuntimeActionAdapterInput){
  return !!source&&!input.prior.some(row=>row.phase>source.phase&&row.ready===true&&row.decision?.kind==="operations"&&readBoundCataloguePriorInput(input,row));
 }
 
-const auditReadKinds=["read_receipts","read_research_history","calculate_example","check_factor_transform"];
+const auditReadKinds=["read_receipts","read_research_history","calculate_example","check_factor_transform","check_linear_target"];
 export function isResearchAuditRead(kind:unknown){
  return typeof kind==="string"&&auditReadKinds.includes(kind);
 }
@@ -93,6 +94,11 @@ export function ordinaryResearchAuditReadsRemaining(input:RuntimeActionAdapterIn
  const remaining=researchAuditReadsRemaining(input);
  const mustReserve=input.binding.researchWorkflow==="factor-transform-required"&&!boundFactorCheck(input);
  return Math.max(0,remaining-(mustReserve?1:0));
+}
+export function canCheckLinearTarget(input:RuntimeActionAdapterInput){
+ return supportsScientificMethodChecks(input.binding.adapter.revision)&&researchReviewStage(input)==="audit"&&
+  input.binding.researchWorkflow===undefined&&ordinaryResearchAuditReadsRemaining(input)>0&&
+  !input.prior.some(row=>row.ready===true&&row.decision?.kind==="check_linear_target"&&readBoundCataloguePriorInput(input,row));
 }
 function objectWithKeys(value:unknown,keys:string[]):value is Record<string,unknown>{
  return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
@@ -227,6 +233,11 @@ const checkedMethodFinalInstructions=(ref:"M1"|"L1",documents=false)=>`
 {"kind":"reviewed_answer","review":{"method":"limited","evidence":"not_applicable","context":"supported","action":"supported","check":"原方法项及回执边界已逐一对照"},"answer":{"kind":"audited_method","ref":"${ref}","sources":[]}}
 sources 最多 6 项，${documents?"每项提供 ref，并按下述来源规则填写见证。":"字段只有 ref 和可选 witness。"}ref 取当前 researchEvidence。缺 witness 的来源只作定位。网页或 PDF 的实读给原回执存在的 {quote,locator?}，观测给 {field}，运行时绑定实际值。仅选在本题具体对象、版本、介质和日期范围内的记录。有合格子集时逐条选入，缺资料用空数组。review 的字段与原四项相同，check 不超过 640 UTF-8 字节。
 `;
+const scientificScopeInstructions="\n核对研究对象、观测所代表的量和真正要推断的量。若先汇总、混合、插值或平均，同一观测可能对应多种更细的真实状态。说明能识别哪一部分，以及会区分其余状态的新增观测。做跨来源比较时分别保留两侧身份、版本和回执。源内编号或版本标签可不同，跨源关系用有依据的对象映射、同口径目标量、时空及层位条件核验。有多个候选或缺少依据时交付歧义或缺件；只有版本不同或领域名称不同不能推出不可配。";
+const mechanismReviewCorrectionInstructions=`
+通用机制需要独立复核。先分别核对观测直接代表的层或对象、用户真正关心的目标量、以及两者之间的附加假设。试构造两种前提，一种只有混合或聚合观测但仍能识别某个目标，另一种给出相同观测但更细目标不同。可以用适用于当前问题的等价反例。不要把只有直测才能识别当作预设，也不要把能恢复一个量当作能恢复所有细分值。
+核查发现方法错误时，review.method 用 revised，必须在 answer 中用 mechanismCases 重新提交完整的 2 至 3 个通用条件案例。每项恰为 {object,usableWhen,mechanism,failsWhen}，每项具体对应目标量、可识别条件与失效情形。可引用已核数学示例作条件推理。适用性未决时按条件表达，不能从例设推出具体产品实现、观测能力、阈值或精度。资料和前提仍由原回执限定。
+`;
 const versionedProductFinalInstructions=`
 涉及具体产品或版本自身的算法、阈值、误差方向或精度时，只可选择同一产品名称、同一版本的实际原件见证。sources 中用 {ref,product:{title,version},witness}，title 和 version 精确取自该条 researchEvidence，witness 要确实包含拟展示的原文或实测字段。只有定位线索、同名异版本、其它产品的机制或无确切见证时，省略这个产品项。通用机制仍作为条件性判断交付。运行时只装配原文原值和原版本，不能在字段中补写产品自己没有给出的结论。
 `;
@@ -253,7 +264,7 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
  const sealed=boundMethodAudit(input);
  let stageInstructions;
  if(stage==="review")stageInstructions=(sealed?checkedMethodFinalInstructions(sealed.brief.method.kind==="limited_delivery"?"L1":"M1",documents)+
-  (bounded&&!documents?versionedProductFinalInstructions:""):
+  (bounded&&!documents?versionedProductFinalInstructions:"")+(supportsScientificMethodChecks(revision)&&sealed.brief.method.kind==="mechanism_applicability"?mechanismReviewCorrectionInstructions:""):
   blindFinalReviewInstructions+handoffInstructions+finalResearchStateInstructions)+(documents?documentEvidenceInstructions:"");
  else if(auditedMethod){
   if(boundFactorCheck(input)){
@@ -275,7 +286,8 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
  const quota=stage==="audit"&&input.binding.researchWorkflow==="factor-transform-required"&&!boundFactorCheck(input)?
   `当前普通核对额度为 ${ordinaryRemaining} 次；另保留 1 次给本轮必需的单因素核对。\n`:
   `当前共余 ${remaining} 次核对读取或核算。\n`;
- return correction+stageInstructions+quota+reads;
+ const scope=stage==="audit"&&supportsScientificMethodChecks(revision)?scientificScopeInstructions:"";
+ return correction+stageInstructions+scope+quota+reads+(canCheckLinearTarget(input)?linearTargetCheckInstructions:"");
 }
 
 export const finalReviewInstructions=`

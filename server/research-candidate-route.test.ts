@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {requestsCandidateMaterialPlan,validateCandidatePlanRequest} from "./research-candidate-route";
+import {emptyFilters} from "../src/domain/spatial";
+import type {RuntimeTurnInput} from "./runtime-turn-handoff";
+import {canPrepareReadinessFromCatalogue,requestsCandidateMaterialPlan,requestsReadinessPreparation,validateCandidatePlanRequest} from "./research-candidate-route";
 
 test("the catalogue-only workflow starts on source choices, comparisons and handoffs",()=>{
  for(const question of [
@@ -39,4 +41,30 @@ test("an explicit holdout stays in the plan with the originally requested unit a
  assert.throws(()=>validateCandidatePlanRequest(question,{holdout:{unit:"time-window",criterion:"rank-stability"}}));
  assert.doesNotThrow(()=>validateCandidatePlanRequest(question,{holdout:{unit:"time-window",criterion:"prediction-error"}}));
  assert.doesNotThrow(()=>validateCandidatePlanRequest("请给材料清单，暂不用设计留出检验。",{}));
+});
+
+test("readiness uses preparation when the current evidence must support a go-ahead",()=>{
+ assert.equal(requestsReadinessPreparation("用现有材料给一个开工判断，还缺哪些原记录？"),true);
+ assert.equal(requestsReadinessPreparation("现在的数据是否足以开始配对？"),true);
+ assert.equal(requestsReadinessPreparation("Are we ready to compare using the two available records?"),true);
+ assert.equal(requestsReadinessPreparation("请把‘开工判断’翻译成英语。"),false);
+ assert.equal(requestsReadinessPreparation("请给开工判断，然后直接计算两组真实数据的误差。"),false);
+ assert.equal(requestsReadinessPreparation("怎样做配对比较？"),false);
+});
+
+test("the preparation path preserves mixed scientific requests and supplied quantitative records",()=>{
+ const query="按现在的证据给我一个开工判断。请列可先用的材料、还需补查的关键项，以及暂时不能支持的那部分比较。";
+ assert.equal(requestsReadinessPreparation(query),true);
+ assert.equal(requestsReadinessPreparation("请给开工判断，并逐项分析两种仪器为何给出相反结果。"),false);
+ assert.equal(requestsReadinessPreparation("Are we ready to compare the records, and why do both methods give opposite results?"),false);
+ const body:RuntimeTurnInput={query,conversationId:"fixture",turnId:"fixture",history:[],config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},
+  context:{filters:emptyFilters(),selection:null,caseId:null,citation:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"fixture"}}};
+ assert.equal(canPrepareReadinessFromCatalogue(body),true);
+ for(const text of ["甲批检 120 页，6 页有错。乙批检 100 页，3 页有错。",
+  "甲批实检120页，差错6页。乙批实检100页，差错3页。",
+  "甲批实检一百二十页，差错六页。乙批实检一百页，差错三页。"])
+  assert.equal(canPrepareReadinessFromCatalogue({...body,serverExecutorInput:{researchRevision:0,materials:[],
+   history:[{role:"user",text}]}}),false,text);
+ assert.equal(canPrepareReadinessFromCatalogue({...body,serverExecutorInput:{researchRevision:0,materials:[],
+  history:[{role:"user",text:"目前还没凑到两份，先以已有资料为一侧。"}]}}),true);
 });
