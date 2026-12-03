@@ -188,3 +188,148 @@ test("daily evidence can occur in a full first sentence or in a separately marke
  assert.match(answer,/可见节选「It provides gridded daily estimates/u);
  assert.match(answer,/完整时间定义待核/u);
 });
+
+test("a wide source table catches named clock facts outside temporal headers and preserves unrelated cells",()=>{
+ const original=terminal([
+  "| 条目 | 可见资料 | 范围及应用限制 |",
+  "| --- | --- | --- |",
+  "| `example:101`…`103` | 各自写“每日 07:00 过境”；目录版次仍待原文确认 | 同区域，不能作实测验证 |",
+ ].join("\n"));
+ const answer=groundCatalogueTimeDelivery(original,standard);
+ const [table,quotes]=answer.split("### 逐条目录时间依据");
+ assert.match(table,/example:101.*目录版次仍待原文确认/u);
+ assert.match(table,/同区域，不能作实测验证/u);
+ assert.doesNotMatch(table,/07:00|各自写/u);
+ assert.match(quotes,/example:101/u);
+ assert.match(quotes,/example:102/u);
+ assert.match(quotes,/example:103[\s\S]*The overpass occurs at 07:00 UTC/u);
+ assert.equal(quotes.match(/07:00/gu)?.length,1);
+});
+
+test("a parenthesized series owns the shared claim even when its source list contains semicolons",()=>{
+ const original=terminal("- 三件材料（example:101 左端（甲；校验）；102 中间；103 右端）：均为 07:00 过境（见〔3〕）。不能视作逐站采样。");
+ const answer=groundCatalogueTimeDelivery(original,standard);
+ const [line,quotes]=answer.split("### 逐条目录时间依据");
+ assert.match(line,/101 左端（甲；校验）；102 中间；103 右端/u);
+ assert.match(line,/不能视作逐站采样/u);
+ assert.doesNotMatch(line,/07:00|均为/u);
+ assert.match(quotes,/example:101/u);
+ assert.match(quotes,/example:102/u);
+ assert.match(quotes,/example:103/u);
+ assert.equal(quotes.match(/07:00/gu)?.length,1);
+});
+
+test("a shared follow-on sentence uses the preceding list but exchanges no facts between its members",()=>{
+ const original=terminal([
+  "- 西侧资料〔3〕，用于说明入口。","- 北侧资料〔1〕，无需直接配对。","- 南侧资料〔2〕，用于比例核验。","",
+  "These each pass at 07:00.", "",
+  "## Operational planning","","For example, run the experiment at 09:00 and use the same input.",
+ ].join("\n"));
+ const answer=groundCatalogueTimeDelivery(original,standard);
+ const [prose,quotes]=answer.split("### 逐条目录时间依据");
+ assert.match(prose,/用于说明入口[\s\S]*无需直接配对[\s\S]*用于比例核验/u);
+ assert.doesNotMatch(prose,/These each|07:00/u);
+ assert.match(prose,/run the experiment at 09:00/u);
+ assert.match(quotes,/example:101/u);
+ assert.match(quotes,/example:102/u);
+ assert.match(quotes,/example:103/u);
+ assert.equal(quotes.match(/07:00/gu)?.length,1);
+});
+
+test("a source-bound soft continuation and an independently cited original reading can coexist",()=>{
+ const web:AnswerReference={kind:"web",title:"Fixed original record",url:"https://example.org/fixed-original"};
+ const original=terminal("目录甲（example:101）和目录乙（example:102）\n均在 03:30 过境；原文测得 04:50〔4〕。\n\n可按条件检验误差。",[[alpha,beta,gamma]],[reference(alpha),reference(beta),reference(gamma),web]);
+ original.answerReferenceFacts=[{sourceRunId:first,sourceTurnId:second,number:4,citationNumber:4,reference:web,
+  savedSource:{title:web.title,url:web.url,snippet:"",stage:"page-excerpt",pageExcerpt:"The original measurement started at 04:50."}}];
+ const answer=groundCatalogueTimeDelivery(original,standard);
+ assert.match(answer,/原文测得 04:50〔4〕/u);
+ assert.match(answer,/可按条件检验误差/u);
+ assert.doesNotMatch(answer,/03:30/u);
+ assert.match(answer,/北|North inventory/u);
+ assert.match(answer,/南|South inventory/u);
+});
+
+test("a literal catalogue name and an explicitly proposed method time remain unchanged",()=>{
+ const named={...alpha,title:"Trial archives 05:00 edition"};
+ const given=terminal([
+  "| 条目 | 选择理由 |","| --- | --- |","| Trial archives 05:00 edition〔1〕 | 可用来检查展示版次 |","",
+  "例如，可在 09:00 重跑针对〔1〕的提取实验，再确认复算结果。",
+ ].join("\n"),[[named,beta]]);
+ assert.equal(groundCatalogueTimeDelivery(given,standard),given.message);
+});
+
+test("ordinary Chat source context covers recording durations in all three shared text shapes",()=>{
+ const warm={...alpha,catalogue:{...alpha.catalogue!,description:"The catalogue states a nominal recording period of 17 hours."}};
+ const cool={...beta,catalogue:{...beta.catalogue!,description:"目录未给出标称记录周期。"}};
+ const answer=terminal([
+  "| 描述 | 可比较性 |","| --- | --- |",
+  "| 第一和第二点〔1〕〔2〕的标称记录周期均为 17 小时 | 可以直接比较 |",
+  "",
+  "这些资料（暖端〔1〕；冷端〔2〕）都以 17 小时记录一次。",
+  "",
+  "- 分组 A：暖端〔1〕。",
+  "- 分组 B：冷端〔2〕。",
+  "- 上一组均以 17 小时记录一次。",
+  "",
+  "原仪器记录共 4 条，单位 Pa。演练按 3 组，每组重复 7 次。",
+ ].join("\n"),[[warm,cool],[warm,cool]]);
+ const refs=new Map([...standard,[3,binding(warm,second)],[4,binding(cool,second)]]);
+ const output=groundCatalogueTimeDelivery(answer,refs);
+ const [prose,quotes]=output.split("### 逐条目录时间依据");
+ assert.doesNotMatch(prose,/17 小时|可以直接比较/u);
+ assert.match(prose,/待核各条时间口径后再比较/u);
+ assert.match(prose,/共 4 条，单位 Pa。演练按 3 组，每组重复 7 次/u);
+ assert.match(quotes,/example:101，版本 a1）〔1〕[\s\S]*nominal recording period of 17 hours/u);
+ assert.match(quotes,/example:102，版本 b1）〔2〕[\s\S]*目录未给出标称记录周期/u);
+ assert.doesNotMatch(quotes,/〔3〕|〔4〕/u);
+});
+
+test("a field summary cannot turn output intervals or scene duration into measured sampling",()=>{
+ const given=terminal([
+  "| 字段 | 现有来源中是否明写 | 附注 |","| --- | --- | --- |",
+  "| 实测采样 | 部分已核 | 少量目录写了实测采样率（6 h、15 min）〔1〕 |",
+  "| 仪器位置 | 未载 | 3 条没有明说安装位置 |",
+ ].join("\n"));
+ const [prose,quotes]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.match(prose,/实测采样 \| 待逐条核对/u);
+ assert.doesNotMatch(prose,/部分已核|6 h|15 min/u);
+ assert.match(prose,/仪器位置 \| 未载 \| 3 条没有明说安装位置/u);
+ assert.match(quotes,/产品产出或合成，原句「Results are available at 6 hour intervals/u);
+ assert.match(quotes,/文件或场景时长，原句「Files contain 15 minutes of data/u);
+});
+
+test("time inheritance is checked across rows, columns and prose while unrelated shorthand stays",()=>{
+ const given=terminal([
+  "| 来源 | 该数值的物理含义 | 来源原句所述 | 处理 |","| --- | --- | --- | --- |",
+  "| 原条目〔3〕 | 这是观测采样时刻 | 07:00 过境 | 不纳入模型训练 |",
+  "| 另一条〔2〕 | 同上 | 同上所列时刻 | 同上处理 |",
+  "",
+  "- 合并条目（北端〔1〕；西端〔3〕）的周期为 07:00。**这是共同过境时刻，不是实地观测。**",
+  "",
+  "- 日志字段同上，保留原单位。",
+ ].join("\n"));
+ const [prose,quotes]=groundCatalogueTimeDelivery(given,standard).split("### 逐条目录时间依据");
+ assert.doesNotMatch(prose,/这是观测采样时刻|这是共同过境时刻|同上所列时刻|07:00/u);
+ assert.match(prose,/不是实地观测/u);
+ assert.match(prose,/同上处理|日志字段同上/u);
+ assert.match(quotes,/example:102[\s\S]*A daily composite/u);
+ assert.equal(quotes.match(/07:00/gu)?.length,1);
+});
+
+test("a missing-field column keeps a separately cited primary reading and stays free of an empty appendix",()=>{
+ const web:AnswerReference={kind:"web",title:"Actual reference",url:"https://example.org/raw-log"};
+ const given=terminal("| 来源 | 还需补充 |\n| --- | --- |\n| North inventory〔1〕 | 欠缺次日原件，绝对时间已核 09:23 UTC〔2〕。 |",
+  [[alpha]],[reference(alpha),web]);
+ given.answerReferenceFacts=[{sourceRunId:first,sourceTurnId:second,number:2,citationNumber:2,reference:web,
+  savedSource:{title:web.title,url:web.url,snippet:"",stage:"page-excerpt",pageExcerpt:"The primary log records 09:23 UTC."}}];
+ assert.equal(groundCatalogueTimeDelivery(given,new Map([[1,binding(alpha)]])),given.message);
+});
+
+test("a turn with no bound receipt may state an evidence gap but cannot supply an attributed time",()=>{
+ const given={message:"目录明写仪器每 11 小时记录一次〔1〕。\n\n建议每 5 小时运行复核。"};
+ const [prose,quotes]=groundCatalogueTimeDelivery(given).split("### 逐条目录时间依据");
+ assert.match(prose,/建议每 5 小时运行复核/u);
+ assert.doesNotMatch(prose,/11 小时/u);
+ assert.match(quotes,/缺少能逐条核对的来源绑定，待核/u);
+ assert.equal(groundCatalogueTimeDelivery({message:"建议每 5 小时运行复核。"}),"建议每 5 小时运行复核。");
+});

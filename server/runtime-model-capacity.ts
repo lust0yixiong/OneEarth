@@ -2,7 +2,7 @@ import {hostname} from "node:os";
 import {randomUUID} from "node:crypto";
 import type {Pool} from "pg";
 import {productDatabase} from "./product-database";
-import {reserveRuntimeModelRequest,runtimeModelBudgetSchema,type ModelRequestKind} from "./runtime-model-budget";
+import {reserveRuntimeModelRequest,runtimeModelBudgetSchema,type DirectActionPhase,type ModelRequestKind} from "./runtime-model-budget";
 
 export const runtimeLeaseMs=15000;
 export class ModelCapacityUnavailable extends Error {constructor(){super("模型执行容量暂满；本次没有启动模型请求。");}}
@@ -29,8 +29,8 @@ export async function createRuntimeModelCapacity(pool:Pick<Pool,"query"|"connect
    if(!slot)throw new ModelCapacityUnavailable();
    await client.query("UPDATE runtime_model_slots SET owner=$2,role=$3,task_id=$4,lease_until=(extract(epoch FROM clock_timestamp())*1000)::bigint+$5,owner_host=$6,owner_pid=$7,child_pid=NULL WHERE slot=$1",[slot.slot,owner,role,taskId??null,runtimeLeaseMs,hostname(),process.pid]);
    await client.query("COMMIT");
-   return {async reserveRequest(body:Buffer,kind:ModelRequestKind){
-     if(taskId)return reserveRuntimeModelRequest(pool,taskId,body,kind,{slot:slot.slot,owner});
+   return {async reserveRequest(body:Buffer,kind:ModelRequestKind,action?:DirectActionPhase){
+     if(taskId)return reserveRuntimeModelRequest(pool,taskId,body,kind,{slot:slot.slot,owner},action);
     },async attachProcess(pid:number){
      if(!Number.isSafeInteger(pid)||pid<=0||!(await pool.query("UPDATE runtime_model_slots SET child_pid=$3 WHERE slot=$1 AND owner=$2 AND lease_until>(extract(epoch FROM clock_timestamp())*1000)::bigint",[slot.slot,owner,pid])).rowCount)throw new ModelCapacityUnavailable();
     },async renew(){return !!(await pool.query(`UPDATE runtime_model_slots SET lease_until=(extract(epoch FROM clock_timestamp())*1000)::bigint+$3

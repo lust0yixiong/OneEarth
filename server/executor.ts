@@ -14,7 +14,7 @@ import https from "node:https";
 import {providerReasoningRelay,publicFlashResponses} from "./provider-reasoning-relay";
 import {isolateProviderCli} from "./provider-cli-isolation";
 import {runtimeModelCapacity,runtimeLeaseMs,ModelCapacityUnavailable} from "./runtime-model-capacity";
-import {assertRuntimeModelRequestSize,type ReserveModelRequest} from "./runtime-model-budget";
+import {assertRuntimeModelRequestSize,type DirectActionPhase,type ReserveModelRequest} from "./runtime-model-budget";
 import {modelExecutionContext} from "./model-execution-context";
 import {authorizedFlashApi,runFlashApi} from "./flash-api";
 import type {ProviderReasoningSink} from "./provider-reasoning";
@@ -24,6 +24,7 @@ export interface ExecutorOptions {
   publicText?:{onDelta:(delta:string)=>void};
   singleRequest?:boolean;
   directFlash?:boolean;
+  directActionPhase?:DirectActionPhase;
   directModel?:RuntimeModel;
   webSearch?: true;
   outputSchema?: Record<string, unknown>;
@@ -72,7 +73,7 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
   const reserveRequest:ReserveModelRequest|undefined=execution?.taskId?async (body,kind)=>{
     signal.throwIfAborted();
     assertRuntimeModelRequestSize(body.length);
-    const reservation=await resource?.reserveRequest(body,kind);
+    const reservation=await resource?.reserveRequest(body,kind,kind==="responses-api"?options?.directActionPhase:undefined);
     // Direct Responses owns the post-reservation abort witness in its ledger.
     if(kind!=="responses-api")signal.throwIfAborted();
     return reservation;

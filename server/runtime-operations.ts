@@ -2,10 +2,10 @@ import {createHash, randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {Pool, PoolClient} from "pg";
 import {runtimeTaskLease} from "./runtime-task-lease";
-import {bindRuntimeModelBudgetOwner,runtimeModelBudgetOwnersSchema} from "./runtime-model-budget";
+import {bindRuntimeModelBudgetOwner} from "./runtime-model-budget";
 import {TaskConflict, taskIdPattern, type Payload, type TaskStatus} from "./task-store";
 
-export const runtimeOperationsSchema = runtimeModelBudgetOwnersSchema+`
+export const runtimeOperationsSchema = `
   ALTER TABLE runtime_tasks ADD COLUMN IF NOT EXISTS task_type text NOT NULL DEFAULT 'run'
     CHECK (task_type IN ('run', 'operation'));
   CREATE TABLE IF NOT EXISTS runtime_operations (

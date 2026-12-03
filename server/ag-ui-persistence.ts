@@ -24,6 +24,7 @@ import {modelSafeValue} from "./model-context-safety";
 import {readWorkspaceDiscoveryResult,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {WorkspaceActionEffect,WorkspaceEffectCommand} from "../src/domain/workspace-action-effect";
 import {runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
+import {modelHttpRejectionCode,modelHttpRejectionMessage,rejectedModelHttpStatus} from "./model-request-delivery";
 
 export type AgUiAdmission={threadId:string;turnId:string;fingerprint:string;resume?:AgUiResume;workspaceTool?:boolean;workspaceReplies?:AgUiWorkspaceReply[];pendingWorkspaceToolCallIds?:string[];previousTaskId?:string};
 export const agUiSchema=`
@@ -225,8 +226,10 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
   if(run.message_open)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_END",messageId:id});
   const decisionIssue=payload.code==="EXECUTOR_DECISION_INVALID"&&runtimeActionDecisionIssueMessage((payload.decisionDiagnostic as {reason?:unknown}|undefined)?.reason);
   const decisionMessage=decisionIssue&&(payload.runtimeActionOperationHistory==="none"?decisionIssue+"本轮未受理资料或工作台操作。你可以重试。":decisionIssue+"请查看该运行的已保存记录。");
+  const rejectedStatus=payload.code===modelHttpRejectionCode?rejectedModelHttpStatus(payload.modelDelivery):undefined;
+  const message=rejectedStatus===undefined?decisionMessage||"本轮未完成。请查看该运行的已保存记录。":modelHttpRejectionMessage(rejectedStatus);
   await writeAgUiEvent(db,id,status==="cancelled"?{type:"RUN_FINISHED",threadId:run.thread_id,runId:id,outcome:{type:"cancelled"}}:
-   {type:"RUN_ERROR",message:decisionMessage||"本轮未完成。请查看该运行的已保存记录。",code:typeof payload.code==="string"&&/^[a-z\d_.:-]{1,100}$/iu.test(payload.code)?payload.code:"run_failed"});
+   {type:"RUN_ERROR",message,code:typeof payload.code==="string"&&/^[a-z\d_.:-]{1,100}$/iu.test(payload.code)?payload.code:"run_failed"});
  }
  await db.query("UPDATE runtime_agui_runs SET terminal=true,message_open=false,public_step=NULL WHERE id=$1",[id]);
 }

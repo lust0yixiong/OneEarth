@@ -15,6 +15,7 @@ import {chatSchema, claimClarificationAnswer, lockRuntimeSubmission, postgresCha
 import {cataloguePresentationSchema,postgresCataloguePresentation,type CataloguePresentationStore} from "./postgres-catalogue-presentation";
 import {cancelWorkspaceEffect,postgresWorkspaceEffects,workspaceEffectsSchema,type WorkspaceEffectsStore} from "./postgres-workspace-effects";
 import {postgresRuntimeOperations,runtimeOperationsSchema,runtimeOperationTransactions,type RuntimeOperationsStore,type RuntimeOperationBody} from "./runtime-operations";
+import {runtimeModelBudgetSchema} from "./runtime-model-budget";
 
 import {workspaceDiscoveryStepKind} from "./runtime-step";
 
@@ -78,6 +79,8 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         await db.query(cataloguePresentationSchema);
         await db.query(workspaceEffectsSchema);
         await db.query(conversationHistorySchema);
+        // Chat startup can reconcile request receipts before acquiring any model capacity.
+        await db.query(runtimeModelBudgetSchema);
         await db.query(runtimeOperationsSchema);
         await db.query(runtimeActionSchema);
         await db.query(workspaceCollectionSnapshotsSchema);

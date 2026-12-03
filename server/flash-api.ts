@@ -1,4 +1,4 @@
-import {ModelRequestNotSent} from "./model-request-delivery";
+import {ModelHttpResponseRejected,ModelRequestNotSent,rejectedModelHttpStatus} from "./model-request-delivery";
 import https from "node:https";
 import {StringDecoder} from "node:string_decoder";
 import {randomUUID} from "node:crypto";
@@ -50,7 +50,14 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
   const requestOptions={protocol:endpoint.protocol,hostname:endpoint.hostname,port:endpoint.port||(endpoint.protocol==="https:"?443:80),path:endpoint.pathname,method:"POST",headers:{authorization:"Bearer "+key,"content-type":"application/json",accept:"text/event-stream","accept-encoding":"identity","content-length":wire.length},signal:deadline};
   const receive=(response:import("node:http").IncomingMessage)=>{
    if(response.statusCode!==undefined)delivery={state:"http-response",status:response.statusCode,outcome:response.statusCode===200?"incomplete":"rejected"};
-   if(response.statusCode!==200){response.resume();reject(fail(response.statusCode===401||response.statusCode===403?"authentication":response.statusCode===429?"rate-limit":"network"));return;}
+   if(response.statusCode!==200){
+    response.once("error",()=>{});
+    response.resume();
+    const error=fail(response.statusCode===401||response.statusCode===403?"authentication":response.statusCode===429?"rate-limit":"network");
+    const status=rejectedModelHttpStatus(delivery);
+    reject(status===undefined||signal.aborted?error:new ModelHttpResponseRejected(status,error.diagnostic));
+    return;
+   }
    if(String(response.headers["content-type"]||"").split(";")[0].trim()!=="text/event-stream"||response.headers["content-encoding"]&&response.headers["content-encoding"]!=="identity"){
     response.destroy();reject(fail("network"));return;
    }

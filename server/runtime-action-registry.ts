@@ -85,7 +85,9 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const config=input.binding.config,target=config.modelServiceId?lookup(config):undefined;
    if(config.modelServiceId&&(!target||target.revision!==input.binding.adapter.metadata?.modelRevision||!acceptsRuntimeModel(requires,target)))
     throw new TaskConflict("原模型配置已变更。");
-   const raw=await model(config,prompt,signal,{...(target?{directModel:target}:{}),outputSchema:{type:"object",description:"OneEarth动作或原回执读取JSON决策"},directFlash:true,singleRequest:true});
+   const {sessionId,budgetOwnerId}=input.binding;
+   const raw=await model(config,prompt,signal,{...(target?{directModel:target}:{}),outputSchema:{type:"object",description:"OneEarth动作或原回执读取JSON决策"},directFlash:true,singleRequest:true,
+    directActionPhase:{sessionId,phase:input.phase,budgetOwnerId}});
    if(acceptsMarkdown){
     const separator=raw.startsWith(markdownAnswerHeader+"\r\n\r\n") ? "\r\n\r\n" : "\n\n";
     const prefix=markdownAnswerHeader+separator;

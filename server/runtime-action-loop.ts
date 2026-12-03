@@ -9,7 +9,7 @@ import {readOriginalRuntimeReceipts} from "./runtime-action-receipt-read";
 import {discoveryActionDomain} from "./workspace-discovery-action-domain";
 import {readWorkspaceResearchObservation} from "../src/domain/workspace-research-state";
 import {modelObservationEvidence} from "./observation-research-contract";
-import {ModelRequestNotSent} from "./model-request-delivery";
+import {ModelHttpResponseRejected,ModelRequestNotSent,modelHttpRejectionCode,modelHttpRejectionMessage,rejectedModelHttpStatus} from "./model-request-delivery";
 import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import {lockWorkspaceResearchState,WorkspaceResearchConflict,WorkspaceResearchCoverageStale} from "./workspace-research-state";
 import {randomUUID} from "node:crypto";
@@ -119,7 +119,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const answerReferenceFacts=[...quoted,...freshWeb];
   const result:DiscoveryResponse={...catalogue,...latest,message,...(catalogueResults.length?{catalogueResults}:{}),...(catalogueSource?{catalogueSource:{operationId:catalogueSource.operationId,accessRunId:catalogueSource.runId??catalogueSource.operationId}}:{}),workspaceDiscoveries:materials.map(m=>m.workspaceDiscovery),runtimeActionReceipts:all.flatMap(op=>{const r=admission.receipt(op);return r?[r]:[];}),
    ...(answerNotes?{answerNotes}:{}),...(answerReferenceFacts.length?{answerReferenceFacts}:{}),...(datasets.length?{datasetMetadata:datasets}:{}),...extra};
-  if(groundTime&&materials.length){
+  if(groundTime){
    const origins=new Map<AnswerReference,CatalogueDeliveryIdentity>();
    for(const {workspaceDiscovery,answerNotes} of materials){
     for(const ref of answerNotes.references){
@@ -279,6 +279,25 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
    await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND decision IS NULL AND error IS NULL AND input=$4::jsonb",[binding.sessionId,phase,{error:error.message,code:error.code},input]);
   });
+  const saveDirectRejection=async(expectedStatus?:number)=>{
+   if(signal.aborted||adapter.capabilities.transport!=="flash-structured")return;
+   return operations.transaction(async db=>{
+    const {rows:[receipt]}=await db.query<{http_delivery:unknown}>(`
+     SELECT http_delivery FROM runtime_model_request_receipts WHERE action_session_id=$1 AND action_phase=$2
+      AND execution_task_id=$3 AND task_id=$4 AND transport='responses-api'`,[binding.sessionId,phase,id,binding.budgetOwnerId]);
+    const status=rejectedModelHttpStatus(receipt?.http_delivery);
+    if(status===undefined||expectedStatus!==undefined&&status!==expectedStatus||signal.aborted)return;
+    await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);
+    const active=await actionSessionForRun(db,id);
+    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
+    const error=modelHttpRejectionMessage(status),failure={error,code:modelHttpRejectionCode,
+     modelDelivery:{state:"http-response",status,outcome:"rejected"}};
+    const saved=await db.query(`UPDATE runtime_action_calls SET state='complete',error=$3
+     WHERE session_id=$1 AND phase=$2 AND state='started' AND decision IS NULL AND error IS NULL AND input=$4::jsonb`,
+     [binding.sessionId,phase,failure,input]);
+    return saved.rowCount?error:undefined;
+   });
+  };
   const protectedHashes=await operations.transaction(async db=>{
    const origin=await readExecutorAuthority(db,binding.originRunId),active=await readExecutorAuthority(db,id);
    return [context.accessHash,origin?.access_hash,active?.access_hash,...(origin?.source_bindings??[]).map(source=>source.accessHash)].filter((v):v is string=>typeof v==="string");
@@ -288,6 +307,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const existing=await readCall(binding.sessionId,phase);
   if(existing){
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision)return existing.decision;
+   const rejected=await saveDirectRejection();
+   if(rejected)throw new TaskConflict(rejected);
    let recovered:RuntimeActionAdapterResult|undefined;
    try{recovered=await adapter.recover?.(adapterInput);}catch(error){
     if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
@@ -308,6 +329,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    await assertObservationContextGranted(context);
    return decision;
   }catch(error){
+   if(error instanceof ModelHttpResponseRejected)await saveDirectRejection(error.status);
    if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
    if(error instanceof RuntimeActionExecutionStopped)await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='stopped',error=$3,metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('executionStop',$4::jsonb) WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,{error:error.message,code:error.code,executionStop:error.facts},JSON.stringify(error.facts)]);});
    if(error instanceof RuntimeActionDecisionInvalid||error instanceof ModelRequestNotSent){

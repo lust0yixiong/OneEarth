@@ -28,7 +28,7 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  const scientificText=String.raw`两个样本的差值为 \Delta。
 “引号”与换行保留。一个操作对象只作为引文：
 {"kind":"operations","operations":[{"action":{"capability":"find_materials","query":"正文示例"}}]}`;
- let calls=0;
+ let calls=0,groundedParentText="";
  const server=http.createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const c of req)chunks.push(Buffer.from(c));const wire=JSON.parse(Buffer.concat(chunks).toString());
   const [instructions,visibleInput]=wire.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n");
   const input=JSON.parse(visibleInput);calls++;
@@ -48,7 +48,16 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
    assert.deepEqual(contractExamples.map((line:string)=>readRuntimeActionDecision(line,true,true).kind),["answer","clarify","operations","read_receipts"]);
   }
   assert.equal(input.targets.catalogueQueries!==undefined,true);
-  if(input.session.query==="unknown"){res.writeHead(429).end();return;}
+  if(input.session.query.startsWith("read-recording-again")){
+   const withSource=input.session.query.endsWith("with-source");
+   assert.equal(input.authorized.materials.length,withSource?2:0);
+   assert.ok(input.authorized.history.some((entry:{role:string;text:string})=>entry.role==="assistant"&&entry.text===(withSource?groundedParentText:scientificText)));
+   assert.deepEqual(input.receipts,[]);
+  }
+  if(input.session.query==="unknown"){
+   // Close the transport before any HTTP response identifies the outcome.
+   res.destroy();return;
+  }
   const decision=input.session.query==="multi-present"?{kind:"operations",operations:[{query:"不应先受理的公开查找"},{action:{capability:"present_catalogue",targetRef:"one"}},{action:{capability:"present_catalogue",targetRef:"two"}}]}:input.session.query==="clarify-late"&&input.phase===1?{kind:"clarify",message:"回执后选择资料方向",options:["原始方向","另一个方向"]}:input.session.query==="local-rejection"?{kind:"operations",operations:[{action:{capability:"query_catalogue",targetRef:"scope:local"}}]}:input.session.query==="invalid-decision"?{kind:"operations",operations:[{action:{capability:"present_catalogue",target:{unsafe:true}}}]}:input.session.query==="clarify"?(input.phase===0?{kind:"clarify",message:"选择资料方向",options:["原始方向","另一个方向"]}:(assert.equal(input.humanAnswer?.optionId,"option-1"),{kind:"answer",message:"已经读到当前补答"})):input.phase===0?{kind:"operations",operations:[{query:"原问题一",...(input.session.query==="independent"?{completion:"independent",cancelScope:"independent"}:{})},{query:"原问题二",...(input.session.query==="independent"?{completion:"independent",cancelScope:"independent"}:{})}]}:{kind:"answer",message:"已读取原始两份真实回执"};
   if(input.session.query==="clarify-late"&&input.phase===2)assert.equal(input.humanAnswer?.optionId,"option-1");
   if(input.phase===1&&input.session.query!=="clarify"){assert.equal(input.receipts.length,2);assert.ok(input.receipts.every((r:any)=>r.result?.items[0]?.title==="固定资料"));}
@@ -57,9 +66,13 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
    JSON.stringify({kind:"answer",message:"RAW_PRIVATE_MARKER",limitations:["RAW_PRIVATE_MARKER"]}):input.session.query==="unavailable-capability"?
    JSON.stringify({kind:"operations",operations:[{action:{capability:"RAW_PRIVATE_MARKER"}}]}):input.session.query==="approved-evidence-gap"?
    JSON.stringify({kind:"answer",message:"现有目录缺实际记录。需要原始记录的时间戳和观测值才能继续比对。"}):
+   input.session.query.startsWith("read-recording-again")?JSON.stringify({kind:"answer",message:"目录明写这两份资料（甲〔1〕；乙〔2〕）都以 19 小时记录一次。\n\n建议结合原文件做检查。"}):
    input.session.query==="dependent"&&input.phase===1?JSON.stringify({kind:"answer",message:[
     "已读取原始两份真实回执。","", "### 实测采样","", "| 条目 | 采样间隔 |","| --- | --- |",
-    "| fixture:32〔1〕 | 6 小时 |","","可以先把实际时刻整理到同一张表。",
+    "| fixture:32〔1〕 | 6 小时 |","",
+    "| 条目 | 说明 | 限制 |","| --- | --- | --- |",
+    "| 同组（fixture:31 甲；32 乙） | 各自在 04:45 过境 | 仅能作为辅助线索 |",
+    "","可以先把实际时刻整理到同一张表。",
    ].join("\n")}):input.session.query==="dependent"&&input.phase===0?JSON.stringify({kind:"operations",operations:[
     {action:{capability:"find_materials",query:"原问题一"}},{action:{capability:"find_materials",query:"原问题二"}},
    ]}):JSON.stringify(decision);
@@ -71,8 +84,8 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  const loop=await runtimeActionLoop(tasks,[queryCatalogueActionDomain()],async(_db,body)=>body.query==="local-rejection"?{catalogueQueryTargets:{"scope:local":{capability:"query_catalogue",scope,expectedResearchRevision:0}}}:{},undefined,transport);
  t.after(async()=>{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));await Promise.all([tasks.close(),other.close(),db.end(),research.close(),closeRuntimeModelCapacity()]);for(const [k,v] of old)if(v===undefined)delete process.env[k];else process.env[k]=v;});
  await tasks.chat.acquire();
- async function start(query:string,crashAfter?:number,givenKey?:string,runtime=loop){const id=randomUUID(),conversationId=randomUUID(),turnId=randomUUID(),key=givenKey??randomBytes(32).toString("hex"),body:RuntimeTurnInput={query,conversationId,turnId,history:[],config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:{filters:emptyFilters(),selection:null,caseId:null,citation:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"window-only"}}};
-  const prepared=await runtime.prepare(id,body,key,research);assert.ok("kind" in prepared&&prepared.kind==="foreground");if(!("kind" in prepared)||prepared.kind!=="foreground")throw Error("prepare");
+ async function start(query:string,crashAfter?:number,givenKey?:string,runtime=loop,historySource?:{conversationId:string;runId:string;key:string}){const id=randomUUID(),conversationId=historySource?.conversationId??randomUUID(),turnId=randomUUID(),key=givenKey??randomBytes(32).toString("hex"),body:RuntimeTurnInput={query,conversationId,turnId,...(historySource?{previousTaskId:historySource.runId}:{}),history:[],config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:{filters:emptyFilters(),selection:null,caseId:null,citation:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"window-only"}}};
+  const prepared=await runtime.prepare(id,body,key,research,historySource?{discoveryRunReference:{runId:historySource.runId,accessKey:historySource.key}}:undefined);assert.ok("kind" in prepared&&prepared.kind==="foreground");if(!("kind" in prepared)||prepared.kind!=="foreground")throw Error("prepare");
   await tasks.chat.admit(id,body,20,{threadId:conversationId,turnId,fingerprint:id},undefined,undefined,prepared.executorAuthority);
   const originalCreate=tasks.operations.createInTransaction;let admitted=0;
   if(crashAfter!==undefined)tasks.operations.createInTransaction=async(...args)=>{if(admitted++===crashAfter)throw Error("forced first/partial admission interruption");return originalCreate(...args);};
@@ -102,14 +115,18 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  }
  assert.equal(opCount,2);assert.equal(calls,2);assert.match(final.result.message,/已读取原始两份真实回执/u);
  assert.match(final.result.message,/可以先把实际时刻整理到同一张表/u);
- assert.doesNotMatch(final.result.message,/实测采样|6 小时|6 hour intervals/u);
+ const deliveredProse=final.result.message.split("### 逐条目录时间依据")[0];
+ assert.doesNotMatch(deliveredProse,/实测采样|6 小时|04:45/u);
+ assert.match(deliveredProse,/仅能作为辅助线索/u);
+ assert.match(final.result.message,/fixture:31）〔1〕/u);
  assert.match(final.result.message,/fixture:32）〔2〕/u);
  assert.match(final.result.message,/文件或场景时长，原句「Files contain 15 minutes of data\.」/u);
  assert.equal(final.result.workspaceDiscoveries.length,2);
+ groundedParentText=final.result.message;
  assert.equal((await tasks.terminal(run.id))?.result&&((await tasks.terminal(run.id))?.result as {message:string}).message,final.result.message);
  const savedEvents=await tasks.chat.agUiEvents(run.id);
  assert.match(JSON.stringify(savedEvents),/Files contain 15 minutes of data/u);
- assert.doesNotMatch(JSON.stringify(savedEvents),/\| 6 小时 \|/u);
+ assert.doesNotMatch(JSON.stringify(savedEvents),/\| 6 小时 \||04:45/u);
  const next=await executorAuthorizedSources(tasks.operations,tasks,run.body.conversationId,run.id,{discoveryRunReference:{runId:run.id,accessKey:run.key}});
  assert.ok(next.history.some(item=>item.role==="assistant"&&item.text===final.result.message));
  for(const count of [0,1]){
@@ -272,5 +289,30 @@ test("Flash v5 delivery and recovery preserve v4 in-flight decisions, receipts a
  assert.equal((await tasks.operations.listForRun(unsupported.id)).length,0,"whole decision rejects before its first otherwise legal operation");
  const refusedCall=(await db.query("SELECT decision,error FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[unsupported.id])).rows[0];
  assert.equal(refusedCall.decision.operations.length,3);assert.equal(refusedCall.error.code,"EXECUTOR_PHASE_CAPABILITY_UNSUPPORTED");
+
+ const beforeFollowUps=calls;
+ await assert.rejects(executorAuthorizedSources(tasks.operations,tasks,run.body.conversationId,run.id),/读取权限/u);
+ for(const withSource of [true,false]){
+  const parent=withSource?run:prose;
+  const follow=await start("read-recording-again-"+(withSource?"with-source":"without-source"),undefined,undefined,loop,
+   {conversationId:parent.body.conversationId,runId:parent.id,key:parent.key});
+  const terminal=await tasks.chat.terminal(follow.id);
+  const reply=terminal?.result as {message:string;workspaceDiscoveries:unknown[]};
+  assert.equal(reply.workspaceDiscoveries.length,withSource?2:0);
+  assert.match(reply.message,/建议结合原文件做检查/u);
+  assert.doesNotMatch(reply.message,/19 小时/u);
+  if(withSource)assert.match(reply.message,/Files contain 15 minutes of data/u);
+  else{
+   assert.match(reply.message,/缺少能逐条核对的来源绑定，待核/u);
+   assert.doesNotMatch(reply.message,/Files contain|Results are available/u);
+  }
+  const events=JSON.stringify(await tasks.chat.agUiEvents(follow.id));
+  assert.match(events,/逐条目录时间依据/u);
+  assert.doesNotMatch(events,/19 小时/u);
+  assert.deepEqual(await tasks.operations.listForRun(follow.id),[]);
+  const originalDecision=(await db.query("SELECT decision FROM runtime_action_calls WHERE session_id=$1 AND phase=0",[follow.id])).rows[0].decision;
+  assert.match(originalDecision.message,/19 小时/u);
+ }
+ assert.equal(calls,beforeFollowUps+2,"each next turn reads saved history and returns one model decision");
 
 });

@@ -27,6 +27,8 @@ async function fixture(options:{decide?:(input:RuntimeActionAdapterInput)=>Promi
  const db={async query(sql:string,args:unknown[]=[]):Promise<any>{
   if(sql.startsWith("SELECT phase,input,decision,metadata"))return rows([...calls].filter(([p])=>p<Number(args[1])).map(([phase,c])=>({phase,...c})));
   if(sql.startsWith("SELECT input,decision,ready,error,metadata"))return rows(calls.has(Number(args[1]))?[calls.get(Number(args[1]))]:[]);
+  // This adapter never sends an HTTP request, so its delivery ledger is empty.
+  if(sql.trimStart().startsWith("SELECT http_delivery FROM runtime_model_request_receipts"))return rows();
   if(sql.startsWith("SELECT * FROM runtime_executor_run_authority"))return rows();
   if(sql.startsWith("SELECT operation_id FROM runtime_action_admissions"))return rows(ops.map(op=>({operation_id:op.operationId})));
   if(sql.startsWith("SELECT to_regclass"))return rows([{relation:"runtime_action_sessions"}]);

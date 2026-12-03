@@ -10,6 +10,7 @@ const requestBytes=512*1024;
 const requestCount=4+1+1+8+1+3+2;
 export const runtimeModelBudgetLimits={requestBytes,requestCount,totalBytes:requestCount*requestBytes};
 export type ModelRequestKind="responses-api"|"responses-relay"|"cli-visible-input";
+export type DirectActionPhase={sessionId:string;phase:number;budgetOwnerId:string};
 export type ModelUsage={inputTokens:number;outputTokens:number};
 export type ModelHttpDelivery={state:"not-sent"}|{state:"unconfirmed"}|
  {state:"http-response";status:number;outcome:"rejected"|"incomplete"|"completed"};
@@ -50,6 +51,10 @@ export const runtimeModelBudgetSchema=runtimeModelBudgetOwnersSchema+`
   );
   ALTER TABLE runtime_model_request_receipts ADD COLUMN IF NOT EXISTS execution_task_id uuid;
   ALTER TABLE runtime_model_request_receipts ADD COLUMN IF NOT EXISTS http_delivery jsonb;
+  ALTER TABLE runtime_model_request_receipts ADD COLUMN IF NOT EXISTS action_session_id uuid;
+  ALTER TABLE runtime_model_request_receipts ADD COLUMN IF NOT EXISTS action_phase integer;
+  CREATE UNIQUE INDEX IF NOT EXISTS runtime_model_request_receipts_action_phase
+    ON runtime_model_request_receipts(action_session_id,action_phase) WHERE action_session_id IS NOT NULL;
 `;
 
 /** Attach an admitted operation task or continuation before it can dispatch.
@@ -64,16 +69,25 @@ export async function bindRuntimeModelBudgetOwner(db:PoolClient,executionId:stri
 
 /** Reserve exactly one dispatch or inspected CLI spawn. Unknown outcomes keep
  * their reservation. A recovered fold that reuses a result never dispatches. */
-export async function reserveRuntimeModelRequest(pool:Pick<Pool,"query">,taskId:string,body:Buffer,kind:ModelRequestKind,lease:{slot:number;owner:string}):Promise<ModelRequestReservation> {
+export async function reserveRuntimeModelRequest(pool:Pick<Pool,"query">,taskId:string,body:Buffer,kind:ModelRequestKind,lease:{slot:number;owner:string},action?:DirectActionPhase):Promise<ModelRequestReservation> {
   assertRuntimeModelRequestSize(body.length);
+  if(action&&kind!=="responses-api")throw Error("原阶段仅可绑定直连模型请求。");
   const id=randomUUID(),hash=createHash("sha256").update(body).digest("hex");
+  // Phase-bound dispatches are unique and must belong to the started call,
+  // active delivery run and its original cumulative budget.
+  const actionGate=action?`AND EXISTS(
+    SELECT 1 FROM runtime_action_calls c JOIN runtime_action_sessions s ON s.session_id=c.session_id
+    JOIN runtime_model_budget_owners b ON b.execution_task_id=s.active_run_id
+    WHERE c.session_id=$10 AND c.phase=$11 AND c.state='started' AND c.decision IS NULL AND c.error IS NULL
+      AND s.active_run_id=$1 AND b.owner_id=$12 AND s.binding->>'budgetOwnerId'=$12::uuid::text
+    FOR SHARE OF c,s)`:"";
   const saved=await pool.query(`
     WITH active_lease AS (
       SELECT 1 FROM runtime_model_slots WHERE slot=$8 AND owner=$9 AND task_id=$1
         AND lease_until>(extract(epoch FROM clock_timestamp())*1000)::bigint FOR SHARE
     ), execution_owner AS (
       INSERT INTO runtime_model_budget_owners AS binding(execution_task_id,owner_id)
-      SELECT $1,$1 WHERE EXISTS(SELECT 1 FROM active_lease)
+      SELECT $1,$1 WHERE EXISTS(SELECT 1 FROM active_lease) ${actionGate}
       ON CONFLICT(execution_task_id) DO UPDATE SET owner_id=binding.owner_id RETURNING owner_id
     ), reserved AS (
       INSERT INTO runtime_model_budgets AS budget(task_id,requests,input_bytes)
@@ -82,9 +96,10 @@ export async function reserveRuntimeModelRequest(pool:Pick<Pool,"query">,taskId:
       WHERE budget.requests<$3 AND budget.input_bytes+EXCLUDED.input_bytes<=$4
       RETURNING task_id,requests
     )
-    INSERT INTO runtime_model_request_receipts(id,task_id,ordinal,transport,input_bytes,input_sha256,execution_task_id)
-    SELECT $5,task_id,requests,$6,$2,$7,$1 FROM reserved`,
-    [taskId,body.length,runtimeModelBudgetLimits.requestCount,runtimeModelBudgetLimits.totalBytes,id,kind,hash,lease.slot,lease.owner]);
+    INSERT INTO runtime_model_request_receipts(id,task_id,ordinal,transport,input_bytes,input_sha256,execution_task_id,action_session_id,action_phase)
+    SELECT $5,task_id,requests,$6,$2,$7,$1,${action?"$10,$11":"NULL,NULL"} FROM reserved`,
+    [taskId,body.length,runtimeModelBudgetLimits.requestCount,runtimeModelBudgetLimits.totalBytes,id,kind,hash,lease.slot,lease.owner,
+     ...(action?[action.sessionId,action.phase,action.budgetOwnerId]:[])]);
   if(!saved.rowCount)throw Error("本轮累计模型预算不足或执行名额已失效，未发送请求。");
   return {
     async recordUsage(usage){
