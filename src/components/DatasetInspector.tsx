@@ -468,9 +468,18 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
   useLayoutEffect(()=>{
     if(!catalogue)return;
     const trigger=document.activeElement;
+    const dialog=recordButton.current?.closest("dialog");
     recordButton.current?.focus({preventScroll:true});
     return ()=>{
-      if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true});
+      if(!(trigger instanceof HTMLElement))return;
+      const restore=()=>{
+        if(trigger.isConnected&&(!dialog||dialog.open))trigger.focus({preventScroll:true});
+      };
+      restore();
+      // WebKit can focus the modal root when React removes the focused control.
+      requestAnimationFrame(()=>{
+        if(document.activeElement===dialog||document.activeElement===document.body)restore();
+      });
     };
   },[catalogue]);
   useEffect(()=>{

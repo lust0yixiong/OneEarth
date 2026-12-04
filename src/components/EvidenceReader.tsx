@@ -1,5 +1,5 @@
 import {literatureDisplay} from "../domain/literature-label";
-import {SourcePreviewSurface,usePreviewPosition} from "./SourcePreviewHost";
+import {SourcePreviewSurface,usePreviewPosition,useSourcePreviewHost} from "./SourcePreviewHost";
 import type {SourceQuote} from "../domain/source-preview";
 import {WebSourceReader} from "./WebSourceReader";
 import {webUrl} from "../domain/web-preview";
@@ -43,6 +43,7 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   const { state: s, patch, registerWorkspacePanel } = useWorkspace();
   const previewWeb=useWebPreview();
   const positionStyle=usePreviewPosition(s.inspector?110:0);
+  const {host:sourceHost}=useSourcePreviewHost();
   const position = s.readerPosition;
   const tab = Math.min(position?.tab ?? Math.max(0, doc.tabs.findIndex(t => t.kind === s.previewKind)), doc.tabs.length - 1);
   const setPage = (page: number) => patch({ readerPosition: { tab, page } });
@@ -81,7 +82,7 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if(host.current?.closest("dialog.oe-source-drawer"))e.preventDefault();
+        if(host.current?.closest("dialog.oe-source-dialog"))e.preventDefault();
         if (expanded) setExpanded(false);
         else closePreview();
       }
@@ -112,7 +113,7 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   return (
     <div
       ref={host} onClick={previewWeb}
-      style={expanded?undefined:positionStyle}
+      style={expanded||sourceHost?undefined:positionStyle}
       className={"evidence-reader" + (expanded ? " expanded" : "")}
       role={expanded ? "dialog" : "region"}
       aria-modal={expanded ? true : undefined}

@@ -92,7 +92,7 @@
   box-shadow: var(--workbench-control-shadow);
 }
 
-:is(.app .evidence-reader, .oe-source-drawer, .oe-source-drawer .evidence-reader) {
+:is(.app .evidence-reader, .oe-source-drawer, .oe-source-dialog .evidence-reader) {
   background: #fff;
   border-color: var(--workbench-divider);
   color: var(--workbench-ink);
@@ -109,7 +109,7 @@
 
 .app :is(.chat-panel, .app-nav, .data-inspector, .evidence-reader, .map-popover, .time-range-panel)
   :is(button, a, select, input, textarea):focus-visible,
-.oe-source-drawer :is(button, a, select, input, textarea):focus-visible {
+.oe-source-dialog :is(button, a, select, input, textarea):focus-visible {
   outline: 2px solid var(--workbench-focus);
   outline-offset: 2px;
 }

@@ -3,14 +3,16 @@ import {randomUUID} from "node:crypto";
 import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {chromium} from "playwright-core";
+import {chromium,webkit} from "playwright-core";
 import {createServer} from "vite";
 import {nativeChatFixture} from "./native-chat-fixture.mjs";
 import {nativeChatSubmission} from "./read-native-chat.mjs";
 
 const settingsOnly=process.argv.includes("--settings-only");
 const catalogueOnly=process.argv.includes("--catalogue-only");
+const engine=process.env.ONEEARTH_BROWSER??"chromium";
 assert.ok(!settingsOnly||!catalogueOnly);
+assert.ok(engine==="chromium"||engine==="webkit"&&catalogueOnly);
 const id="haina:99100327",version="release-2026-04-original";
 const haina={
   kind:"web",title:"归档登记中的模拟河道测量清册",referenceType:"data",
@@ -71,14 +73,14 @@ try{
   const origin=new URL(vite.resolvedUrls.local[0]).origin;
   const port=new URL(origin).port;
   const lanOrigin="http://"+lanHost+":"+port;
-  browser=await chromium.launch({
+  browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({
     executablePath:process.env.CHROME_PATH||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     headless:true,args:["--enable-unsafe-swiftshader","--no-proxy-server",
       "--host-resolver-rules=MAP "+lanHost+" 127.0.0.1"],
   });
-  async function open(address=origin){
+  async function open(address=origin,viewport={width:1420,height:956}){
     // A new context has no prior IndexedDB, localStorage or in-memory Haina registry.
-    const page=await browser.newPage({viewport:{width:1420,height:956}});
+    const page=await browser.newPage({viewport});
     page.setDefaultTimeout(10000);
     page.on("pageerror",error=>errors.push(error.message));
     page.on("popup",()=>popups++);
@@ -134,6 +136,81 @@ try{
     assert.ok(element);
     await page.waitForFunction(target=>document.activeElement===target,element,{timeout:4000});
     await element.dispose();
+  }
+
+  async function requirePointerTarget(locator){
+    const visible=await locator.evaluate(node=>{
+      const rect=node.getBoundingClientRect();
+      const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+      return !!hit&&(hit===node||node.contains(hit));
+    });
+    assert.equal(visible,true,"the preview is rendered in the foreground and reachable by a pointer");
+  }
+
+  async function checkPointerDrawer(){
+    const receipt=structuredClone(batch);
+    receipt.items=Array.from({length:13},(_,index)=>{
+      const item=batch.items[0],suffix=99100327+index;
+      return {...item,id:"haina:"+suffix,title:item.title+" "+(index+1),
+        url:"https://cn.zero2x.org/data-hub/portal/dataset?id="+suffix+"&lang=zh"};
+    });
+    const references=receipt.items.map(item=>({kind:"web",title:item.title,url:item.url,referenceType:"data",
+      catalogueOrigin:{operationId:batch.operationId,batchId:batch.batchId,itemId:item.id}}));
+    const runId=randomUUID(),time=Date.now(),result=fixedReply(0);
+    result.message="原目录记录。"+references.map((_,index)=>"〔"+(index+1)+"〕").join("");
+    result.answerNotes.references=references;
+    result.workspaceDiscoveries=[receipt];
+    records.set(runId,{id:runId,conversationId:randomUUID(),turnId:randomUUID(),question:questions[0],
+      created:time,updated:time,result});
+    try{
+      for(const viewport of [{width:1420,height:640},{width:390,height:600}]){
+        const page=await open(origin,viewport);
+        try{
+          await page.goto(origin+"/?research="+runId);
+          const opener=page.locator("#message-"+runId).locator(".oe-sources-all");
+          // Pause the actual entrance transition to cover clicks while the scroll
+          // pane still has a transform and forms a fixed-position containing block.
+          await page.evaluate(()=>document.addEventListener("animationstart",event=>{
+            if(event.animationName!=="source-page-in")return;
+            const animation=event.target.getAnimations().find(entry=>entry.animationName==="source-page-in");
+            if(animation){animation.pause();animation.currentTime=48;}
+          }));
+          await opener.click();
+          const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据"});
+          const cards=drawer.locator(".oe-source-card");
+          assert.equal(await cards.count(),13);
+          const card=viewport.width>600?cards.first():cards.last();
+          const pane=drawer.locator(".oe-source-drawer");
+          await pane.evaluate(node=>{
+            const animation=node.getAnimations().find(entry=>entry.animationName==="source-page-in");
+            if(!animation)throw Error("source drawer entrance was missed");
+            animation.pause();animation.currentTime=48;
+          });
+          await card.scrollIntoViewIfNeeded();
+          const scroll=await pane.evaluate(node=>node.scrollTop);
+          if(viewport.width<=600)assert.ok(scroll>0);
+          await card.click();
+          const inspector=drawer.getByLabel("数据速览",{exact:true});
+          const heading=inspector.getByRole("heading");
+          await heading.waitFor();
+          await requirePointerTarget(heading);
+          const openRecord=inspector.getByRole("button",{name:"预览原目录记录",exact:true});
+          await openRecord.scrollIntoViewIfNeeded();
+          await requirePointerTarget(openRecord);
+          await openRecord.click();
+          const reader=drawer.getByLabel("原始证据预览",{exact:true});
+          await reader.getByRole("heading").waitFor();
+          await requirePointerTarget(reader.getByRole("heading"));
+          await reader.getByRole("button",{name:"放大预览",exact:true}).click();
+          await requirePointerTarget(reader.getByRole("heading"));
+          await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
+          await inspector.getByRole("button",{name:"关闭数据速览",exact:true}).click();
+          await focusReturns(page,card);
+          assert.equal(await pane.evaluate(node=>node.scrollTop),scroll);
+          assert.equal(await drawer.isVisible(),true);
+        }finally{await page.close();}
+      }
+    }finally{records.delete(runId);}
   }
 
   async function checkSavedCatalogue(page,trigger,fieldsPresent,{publisher=false,escape=false}={}){
@@ -197,7 +274,7 @@ try{
       assert.equal(await card.count(),1);
       assert.match(await card.innerText(),/目录/u);
       const before=materialReads.length;
-      await checkSavedCatalogue(page,card,fieldsPresent,{publisher:!publisherChecked});
+      await checkSavedCatalogue(page,card,fieldsPresent,{publisher:engine==="chromium"&&!publisherChecked});
       publisherChecked=true;
       assert.ok(await drawer.isVisible(),"closing the inspector must reveal the original drawer");
       assert.equal(materialReads.length,before);
@@ -281,9 +358,10 @@ try{
     assert.ok(archiveReads.slice(beforeHistory).includes(cached.id),"history recovery must consult the original archive");
     await live.close();
     assert.equal(submissions,2,"reopening an archive did not trigger a new run");
-    assert.deepEqual(publisherNavigations,[haina.url]);
-    assert.equal(popups,1,"only an explicit publisher link may open a new tab");
+    assert.deepEqual(publisherNavigations,engine==="chromium"?[haina.url]:[]);
+    assert.equal(popups,engine==="chromium"?1:0,"only an explicit publisher link may open a new tab");
     assert.deepEqual(materialReads.filter(path=>path!=="/api/haina/catalog"),[],"opening the saved registration never fetched live material");
+    await checkPointerDrawer();
   }
   if(!catalogueOnly)for(const [address,secure] of [[lanOrigin,false],[origin,true]]){
     const settingsPage=await open(address);
@@ -339,10 +417,11 @@ try{
   assert.deepEqual(modelWrites,[]);
   assert.deepEqual(errors,[]);
   assert.equal(external,0);
-  console.log(JSON.stringify({browser:"Chromium",submissions,archives:cleanArchives,externalRequestsBlocked:external,
+  console.log(JSON.stringify({browser:engine,submissions,archives:cleanArchives,externalRequestsBlocked:external,
     verified:[
       ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
-        "publisher link navigation","missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards"]:[]),
+        ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
+        "animated drawer pointer targets on desktop and narrow scrolled layout"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));
 }finally{
