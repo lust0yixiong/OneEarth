@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
 import type {RuntimeOperation} from "./runtime-operations";
-import {cancelledWorkspaceDiscoveryResult} from "./workspace-discovery-cancellation";
+import {cancelledWorkspaceDiscoveryReceipt} from "./workspace-discovery-cancellation";
 
 function fixture(){
   const operationId=randomUUID(),query="原公开冰川资料";
@@ -14,14 +14,15 @@ function fixture(){
 }
 
 test("the shared cancellation projection preserves original validated material without mutating its checkpoint",()=>{
-  const {operation,partial}=fixture(),cancelled=cancelledWorkspaceDiscoveryResult(operation);
-  assert.deepEqual(cancelled?.items,partial.items);assert.equal(cancelled.complete,false);assert.match(cancelled.limitation,/取消/u);
+  const {operation,partial}=fixture(),cancelled=cancelledWorkspaceDiscoveryReceipt(operation)?.result;
+  assert.ok(cancelled);
+  assert.deepEqual(cancelled.items,partial.items);assert.equal(cancelled.complete,false);assert.match(cancelled.limitation,/取消/u);
   assert.deepEqual(operation.checkpoint?.validatedResult,partial);
 });
 
 test("cancellation never publishes another batch, query or capability's checkpoint material",()=>{
   const {operation,partial}=fixture();
   for(const wrong of [{...partial,batchId:randomUUID()},{...partial,query:"另一研究"},{...partial,items:"invalid"}])
-    assert.equal(cancelledWorkspaceDiscoveryResult({...operation,checkpoint:{validatedResult:wrong}}),undefined);
-  assert.equal(cancelledWorkspaceDiscoveryResult({...operation,kind:"workspace-map"}),undefined);
+    assert.equal(cancelledWorkspaceDiscoveryReceipt({...operation,checkpoint:{validatedResult:wrong}}),undefined);
+  assert.equal(cancelledWorkspaceDiscoveryReceipt({...operation,kind:"workspace-map"}),undefined);
 });

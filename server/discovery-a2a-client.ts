@@ -57,6 +57,8 @@ export function discoveryBusinessInput(input:DiscoveryA2AInput):DiscoveryA2AInpu
   const clean:Record<string,unknown>={};
   if(input.searchScope!==undefined&&!validDiscoverySearchScope(input.searchScope,input.runtimeWebToolGrant))
     throw new DiscoveryA2AError("发现执行渠道与网络工具授权不符。");
+  if(input.searchScope==="discovery-managed"&&input.sourceAuthority===undefined)
+    throw new DiscoveryA2AError("联合发现缺少本轮原渠道授权。");
   for(const key of ["query","decision","continuedFrom","continuation","researchGoal","evidenceGap","runtimeWebToolGrant","searchScope","catalogueFallbackAfterWeb",
     "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence"] as const)
     if(input[key]!==undefined)clean[key]=input[key];

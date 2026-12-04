@@ -3,7 +3,7 @@ import {runtimeActionRegistrySchema} from "./runtime-action-registry";
 import {nativeRuntimeActionSchema} from "./native-executors/checkpoint";
 import {workspaceCollectionSnapshotsSchema} from "./workspace-collection-snapshots";
 import {runtimeActionSchema} from "./runtime-action-admission";
-import {cancelledWorkspaceDiscoveryResult} from "./workspace-discovery-cancellation";
+import {cancelledWorkspaceDiscoveryReceipt} from "./workspace-discovery-cancellation";
 import {finishAgUi,projectAgUiProgress,projectAgUiResearchProgress,projectAgUiSummary,readAgUiResearchProgress} from "./ag-ui-persistence";
 import type {RuntimePhase,RemoteStop} from "../src/domain/runtime-status";
 import {randomUUID} from "node:crypto";
@@ -197,7 +197,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
       }
       if(namespace==="runtime"){
         if(status==="cancelled"){
-          await runtimeOperationTransactions.cancelForRunInTransaction(db,id,operation=>{const result=cancelledWorkspaceDiscoveryResult(operation);return result?{result}:undefined;});
+          await runtimeOperationTransactions.cancelForRunInTransaction(db,id,cancelledWorkspaceDiscoveryReceipt);
           await cancelWorkspaceEffect(db,id);
         }
         await finishAgUi(db,id,status,payload);

@@ -35,7 +35,9 @@ export function nativeTools(binding:ExecutorBinding,context:RuntimeActionContext
   // This tool records a proposal, including write proposals, but never performs
   // the business mutation itself. It is not destructive: runtime confirmation
   // and admission remain separate from this native tool's local draft write.
-  tools.push({name:capability,description:descriptions[capability],inputSchema:{type:"object",properties,required,additionalProperties:false},annotations:{readOnlyHint:["find_materials","query_catalogue"].includes(capability),destructiveHint:false,idempotentHint:false,openWorldHint:capability==="find_materials"}});
+  const description=capability==="find_materials"&&binding.discoveryManagedWeb?
+   "Propose a public research materials search. The discovery service plans which permitted catalogue, literature and web channels to use. The runtime grants tools, then returns the actual receipts.":descriptions[capability];
+  tools.push({name:capability,description,inputSchema:{type:"object",properties,required,additionalProperties:false},annotations:{readOnlyHint:["find_materials","query_catalogue"].includes(capability),destructiveHint:false,idempotentHint:false,openWorldHint:capability==="find_materials"}});
  }
  tools.push({name:"clarify",description:"Ask the original user a concrete question. This does not confirm or execute any operation.",inputSchema:{type:"object",properties:{message:{type:"string",minLength:1,maxLength:1200},options:{type:"array",items:{type:"string"},minItems:2,maxItems:8}},required:["message","options"],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false}});
  if(readback)tools.unshift({name:"read_runtime_receipts",description:"Read the full current original operation receipts and authorized continuation context before deciding the next action or answer.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}});

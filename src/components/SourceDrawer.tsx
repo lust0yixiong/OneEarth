@@ -6,7 +6,7 @@ import type {AnswerReference,CitationType,Message} from "../domain/types";
 import {assetById,loadRemoteAssetIds} from "../domain/datasets";
 import {savedDiscoveryCatalogue,savedDiscoveryCatalogueDocument} from "../domain/answer-discovery-source";
 import {literatureDisplay} from "../domain/literature-label";
-import {messageCitationDetails,doiFor,savedDatasetDocument,savedDatasetForReference,type AssetReference,type SourceRow} from "../domain/answer-sources";
+import {answerWebChannelReceipts,messageCitationDetails,doiFor,savedDatasetDocument,savedDatasetForReference,type AssetReference,type SourceRow} from "../domain/answer-sources";
 import {answerEvidence,answerMapBatch,evidenceAction} from "../domain/answer-map";
 import {useCatalogRevision} from "./use-catalog-revision";
 import {EntityVisualization} from "./EntityVisualization";
@@ -21,6 +21,7 @@ import {useSourcePreviewHost} from "./SourcePreviewHost";
 import {numberedAnswerReference,savedWebDocument} from "../domain/web-preview";
 import {observationAttachment,useObservationCatalogue} from "./observation-catalogue";
 import {ObservationFileEvidence} from "./ObservationFileEvidence";
+import {ResearchReceiptFacts} from "./ResearchReceiptFacts";
 
 function safeUrl(raw:string|undefined) {
   try{
@@ -56,6 +57,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
   const previewOpenedHere=useRef(false);
   const targetUrls=archived?[]:rows.flatMap(({reference:r})=>r.kind==="web"?[r.url]:assetById.get(r.id)?.url?[assetById.get(r.id)!.url!]:[]);
   const webSources=message.answerNotes?.webSources;
+  const webReceipts=useMemo(()=>answerWebChannelReceipts(message),[message]);
   const previewWeb=useWebPreview(archived?undefined:webSources,()=>{
     openPreview();patch({inspector:null});
   },targetUrls,()=>webSources);
@@ -68,17 +70,20 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     const sources=rows.map(({reference,number,catalogue})=>({
       reference,number,catalogue,details:messageCitationDetails(reference,message,number,catalogue),
     }));
-    return categories.map(category=>({...category,sources:sources.filter(s=>s.details.type===category.type)}));
-  },[rows,message,revision]);
+    return categories.map(category=>{
+      const items=sources.filter(s=>s.details.type===category.type);
+      return {...category,sources:items,available:items.length>0||category.type==="web"&&webReceipts.length>0};
+    });
+  },[rows,message,revision,webReceipts]);
   const dialog=useRef<HTMLDialogElement>(null);
   const assetOpen=useRef(0);
   const {state:s,patch,inspectAsset,openVisualization,flyToEvidence,attachScope}=useWorkspace();
   const previousPreview=useRef({inspector:s.inspector,evidence:s.evidence,previewKind:s.previewKind,readerPosition:s.readerPosition});
   const [assetStatus,setAssetStatus]=useState("");
   const {byReferenceUrl}=useObservationCatalogue();
-  const [tab,setTab]=useState<CitationType>(()=>groups.find(g=>g.sources.length)?.type || "data");
+  const [tab,setTab]=useState<CitationType>(()=>groups.find(g=>g.sources.length)?.type||groups.find(g=>g.available)?.type||"data");
   useEffect(()=>{
-    if(!groups.some(g=>g.type===tab && g.sources.length))setTab(groups.find(g=>g.sources.length)?.type || "data");
+    if(!groups.some(g=>g.type===tab&&g.available))setTab(groups.find(g=>g.sources.length)?.type||groups.find(g=>g.available)?.type||"data");
   },[groups,tab]);
   useLayoutEffect(()=>{
     const d=dialog.current!,trigger=document.activeElement;
@@ -144,10 +149,14 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     {question && <p className="source-question" title={question}>对应问题：{question}</p>}
     {assetStatus&&<p className="source-question" role="status">{assetStatus}</p>}
     <nav aria-label="依据类型">{groups.map(group=><button key={group.type} data-reference-type={group.type}
-      disabled={!group.sources.length} aria-pressed={tab===group.type} onClick={()=>setTab(group.type)}>
+      disabled={!group.available} aria-pressed={tab===group.type} onClick={()=>setTab(group.type)}>
       <CitationIcon type={group.type} size={15}/>
       {group.name} {group.sources.length}
     </button>)}</nav>
+    {tab==="web"&&webReceipts.map(({operationId,query,channel})=><section key={operationId} className="oe-network-dataset">
+      {webReceipts.length>1&&<p className="source-question">{query}</p>}
+      <ResearchReceiptFacts channels={[channel]}/>
+    </section>)}
     {groups.find(g=>g.type===tab)?.sources.map(({reference:r,details,number,catalogue:listedCatalogue})=>{
       const catalogue=listedCatalogue??savedDiscoveryCatalogue(r,message,number);
       const catalogueDocument=catalogue&&literatureDisplay(savedDiscoveryCatalogueDocument(catalogue));

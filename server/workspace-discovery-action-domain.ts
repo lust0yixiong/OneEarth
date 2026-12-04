@@ -9,6 +9,8 @@ import {researchEvidenceAuthority} from "./research-evidence";
 import {discoveryFallbackQuestion,discoveryWebFirstQuestion,readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {supportsDiscoverySourceAuthority} from "./research-summary";
 import {discoveryRecoveryPolicy} from "./discovery-delegation-recovery";
+import {toolsOff} from "../src/domain/deepseek-tools";
+import {readManagedDiscoveryWeb} from "./workspace-web-research";
 
 /** Keep a refined proposal if its explicit channel authority is unchanged. Otherwise
  * use the exact original question, so the discovery service can enforce its own policy. */
@@ -31,21 +33,24 @@ export const discoveryActionDomain:RuntimeActionDomain={capabilities:["find_mate
  if(a.capability!=="find_materials"||!workspaceDiscoveryQuery(a.query)||modelSafeText(a.query)!==a.query)throw new TaskConflict("资料问题无效。");
  assertPublicAnswerSafe(a.query);
  const refinedQuery=c.body&&authorizedDiscoveryDelegationQuery(c.body.query,a.query);
- const freezesSource=supportsDiscoverySourceAuthority(c.executorBinding?.adapter.revision);
+ const managedWeb=c.executorBinding?.discoveryManagedWeb===true;
+ const freezesSource=managedWeb||supportsDiscoverySourceAuthority(c.executorBinding?.adapter.revision);
  const sourceAuthority=freezesSource?readDiscoverySourceAuthority(c.executorBinding?.discoverySourceAuthority):undefined;
  if(freezesSource&&(!sourceAuthority||sourceAuthority.question!==c.body?.query))throw new TaskConflict("原问题的发现渠道授权无法冻结。");
  const delegationQuery=discoveryFallbackQuestion(sourceAuthority)??
   (c.catalogueFallbackAfterWeb&&c.body?discoveryWebFirstQuestion(sourceAuthority,c.body.query):refinedQuery);
- const recovery=discoveryRecoveryPolicy(c.executorBinding?.adapter.revision);
- const searchScope=c.executorBinding?.capabilities?.includes("research_web")?"catalogue-handoff":"catalogue";
+ const recovery=managedWeb?"lookup-only":discoveryRecoveryPolicy(c.executorBinding?.adapter.revision);
+ const searchScope=managedWeb?"discovery-managed":c.executorBinding?.capabilities?.includes("research_web")?"catalogue-handoff":"catalogue";
  const now=Date.now(),expiresAt=now+180000;
  return {kind:"discover-materials",input:{actionId:c.actionId,query:a.query,researchRevision:c.frozen.researchRevision,...(c.frozen.scope!==undefined?{scope:c.frozen.scope}:{}),
   ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(sourceAuthority?{sourceAuthority}:{}),...(recovery?{discoveryRecovery:recovery}:{}),
-  searchScope,...(c.catalogueFallbackAfterWeb?{catalogueFallbackAfterWeb:c.catalogueFallbackAfterWeb}:{})},
+  searchScope,...(managedWeb?{managedWebTools:c.body?.deepseekTools??toolsOff}:{}),...(c.catalogueFallbackAfterWeb?{catalogueFallbackAfterWeb:c.catalogueFallbackAfterWeb}:{})},
  checkpoint:{stepId:c.stepId,phase:"discover",expiresAt},wait:{stepId:c.stepId,kind:"service",request:{capability:"discover-materials"},expiresAt},wakeAt:now};
  },receipt(op){
  if(!["complete","failed","cancelled"].includes(op.status))return;
  const result=readWorkspaceDiscoveryResult(op.result?.result);
  if(result&&(result.batchId!==op.operationId||result.query!==op.input.query))throw new TaskConflict("原资料回执身份不一致。");
- return {capability:"find_materials",operationId:op.operationId,stepId:String(op.input.runtimeActionStepId),status:op.status as "complete"|"failed"|"cancelled",...(result?{result}:{})};
+  const webResearch=result?readManagedDiscoveryWeb(op):undefined;
+  return {capability:"find_materials",operationId:op.operationId,stepId:String(op.input.runtimeActionStepId),status:op.status as "complete"|"failed"|"cancelled",
+   ...(result?{result:webResearch?{...result,webResearch}:result}:{})};
  }};

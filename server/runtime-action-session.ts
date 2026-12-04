@@ -100,8 +100,8 @@ export async function admitRuntimeActionSession(db:PoolClient,id:string,body:Run
   if(resume.status==="cancelled"){
    // Chat admission ends this run after reclaiming all of its operations.
    for(const row of rows.rows){const op=await operations.readInTransaction(db,row.operation_id,true);if(op&&op.input.executorCancelScope!=="independent"&&["queued","running"].includes(op.status)){
-    const retained=op.kind==="discover-materials"?(await import("./workspace-discovery-cancellation")).cancelledWorkspaceDiscoveryResult(op):undefined;
-    await operations.cancelInTransaction(db,op.operationId,retained?{result:retained}:op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined),{settleWithRun:true});
+    const retained=op.kind==="discover-materials"?(await import("./workspace-discovery-cancellation")).cancelledWorkspaceDiscoveryReceipt(op):undefined;
+    await operations.cancelInTransaction(db,op.operationId,retained??op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined),{settleWithRun:true});
    }}
   }
   if(resume.operation&&resume.status==="resolved"&&body.clarificationAnswer?.optionId==="approve"){

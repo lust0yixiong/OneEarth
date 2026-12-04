@@ -21,7 +21,7 @@ import {modelExecutionContext} from "./model-execution-context";
 import type {PostgresChatMessages} from "./postgres-chat-messages";
 import {TaskConflict} from "./task-store";
 import {runtimeTaskLease} from "./runtime-task-lease";
-import {cancelledWorkspaceDiscoveryResult} from "./workspace-discovery-cancellation";
+import {cancelledWorkspaceDiscoveryReceipt} from "./workspace-discovery-cancellation";
 import type {Payload} from "./task-store";
 
 const operationKind="discover-materials";
@@ -260,9 +260,9 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
   }
 
   async function cancelLocked(db:PoolClient,op:RuntimeOperation){
-    const result=cancelledWorkspaceDiscoveryResult(op);
-    return operations.cancelInTransaction(db,op.operationId,result?{result}:undefined,{project:async(tx,final)=>{
-      if(final.input.executorCycle===undefined&&final.activeRunId&&!(await projectRun?.(tx,final.activeRunId,"cancelled",result)))
+    const receipt=cancelledWorkspaceDiscoveryReceipt(op);
+    return operations.cancelInTransaction(db,op.operationId,receipt,{project:async(tx,final)=>{
+      if(final.input.executorCycle===undefined&&final.activeRunId&&!(await projectRun?.(tx,final.activeRunId,"cancelled",receipt?.result)))
         throw Error("原资料发现答复无法归档取消回执。");
     }});
   }

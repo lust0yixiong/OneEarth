@@ -49,6 +49,7 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
         (typeof input.runtimeWebToolGrant !== "string" || !webToolGrantPattern.test(input.runtimeWebToolGrant))) ||
       (input.searchScope!==undefined&&(!a2a||!validDiscoverySearchScope(input.searchScope,input.runtimeWebToolGrant)||
         input.continuation!==undefined)) ||
+      (input.searchScope==="discovery-managed"&&input.sourceAuthority===undefined) ||
       (input.catalogueFallbackAfterWeb!==undefined&&(input.searchScope!=="catalogue-handoff"||
         typeof input.catalogueFallbackAfterWeb!=="string"||!taskIdPattern.test(input.catalogueFallbackAfterWeb))) ||
       (input.deepseekTools !== undefined && !validDeepSeekTools(input.deepseekTools)) ||

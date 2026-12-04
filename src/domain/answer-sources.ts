@@ -8,6 +8,16 @@ import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage,webUrl} from 
 import {webMaterial} from "./web-material";
 import {discoveryCatalogueType,savedDiscoveryCatalogue,type SavedCatalogueSource} from "./answer-discovery-source";
 
+import {discoverySourceNames} from "./discovery-source-policy";
+
+export function answerWebChannelReceipts(message:Message){
+  return (message.workspaceDiscoveries??[]).flatMap(batch=>{
+    const channel=batch.channels?.find(channel=>channel.source===discoverySourceNames.web&&
+      channel.diagnostic?.reason!=="separate-web-action"&&channel.diagnostic?.reason!=="prior-web-zero");
+    return channel?[{operationId:batch.operationId,query:batch.query,channel}]:[];
+  });
+}
+
 type CitationEvidence = "catalogue" | "saved-read";
 export interface CitationDetails {type:CitationType;channel:string;evidence:string;nature?:string;material?:string;level?:CitationEvidence}
 export function citationDetails(ref:AnswerReference,notes?:Partial<AnswerNotes>,showReadExcerpt=true):CitationDetails{

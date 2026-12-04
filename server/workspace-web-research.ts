@@ -10,6 +10,7 @@ import {readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import {readResearchReceiptChannels,readResearchReceiptDiagnostic,type ResearchReceiptChannel,type ResearchReceiptDiagnostic} from "../src/domain/research-receipt";
 import type {SearchRun,WebHit} from "../src/domain/types";
 import type {RuntimeWebResearchProposal,RuntimeWebResearchResult} from "../src/domain/runtime-web-research";
+import type {RuntimeActionReceipt} from "../src/domain/runtime-action";
 import {discoverThroughA2A,readSourcesThroughA2A,DiscoveryA2AError,type DiscoveryA2AOptions,type DiscoveryBusinessInput} from "./discovery-a2a-client";
 import type {SourceReadInput} from "./discovery-materials-contract";
 import {publicPage} from "./fetch-pages";
@@ -200,6 +201,28 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
 }
 
 type WebMaterial={searches?:SearchRun[];sourceStatus?:unknown;issues?:string[];clarification?:string;questionCheck?:unknown};
+
+export function projectManagedDiscoveryWeb(material:WebMaterial|undefined,finished:boolean,diagnostic?:ResearchReceiptDiagnostic):RuntimeWebResearchResult|undefined{
+ const {searches,truncated}=projectWebSearches(material?.searches);
+ const channels=projectResearchChannels(material?.sourceStatus,searches).filter(channel=>channel.source===discoverySourceNames.web);
+ if(!channels.length&&!searches.length&&!diagnostic)return;
+ return {mode:"search",searches,receiptVersion:1,complete:finished&&channels[0]?.status==="done",
+  ...(channels.length?{channels}:{}),...(diagnostic?{diagnostic}:{}),...(truncated?{truncated:true}:{})};
+}
+
+export function readManagedDiscoveryWeb(op:RuntimeOperation):RuntimeWebResearchResult|undefined{
+ if(op.kind!=="discover-materials"||op.input.searchScope!=="discovery-managed")return;
+ const saved=op.result?.webResearch as RuntimeWebResearchResult|undefined;
+ if(saved?.receiptVersion!==1||saved.mode!=="search")return;
+ const {searches,truncated}=projectWebSearches(saved.searches);
+ const channels=readResearchReceiptChannels(saved.channels),diagnostic=readResearchReceiptDiagnostic(saved.diagnostic);
+ return {mode:"search",searches,receiptVersion:1,complete:op.status==="complete"&&saved.complete===true,
+  ...(channels?{channels}:{}),...(diagnostic?{diagnostic}:{}),...(truncated||saved.truncated?{truncated:true}:{})};
+}
+
+export function webEvidenceFromReceipt(receipt:RuntimeActionReceipt|undefined){
+ return receipt?.capability==="research_web"?receipt.result:receipt?.capability==="find_materials"?receipt.result?.webResearch:undefined;
+}
 
 function projectWebResult(proposal:RuntimeWebResearchProposal,material:WebMaterial|undefined,complete:boolean,
  explicitDiagnostic?:ResearchReceiptDiagnostic):RuntimeWebResearchResult{

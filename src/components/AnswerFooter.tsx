@@ -3,7 +3,7 @@ import {useState} from "react";
 import {ListChecks,Download} from "lucide-react";
 import {CopyButton} from "./RunDetails";
 import type {AnswerReference,Message} from "../domain/types";
-import {doiFor} from "../domain/answer-sources";
+import {answerWebChannelReceipts,doiFor} from "../domain/answer-sources";
 import {answerLimitations} from "../domain/answer-limitations";
 export function AnswerFooter({message:m,question,refs,sourceCount,open}:{message:Message;question:string;refs:AnswerReference[];sourceCount:number;open:()=>void}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -33,7 +33,7 @@ export function AnswerFooter({message:m,question,refs,sourceCount,open}:{message
   return <footer className="oe-answer-footer">
     {error && <small role="alert">{error}</small>}
     <div className="oe-meta">
-      {sourceCount>0 && <button className="oe-sources-all" onClick={open}><ListChecks size={13} aria-hidden="true"/>来源与依据 <span>{sourceCount}</span></button>}
+      {(sourceCount>0 || answerWebChannelReceipts(m).length>0) && <button className="oe-sources-all" onClick={open}><ListChecks size={13} aria-hidden="true"/>来源与依据 <span>{sourceCount}</span></button>}
       <button className="oe-record" title="导出为 PDF" disabled={busy} onClick={download}><Download size={13}/>{busy?"正在导出…":"导出研究记录"}</button>
       <CopyButton text={[record.answer,record.limitation,...referenceLines.map((s,i)=>(i+1)+". "+s)].filter(Boolean).join("\n\n")} label="复制回答"/>
       <time dateTime={new Date(m.time).toISOString()} title={new Date(m.time).toLocaleString("zh-CN")}>

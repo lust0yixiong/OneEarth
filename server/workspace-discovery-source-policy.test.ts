@@ -13,6 +13,7 @@ import {discoveryFallbackQuestion,discoverySourceAuthority,readDiscoverySourceAu
 import {discoverySourceAuthorityRevision} from "./research-summary";
 import {discoveryDelegationLookupPath,discoveryRequestFingerprint} from "./discovery-request-fingerprint";
 import {modelExecutionContext} from "./model-execution-context";
+import {bindAnswerReferences} from "./executor-answer-references";
 import {postgresTaskStore} from "./postgres-task-store";
 import type {RuntimeActionAdapter} from "./runtime-action-adapter-contract";
 import {deriveRuntimeActionPhaseContext} from "./runtime-action-factory";
@@ -39,6 +40,7 @@ const originalOpen="请找可供核对的测量数据及目录。";
 const originalHaina="只查海纳，请找可供核对的测量数据及目录。";
 const proposedOnlyWeb="只查网络，寻找可供核对的测量数据及目录。";
 const inheritedQuery="继续核对目录版次。";
+const lostManaged="请搜索并核对湿度观测产品的公开资料。";
 const proposal="搜索湿度核验数据，可从网络和论文查找";
 const allowedRefinement="只查海纳：核对湿度时序的原目录";
 const fixture=process.env.ONEEARTH_WORKSPACE_DISCOVERY_TEST_DATABASE_URL;
@@ -87,10 +89,14 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  assert.ok(fixture);
  const database=new URL(fixture);
  assert.equal(database.hostname,"127.0.0.1");assert.match(database.pathname,/(?:^|_)test(?:_|$)/u);
- const previous=Object.fromEntries(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_DISCOVERY_RECOVERY_TOKEN","ONEEARTH_DISCOVERY_URL"].map(key=>[key,process.env[key]]));
+ const previous=Object.fromEntries(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_DISCOVERY_RECOVERY_TOKEN","ONEEARTH_DISCOVERY_URL",
+  "ONEEARTH_DEEPSEEK_SEARCH","ONEEARTH_DEEPSEEK_FETCH","DEEPSEEK_API_KEY"].map(key=>[key,process.env[key]]));
  const recoveryToken="fixed-discovery-policy-recovery-fixture";
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  process.env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN=recoveryToken;
+ process.env.ONEEARTH_DEEPSEEK_SEARCH="true";
+ process.env.ONEEARTH_DEEPSEEK_FETCH="true";
+ process.env.DEEPSEEK_API_KEY="offline-discovery-policy-fixture";
  t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
  const api=await postgresTaskStore("runtime"),worker=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture});
  const research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
@@ -99,11 +105,15 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  const outbound:{id:string;query:string;fingerprint:string;channels:string[];grant:boolean;searchScope?:string;authority?:DiscoverySourceAuthority}[]=[];
  const recovered:string[]=[];
  const grants:WebGrantInput[]=[];
+ const revoked:string[]=[];
+ let failGrant=false;
+ const cancelManaged="查找公开气象站的湿度版本，用于验证停止时的部分结果。";
+ let lateDiscovery:{taskId:string;messageId:string;result:DataSearchResult}|undefined;
  const grantToken="a".repeat(43);
  const webTools:RuntimeWebToolAuthority={
-  async reserve(input){grants.push(input);return grantToken;},
+  async reserve(input){if(failGrant)throw Error("fixture grant authority unavailable");grants.push(input);return grantToken;},
   async bind(token){assert.equal(token,grantToken);},
-  async revoke(token){assert.equal(token,grantToken);},
+  async revoke(token){assert.equal(token,grantToken);revoked.push(token);},
  };
  const tasks=new Map<string,{task:{id:string;contextId:string;status:{state:string};artifacts:unknown[]};fingerprint:string}>();
  const app=express();app.use(express.json({type:"application/a2a+json"}));
@@ -129,22 +139,27 @@ test("executor discovery preserves original channel scope through PostgreSQL and
    report:()=>{},stage:()=>{},
    haina:async()=>{
     channels.push("haina");
-    const assets=query===hainaHit||authority?[{id:"haina:1",datasetId:"haina:1",caseId:"fixture",needIndex:0,kind:"dataset" as const,
+    const assets=query===hainaHit||authority&&!(grant&&query===conditionalWeb)?[{id:"haina:1",datasetId:"haina:1",caseId:"fixture",needIndex:0,kind:"dataset" as const,
      title:"Fixture Haina candidate",source:"海纳专区",type:"目录",categories:[],status:"公开",fit:"候选",why:"",origins:[],description:"",tabs:[]}]:[];
     return {assets,total:assets.length,synced:"",endpoint:"fixture",warning:""};
    },
    paper:async()=>{channels.push("paper");return {records:[],incomplete:[],tools:[]};},
    web:async()=>{
-    channels.push("web");assert.ok(grant,"only the dedicated web operation may search");
+    channels.push("web");assert.ok(grant,"discovery uses an explicit runtime tool grant for web searches");
     return [{engine:"Bing",query:"humidity observations",status:"done",
-     hits:query===webFirst?[]:[{url:"https://example.org/humidity",title:"Public humidity panel",snippet:"Printed public metadata."}]}];
+     hits:query===webFirst?[]:[{url:"https://example.org/humidity",title:"Public humidity panel",snippet:"Printed public metadata."}]},
+     ...(authority&&input.deepseekTools.fetch&&query!==webFirst?[{engine:"DeepSeek Fetch" as const,query:"https://example.org/humidity",status:"done" as const,hits:[{
+      url:"https://example.org/humidity",title:"Public humidity panel",snippet:"Printed public metadata.",stage:"page-excerpt" as const,pageExcerpt:"This release reports hourly humidity."}]}]:[])];
    },
   });
   const taskId=randomUUID();
-  const task={id:taskId,contextId:taskId,status:{state:"TASK_STATE_COMPLETED"},
-   artifacts:[{artifactId:taskId+":1",parts:[{data:{kind:"oneearth.discovery.event.v1",event:{seq:1,result}}}]}]};
+  const pending=authority?.question===cancelManaged;
+  const task={id:taskId,contextId:taskId,status:{state:pending?"TASK_STATE_WORKING":"TASK_STATE_COMPLETED"},
+   artifacts:[{artifactId:taskId+":1",parts:[{data:{kind:"oneearth.discovery.event.v1",
+    event:pending?{seq:1,searches:result.searches}:{seq:1,result}}}]}]};
+  if(pending)lateDiscovery={taskId,messageId:id,result};
   tasks.set(id,{task,fingerprint});
-  if(query===restricted){req.socket.destroy();return;}
+  if(query===restricted||authority?.question===lostManaged){req.socket.destroy();return;}
   return res.type("application/a2a+json").json({task});
  });
  app.get(discoveryDelegationLookupPath+"/:messageId",(req,res)=>{
@@ -202,11 +217,12 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   undefined,{operations:worker.operations,runtimeActions:workerLoop});
  const startWorker=()=>workTasks(worker,runner.run,{maintenance:runner.maintenance});
  stop=await startWorker();
- async function submit(query:string,legacy?:"queued"|"submitted",apiRuntime=apiLoop,parent?:{id:string;key:string;body:RuntimeTurnInput}){
+ async function submit(query:string,legacy?:"queued"|"submitted",apiRuntime=apiLoop,parent?:{id:string;key:string;body:RuntimeTurnInput},executor?:"codex"|"claude"){
   if(legacy)await stop?.();
   const id=randomUUID(),key=randomBytes(32).toString("hex"),body:RuntimeTurnInput={query,
    conversationId:parent?.body.conversationId??randomUUID(),...(parent?{previousTaskId:parent.id}:{}),turnId:randomUUID(),history:[],
-   config:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},context:scopedQuestionContext([],null)};
+   config:executor?{executor,provider:"native",model:"fixture-model"}:{executor:"codex",provider:"deepseek",model:"deepseek-flash"},
+   ...(executor?{deepseekTools:{search:true,fetch:true}}:{}),context:scopedQuestionContext([],null)};
   const prepared=await apiRuntime.prepare(id,body,key,research,parent?{discoveryRunReference:{runId:parent.id,accessKey:parent.key}}:undefined);
   assert.ok("kind" in prepared&&prepared.kind==="foreground");
   await api.chat.admit(id,body,10,{threadId:body.conversationId,turnId:body.turnId,fingerprint:id},undefined,undefined,prepared.executorAuthority);
@@ -232,6 +248,13 @@ test("executor discovery preserves original channel scope through PostgreSQL and
    stop=await startWorker();
   }
   for(let attempt=0;attempt<120;attempt++){
+   if(query===cancelManaged){
+    const [op]=await api.operations.listForRun(id);
+    if(op?.checkpoint?.validatedWebResearch){
+     assert.ok(["queued","running"].includes(op.status));
+     await api.finish(id,"cancelled",{message:"用户停止。"});
+    }
+   }
    if(await api.terminal(id))return {id,key,body,output,operations:await api.operations.listForRun(id)};
    await pause(40);
   }
@@ -332,6 +355,88 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  ]);
  assert.equal(reverseCatalogue.input.catalogueFallbackAfterWeb,reverseWeb.operationId);
  assert.equal(readWorkspaceDiscoveryResult(reverseCatalogue.result?.result)?.channels?.find(row=>row.source==="网络检索")?.diagnostic?.reason,"prior-web-zero");
+ await stop();
+ const nativeAdapters=(["codex","claude"] as const).map((executor):RuntimeActionAdapter=>({
+  ...adapter,accepts:choice=>choice.executor===executor,
+  capabilities:{...adapter.capabilities,executor,identity:{id:executor+"-managed-fixture",revision:"native.v1"},
+   transport:executor==="codex"?"codex-app-server":"claude-stream-json",tools:"native-mcp",actions:["find_materials"]},
+  async decide(input){
+   assert.equal(input.binding.capabilities.includes("research_web"),false);
+   if(input.phase===0)return {decision:{kind:"operations",operations:[{action:{capability:"find_materials",query:proposedOnlyWeb},completion:"await-result",cancelScope:"run"}]}};
+   const receipt=input.receipts[0];
+   assert.equal(receipt?.capability,"find_materials");
+   const web=input.context.citationReferences?.find(ref=>ref.reference.kind==="web"&&ref.reference.sourceChannel==="web");
+   if(web)assert.ok(receipt?.capability==="find_materials"&&receipt.result?.webResearch?.searches.some(search=>search.hits.length));
+   return {decision:{kind:"answer",message:web?"核对公开资料。〔"+web.number+"〕":"按原渠道整理资料。"}};
+  },
+ }));
+ const nativeRegistry=createRuntimeActionRegistry(nativeAdapters);
+ const nativeAPI=await loop(api,nativeRegistry),nativeWorker=await loop(worker,nativeRegistry);
+ const nativeRunner=runtimeWorkerRunner({tasks:worker,webTools,coverage:()=>assert.fail("no coverage authority")} as unknown as RuntimeServices,
+  undefined,{operations:worker.operations,runtimeActions:nativeWorker});
+ stop=await workTasks(worker,nativeRunner.run,{maintenance:nativeRunner.maintenance});
+ const beforeNative=grants.length;
+ for(const executor of ["codex","claude"] as const){
+  const native=await submit(originalOpen,undefined,nativeAPI,undefined,executor);
+  assert.deepEqual(native.operations.map(operation=>[operation.kind,operation.status,operation.input.searchScope]),
+   [["discover-materials","complete","discovery-managed"]]);
+  const request=outbound.at(-1)!;
+  assert.deepEqual(new Set(request.channels),new Set(["paper","haina","web"]));
+  assert.equal(request.grant,true);
+  assert.equal(request.searchScope,"discovery-managed");
+  assert.equal(grants.at(-1)?.nativeModel,undefined,"web tools do not require the native answering executor");
+  assert.equal(grants.at(-1)?.deepseekSearch,true);
+  assert.equal(grants.at(-1)?.deepseekFetch,true);
+  assert.equal(grants.at(-1)?.researchTaskId,native.operations[0].operationId);
+  assert.equal(grants.at(-1)?.messageId,request.id);
+  const archived=(await api.terminal(native.id))?.result as import("../src/domain/types").DiscoveryResponse;
+  const web=archived.answerReferenceFacts?.find(ref=>ref.workspaceWebReceipt);
+  assert.ok(web);
+  assert.equal(web?.workspaceWebReceipt?.operationId,native.operations[0].operationId);
+  assert.equal(web?.savedSource?.pageExcerpt,"This release reports hourly humidity.");
+  assert.ok(archived.runtimeActionReceipts?.some(receipt=>receipt.capability==="find_materials"&&receipt.result?.webResearch?.complete));
+  const [reopened]=await api.operations.transaction(tx=>bindAnswerReferences(tx,native.body.conversationId,
+   [{kind:"reference",messageId:native.id,number:web.number,reference:web.reference}],[{runId:native.id,accessKey:native.key}]));
+  assert.equal(reopened.fact.savedSource?.pageExcerpt,web.savedSource?.pageExcerpt);
+ }
+ assert.equal(grants.length,beforeNative+2);
+ assert.equal(revoked.length,grants.length,"grants close after the original operation is saved");
+ const nativeHaina=await submit(originalHaina,undefined,nativeAPI,undefined,"codex");
+ assert.deepEqual(outbound.at(-1)?.channels,["haina"]);
+ assert.equal(outbound.at(-1)?.grant,false);
+ await submit(inheritedQuery,undefined,nativeAPI,nativeHaina,"codex");
+ assert.deepEqual(outbound.at(-1)?.channels,["haina"]);
+ assert.equal(outbound.at(-1)?.grant,false);
+ await submit(conditionalWeb,undefined,nativeAPI,undefined,"codex");
+ assert.deepEqual(outbound.at(-1)?.channels,["haina","web"]);
+ await submit(webFirst,undefined,nativeAPI,undefined,"claude");
+ assert.deepEqual(outbound.at(-1)?.channels,["web","haina"]);
+ const priorPosts=outbound.length;
+ await submit(lostManaged,undefined,nativeAPI,undefined,"codex");
+ assert.equal(outbound.length,priorPosts+1);
+ assert.equal(recovered.at(-1),outbound.at(-1)?.id);
+ assert.equal(revoked.length,grants.length);
+ const cancelled=await submit(cancelManaged,undefined,nativeAPI,undefined,"codex");
+ assert.ok(lateDiscovery);
+ const [cancelledOp]=cancelled.operations;
+ assert.equal(cancelledOp.status,"cancelled");
+ assert.deepEqual(readWorkspaceDiscoveryResult(cancelledOp.result?.result)?.items,[]);
+ const cancelledReceipt=nativeAPI.admission.receipt(cancelledOp);
+ assert.ok(cancelledReceipt?.capability==="find_materials"&&cancelledReceipt.result?.webResearch);
+ assert.equal(cancelledReceipt.result.webResearch.complete,false);
+ assert.ok(cancelledReceipt.result.webResearch.searches.some(run=>run.hits.some(hit=>hit.pageExcerpt)));
+ const remote=tasks.get(lateDiscovery.messageId)!.task;
+ remote.status.state="TASK_STATE_COMPLETED";
+ remote.artifacts.push({artifactId:lateDiscovery.taskId+":2",parts:[{data:{kind:"oneearth.discovery.event.v1",
+  event:{seq:2,result:lateDiscovery.result}}}]});
+ await pause(1200);
+ assert.deepEqual((await api.operations.read(cancelledOp.operationId))?.result,cancelledOp.result);
+ failGrant=true;
+ const unavailable=await submit(originalOpen,undefined,nativeAPI,undefined,"codex");
+ assert.equal(unavailable.operations[0].status,"complete");
+ assert.equal(outbound.at(-1)?.grant,false);
+ assert.deepEqual(new Set(outbound.at(-1)?.channels),new Set(["paper","haina"]));
+ assert.equal(readWorkspaceDiscoveryResult(unavailable.operations[0].result?.result)?.channels?.find(row=>row.source==="网络检索")?.diagnostic?.reason,"grant-unavailable");
  console.log(JSON.stringify({posts:outbound.length,restricted:outbound[0].channels,conditional:outbound[1].channels,
   sameScopeRefinement:outbound[2].channels,open:outbound[3].channels,recoveredOnce:recovered.length,forbiddenOperations:forbidden.operations.length,
   oldQueued:queued.operations[0].status,oldIncompatible:incompatible.operations[0].status,prematureWebOperations:blockedWeb.operations.length,

@@ -7,10 +7,10 @@ import type { AnswerReference, DiscoveryContext, QuestionDecision, SearchFinding
 import { setTimeout as delay } from "node:timers/promises";
 import { TaskCancelled } from "./task-cancellation";
 
-export type DiscoverySearchScope = "catalogue" | "catalogue-handoff" | "web";
+export type DiscoverySearchScope = "catalogue" | "catalogue-handoff" | "web" | "discovery-managed";
 
 export function validDiscoverySearchScope(scope:unknown,grant:unknown):scope is DiscoverySearchScope {
-  if(scope==="web")return typeof grant==="string"&&grant.length>0;
+  if(scope==="web"||scope==="discovery-managed")return typeof grant==="string"&&grant.length>0;
   return (scope==="catalogue"||scope==="catalogue-handoff")&&grant===undefined;
 }
 

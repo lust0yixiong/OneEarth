@@ -22,7 +22,7 @@ import {QuestionCheck} from "./QuestionCheck";
 import {ClarificationCard} from "./ClarificationCard";
 import { AnswerBody } from "./AnswerBody";
 import { SourceDrawer } from "./SourceDrawer";
-import { sourcesFor,answerSourceRows } from "../domain/answer-sources";
+import { sourcesFor,answerWebChannelReceipts,answerSourceRows } from "../domain/answer-sources";
 import { literatureDisplay } from "../domain/literature-label";
 import { useCatalogRevision } from "./use-catalog-revision";
 import { sceneDocument } from "../domain/earth-search";
@@ -806,7 +806,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
           {canAdoptCurrentSelection(s) && <button type="button" className="activity-link"
             disabled={s.attachingMapScope} onClick={()=>void adoptCurrentResearchRange()}>{adoptCurrentSelectionQuestion}</button>}
         </div>}
-        {latestReady && latestSources.length>0 && <div className="composer-sources-row">
+        {latestReady && (latestSources.length>0 || answerWebChannelReceipts(latest).length>0) && <div className="composer-sources-row">
           <button type="button" className="composer-sources" title={questions.get(latest!.id)?.text}
             aria-haspopup="dialog" onClick={()=>setComposerSources(latest!)}>
             <span className="composer-sources-icon" aria-hidden="true"><ListChecks size={14}/><Clock3 className="composer-sources-recent" size={8}/></span>本轮来源与依据 · <span>{latestSources.length}</span><ChevronRight size={13} aria-hidden="true"/>

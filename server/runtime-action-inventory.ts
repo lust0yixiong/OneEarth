@@ -19,7 +19,7 @@ import type {RuntimeOperationInventoryItem,RuntimeOperationInventoryStep} from "
 import {readAgUiInterrupt} from "./postgres-ag-ui-interrupt";
 import {modelSafeText,modelSafeValue} from "./model-context-safety";
 import {runtimeActionModelReceipt} from "./runtime-action-executor";
-import {cancelledWorkspaceDiscoveryResult} from "./workspace-discovery-cancellation";
+import {cancelledWorkspaceDiscoveryReceipt} from "./workspace-discovery-cancellation";
 
 const id=(value:unknown):value is string=>typeof value==="string"&&workspaceIdPattern.test(value);
 const privateKeys=new Set(["input","body","context","checkpoint","config","binding","request","requestId","owner","accessHash","accessKey","access_hash","pageHash","pageToken","claimParentHash","authorization","api_key","secret"]);
@@ -35,7 +35,8 @@ function stepFacts(op:RuntimeOperation,step:RuntimeOperationStep):Record<string,
  const raw=step.receipt?.payload??{};
  if(step.kind==="human")return safe({approved:raw.approved,runId:raw.runId,humanResponse:raw.humanResponse});
  if(step.kind==="browser")return safe(readWorkspaceEffectReceipt(raw)??{});
- if(op.kind==="discover-materials")return safe({batchId:raw.batchId,channels:raw.channels,diagnostic:raw.diagnostic,truncated:raw.truncated});
+ if(op.kind==="discover-materials")return safe({batchId:raw.batchId,channels:raw.channels,diagnostic:raw.diagnostic,truncated:raw.truncated,
+  ...(op.input.searchScope==="discovery-managed"&&raw.webResearch?{webResearch:raw.webResearch}:{})});
  if(op.kind==="research-web")return safe({webResearch:raw.webResearch});
  if(op.kind==="query-catalogue")return safe({catalogue:raw.catalogue,targetRef:raw.targetRef});
  if(op.kind==="workspace-research-range")return safe({workspaceResearchDecision:raw.workspaceResearchDecision,beforeRevision:raw.beforeRevision,beforeActionId:raw.beforeActionId,actionId:raw.actionId,operationId:raw.operationId,stepId:raw.stepId});
@@ -172,8 +173,8 @@ export function runtimeActionInventory(operations:RuntimeOperationsStore,admissi
   const found=await members(db,runId,key),member=found?.ops.find(op=>op.operationId===operationId);if(!member)return;
   const op=await operations.readInTransaction(db,member.operationId,true);if(!op)return;
   if(["queued","running"].includes(op.status)){
-   const partial=cancelledWorkspaceDiscoveryResult(op);
-   await operations.cancelInTransaction(db,op.operationId,partial?{result:partial}:op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined));
+   const partial=cancelledWorkspaceDiscoveryReceipt(op);
+   await operations.cancelInTransaction(db,op.operationId,partial??op.result??(op.kind==="workspace-map"?{result:op.input.retained}:undefined));
   }
   const item=await view(db,(await operations.readInTransaction(db,op.operationId))!,found!.admissions.get(op.operationId));
   return await restrictObservation(found!.body,[item])?restrictedItem(item):item;

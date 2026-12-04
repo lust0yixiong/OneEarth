@@ -67,7 +67,7 @@ const personalProfile={id:"user-"+"a".repeat(32),label:"样例个人连接",mode
 const cacheDir=await mkdtemp(join(tmpdir(),"oneearth-inspector-lan-vite-"));
 const vite=await createServer({cacheDir,server:{host:"127.0.0.1",port:0,allowedHosts:[lanHost],hmr:false}});
 let browser;
-const errors=[],records=new Map(),archiveReads=[];
+const errors=[],records=new Map(),archiveReads=[],fixtureReplies=new Map();
 const modelWrites=[],publisherNavigations=[];
 const paperDetailReads=[];
 const doiNavigation=new Map([["https://doi.org/10.1000/dataset",[200,"已打开数据集 DOI 来源"]],
@@ -126,8 +126,8 @@ try{
       if(url.pathname==="/api/ag-ui"){
         const input=nativeChatSubmission(req),last=input.messages.at(-1);
         const index=questions.indexOf(last.content);
-        assert.ok(index>=0,"only explicit fixed prompts are accepted");
-        const reply=fixedReply(index),now=Date.now();
+        const reply=fixtureReplies.get(last.content)??(index>=0?fixedReply(index):undefined),now=Date.now();
+        assert.ok(reply,"only explicit fixed prompts are accepted");
         submissions++;
         records.set(input.runId,{id:input.runId,conversationId:input.threadId,turnId:last.id,question:last.content,
           created:now,updated:now+1,result:reply});
@@ -302,6 +302,43 @@ try{
     }finally{records.delete(runId);}
   }
 
+  async function checkEmptyWebStatuses(){
+    const statuses=[["not_requested","未查询"],["failed","失败"],["done","成功，零命中"]];
+    for(const [expected,includeWebCard] of [[statuses,false],[[...statuses].reverse(),true]]){
+      const question=includeWebCard?"同时核对并行检索和一条网页依据。":"核对所有渠道均无可引用结果的情况。";
+      const result=fixedReply(0);
+      result.message=includeWebCard?"取得一条网页依据。〔1〕":"没有可引用的结果。";
+      result.answerNotes.references=includeWebCard?[readWeb]:[];
+      result.answerNotes.webSources=includeWebCard?[webHit]:[];
+      result.answerNotes.searches=[];
+      result.workspaceDiscoveries=expected.map(([status])=>{
+        const operationId=randomUUID();
+        return {operationId,batchId:operationId,query:"固定检索 "+status,complete:status==="done",receiptVersion:1,items:[],
+          channels:[{source:"网络检索",status,count:0}]};
+      });
+      fixtureReplies.set(question,result);
+      const page=await open();
+      try{
+        await page.goto(origin+"/?view=chat");
+        await page.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).fill(question);
+        await page.getByRole("button",{name:"发送消息",exact:true}).click();
+        const footer=page.locator(".oe-sources-all");
+        await footer.waitFor();
+        const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据"});
+        for(const opener of [footer,page.locator(".composer-sources")]){
+          await opener.click();
+          await drawer.getByRole("button",{name:"网页来源 "+(includeWebCard?1:0),exact:true}).click();
+          assert.deepEqual(await drawer.locator("[data-channel-status]").evaluateAll(rows=>rows.map(row=>row.dataset.channelStatus)),
+            expected.map(([status])=>status));
+          for(const [,label] of expected)
+            await drawer.getByText("网络检索 · "+label,{exact:true}).waitFor();
+          if(includeWebCard)await drawer.getByText(readWeb.title,{exact:true}).waitFor();
+          await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
+        }
+      }finally{await page.close();fixtureReplies.delete(question);}
+    }
+  }
+
   async function checkSavedCatalogue(page,trigger,fieldsPresent,{publisher=false,escape=false}={}){
     const inspector=page.getByLabel("数据速览",{exact:true});
     const preview=page.getByLabel("原始证据预览",{exact:true});
@@ -451,6 +488,7 @@ try{
     assert.equal(popups,engine==="chromium"?1:0,"only an explicit publisher link may open a new tab");
     assert.deepEqual(materialReads.filter(path=>path!=="/api/haina/catalog"),[],"opening the saved registration never fetched live material");
     await checkPointerDrawer();
+    await checkEmptyWebStatuses();
     assert.deepEqual(doiPreviewChecks,[],"DOI navigation never enters the server preview path");
   }
   if(!catalogueOnly)for(const [address,secure] of [[lanOrigin,false],[origin,true]]){
@@ -512,7 +550,7 @@ try{
       ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
         "drawer previews stay in the source pane on desktop and narrow scrolled layout","source drawer restores the map's original quick look","URL-less literature index and explicit current detail",
-        "optional DOI resolution, including an unavailable DOI"]:[]),
+        "optional DOI resolution, including an unavailable DOI","zero web results show the original channel outcome"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));
 }finally{

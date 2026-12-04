@@ -124,7 +124,7 @@ await workTasks(store, async ({id,body}: {id:string;body:DiscoveryInput|SourceRe
       web:[...new Set(previous.searches.flatMap(run=>run.hits.map(hit=>hit.url)))].slice(0,18)},
   }:undefined;
   const stage = (message: string) => emit({stage:message});
-  const tools = webTools(input.runtimeWebToolGrant,(!config.provider || config.provider === "native") && config.executor === "codex");
+  const tools = webTools(input.runtimeWebToolGrant,input.searchScope!=="discovery-managed"&&(!config.provider || config.provider === "native") && config.executor === "codex");
   const result = await requiredDataSearch(query, signal, {
     initialPlan, conversationContext, previousResearchIntent, history, references, searchScope:input.searchScope,
     catalogueFallbackAfterWeb:input.catalogueFallbackAfterWeb,

@@ -7,7 +7,7 @@ import {isDeepStrictEqual} from "node:util";
 import {supportsDiscoverySourceAuthority} from "./research-summary";
 import {createHash} from "node:crypto";
 import type {PoolClient} from "pg";
-import {toolsOff} from "../src/domain/deepseek-tools";
+import {toolsOff,validDeepSeekTools} from "../src/domain/deepseek-tools";
 import {paperId} from "../src/domain/paper-record";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import {readResearchRangeScope} from "../src/domain/research-range";
@@ -26,7 +26,9 @@ import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 import {projectResearchChannels,researchFailure} from "./research-receipt-projection";
 import {readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
-import {readWebHandoffQuery} from "./workspace-web-research";
+import {allowsIndependentResearch,projectManagedDiscoveryWeb,readWebHandoffQuery} from "./workspace-web-research";
+import {webGrantInput} from "./runtime-web-tool-authority";
+import type {RuntimeWebResearchResult} from "../src/domain/runtime-web-research";
 
 const pollMs=1000, waitMs=5*60*1000;
 const completeState="TASK_STATE_COMPLETED";
@@ -45,6 +47,7 @@ type DiscoveryCheckpoint=WorkspaceDiscoveryStepState & {
   stepId:string;
   deadline:number;
   validatedResult?:WorkspaceDiscoveryResult;
+  validatedWebResearch?:RuntimeWebResearchResult;
 };
 const discoveryProgressAreas:ReadonlySet<ResearchProgressFact["area"]>=new Set(["literature","haina","web"]);
 
@@ -174,7 +177,8 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
   }
   const channels=projectResearchChannels(material?.sourceStatus).map(channel=>{
     const projectedCount=projectedCounts.get(channel.source)??0;
-    if(!Object.values(discoverySourceNames).some(source=>source===channel.source)||projectedCount>=channel.count)return channel;
+    if(operation.input.searchScope==="discovery-managed"&&channel.source===discoverySourceNames.web||
+       !Object.values(discoverySourceNames).some(source=>source===channel.source)||projectedCount>=channel.count)return channel;
     truncated=true;
     return {...channel,projectedCount,truncated:true as const};
   });
@@ -188,7 +192,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
   }
   const requested=channels.filter(channel=>channel.status!=="not_requested");
   const complete=!limited&&!itemsTruncated&&!!requested.length&&requested.every(channel=>channel.status==="done")&&!material?.issues.length&&
-    !material?.clarification&&!material?.questionCheck&&!material?.searches.some(search=>!!search?.hits?.length);
+    !material?.clarification&&!material?.questionCheck&&(operation.input.searchScope==="discovery-managed"||!material?.searches.some(search=>!!search?.hits?.length));
   const result=readWorkspaceDiscoveryResult({batchId:operation.operationId,query,items:[...items.values()],complete,receiptVersion:1,
     ...(channels.length?{channels}:{}),...(diagnostic?{diagnostic}:{}),
     ...(truncated||itemsTruncated||channels.some(channel=>channel.truncated)?{truncated:true}:{}),
@@ -199,7 +203,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
 
 /** Under the same operation lease, persist the A2A envelope before submit, body/watermark before polling, and
  * commit its final service receipt with the operation result and any real Chat projection. */
-export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<RuntimeServices,"tasks"|"coverage">,
+export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:Pick<RuntimeServices,"tasks"|"coverage"|"webTools">,
   operations:RuntimeOperationsStore,operation:RuntimeOperation,signal:AbortSignal,project?:WorkspaceDiscoveryProjection):Promise<TaskParked>{
   if((operation.input.executorSessionId||operation.input.runtimeActionIdentity)&&!await operations.transaction(db=>lockVerifiedActionInTransaction(db,operation)))return new TaskParked();
   const operationId=operation.operationId;
@@ -208,20 +212,23 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
   const stepId=typeof checkpoint?.stepId==="string"?checkpoint.stepId:undefined;
   const query=workspaceDiscoveryQuery(operation.input.query);
   const finish=(status:"complete"|"failed",result?:WorkspaceDiscoveryResult,dispatch?:{stepId:string;requestId:string;owner?:string},
-    binding?:DiscoveryBinding,unconfirmed?:ReturnType<typeof unconfirmedDiscoverySubmission>,webHandoffQuery?:string)=>operations.transaction(async db=>{
+    binding?:DiscoveryBinding,unconfirmed?:ReturnType<typeof unconfirmedDiscoverySubmission>,webHandoffQuery?:string,
+    webResearch?:RuntimeWebResearchResult)=>operations.transaction(async db=>{
     signal.throwIfAborted();
     if(dispatch){
       const receipt=await operations.receiptInTransaction(db,{operationId,stepId:dispatch.stepId,kind:"service",
         ...(dispatch.owner!==undefined?{owner:dispatch.owner}:{}),requestId:dispatch.requestId,receiptId:dispatch.requestId,
-        payload:{...(binding?{binding}:{}),...(result?{batchId:result.batchId,channels:result.channels,diagnostic:result.diagnostic,truncated:result.truncated}:{})}}, {requireLease:true});
+        payload:{...(binding?{binding}:{}),...(result?{batchId:result.batchId,channels:result.channels,diagnostic:result.diagnostic,truncated:result.truncated}:{}),
+          ...(webResearch?{webResearch}:{})}}, {requireLease:true});
       if(receipt.status!=="accepted"&&receipt.status!=="late")return;
       if(receipt.status==="late"){
         status="failed";
         if(result)result={...result,complete:false,limitation:timeoutLimitation,diagnostic:{stage:"delegation",reason:"timeout"}};
+        if(webResearch)webResearch={...webResearch,complete:false,diagnostic:{stage:"delegation",reason:"timeout"}};
       }
     }
     const handoff=status==="complete"&&webHandoffQuery?{webHandoffQuery}:{};
-    await operations.finishInTransaction(db,operationId,status,result?{result,...handoff,...(unconfirmed?{unconfirmedDiscoverySubmission:unconfirmed}:{})}:undefined,async(tx,final)=>{
+    await operations.finishInTransaction(db,operationId,status,result?{result,...handoff,...(webResearch?{webResearch}:{}),...(unconfirmed?{unconfirmedDiscoverySubmission:unconfirmed}:{})}:undefined,async(tx,final)=>{
       if(final.activeRunId&&!(await project?.(tx,final.activeRunId,status,result,operationId)))throw Error("原发现答复未能归档。");
     });
   });
@@ -244,6 +251,8 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       return new TaskParked();
     }
     const prior=checkpoint.kind===workspaceDiscoveryStepKind?checkpoint as DiscoveryCheckpoint:undefined;
+    const managed=operation.input.searchScope==="discovery-managed";
+    const revoke=async(token:string|undefined)=>{if(managed&&token)await webTools?.revoke(token).catch(()=>{});};
     deadline=prior?.deadline??step.expiresAt??deadline;
     if(deadline<=Date.now()){
       const saved=readWorkspaceDiscoveryResult(prior?.validatedResult);
@@ -251,7 +260,8 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       const diagnostic={stage:"delegation",reason:unconfirmed?"outcome-unknown":"timeout"} as const;
       const limitation=unconfirmed?unknownSubmissionLimitation:timeoutLimitation;
       await finish("failed",saved?{...saved,complete:false,limitation,diagnostic}:resultFor(operation,query,undefined,limitation,diagnostic),
-        undefined,undefined,unconfirmed);
+        undefined,undefined,unconfirmed,undefined,managed?{...prior?.validatedWebResearch,mode:"search",searches:prior?.validatedWebResearch?.searches??[],receiptVersion:1,complete:false,diagnostic}:undefined);
+      await revoke(prior?.delegation.grant);
       return new TaskParked();
     }
     const dispatch=await operations.prepareDispatch(operationId,stepId);
@@ -267,17 +277,21 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       return new TaskParked();
     }
     const sourceAuthority=readDiscoverySourceAuthority(operation.input.sourceAuthority);
-    if(operation.input.executorSessionId||operation.input.sourceAuthority!==undefined){
+    if(managed||operation.input.executorSessionId||operation.input.sourceAuthority!==undefined){
       const authenticated=await operations.transaction(async db=>(await db.query<{
-       question:string|null;revision:string|null;authority:unknown
+       question:string|null;revision:string|null;authority:unknown;managed:boolean|null;tools:unknown;
       }>(`SELECT context#>>'{body,query}' AS question, context#>>'{executorBinding,adapter,revision}' AS revision,
-       context#>'{executorBinding,discoverySourceAuthority}' AS authority FROM runtime_action_admissions WHERE operation_id=$1`,
+       context#>'{executorBinding,discoverySourceAuthority}' AS authority,
+       (context#>'{executorBinding,discoveryManagedWeb}')='true'::jsonb AS managed,context#>'{body,deepseekTools}' AS tools
+       FROM runtime_action_admissions WHERE operation_id=$1`,
        [operation.operationId])).rows[0]);
-      const requiresAuthority=supportsDiscoverySourceAuthority(authenticated?.revision);
+      const requiresAuthority=managed||supportsDiscoverySourceAuthority(authenticated?.revision);
       const expected=requiresAuthority?readDiscoverySourceAuthority(authenticated?.authority):undefined;
       if((requiresAuthority||operation.input.sourceAuthority!==undefined)&&
-         (!sourceAuthority||sourceAuthority.question!==authenticated?.question||!isDeepStrictEqual(sourceAuthority,expected))){
+         (!sourceAuthority||sourceAuthority.question!==authenticated?.question||!isDeepStrictEqual(sourceAuthority,expected))||
+         managed&&(authenticated?.managed!==true||!isDeepStrictEqual(operation.input.managedWebTools,authenticated.tools??toolsOff))){
         await finish("failed",resultFor(operation,query,undefined,channelLimitation,{stage:"authorization",reason:"binding-mismatch"}));
+        await revoke(prior?.delegation.grant);
         return new TaskParked();
       }
     }
@@ -286,9 +300,11 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       ...(operation.input.searchScope==="catalogue"||operation.input.searchScope==="catalogue-handoff"?{searchScope:operation.input.searchScope}:{}),
       ...(typeof operation.input.catalogueFallbackAfterWeb==="string"?{catalogueFallbackAfterWeb:operation.input.catalogueFallbackAfterWeb}:{}),
       scope:{filters,selection,caseId,citation,attachedScope}};
-    const inputHash=createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    const requestedTools=managed&&validDeepSeekTools(operation.input.managedWebTools)?operation.input.managedWebTools:toolsOff;
+    const inputHash=createHash("sha256").update(JSON.stringify(managed?{input,managedWebTools:requestedTools}:input)).digest("hex");
     if(prior&&(prior.delegation?.messageId!==dispatch.requestId||prior.delegation.inputHash!==inputHash)){
       await finish("failed",resultFor(operation,query,undefined,channelLimitation,{stage:"delegation",reason:"binding-mismatch"}));
+      await revoke(prior?.delegation.grant);
       return new TaskParked();
     }
     const saved:DiscoveryCheckpoint=prior??{kind:workspaceDiscoveryStepKind,phase:"discover",stepId,deadline,
@@ -309,17 +325,41 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       }
       await persist();
     }
+    if(managed&&!entry.reserved){
+      entry.reserved=true;
+      await persist();
+      const grant=allowsIndependentResearch(sourceAuthority!.question)?webGrantInput(operationId,dispatch.requestId,undefined,requestedTools,
+        {kind:"discovery",question:sourceAuthority!.inheritedQuestion??sourceAuthority!.question}):undefined;
+      if(grant&&webTools){
+        try{entry.grant=await webTools.reserve(grant);}catch{signal.throwIfAborted();}
+        if(entry.grant){try{await persist();}catch(error){await revoke(entry.grant);throw error;}}
+      }
+    }
+    const grant=managed?entry.grant:undefined;
+    const delegated=managed?(grant?{...input,searchScope:"discovery-managed" as const,deepseekTools:requestedTools,runtimeWebToolGrant:grant}:
+      {...input,searchScope:"catalogue" as const}):input;
     let material:DataSearchResult;
     try{
-      material=await discoverThroughA2A(dispatch.requestId,input,signal,()=>{}, {
-        durable:entry,persist,park,recovery,authorizeReplay:async()=>{await persist();return true;},
-        onAccepted:async binding=>{entry.binding=binding;await persist();},
+      material=await discoverThroughA2A(dispatch.requestId,delegated,signal,()=>{}, {
+        durable:entry,persist,park,recovery,authorizeReplay:async()=>{
+          await persist();return grant?await webTools?.canReplay?.(grant,operationId,dispatch.requestId)??false:true;
+        },
+        onAccepted:async binding=>{if(grant)await webTools!.bind(grant,binding.discoveryId);entry.binding=binding;await persist();},
         onCheckpoint:async binding=>{entry.binding=binding;await persist();},
         onEvent:async event=>{
           if(event.seq!==undefined)entry.lastSeq=Math.max(entry.lastSeq??0,event.seq);
           if(event.result){
             entry.result=event.result;
             saved.validatedResult=resultFor(operation,query,event.result,partialLimitation);
+          }
+          if(managed&&(event.result||event.searches)){
+            const web=projectManagedDiscoveryWeb(
+              {sourceStatus:event.result?.sourceStatus??saved.validatedWebResearch?.channels,
+                searches:event.result?.searches?.length?event.result.searches:event.searches??saved.validatedWebResearch?.searches},false);
+            if(web){
+              saved.validatedWebResearch=web;
+              saved.validatedResult??=resultFor(operation,query,undefined,partialLimitation);
+            }
           }
           await persist(workspaceDelegatedResearchProgress(operationId,dispatch.requestId,event.researchProgressFact,discoveryProgressAreas));
         },
@@ -330,7 +370,9 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
       const limitation=tooLarge?sizeLimitation:failedLimitation;
       const diagnostic=tooLarge?{stage:"projection",reason:"receipt-limit"} as const:researchFailure("delegation",error);
       await finish("failed",savedResult?{...savedResult,complete:false,limitation,diagnostic,...(tooLarge?{truncated:true}:{})}:
-        resultFor(operation,query,undefined,limitation,diagnostic));
+        resultFor(operation,query,undefined,limitation,diagnostic),undefined,undefined,undefined,undefined,
+        managed?{...saved.validatedWebResearch,mode:"search",searches:saved.validatedWebResearch?.searches??[],receiptVersion:1,complete:false,diagnostic}:undefined);
+      await revoke(grant);
       return new TaskParked();
     }
     const binding=entry.binding;
@@ -340,7 +382,10 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage}:Pick<Runti
     const webHandoffQuery=operation.input.searchScope==="catalogue-handoff"&&!wantsInput&&
       result.channels?.some(channel=>channel.source===discoverySourceNames.web&&channel.status==="not_requested"&&
         channel.diagnostic?.reason==="separate-web-action")?readWebHandoffQuery(material.plan?.web?.[0]?.web):undefined;
-    await finish(status,result,{stepId,requestId:dispatch.requestId,owner:step.owner},binding,undefined,webHandoffQuery);
+    const webResearch=managed?projectManagedDiscoveryWeb({...material,searches:material.searches.length?material.searches:saved.validatedWebResearch?.searches},
+      binding?.state===completeState):undefined;
+    await finish(status,result,{stepId,requestId:dispatch.requestId,owner:step.owner},binding,undefined,webHandoffQuery,webResearch);
+    await revoke(grant);
     return new TaskParked();
   }catch(error){
     if(error instanceof TaskParked)return error;

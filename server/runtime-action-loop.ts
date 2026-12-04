@@ -7,7 +7,7 @@ import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateM
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
-import {buildRuntimeWebTargets,pendingWorkspaceWebHandoff} from "./workspace-web-research";
+import {buildRuntimeWebTargets,pendingWorkspaceWebHandoff,webEvidenceFromReceipt} from "./workspace-web-research";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {hasMapControlGrant} from "./workspace-control-action";
 import {RuntimeActionExecutionStopped,runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
@@ -185,8 +185,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const binding=context.executorBinding;
   if(!binding)return [];
   const acquired=all.flatMap(op=>{
+   if(op.input.searchScope==="discovery-managed"&&op.status==="cancelled")return [];
    const receipt=admission.receipt(op);
-   return receipt?.capability==="research_web"?receipt.result?.searches.flatMap(run=>run.hits.map(hit=>({
+   return receipt?webEvidenceFromReceipt(receipt)?.searches.flatMap(run=>run.hits.map(hit=>({
     hit,workspaceWebReceipt:{operationId:receipt.operationId,stepId:receipt.stepId},
    })))??[]:[];
   });
@@ -225,7 +226,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
  function withCitationReferences(context:RuntimeActionContext,all:RuntimeOperation[],originalCall?:Call):RuntimeActionContext{
   const saved=(originalCall?.input as {context?:RuntimeActionContext}|undefined)?.context;
   if(saved?.webTargets)context={...context,webTargets:saved.webTargets};
-  if(!context.body?.serverExecutorInput?.selectedContext?.answerReferences?.length&&!context.body?.serverExecutorInput?.selectedContext?.datasets?.length&&!context.observationHistory?.length&&!all.some(op=>workspaceObservationReference(op)||op.kind==="research-web"&&op.result?.webResearch))return context;
+  if(!context.body?.serverExecutorInput?.selectedContext?.answerReferences?.length&&!context.body?.serverExecutorInput?.selectedContext?.datasets?.length&&!context.observationHistory?.length&&
+     !all.some(op=>workspaceObservationReference(op)||op.kind==="research-web"&&op.result?.webResearch||
+       op.kind==="discover-materials"&&op.input.searchScope==="discovery-managed"&&webEvidenceFromReceipt(admission.receipt(op))?.searches.some(run=>run.hits.length)))return context;
   if(originalCall){
    return saved?.citationReferences?{...context,citationReferences:saved.citationReferences,...(saved.webCitationFacts?{webCitationFacts:saved.webCitationFacts}:{})}:context;
   }
@@ -736,7 +739,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   validateRuntimeExecutorInputs(body,adapter.capabilities);
   const factorWorkflow=supportsResearchWorkflowRoute(revision)?classifyResearchWorkflow(body.query):undefined;
   const workflow=factorWorkflow??(supportsScientificMethodChecks(revision)&&canPrepareReadinessFromCatalogue(body)?"readiness-preparation":undefined)??(supportsCandidateMaterialPlan(revision)&&requestsCandidateMaterialPlan(body.query)?"candidate-material-plan":undefined);
-  const freezesDiscoveryScope=supportsDiscoverySourceAuthority(revision);
+  const discoveryManagedWeb=adapter.capabilities.tools==="native-mcp"&&!adapter.capabilities.actions.includes("research_web");
+  const freezesDiscoveryScope=discoveryManagedWeb||supportsDiscoverySourceAuthority(revision);
   const parentDiscoveryScope=freezesDiscoveryScope&&authorized.parentRunId?
    await operations.transaction(async db=>{
     const parent=await actionSessionForRun(db,authorized.parentRunId!);
@@ -744,6 +748,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    }):undefined;
   const discoveryScope=freezesDiscoveryScope?discoverySourceAuthority(body.query,authorized.history,parentDiscoveryScope):undefined;
   const binding:ExecutorBinding={version:2,originRunId:id,originTurnId:body.turnId,sessionId:id,conversationId:body.conversationId,adapter:{kind:body.config.executor,...adapter.capabilities.identity,...(adapter.bindingMetadata?{metadata:adapter.bindingMetadata(body.config)}:{})},config:body.config,budgetOwnerId:id,
+   ...(discoveryManagedWeb&&discoveryScope?{discoveryManagedWeb:true as const}:{}),
    ...(supportsWorkPlanResearch(revision)&&process.env.ONEEARTH_R2_UNIFIED_DELIVERY_ENABLED==="true"?{researchDelivery:"unified-v1"}:{}),
    ...(workflow?{researchWorkflow:workflow}:{}),...(discoveryScope?{discoverySourceAuthority:discoveryScope}:{}),capabilities:["find_materials",...domains.flatMap(d=>d.capabilities)].filter(capability=>adapter.capabilities.actions.includes(capability as import("../src/domain/runtime-action").RuntimeActionCapability)) as ExecutorBinding["capabilities"]};
   const inheritedRestriction=answerReferences.some(reference=>reference.sourceRestricted)&&

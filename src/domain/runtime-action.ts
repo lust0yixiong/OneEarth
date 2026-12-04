@@ -39,7 +39,7 @@ export type RuntimeActionCapability=RuntimeAction["capability"];
 export type RuntimeActionReceipt = {
  operationId:string;stepId:string;humanResponse?:{status:"not-approved";answer:unknown;target:RuntimeAction;reason?:"human-review"|"superseded-by-human-review";reviewOf?:{interruptId:string;operationId:string;stepId:string}};capability:RuntimeActionCapability;status:"complete"|"failed"|"cancelled";
 } & (
- |{capability:"find_materials";result?:WorkspaceDiscoveryResult}
+ |{capability:"find_materials";result?:WorkspaceDiscoveryResult&{webResearch?:RuntimeWebResearchResult}}
  |{capability:"adopt_research_range"|"clear_research_range";result?:{revision:number;range?:ResearchRangeInput;[key:string]:unknown}}
  |{capability:"navigate_map";result?:RuntimeNavigationResult}
  |{capability:"set_map_control";result?:WorkspaceControlReceipt&{action:WorkspaceViewAction}}

@@ -4,6 +4,7 @@ import type {PoolClient} from "pg";
 import type {ScopeItem} from "../src/domain/question-scope";
 import {validConversationReferences} from "../src/domain/reference-memory";
 import type {AnswerReference,AnswerReferenceFact,DiscoveryResponse,WebHit} from "../src/domain/types";
+import {webEvidenceFromReceipt} from "./workspace-web-research";
 import {hasReadWebExcerpt,webUrl} from "../src/domain/web-preview";
 import type {WorkspaceDiscoveryRunReference} from "../src/domain/workspace-discovery";
 import type {WorkspaceResearchReference} from "../src/domain/workspace-research-state";
@@ -13,6 +14,7 @@ import {modelSafeValue} from "./model-context-safety";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict,taskIdPattern} from "./task-store";
 import {isWorkspaceDiscoveryArchiveResult} from "./workspace-discovery-archive";
+import {readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {runtimeOperationTransactions} from "./runtime-operations";
 import {readCatalogueOperationSource} from "./workspace-catalogue-query-operation";
 
@@ -107,11 +109,15 @@ async function originalFact(db:PoolClient,conversationId:string,sourceRunId:stri
  const version=datasetMetadata?.publishedVersion??(reference.kind==="asset"?result.hainaRecords?.find(item=>"haina:"+item.id===reference.id)?.version:undefined);
  const fresh=result.answerReferenceFacts?.find(fact=>fact.citationNumber===number&&!fact.origin&&fact.workspaceWebReceipt);
  const originReceipt=fresh?.workspaceWebReceipt;
- const original=originReceipt&&result.runtimeActionReceipts?.find(receipt=>receipt.capability==="research_web"&&receipt.operationId===originReceipt.operationId&&receipt.stepId===originReceipt.stepId);
- if(fresh&&(!original||original.capability!=="research_web"||!isDeepStrictEqual(reference,fresh.reference)||
-   !original.result?.searches.some(run=>run.hits.some(hit=>fresh.savedSource?isDeepStrictEqual(hit,fresh.savedSource):
+ const original=originReceipt&&result.runtimeActionReceipts?.find(receipt=>receipt.operationId===originReceipt.operationId&&receipt.stepId===originReceipt.stepId);
+ const web=webEvidenceFromReceipt(original);
+ if(fresh&&(!original||!web||!isDeepStrictEqual(reference,fresh.reference)||
+   !web.searches.some(run=>run.hits.some(hit=>fresh.savedSource?isDeepStrictEqual(hit,fresh.savedSource):
      reference.kind==="web"&&hit.url===reference.url&&hit.title===reference.title&&!hasReadWebExcerpt(hit)))))return;
- const savedSource=savedWebSource(result,reference,fresh?{hit:fresh.savedSource,verifiedRead:original?.capability==="research_web"&&original.status!=="cancelled"&&original.result?.mode==="read"&&original.result.searches.some(run=>(run.status==="done"||run.status==="partial")&&run.hits.some(hit=>isDeepStrictEqual(hit,fresh.savedSource)))}:undefined);
+ const verifiedRead=!!original&&original.status!=="cancelled"&&!!web?.searches.some(run=>
+   (original.capability==="find_materials"?run.kind==="source-read":web.mode==="read")&&
+   (run.status==="done"||run.status==="partial")&&run.hits.some(hit=>isDeepStrictEqual(hit,fresh?.savedSource)));
+ const savedSource=savedWebSource(result,reference,fresh?{hit:fresh.savedSource,verifiedRead}:undefined);
  return modelSafeValue({sourceRunId,sourceTurnId,number,citationNumber,reference,...(savedSource?{savedSource}:{}),...(originReceipt?{workspaceWebReceipt:originReceipt}:{}),...(version?{publishedVersion:version}:{}),
   ...(datasetMetadata?{datasetMetadata}:{}),
   ...(ownsBatch&&batch?.itemIds.includes(itemId)?{batch:{batchId:batch.batchId,
@@ -196,6 +202,9 @@ async function referenceRestricted(db:PoolClient,conversationId:string,original:
  const root=fact.origin&&fact.origin.sourceRunId!==fact.sourceRunId
   ?await originalAnswer(db,fact.origin.sourceRunId,conversationId):original;
  if(!root)return false;
+ const binding=root.body.serverRuntimeAction?.binding;
+ const managed=binding?.discoveryManagedWeb?readDiscoverySourceAuthority(binding.discoverySourceAuthority):undefined;
+ if(managed?.policy?.mode==="restricted")return true;
  const call=root.result.runTrace?.calls.find(item=>item.id==="data-question"&&item.status==="done");
  if(call?.output){
   try{if(parseDiscoverySourcePolicy(JSON.parse(call.output).sourcePolicy)?.mode==="restricted")return true;}catch{ /* Older output had no source policy. */ }
