@@ -12,6 +12,7 @@ export type ExecutorBinding={version:2;originRunId:string;originTurnId:string;se
 export type RuntimeActionContext={operationId:string;stepId:string;conversationId:string;actionId:string;accessHash:string;request?:unknown;confirmed:boolean;
  originRunId?:string;turnId?:string;body?:RuntimeTurnInput;pageHash?:string;executorBinding?:ExecutorBinding;
  frozen:{researchRevision:number;scope?:unknown};
+ previousResearchIntent?:import("../src/domain/research-intent").ResearchIntent;
  citationReferences?:{number:number;reference:import("../src/domain/types").AnswerReference;
   dataset?:Pick<import("../src/domain/types").DatasetMetadataFact,"publishedVersion"|"contentDigest">;
   webEvidence?:{stage?:import("../src/domain/types").EvidenceStage;operationId?:string;stepId?:string}}[];

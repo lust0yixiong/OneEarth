@@ -273,6 +273,8 @@ export function createCesiumRenderer(
       if (state.selection) addGeometry(cellShape(state.selection.id, state.selection.grid).geometry, edgeColor, true);
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
       if (region?.status === "located" && region.geometry) addGeometry(region.geometry, Color.TEAL, false);
+      canvas.dataset.researchRegion = region?.status === "located" ? region.label : "";
+      canvas.dataset.researchRegionPrecision = region?.status === "located" ? region.precision : "";
       if (!state.mapResult?.answerId) return;
       const batch=state.mapResult.resultBatch;
       const authoritative=batch?.kind==="catalogue"&&state.mapResult.selection?.grid.system==="h3"&&

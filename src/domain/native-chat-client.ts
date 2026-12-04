@@ -1,3 +1,4 @@
+import {readResearchFocus,researchFocusEventName,type ResearchFocus} from "./research-region";
 import {modelProfileAccessHeader} from "./user-model-profile";
 import {chatModelProfileOwner} from "./user-model-profile-client";
 import {workspaceCollectionSnapshotPath} from "./workspace-collection-action";
@@ -57,6 +58,7 @@ type ChatProgress = {
   onDraft: (text: string) => void;
   onSummary: (snapshot: ProviderReasoningSnapshot) => void;
   onResearchProgress: (progress:ResearchProgress) => void;
+  onResearchFocus?: (focus:ResearchFocus) => void;
   onWorkspaceEffect?: (effect:WorkspaceActionEffect) => void;
   onStep: (step:PublicStepProgress & {stage:string}) => void;
   onLifecycle: (lifecycle: TaskLifecycle) => void;
@@ -191,6 +193,11 @@ export async function submitNativeChat<T extends object>(
         progress.onAccepted();
         progress.onLifecycle({runtimePhase: {phase: "executing"}});
       }
+    },
+    onCustomEvent: ({event})=>{
+      if(!started||sealed||abortController.signal.aborted||event.subagentRunId!==undefined||event.name!==researchFocusEventName)return;
+      const focus=readResearchFocus(event.value);
+      if(focus)progress.onResearchFocus?.(focus);
     },
     onStateSnapshotEvent: ({event})=>{
       if(!started || sealed || abortController.signal.aborted ||

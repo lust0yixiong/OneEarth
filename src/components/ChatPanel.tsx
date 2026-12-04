@@ -98,7 +98,7 @@ const catalogueReceiptLabels:Record<CataloguePresentationState,string>={
 
 function AnswerAuthor({message}:{message?:Message}) {
   const intent=message?.researchIntent ?? message?.candidates?.researchRecord?.intent;
-  const region=intent?.region?.trim() || "未指定地区";
+  const region=intent?.region?.trim() || message?.researchRegion?.label || "未指定地区";
   const time=(intent?.time?.trim() || "未指定时间")
     .replace(/^(\d{4})\s*年?\s*[—–\-~～至到]\s*(\d{4})\s*年?$/, "$1年-$2年");
   return <><img className="chat-author-mark" src="/brand/OneEarth-wordmark-black-red.svg" alt="OneEarth" />

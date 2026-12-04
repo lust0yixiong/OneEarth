@@ -41,8 +41,10 @@ export const discoveryActionDomain:RuntimeActionDomain={capabilities:["find_mate
   (c.catalogueFallbackAfterWeb&&c.body?discoveryWebFirstQuestion(sourceAuthority,c.body.query):refinedQuery);
  const recovery=managedWeb?"lookup-only":discoveryRecoveryPolicy(c.executorBinding?.adapter.revision);
  const searchScope=managedWeb?"discovery-managed":c.executorBinding?.capabilities?.includes("research_web")?"catalogue-handoff":"catalogue";
+ const researchQuestion=c.executorBinding&&c.body?.query;
  const now=Date.now(),expiresAt=now+180000;
- return {kind:"discover-materials",input:{actionId:c.actionId,query:a.query,researchRevision:c.frozen.researchRevision,...(c.frozen.scope!==undefined?{scope:c.frozen.scope}:{}),
+ return {kind:"discover-materials",input:{actionId:c.actionId,query:a.query,researchRevision:c.frozen.researchRevision,
+  ...(researchQuestion?{researchQuestion,...(c.previousResearchIntent?{previousResearchIntent:c.previousResearchIntent}:{})}:{}),...(c.frozen.scope!==undefined?{scope:c.frozen.scope}:{}),
   ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(sourceAuthority?{sourceAuthority}:{}),...(recovery?{discoveryRecovery:recovery}:{}),
   searchScope,...(managedWeb?{managedWebTools:c.body?.deepseekTools??toolsOff}:{}),...(c.catalogueFallbackAfterWeb?{catalogueFallbackAfterWeb:c.catalogueFallbackAfterWeb}:{})},
  checkpoint:{stepId:c.stepId,phase:"discover",expiresAt},wait:{stepId:c.stepId,kind:"service",request:{capability:"discover-materials"},expiresAt},wakeAt:now};

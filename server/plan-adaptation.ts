@@ -7,6 +7,9 @@ export function userTopic(query:string,context:PlanningContext={}){
   const users=(context.history||[]).filter(t=>t.role==='user').map(t=>t.text||t.message||'').filter(Boolean);
   return [context.previousResearchIntent?.purpose,users.slice(-4).join(' '),query].filter(Boolean).join(' ').slice(-7000);
 }
+const periodCue=/(?:研究|观测|采样|采集|测量|分析|筛选|限定|考察|比较|关注|只看|仅看|就看|年份|时段|时期|时间范围|期间|study|observations?|sampling|filter|period|time window)[^，。；,;!?？!\n]{0,35}$/iu;
+const documentContext=/(?:发布|发表|出版|成文|编写|上线|修订|发行|更新|版本|\b(?:edition|version|release|publication|published|revision)\b)/iu;
+
 /** Recover only closed research-year conditions, not document chronology or open-ended dates. */
 export function explicitResearchYears(query:string,context:PlanningContext={}):{time:string;period:[number,number]}|undefined{
   const matches=[...query.matchAll(/\b((?:1|2)\d{3})(?:\s*年)?(?:\s*(?:[—–~至到-]|to)\s*((?:1|2)\d{3})(?:\s*年)?)?/gi)];
@@ -22,7 +25,7 @@ export function explicitResearchYears(query:string,context:PlanningContext={}):{
       ||/^\s*(?:edition|version|release|publication|published|revision)\b/i.test(after)
       ||/(?:发布|发表|出版|成文|编写|上线|修订|发行|更新)(?:于|年份(?:为|是)?|时间(?:为|是)?)?\s*$/i.test(before)
       ||/(?:published|released|written|revised)(?: in| on)?\s*$/i.test(before))continue;
-    const cue=/(?:研究|观测|采样|采集|测量|分析|筛选|限定|考察|比较|关注|只看|仅看|就看|年份|时段|时期|时间范围|期间|study|observations?|sampling|filter|period|time window)[^，。；,;!?？!\n]{0,35}$/i.test(before)
+    const cue=periodCue.test(before)
       ||/^\s*(?:的)?(?:研究|观测|采样|采集|测量|分析|筛选|期间|时段|observations?|samples?)/i.test(after);
     const lastAssistant=(context.history||[]).filter(t=>t.role==='assistant').at(-1);
     const answeringTime=/年份|时段|时期|时间范围|哪年|which years|what period/i.test(lastAssistant?.text||lastAssistant?.message||'')
@@ -31,6 +34,40 @@ export function explicitResearchYears(query:string,context:PlanningContext={}):{
   }
   const unique=new Map(accepted.map(v=>[v.period.join(':'),v]));
   return unique.size===1?[...unique.values()][0]:undefined;
+}
+/** A literal calendar refinement keeps its original precision even if a plan only returns years. */
+export function explicitResearchDate(question:string):{time:string;months:number[]}|undefined{
+  const occurrences=[...question.matchAll(/\b((?:1|2)\d{3}(?:\s*年?\s*[—–~至到-]\s*(?:1|2)\d{3})?)(?:\s*年\s*(?:各年\s*)?(?:(0?[1-9]|1[0-2])(?:\s*月?\s*[—–~至到-]\s*(0?[1-9]|1[0-2]))?\s*月(?:\s*(?:0?[1-9]|[12]\d|3[01])\s*[日号])?|[春夏秋冬][季天])|-(0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)/gu)];
+  const candidates:{time:string;annual:string;at:number;months:number[]}[]=[];
+  for(let i=0;i<occurrences.length;i++){
+    const [time,year,first,last,isoMonth]=occurrences[i];
+    const at=occurrences[i].index!;
+    const next=occurrences[i+1],nextIndex=next?.index;
+    if(next&&nextIndex!==undefined&&/^\s*(?:至|到|—|–|~|～|-|to)\s*$/iu.test(question.slice(at+time.length,nextIndex))){
+      candidates.push({time:question.slice(at,nextIndex+next[0].length),annual:year+"年至"+next[1]+"年",at,months:[]});
+      i++;
+      continue;
+    }
+    const start=Number(first??isoMonth),end=last?Number(last):start;
+    const months=start&&end>=start?Array.from({length:end-start+1},(_,index)=>start+index):[];
+    candidates.push({time,annual:year+"年",at,months});
+  }
+  const confirmed=candidates.filter(({time,annual,at})=>
+    explicitResearchYears(question.slice(0,at)+annual+question.slice(at+time.length))?.time===annual);
+  if(confirmed.length!==1)return;
+  const {time,months}=confirmed[0];
+  return {time,months};
+}
+
+/** Relative periods and season labels can be projected when the user actually supplied that wording. */
+export function literalRelativeResearchTime(question:string,planned:string|undefined):string|undefined{
+  if(!planned||/\b(?:1|2)\d{3}\b/u.test(planned)||
+    !/(?:最近|过去|近[一二三四五六七八九十\d]|近年|季节|雨季|旱季|[春夏秋冬][季天]|[0-9]月|\b(?:recent|summer|winter|spring|autumn|last)\b)/iu.test(planned))return;
+  const at=question.indexOf(planned);
+  if(at<0)return;
+  const before=question.slice(0,at).split(/[，。；,;!?？!\n]/u).at(-1)??"";
+  const after=question.slice(at+planned.length).split(/[，。；,;!?？!\n]/u)[0];
+  if(periodCue.test(before)&&!documentContext.test(before+after))return planned;
 }
 /** An intent can retain an open textual time without inventing a closed filter interval. */
 export function closedIntentPeriod(time:string|null|undefined):[number,number]|null{

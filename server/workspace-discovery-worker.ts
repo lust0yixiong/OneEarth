@@ -14,7 +14,11 @@ import {readResearchRangeScope} from "../src/domain/research-range";
 import {readWorkspaceDiscoveryResult,workspaceDiscoveryQuery,workspaceCatalogueTextLimits,type WorkspaceDiscoveryCatalogue,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {SourceProfile} from "../src/domain/types";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
-import type {DataSearchResult} from "./data-search";
+import type {DataSearchPlan,DataSearchResult} from "./data-search";
+import {validResearchIntent} from "../src/domain/research-intent";
+import {type ResearchFocus} from "../src/domain/research-region";
+import {changesTopic,explicitResearchDate,literalRelativeResearchTime,restoredIntent} from "./plan-adaptation";
+import {researchAreaInQuestion} from "./research-region";
 import {discoverThroughA2A,DiscoveryA2AError,type DiscoveryBinding,type DiscoveryBusinessInput} from "./discovery-a2a-client";
 import {publicPage} from "./fetch-pages";
 import {modelSafeText,modelUrlLocator} from "./model-context-safety";
@@ -48,6 +52,7 @@ type DiscoveryCheckpoint=WorkspaceDiscoveryStepState & {
   deadline:number;
   validatedResult?:WorkspaceDiscoveryResult;
   validatedWebResearch?:RuntimeWebResearchResult;
+  researchFocus?:ResearchFocus;
 };
 const discoveryProgressAreas:ReadonlySet<ResearchProgressFact["area"]>=new Set(["literature","haina","web"]);
 
@@ -203,7 +208,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
 
 /** Under the same operation lease, persist the A2A envelope before submit, body/watermark before polling, and
  * commit its final service receipt with the operation result and any real Chat projection. */
-export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:Pick<RuntimeServices,"tasks"|"coverage"|"webTools">,
+export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools,researchRegionService}:Pick<RuntimeServices,"tasks"|"coverage"|"webTools">&Partial<Pick<RuntimeServices,"researchRegionService">>,
   operations:RuntimeOperationsStore,operation:RuntimeOperation,signal:AbortSignal,project?:WorkspaceDiscoveryProjection):Promise<TaskParked>{
   if((operation.input.executorSessionId||operation.input.runtimeActionIdentity)&&!await operations.transaction(db=>lockVerifiedActionInTransaction(db,operation)))return new TaskParked();
   const operationId=operation.operationId;
@@ -213,7 +218,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
   const query=workspaceDiscoveryQuery(operation.input.query);
   const finish=(status:"complete"|"failed",result?:WorkspaceDiscoveryResult,dispatch?:{stepId:string;requestId:string;owner?:string},
     binding?:DiscoveryBinding,unconfirmed?:ReturnType<typeof unconfirmedDiscoverySubmission>,webHandoffQuery?:string,
-    webResearch?:RuntimeWebResearchResult)=>operations.transaction(async db=>{
+    webResearch?:RuntimeWebResearchResult,researchFocus?:ResearchFocus)=>operations.transaction(async db=>{
     signal.throwIfAborted();
     if(dispatch){
       const receipt=await operations.receiptInTransaction(db,{operationId,stepId:dispatch.stepId,kind:"service",
@@ -228,7 +233,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
       }
     }
     const handoff=status==="complete"&&webHandoffQuery?{webHandoffQuery}:{};
-    await operations.finishInTransaction(db,operationId,status,result?{result,...handoff,...(webResearch?{webResearch}:{}),...(unconfirmed?{unconfirmedDiscoverySubmission:unconfirmed}:{})}:undefined,async(tx,final)=>{
+    await operations.finishInTransaction(db,operationId,status,result?{result,...handoff,...(researchFocus?{researchFocus}:{}),...(webResearch?{webResearch}:{}),...(unconfirmed?{unconfirmedDiscoverySubmission:unconfirmed}:{})}:undefined,async(tx,final)=>{
       if(final.activeRunId&&!(await project?.(tx,final.activeRunId,status,result,operationId)))throw Error("原发现答复未能归档。");
     });
   });
@@ -260,7 +265,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
       const diagnostic={stage:"delegation",reason:unconfirmed?"outcome-unknown":"timeout"} as const;
       const limitation=unconfirmed?unknownSubmissionLimitation:timeoutLimitation;
       await finish("failed",saved?{...saved,complete:false,limitation,diagnostic}:resultFor(operation,query,undefined,limitation,diagnostic),
-        undefined,undefined,unconfirmed,undefined,managed?{...prior?.validatedWebResearch,mode:"search",searches:prior?.validatedWebResearch?.searches??[],receiptVersion:1,complete:false,diagnostic}:undefined);
+        undefined,undefined,unconfirmed,undefined,managed?{...prior?.validatedWebResearch,mode:"search",searches:prior?.validatedWebResearch?.searches??[],receiptVersion:1,complete:false,diagnostic}:undefined,prior?.researchFocus);
       await revoke(prior?.delegation.grant);
       return new TaskParked();
     }
@@ -277,6 +282,8 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
       return new TaskParked();
     }
     const sourceAuthority=readDiscoverySourceAuthority(operation.input.sourceAuthority);
+    const researchQuestion=typeof operation.input.researchQuestion==="string"?operation.input.researchQuestion:undefined;
+    const previousResearchIntent=validResearchIntent(operation.input.previousResearchIntent)?operation.input.previousResearchIntent:undefined;
     if(managed||operation.input.executorSessionId||operation.input.sourceAuthority!==undefined){
       const authenticated=await operations.transaction(async db=>(await db.query<{
        question:string|null;revision:string|null;authority:unknown;managed:boolean|null;tools:unknown;
@@ -297,6 +304,8 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
     }
     const input:DiscoveryBusinessInput={query:modelSafeText(delegationQuery),history:[],references:[],currentDatasets:[],deepseekTools:toolsOff,
       ...(sourceAuthority?{sourceAuthority}:{}),
+      ...(researchQuestion&&!sourceAuthority&&researchQuestion.length<=1200?{researchGoal:modelSafeText(researchQuestion)}:{}),
+      ...(researchQuestion&&previousResearchIntent?{previousResearchIntent}:{}),
       ...(operation.input.searchScope==="catalogue"||operation.input.searchScope==="catalogue-handoff"?{searchScope:operation.input.searchScope}:{}),
       ...(typeof operation.input.catalogueFallbackAfterWeb==="string"?{catalogueFallbackAfterWeb:operation.input.catalogueFallbackAfterWeb}:{}),
       scope:{filters,selection,caseId,citation,attachedScope}};
@@ -312,12 +321,37 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
     const entry=saved.delegation;
     let lastAttempts=entry.submissionAttempts??0;
     let tooLarge=false;
-    const persist=async(fact?:ResearchProgressFact)=>{
+    const persist=async(fact?:ResearchProgressFact,focus?:ResearchFocus)=>{
+      const event=fact||focus?{...(fact?{researchProgressFact:fact}:{}),...(focus?{researchFocus:focus}:{})}:undefined;
       signal.throwIfAborted();
       if((entry.submissionAttempts??0)>lastAttempts){entry.submittedAt=Date.now();lastAttempts=entry.submissionAttempts!;}
       if(Buffer.byteLength(JSON.stringify(saved))>8*1024*1024){tooLarge=true;throw Error(sizeLimitation);}
-      if(!await tasks.saveStep?.(operationId,saved,fact?{researchProgressFact:fact}:undefined))throw Error("原发现操作已结束或失去执行所有权。");
+      if(!await tasks.saveStep?.(operationId,saved,event))throw Error("原发现操作已结束或失去执行所有权。");
     };
+    async function focusFromPlan(plan:DataSearchPlan|undefined):Promise<ResearchFocus|undefined>{
+      if(!researchQuestion||!plan||plan.questionMode==="reframe"||!researchRegionService)return;
+      const question=modelSafeText(researchQuestion);
+      const literal=restoredIntent(question);
+      const parsed=validResearchIntent(plan.researchIntent)?plan.researchIntent:undefined;
+      const followup=/继续|沿用|同一|前面|刚才|这些|这批|上述|上一轮|\b(?:continue|same|previous|these)\b/iu.test(question);
+      const previous=changesTopic(question)?undefined:previousResearchIntent;
+      const named=parsed?.region?.trim();
+      const area=researchAreaInQuestion(question,named)??literal.region;
+      const region=/(?:不限|不限定|取消|不再限定)\s*(?:研究)?(?:地区|区域|研究区)/u.test(question)?null:
+        area??(named&&named===previous?.region?named:followup?previous?.region??null:null);
+      const detail=explicitResearchDate(question);
+      const parsedTime=parsed?.time?.trim();
+      const fromQuestion=literalRelativeResearchTime(question,parsedTime);
+      const fromPrevious=previous?.time&&(!area||area===previous.region)&&(followup||previous.time===parsedTime);
+      const time=/(?:不限|不限定|取消|不再限定)\s*(?:研究)?(?:年份|时段|时间)/u.test(question)?null:
+        detail?.time??literal.time??fromQuestion??(fromPrevious?previous.time:null);
+      const months=detail&&time===detail.time?detail.months:fromPrevious&&time===previous.time?previous.months:[];
+      const researchIntent={...literal,region,time,months};
+      try{assertPublicAnswerSafe(JSON.stringify(researchIntent));}catch{return;}
+      if(!researchIntent.region&&!researchIntent.time&&!selection&&!changesTopic(question)&&!previousResearchIntent)return;
+      const researchRegion=await researchRegionService.locate(researchIntent.region,selection??undefined).catch(()=>null);
+      return {researchIntent,researchRegion};
+    }
     if(!prior){
       if(scope&&(await readWorkspaceResearchCoverage(scope,coverage,signal,true)).status!=="ready"){
         await finish("failed",resultFor(operation,query,undefined,scopeLimitation,{stage:"scope",reason:"scope-unverified"}));
@@ -361,7 +395,9 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
               saved.validatedResult??=resultFor(operation,query,undefined,partialLimitation);
             }
           }
-          await persist(workspaceDelegatedResearchProgress(operationId,dispatch.requestId,event.researchProgressFact,discoveryProgressAreas));
+          const focus=saved.researchFocus?undefined:await focusFromPlan(event.planned??event.result?.plan);
+          if(focus)saved.researchFocus=focus;
+          await persist(workspaceDelegatedResearchProgress(operationId,dispatch.requestId,event.researchProgressFact,discoveryProgressAreas),focus);
         },
       });
     }catch(error){
@@ -371,7 +407,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
       const diagnostic=tooLarge?{stage:"projection",reason:"receipt-limit"} as const:researchFailure("delegation",error);
       await finish("failed",savedResult?{...savedResult,complete:false,limitation,diagnostic,...(tooLarge?{truncated:true}:{})}:
         resultFor(operation,query,undefined,limitation,diagnostic),undefined,undefined,undefined,undefined,
-        managed?{...saved.validatedWebResearch,mode:"search",searches:saved.validatedWebResearch?.searches??[],receiptVersion:1,complete:false,diagnostic}:undefined);
+        managed?{...saved.validatedWebResearch,mode:"search",searches:saved.validatedWebResearch?.searches??[],receiptVersion:1,complete:false,diagnostic}:undefined,saved.researchFocus);
       await revoke(grant);
       return new TaskParked();
     }
@@ -384,7 +420,8 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools}:P
         channel.diagnostic?.reason==="separate-web-action")?readWebHandoffQuery(material.plan?.web?.[0]?.web):undefined;
     const webResearch=managed?projectManagedDiscoveryWeb({...material,searches:material.searches.length?material.searches:saved.validatedWebResearch?.searches},
       binding?.state===completeState):undefined;
-    await finish(status,result,{stepId,requestId:dispatch.requestId,owner:step.owner},binding,undefined,webHandoffQuery,webResearch);
+    const focus=saved.researchFocus??await focusFromPlan(material.plan);
+    await finish(status,result,{stepId,requestId:dispatch.requestId,owner:step.owner},binding,undefined,webHandoffQuery,webResearch,focus);
     await revoke(grant);
     return new TaskParked();
   }catch(error){

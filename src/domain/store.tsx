@@ -39,7 +39,7 @@ import {needsDiscoveryArchive,recoverDiscoveryArchive} from "./answer-discovery-
 import {workspaceDiscoveryIntent,readWorkspaceDiscoveryBatches,type WorkspaceDiscoveryReference,type WorkspaceDiscoveryRunReference} from "./workspace-discovery";
 import {previewableTab} from "./web-preview";
 import {archivedAnswerDelivery,retainedWebReadings} from "./research-delivery";
-import {researchRegionCamera,validResearchRegion,sameResearchRegion,type ResearchRegion,type ResearchRegionLayer} from "./research-region";
+import {researchRegionCamera,validResearchRegion,sameResearchRegion,type ResearchRegion,type ResearchRegionLayer,readResearchFocus,type ResearchFocus} from "./research-region";
 import {answerMapBatch,answerFilters,initialAnswerCamera,gridCamera,evidenceCamera,evidenceSelection} from "./answer-map";
 import { globeCases,layerFrameCount,datasetLayers,isForestDate,type RegionalId } from "./regional-cases";
 import {validHainaMonth} from "./haina-published-raster";
@@ -2544,6 +2544,18 @@ function useWorkspaceValue(initialState: State) {
         return version===serial.current && (!question || question.id===attempt.userMessageId)
           && researchRevisionReadable && sameResearchRange() && workspaceKey(now)===attempt.workspaceKey;
       };
+      let researchRegionPresented=false;
+      function presentResearchFocus({researchRegion:region}:ResearchFocus){
+        const current=latest.current;
+        if(researchRegionPresented||restoring||saved||!isCurrent()||entry.progress.cancelling||
+          !workspaceCurrent()||originalMapEffects.size||current.view!=="earth"||current.flight?.kind==="catalogue"||activeMapEffect.current||
+          current.visualization||current.fieldLayer||current.publicLayer||current.dataView||current.evidence)return;
+        researchRegionPresented=true;
+        const same=sameResearchRegion(current.researchRegion?.region,region);
+        const target=region&&!same?researchRegionCamera(region):null;
+        patch({researchRegion:region?{messageId:run.turnId,region,visible:same?current.researchRegion?.visible??true:true}:null,
+          ...(target?{flight:{id:randomId(),camera:target,kind:"research-region" as const}}:{})});
+      }
       const c = caseById(s.caseId);
       const context =
         [c?.title, s.filters.place, s.selection?.grid.label]
@@ -2625,6 +2637,7 @@ function useWorkspaceValue(initialState: State) {
               (mapPage.effects??=new Map()).set(key,saved);
             }).catch(()=>{});
           },
+          onResearchFocus:presentResearchFocus,
           onResearchProgress:(researchProgress:ResearchProgress)=>{
             const phase=entry.progress.taskLifecycle?.runtimePhase?.phase;
             if(!isCurrent() || entry.progress.cancelling || phase==="cancel-pending" ||
@@ -2745,6 +2758,9 @@ function useWorkspaceValue(initialState: State) {
         if(entry.progress.taskLifecycle)entry.progress.taskLifecycle=mergeTaskLifecycle(
           entry.progress.taskLifecycle,{runtimePhase:{phase:"complete"}});
         completedTrace=r.runTrace;
+        const researchFocus=readResearchFocus(r);
+        if(researchFocus&&!r.workspaceEffect&&!r.workspaceAction&&!r.workspaceOperation&&!r.workspaceLayerOpen)
+          presentResearchFocus(researchFocus);
         if(r.paperRecords)registerPapers(r.paperRecords,false);
         if(r.hainaRecords?.length && r.hainaCatalog)registerHaina(r.hainaRecords,r.hainaCatalog.synced,r.hainaCatalog.endpoint,false);
         if(r.workspaceResearchError!==undefined){

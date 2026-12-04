@@ -23,6 +23,10 @@ import {assertRuntimeActionPrivateInput} from "./runtime-action-privacy";
 import {lockWorkspaceResearchState,WorkspaceResearchConflict,WorkspaceResearchCoverageStale} from "./workspace-research-state";
 import {randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
+import {validResearchIntent} from "../src/domain/research-intent";
+import {readResearchFocus} from "../src/domain/research-region";
+import {changesTopic} from "./plan-adaptation";
+import {modelSafeValue} from "./model-context-safety";
 import type {RuntimeAction,RuntimeActionReceipt} from "../src/domain/runtime-action";
 import {validWorkspaceDiscoveryKey,readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import {createRuntimeActionRegistry,flashRuntimeActionAdapters,type RuntimeActionRegistry} from "./runtime-action-registry";
@@ -158,7 +162,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    answerNotes={...base,references,webSources:[...(base.webSources??[]),...freshWeb.flatMap(fact=>fact.savedSource?[fact.savedSource]:[])]};
   }
   const answerReferenceFacts=[...quoted,...freshWeb];
-  const result:DiscoveryResponse={...catalogue,...latest,message,...(catalogueResults.length?{catalogueResults}:{}),...(catalogueSource?{catalogueSource:{operationId:catalogueSource.operationId,accessRunId:catalogueSource.runId??catalogueSource.operationId}}:{}),workspaceDiscoveries:materials.map(m=>m.workspaceDiscovery),runtimeActionReceipts:all.flatMap(op=>{const r=admission.receipt(op);return r?[r]:[];}),
+  const researchFocus=all.filter(op=>op.kind==="discover-materials"&&(op.status==="complete"||op.status==="failed")).map(op=>
+   readResearchFocus(op.result?.researchFocus)).find(Boolean);
+  const result:DiscoveryResponse={...catalogue,...latest,...researchFocus,message,...(catalogueResults.length?{catalogueResults}:{}),...(catalogueSource?{catalogueSource:{operationId:catalogueSource.operationId,accessRunId:catalogueSource.runId??catalogueSource.operationId}}:{}),workspaceDiscoveries:materials.map(m=>m.workspaceDiscovery),runtimeActionReceipts:all.flatMap(op=>{const r=admission.receipt(op);return r?[r]:[];}),
    ...(answerNotes?{answerNotes}:{}),...(answerReferenceFacts.length?{answerReferenceFacts}:{}),...(datasets.length?{datasetMetadata:datasets}:{}),...extra};
   if(groundTime){
    const origins=new Map<AnswerReference,CatalogueDeliveryIdentity>();
@@ -755,8 +761,13 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    !explicitDiscoverySourcePolicy(body.query)&&!releasesDiscoverySourcePolicy(body.query);
   const offeredWeb=binding.capabilities.includes("research_web")?buildRuntimeWebTargets(body,[],false,binding.discoverySourceAuthority?.policy):undefined;
   const webTargets=offeredWeb&&inheritedRestriction?{...offeredWeb,search:false}:offeredWeb;
+  const parentArchive=authorized.parentRunId&&!authorized.protectedObservationParent&&!changesTopic(body.query)
+   ?(await tasks.terminal(authorized.parentRunId))?.result as DiscoveryResponse|undefined:undefined;
+  const previousResearchIntent=parentArchive&&!parentArchive.clarification&&!parentArchive.questionCheck&&
+   validResearchIntent(parentArchive.researchIntent)?modelSafeValue(parentArchive.researchIntent):undefined;
   const targets=await operations.transaction(db=>targetBuilder(db,body,sources?.discoveryRunReference?executorAccessHash(sources.discoveryRunReference.accessKey):executorAccessHash(key))),context:RuntimeActionContext={operationId:id,stepId:id,actionId:"session",conversationId:body.conversationId,accessHash:executorAccessHash(key),confirmed:false,body:JSON.parse(JSON.stringify(body)),pageHash,executorBinding:binding,
-   frozen:{researchRevision:state.revision,...(body.serverExecutorInput.scope?{scope:body.serverExecutorInput.scope}:{})},...targets,...(inheritedRestriction?{independentDiscoveryBlocked:true as const}:{}),...(webTargets?{webTargets}:{}),...(observationAuthorized?{observationTargets}:{}),...(observationHistory.length?{observationHistory}:{})};
+   frozen:{researchRevision:state.revision,...(body.serverExecutorInput.scope?{scope:body.serverExecutorInput.scope}:{})},
+   ...(previousResearchIntent?{previousResearchIntent}:{}),...targets,...(inheritedRestriction?{independentDiscoveryBlocked:true as const}:{}),...(webTargets?{webTargets}:{}),...(observationAuthorized?{observationTargets}:{}),...(observationHistory.length?{observationHistory}:{})};
   const keys=[key,sources?.discoveryReference?.accessKey,sources?.discoveryRunReference?.accessKey,...(sources?.answerReferenceSources??[]).map(source=>source.accessKey)].filter((v):v is string=>typeof v==="string");
   assertRuntimeActionPrivateInput({query:body.query,authorized:body.serverExecutorInput,targets},keys.map(executorAccessHash),keys);
   body.serverRuntimeAction={binding,context,phase:0};

@@ -90,8 +90,9 @@ data: {"type":"RUN_FINISHED","threadId":"ebd75d0c-0e40-45e9-93bc-1864defb33d0","
 
 ```text
 data: {"type":"STATE_SNAPSHOT","snapshot":{"oneearth":{"researchProgress":{"version":1,"runId":"a6de3ccc-5532-43ca-a794-d62f99749cf5","revision":2,"actions":[{"id":"source-paper-1","order":1,"area":"literature","status":"running","topic":"地质填图"}]}}}}
-
 ```
+
+受权资料发现的规划明确地区或时间后，运行时将原操作的 `researchIntent` 与本地定位结果 `researchRegion` 随检查点保存。当首阶段的首项操作是资料发现时，可通过名为 `oneearth.research-focus` 的 `CUSTOM` 事件发布这一范围。该事件的 `value` 同时携带 `researchIntent` 和 `researchRegion`，与研究进度和工作台状态快照分别传送。它只绑定原运行，用于地球上的范围标注和镜头定位。同轮镜头优先服从浏览器最后一次手动操作。答复归档继续使用 `response.researchIntent` 与 `response.researchRegion`。定位结果只用于视图展示。
 
 [公开事件与终态写入](../server/ag-ui-persistence.ts) · [研究进度结构](../src/domain/native-agui-research-progress.ts) · [答复交付和出处](架构与接口现状.md#研究答复输入与证据降级)
 

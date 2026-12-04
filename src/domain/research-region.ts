@@ -2,6 +2,8 @@ import type {Polygon,MultiPolygon} from "geojson";
 import {geometryCamera} from "./answer-map";
 import type {Camera} from "./types";
 
+import {validResearchIntent,type ResearchIntent} from "./research-intent";
+
 /** A view annotation of the user's research area, never a dataset footprint or
  * an implicit spatial query filter. Keep its provenance with historical turns. */
 export type ResearchRegion = {
@@ -44,4 +46,14 @@ export function validResearchRegion(value:unknown):value is ResearchRegion {
     Array.isArray(ring) && ring.length>=4 && (size+=ring.length)<=8000 && ring.every(p=>
       Array.isArray(p) && p.length===2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0])<=180 && Math.abs(p[1])<=90) &&
       ring[0][0]===ring.at(-1)![0] && ring[0][1]===ring.at(-1)![1]));
+}
+export const researchFocusEventName="oneearth.research-focus";
+
+export type ResearchFocus={researchIntent:ResearchIntent;researchRegion:ResearchRegion|null};
+
+export function readResearchFocus(value:unknown):ResearchFocus|undefined{
+  if(!value||typeof value!=="object")return;
+  const {researchIntent,researchRegion}=value as Partial<ResearchFocus>;
+  if(validResearchIntent(researchIntent)&&(researchRegion===null||validResearchRegion(researchRegion)))
+    return {researchIntent,researchRegion};
 }

@@ -17,6 +17,7 @@ import {cataloguePresentationSchema,postgresCataloguePresentation,type Catalogue
 import {cancelWorkspaceEffect,postgresWorkspaceEffects,workspaceEffectsSchema,type WorkspaceEffectsStore} from "./postgres-workspace-effects";
 import {postgresRuntimeOperations,runtimeOperationsSchema,runtimeOperationTransactions,type RuntimeOperationsStore,type RuntimeOperationBody} from "./runtime-operations";
 import {projectAgUiOperationResearchProgress} from "./ag-ui-run-progress";
+import {readResearchFocus} from "../src/domain/research-region";
 import {readResearchProgressFact} from "./research-progress";
 import {runtimeModelBudgetSchema} from "./runtime-model-budget";
 import {runtimeActionCheckpointKind} from "./runtime-action-session";
@@ -362,7 +363,8 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         const progress=event??(endedWait?{runtimePhase:{phase:"resuming"}}:undefined);
         if(active.task_type==="operation"){
           const fact=readResearchProgressFact(event?.researchProgressFact);
-          if(fact)await projectAgUiOperationResearchProgress(db,id,fact);
+          const focus=readResearchFocus(event?.researchFocus);
+          if(fact||focus)await projectAgUiOperationResearchProgress(db,id,fact,focus);
         }else if(progress)await write(db,id,progress);
         return true;
       });},

@@ -1,3 +1,6 @@
+import {researchFocusEventName} from "../src/domain/research-region";
+import {explicitResearchDate,literalRelativeResearchTime,restoredIntent} from "./plan-adaptation";
+import {researchAreaInQuestion,researchRegions} from "./research-region";
 import assert from "node:assert/strict";
 import {createHash,randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -85,7 +88,23 @@ test("frozen source authority distinguishes open, explicit and inherited authori
  }
  assert.deepEqual(discoverySourceAuthority("继续核对。",history,discoverySourceAuthority("不限来源，先找原记录。"))?.policy,null);
 });
-test("executor discovery preserves original channel scope through PostgreSQL and A2A recovery",{skip:!fixture,timeout:22000},async t=>{
+test("literal location and calendar recognizers preserve geographic and temporal precision",()=>{
+ const annual="研究川西2022年的地表形变。";
+ assert.equal(restoredIntent(annual).time,"2022年");
+ assert.equal(explicitResearchDate(annual),undefined);
+ assert.deepEqual(explicitResearchDate("研究川西2022年9月的形变。"),{time:"2022年9月",months:[9]});
+ assert.deepEqual(explicitResearchDate("研究西北太平洋2020—2023年各年6—8月的温度。"),
+  {time:"2020—2023年各年6—8月",months:[6,7,8]});
+ assert.equal(explicitResearchDate("研究某数据2022年9月发布的版本。"),undefined);
+ assert.deepEqual(explicitResearchDate("研究川西2022年9月至2023年8月的形变。"),
+  {time:"2022年9月至2023年8月",months:[]});
+ assert.equal(literalRelativeResearchTime("研究降水变化，参考2022年9月发布的报告。","2022年9月"),undefined);
+ assert.equal(literalRelativeResearchTime("研究过去三年的降水。","过去三年"),"过去三年");
+ assert.equal(researchAreaInQuestion("研究墨西哥城城区2022年降水。","墨西哥"),"墨西哥城");
+ assert.equal(researchAreaInQuestion("Study rainfall in Mexico City during 2022.","Mexico"),"Mexico City");
+ assert.equal(researchAreaInQuestion("研究西北太平洋2022年的盐度。","北太平洋"),"西北太平洋");
+});
+test("executor discovery preserves original channel scope through PostgreSQL and A2A recovery",{skip:!fixture,timeout:35000},async t=>{
  assert.ok(fixture);
  const database=new URL(fixture);
  assert.equal(database.hostname,"127.0.0.1");assert.match(database.pathname,/(?:^|_)test(?:_|$)/u);
@@ -107,6 +126,11 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  const grants:WebGrantInput[]=[];
  const revoked:string[]=[];
  let failGrant=false;
+ const areaQuestion="研究西北太平洋2020—2023年的海表温度。";
+ const areaFollowup="继续核对资料的时间覆盖和版次。";
+ const areaDates="研究川西2022年9月至2023年8月的形变。";
+ const areaPublication="研究川西降水变化，参考2022年9月发布的报告。";
+ const newTopic="换个话题，介绍一下蒸发的物理过程。";
  const cancelManaged="查找公开气象站的湿度版本，用于验证停止时的部分结果。";
  let lateDiscovery:{taskId:string;messageId:string;result:DataSearchResult}|undefined;
  const grantToken="a".repeat(43);
@@ -130,7 +154,13 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   const authority=input.sourceAuthority===undefined?undefined:readDiscoverySourceAuthority(input.sourceAuthority);
   if(input.sourceAuthority!==undefined)assert.ok(authority);
   outbound.push({id,query,fingerprint,channels,grant,authority,searchScope:input.searchScope});
-  const broadPlan={questionMode:"preserve",dataQuestion:query,dataNeed:null,hainaQueries:["湿度数据"],
+  const asksArea=authority?.question===areaQuestion;
+  const priorIntent=input.previousResearchIntent;
+  const requestedDate=authority?.question===areaDates?"2023年8月":authority?.question===areaPublication?"2022年9月":undefined;
+  const researchIntent=asksArea?{purpose:"比较海表温度",task:"查找相关记录",region:"西北太平洋",time:"2020—2023年9月",months:[9]}:
+    requestedDate?{purpose:"核对资料",task:"查询",region:"川西",time:requestedDate,months:[9]}:
+    authority?.question===areaFollowup?priorIntent:undefined;
+  const broadPlan={questionMode:"preserve",dataQuestion:query,dataNeed:null,researchIntent,hainaQueries:["湿度数据"],
    paper:{name:"",facets:[{need:"湿度数据",queries:["humidity observations"]}],region:[],scenario:[]},
    web:[{web:"humidity observations",dataset:"humidity data"}]};
   const result=await requiredDataSearch(query,new AbortController().signal,{
@@ -155,8 +185,11 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   const taskId=randomUUID();
   const pending=authority?.question===cancelManaged;
   const task={id:taskId,contextId:taskId,status:{state:pending?"TASK_STATE_WORKING":"TASK_STATE_COMPLETED"},
-   artifacts:[{artifactId:taskId+":1",parts:[{data:{kind:"oneearth.discovery.event.v1",
-    event:pending?{seq:1,searches:result.searches}:{seq:1,result}}}]}]};
+   artifacts:[
+    ...(researchIntent?[{artifactId:taskId+":planned",parts:[{data:{kind:"oneearth.discovery.event.v1",
+      event:{seq:0,planned:result.plan}}}]}]:[]),
+    {artifactId:taskId+":1",parts:[{data:{kind:"oneearth.discovery.event.v1",
+      event:pending?{seq:1,searches:result.searches}:{seq:1,result}}}]}]};
   if(pending)lateDiscovery={taskId,messageId:id,result};
   tasks.set(id,{task,fingerprint});
   if(query===restricted||authority?.question===lostManaged){req.socket.destroy();return;}
@@ -233,8 +266,8 @@ test("executor discovery preserves original channel scope through PostgreSQL and
    // Reproduce persisted pre-fix rows while keeping the original Chat, admission
    // authority and operation ID. No discovery upstream request has been made.
    await api.operations.transaction(async tx=>{
-    await tx.query("UPDATE runtime_operations SET body=body #- '{input,delegationQuery}' #- '{input,searchScope}' WHERE operation_id=$1",[op.operationId]);
-    await tx.query("UPDATE runtime_action_admissions SET preparation=preparation #- '{input,delegationQuery}' #- '{input,searchScope}' WHERE operation_id=$1",[op.operationId]);
+    await tx.query("UPDATE runtime_operations SET body=body #- '{input,delegationQuery}' #- '{input,searchScope}' #- '{input,researchQuestion}' WHERE operation_id=$1",[op.operationId]);
+    await tx.query("UPDATE runtime_action_admissions SET preparation=preparation #- '{input,delegationQuery}' #- '{input,searchScope}' #- '{input,researchQuestion}' WHERE operation_id=$1",[op.operationId]);
     if(legacy==="submitted"){
      const scoped=scopedQuestionContext([],null),messageId=randomUUID();
      const oldInput={query:proposal,history:[],references:[],currentDatasets:[],deepseekTools:{search:false,fetch:false},
@@ -319,7 +352,7 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   identity:{...adapter.capabilities.identity,revision:discoverySourceAuthorityRevision}}}]);
  await stop();
  const newAPI=await loop(api,authorityRegistry),newWorker=await loop(worker,authorityRegistry);
- const authorityRunner=runtimeWorkerRunner({tasks:worker,webTools,coverage:()=>assert.fail("no coverage authority")} as unknown as RuntimeServices,
+ const authorityRunner=runtimeWorkerRunner({tasks:worker,webTools,researchRegionService:researchRegions("/nonexistent-fixture-boundaries"),coverage:()=>assert.fail("no coverage authority")} as unknown as RuntimeServices,
   undefined,{operations:worker.operations,runtimeActions:newWorker});
  stop=await workTasks(worker,authorityRunner.run,{maintenance:authorityRunner.maintenance});
  const openNew=await submit(originalOpen,undefined,newAPI);
@@ -355,6 +388,11 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  ]);
  assert.equal(reverseCatalogue.input.catalogueFallbackAfterWeb,reverseWeb.operationId);
  assert.equal(readWorkspaceDiscoveryResult(reverseCatalogue.result?.result)?.channels?.find(row=>row.source==="网络检索")?.diagnostic?.reason,"prior-web-zero");
+ const flashArea=await submit(areaQuestion,undefined,newAPI);
+ const flashResult=(await api.terminal(flashArea.id))?.result as import("../src/domain/types").DiscoveryResponse;
+ assert.equal(flashResult.researchIntent?.region,"西北太平洋");
+ assert.match(flashResult.researchIntent?.time??"",/2020.*2023/u);
+ assert.equal(flashResult.researchRegion?.status,"located");
  await stop();
  const nativeAdapters=(["codex","claude"] as const).map((executor):RuntimeActionAdapter=>({
   ...adapter,accepts:choice=>choice.executor===executor,
@@ -372,7 +410,7 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  }));
  const nativeRegistry=createRuntimeActionRegistry(nativeAdapters);
  const nativeAPI=await loop(api,nativeRegistry),nativeWorker=await loop(worker,nativeRegistry);
- const nativeRunner=runtimeWorkerRunner({tasks:worker,webTools,coverage:()=>assert.fail("no coverage authority")} as unknown as RuntimeServices,
+ const nativeRunner=runtimeWorkerRunner({tasks:worker,webTools,researchRegionService:researchRegions("/nonexistent-fixture-boundaries"),coverage:()=>assert.fail("no coverage authority")} as unknown as RuntimeServices,
   undefined,{operations:worker.operations,runtimeActions:nativeWorker});
  stop=await workTasks(worker,nativeRunner.run,{maintenance:nativeRunner.maintenance});
  const beforeNative=grants.length;
@@ -431,6 +469,37 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   event:{seq:2,result:lateDiscovery.result}}}]});
  await pause(1200);
  assert.deepEqual((await api.operations.read(cancelledOp.operationId))?.result,cancelledOp.result);
+ const firstArea=await submit(areaQuestion,undefined,nativeAPI,undefined,"codex");
+ const terminalArea=(await api.terminal(firstArea.id))?.result as import("../src/domain/types").DiscoveryResponse;
+ assert.equal(terminalArea.researchIntent?.region,"西北太平洋");
+ assert.match(terminalArea.researchIntent?.time??"",/^2020.*2023(?:年)?$/u);
+ assert.deepEqual(terminalArea.researchIntent?.months,[]);
+ assert.equal(terminalArea.researchRegion?.status,"located");
+ assert.equal(terminalArea.researchRegion?.precision,"approximate");
+ assert.equal(terminalArea.researchRegion?.label,"西北太平洋");
+ const {rows:frames}=await db.query<{type:string;focus:unknown}>(`SELECT event->>'type' AS type,
+   CASE WHEN event->>'name'=$2 AND event->>'type'='CUSTOM' THEN event->'value' END AS focus
+   FROM runtime_agui_events WHERE run_id=$1 ORDER BY seq`,[firstArea.id,researchFocusEventName]);
+ const focusFrame=frames.findIndex(row=>row.focus),finishFrame=frames.findIndex(row=>row.type==="RUN_FINISHED");
+ assert.ok(focusFrame>0&&finishFrame>focusFrame,"the location is bound to the original run before answer completion");
+ assert.deepEqual(frames[focusFrame].focus,{researchIntent:terminalArea.researchIntent,researchRegion:terminalArea.researchRegion});
+ const nextArea=await submit(areaFollowup,undefined,nativeAPI,firstArea,"codex");
+ const terminalFollowup=(await api.terminal(nextArea.id))?.result as import("../src/domain/types").DiscoveryResponse;
+ assert.equal(terminalFollowup.researchIntent?.region,terminalArea.researchIntent?.region);
+ assert.equal(terminalFollowup.researchIntent?.time,terminalArea.researchIntent?.time);
+ const requestedDates=await submit(areaDates,undefined,nativeAPI,undefined,"codex");
+ const dates=(await api.terminal(requestedDates.id))?.result as import("../src/domain/types").DiscoveryResponse;
+ assert.equal(dates.researchIntent?.time,"2022年9月至2023年8月");
+ assert.deepEqual(dates.researchIntent?.months,[]);
+ const referencedPublication=await submit(areaPublication,undefined,nativeAPI,undefined,"codex");
+ const publication=(await api.terminal(referencedPublication.id))?.result as import("../src/domain/types").DiscoveryResponse;
+ assert.equal(publication.researchIntent?.time,null);
+ assert.deepEqual(publication.researchIntent?.months,[]);
+ const freshTopic=await submit(newTopic,undefined,nativeAPI,nextArea,"codex");
+ const reset=(await api.terminal(freshTopic.id))?.result as import("../src/domain/types").DiscoveryResponse;
+ assert.equal(reset.researchIntent?.region,null);
+ assert.equal(reset.researchIntent?.time,null);
+ assert.equal(reset.researchRegion,null);
  failGrant=true;
  const unavailable=await submit(originalOpen,undefined,nativeAPI,undefined,"codex");
  assert.equal(unavailable.operations[0].status,"complete");
