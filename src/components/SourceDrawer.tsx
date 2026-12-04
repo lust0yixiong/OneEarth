@@ -63,7 +63,9 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     return batch?answerEvidence(batch):new Map();
   },[message,revision]);
   const groups=useMemo(()=>{
-    const sources=rows.map(({reference,number})=>({reference,number,details:messageCitationDetails(reference,message,number)}));
+    const sources=rows.map(({reference,number,catalogue})=>({
+      reference,number,catalogue,details:messageCitationDetails(reference,message,number,catalogue),
+    }));
     return categories.map(category=>({...category,sources:sources.filter(s=>s.details.type===category.type)}));
   },[rows,message,revision]);
   const dialog=useRef<HTMLDialogElement>(null);
@@ -142,31 +144,37 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
       <CitationIcon type={group.type} size={15}/>
       {group.name} {group.sources.length}
     </button>)}</nav>
-    {groups.find(g=>g.type===tab)?.sources.map(({reference:r,details,number})=>{
+    {groups.find(g=>g.type===tab)?.sources.map(({reference:r,details,number,catalogue:listedCatalogue})=>{
+      const catalogue=listedCatalogue??savedDiscoveryCatalogue(r,message,number);
+      const catalogueDocument=catalogue&&literatureDisplay(savedDiscoveryCatalogueDocument(catalogue));
+      if(catalogue&&catalogueDocument&&details.type!=="web"){
+        const url=safeUrl(catalogue.item.url);
+        const openCatalogue=()=>details.type==="data"
+          ?patch({inspector:{catalogueRecord:catalogueDocument,itemId:catalogue.item.id},evidence:null})
+          :patch({inspector:null,evidence:catalogueDocument,previewKind:"table"});
+        return <section className="oe-network-dataset"
+          data-reference-type={details.type} data-evidence-level={details.level} data-citation-number={number}
+          data-dataset-id={catalogue.item.id} data-published-version={catalogue.item.catalogue.version} key={number??catalogueDocument.id}>
+          <button type="button" className="oe-source-card" onClick={openCatalogue}
+            aria-label={(details.type==="data"?"数据速览：":"打开本轮文献索引：")+r.title}>
+            <b><CitationIcon type={details.type}/><span>{r.title} <ArrowUpRight size={13}/></span></b>
+            <small>{details.channel===literatureDisplay(catalogue.item.source)?details.channel:
+              details.channel+" · "+literatureDisplay(catalogue.item.source)}</small>
+            <small>{details.evidence}</small>
+          </button>
+          {url&&<a className="oe-publisher-link" href={url.href} data-external target="_blank" rel="noreferrer">来源入口 · {url.hostname} ↗</a>}
+          {listedCatalogue&&r.kind==="asset"&&paperId(r.id)&&<PaperEvidenceCard reference={r} deferCurrentEvidence/>}
+        </section>;
+      }
       if(r.kind==="web"){
         const fact=numberedAnswerReference(message,number);
         const url=safeUrl(r.url),doi=message.answerReferenceFacts?.length?fact?.savedSource?.doi:
           message.answerNotes?.webSources?.find(hit=>hit.url===r.url)?.doi;
-        const catalogue=savedDiscoveryCatalogue(r,message,number);
-        const catalogueDocument=catalogue&&literatureDisplay(savedDiscoveryCatalogueDocument(catalogue));
         const evidence=catalogueDocument??savedWebDocument(r,message,number);
         const openEvidence=()=>{
           if(!evidence)return;
-          if(catalogue&&catalogueDocument&&details.type==="data"){
-            patch({inspector:{catalogueRecord:catalogueDocument,itemId:catalogue.item.id},evidence:null});
-          }else patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
+          patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
         };
-        if(catalogue&&catalogueDocument&&details.type!=="web")return <section className="oe-network-dataset"
-          data-reference-type={details.type} data-evidence-level={details.level} data-citation-number={number}
-          data-dataset-id={catalogue.item.id} data-published-version={catalogue.item.catalogue.version} key={number??r.url}>
-          <button type="button" className="oe-source-card" onClick={openEvidence}
-            aria-label={(details.type==="data"?"数据速览：":"打开本轮文献索引：")+r.title}>
-            <b><CitationIcon type={details.type}/><span>{r.title} <ArrowUpRight size={13}/></span></b>
-            <small>{details.channel} · {literatureDisplay(catalogue.item.source)}</small>
-            <small>{details.evidence}</small>
-          </button>
-          {url&&<a className="oe-publisher-link" href={url.href} data-external target="_blank" rel="noreferrer">来源入口 · {url.hostname} ↗</a>}
-        </section>;
         return url && <section className="oe-web-source" data-reference-type={details.type} data-evidence-level={details.level}
           data-citation-number={number} key={number??r.url}>
           <a className="oe-source-card" href={url.href} target="_blank" rel="noreferrer" onClick={fact?event=>{

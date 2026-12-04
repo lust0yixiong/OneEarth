@@ -1,12 +1,12 @@
 import {literatureText} from "./literature-label";
 import {assetById,type Asset} from "./datasets";
-import {paperRecords} from "./paper-record";
+import {paperId,paperRecords} from "./paper-record";
 import {observationById} from "./push-observations";
 import type {AnswerReference,AnswerReferenceFact,DatasetMetadataFact,EvidenceDocument,Message,CitationType,AnswerNotes} from "./types";
 import {referenceCitationType} from "./citation-types";
 import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage,webUrl} from "./web-preview";
 import {webMaterial} from "./web-material";
-import {discoveryCatalogueType,savedDiscoveryCatalogue} from "./answer-discovery-source";
+import {discoveryCatalogueType,savedDiscoveryCatalogue,type SavedCatalogueSource} from "./answer-discovery-source";
 
 type CitationEvidence = "catalogue" | "saved-read";
 export interface CitationDetails {type:CitationType;channel:string;evidence:string;nature?:string;material?:string;level?:CitationEvidence}
@@ -47,7 +47,8 @@ export function citationDetails(ref:AnswerReference,notes?:Partial<AnswerNotes>,
     evidence:type==="data"?"已接入实体数据目录与附带资料":"公开目录元数据与资料说明"};
 }
 
-export function messageCitationDetails(ref:AnswerReference,message:Message,number?:number) {
+export function messageCitationDetails(ref:AnswerReference,message:Message,number?:number,catalogue?:SavedCatalogueSource) {
+  if(catalogue)return catalogueCitationDetails(catalogue);
   if(ref.kind==="asset"){
     const details=citationDetails(ref,message.answerNotes);
     if(ref.evidenceLevel==="observation-file" && ref.observationEvidence)return {...details,level:"saved-read"} as const;
@@ -62,14 +63,7 @@ export function messageCitationDetails(ref:AnswerReference,message:Message,numbe
   const notes=message.answerReferenceFacts?.length ? undefined : message.answerNotes;
   const directory=savedDiscoveryCatalogue(ref,message,number);
   const base=citationDetails(ref,notes,false);
-  const catalogueItem=directory?.item;
-  if(catalogueItem){
-    const type=discoveryCatalogueType(catalogueItem);
-    const channel=type==="data"?"海纳":literatureText(catalogueItem.source);
-    const evidence=type==="data"?"目录元数据 · 本轮未读取原文件":
-      (catalogueItem.catalogue.level==="literature-index"?"文献索引":"目录元数据")+" · 未保存原文摘录";
-    return {...base,type,channel,evidence,level:"catalogue"} as const;
-  }
+  if(directory)return {...base,...catalogueCitationDetails(directory)};
   const read=candidates.find(hit=>href!==undefined && webUrl(hit?.url)?.href===href && hasReadWebExcerpt(hit));
   const details=read ? citationDetails(ref,{webSources:[{...read,url:ref.url}]}) : base;
   if(read){
@@ -87,6 +81,14 @@ export function messageCitationDetails(ref:AnswerReference,message:Message,numbe
   if(material?.kind==="catalogue" || material?.kind==="metadata")
     return {...details,level:"catalogue",evidence:material.label+"入口 · 未保存原文摘录"} as const;
   return {...details,evidence:details.evidence+" · 未保存原文摘录"};
+}
+
+function catalogueCitationDetails({item}:SavedCatalogueSource):CitationDetails {
+  const type=discoveryCatalogueType(item);
+  const channel=type==="data"?"海纳":literatureText(item.source);
+  const evidence=type==="data"?"目录元数据 · 本轮未读取原文件":
+    (item.catalogue.level==="literature-index"?"文献索引":"目录元数据")+" · 未保存原文摘录";
+  return {type,channel,evidence,level:"catalogue"};
 }
 
 export function sourcesFor(m:Message) {
@@ -123,13 +125,31 @@ export function savedDatasetDocument(fact:DatasetMetadataFact,quoted?:AnswerRefe
       {kind:"text",label:"原目录说明",body:[fact.description,fact.limitation].filter(Boolean).join("\n\n")},
     ]};
 }
-export type SourceRow={reference:AnswerReference;number?:number};
+export type SourceRow={reference:AnswerReference;number?:number;catalogue?:SavedCatalogueSource};
 export function sourceRows(message:Message,references:AnswerReference[]):SourceRow[]{
   const inline=message.answerNotes?.references;
   return references.map(reference=>{
     const index=inline?.indexOf(reference)??-1;
     return index<0?{reference}:{reference,number:index+1};
   });
+}
+
+/** A saved literature index can be opened by its batch and item identity even
+ * when no publisher URL was recorded. These rows do not add citation numbers. */
+export function answerSourceRows(message:Message,references:AnswerReference[]):SourceRow[]{
+  const rows=sourceRows(message,references);
+  const indexes=new Map<string,SourceRow>();
+  for(const batch of message.workspaceDiscoveries??[]){
+    for(const item of batch.items){
+      if(item.kind!=="paper" || item.url || item.catalogue?.level!=="literature-index" || !paperId(item.id))continue;
+      // A catalogue ID can recur after a refresh. Merge identical records only.
+      const identity=JSON.stringify([item.id,item.title,item.source,item.excerpt,item.catalogue]);
+      if(indexes.has(identity))continue;
+      const reference:AssetReference={kind:"asset",id:item.id,title:item.title,source:item.source,referenceType:"paper",sourceChannel:"assertion"};
+      indexes.set(identity,{reference,catalogue:{batch,item:{...item,catalogue:item.catalogue}}});
+    }
+  }
+  return [...rows,...indexes.values()];
 }
 export type AssetReference=Extract<AnswerReference,{kind:"asset"}>;
 export function linkedPapers(asset:Asset|undefined) {

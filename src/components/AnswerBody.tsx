@@ -15,7 +15,7 @@ import {readLayerObservation} from "../domain/layer-observations";
 import {RunDetails} from "./RunDetails";
 import {SourceDrawer} from "./SourceDrawer";
 import {AnswerFooter} from "./AnswerFooter";
-import {sourcesFor,sourceRows,savedDatasetDocument,savedDatasetForReference,messageCitationDetails,type SourceRow} from "../domain/answer-sources";
+import {sourcesFor,sourceRows,answerSourceRows,savedDatasetDocument,savedDatasetForReference,messageCitationDetails,type SourceRow} from "../domain/answer-sources";
 import {discoveryCatalogueType,savedDiscoveryCatalogue,savedDiscoveryCatalogueDocument} from "../domain/answer-discovery-source";
 import {numberedAnswerReference,savedWebDocument} from "../domain/web-preview";
 import {loadRemoteAssetIds} from "../domain/datasets";
@@ -164,6 +164,7 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     inspectAsset(id,batch?.filters || emptyFilters(),batch?.selection || null,batch);
   };
   const {inline:inlineRefs,refs:references}=useMemo(()=>sourcesFor(m),[m,revision]);
+  const allSourceRows=useMemo(()=>answerSourceRows(m,references),[m,references]);
   const referenceDetails=useMemo(()=>inlineRefs.map((ref,index)=>messageCitationDetails(ref,message,index+1)),[inlineRefs,message,revision]);
   const catalogueActions=useMemo(()=>{
     const actions=new Map<number,()=>void>();
@@ -232,7 +233,8 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     </details>}
     {children}
     {m.activity && <button className="activity-link" onClick={()=>patch({evidence:m.activity!,previewKind:"trace"})}>查看完整执行记录 <ArrowUpRight size={12}/></button>}
-    {!m.failed && <AnswerFooter message={m} question={question} refs={references} open={()=>setDrawer({rows:sourceRows(m,references),title:"本条回答的来源与依据"})}/>}
+    {!m.failed && <AnswerFooter message={m} question={question} refs={references} sourceCount={allSourceRows.length}
+      open={()=>setDrawer({rows:allSourceRows,title:"本条回答的来源与依据"})}/>}
     </>}
     {drawer && <SourceDrawer {...drawer} message={message} archived={archived} question={question} close={()=>setDrawer(null)}/>}
   </>;

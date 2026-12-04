@@ -22,7 +22,7 @@ import {QuestionCheck} from "./QuestionCheck";
 import {ClarificationCard} from "./ClarificationCard";
 import { AnswerBody } from "./AnswerBody";
 import { SourceDrawer } from "./SourceDrawer";
-import { sourcesFor,sourceRows } from "../domain/answer-sources";
+import { sourcesFor,answerSourceRows } from "../domain/answer-sources";
 import { literatureDisplay } from "../domain/literature-label";
 import { useCatalogRevision } from "./use-catalog-revision";
 import { sceneDocument } from "../domain/earth-search";
@@ -264,7 +264,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
   const latest=chatMessages.at(-1);
   const latestReady=latest?.role==="assistant" && !latest.failed && !latest.clarification && !latest.questionCheck
     && (historyIds.has(latest.id) || readyAnswers.has(latest.id));
-  const latestSources=useMemo(()=>latestReady?sourcesFor(literatureDisplay(latest!)).refs:[],[latest,latestReady,revision]);
+  const latestSources=useMemo(()=>latestReady?answerSourceRows(latest!,sourcesFor(latest!).refs):[],[latest,latestReady,revision]);
   const [composerSources,setComposerSources]=useState<Message|null>(null);
   useEffect(()=>setComposerSources(null),[s.sessionId]);
   const questions=useMemo(()=>{
@@ -906,7 +906,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         </form>
         </div>
       </div>
-      {composerSources && <SourceDrawer rows={literatureDisplay(sourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
+      {composerSources && <SourceDrawer rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
         title="本条回答的来源与依据" question={questions.get(composerSources.id)?.text} close={()=>setComposerSources(null)}/>}
     </aside>
   </ObservationCatalogueContext.Provider>;

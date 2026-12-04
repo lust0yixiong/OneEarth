@@ -6,8 +6,8 @@ import {literatureText} from "./literature-label";
 import type {ResearchRecord} from "./runtime-client";
 import {workspaceIdPattern} from "./workspace-research-state";
 
-type CatalogueItem=WorkspaceDiscoveryItem&{url:string;catalogue:WorkspaceDiscoveryCatalogue};
-type SavedCatalogueSource={batch:WorkspaceDiscoveryBatch;item:CatalogueItem};
+type CatalogueItem=WorkspaceDiscoveryItem&{catalogue:WorkspaceDiscoveryCatalogue};
+export type SavedCatalogueSource={batch:WorkspaceDiscoveryBatch;item:CatalogueItem};
 
 const independentlyFound=(message:Message,number?:number)=>{
   const fact=numberedAnswerReference(message,number);
@@ -52,7 +52,7 @@ export function savedDiscoveryCatalogue(
 export function discoveryCatalogueType(item:CatalogueItem):CitationType {
   if(/^earthnano:[a-f0-9]{64}$/u.test(item.id))return "paper";
   const url=webUrl(item.url);
-  if(item.kind==="dataset"&&item.catalogue.level==="catalogue-metadata"&&webMaterial(item.url)?.label==="海纳数据目录"&&
+  if(item.kind==="dataset"&&item.url&&item.catalogue.level==="catalogue-metadata"&&webMaterial(item.url)?.label==="海纳数据目录"&&
     item.id==="haina:"+url?.searchParams.get("id"))return "data";
   return "web";
 }
@@ -67,10 +67,11 @@ export function savedDiscoveryCatalogueDocument({batch,item}:SavedCatalogueSourc
     ["目录版次",catalogue.version??"原回执未记录"],
     ["来源",item.source],
     ...(catalogue.resourceType?[["数据类型",catalogue.resourceType]]:[]),
+    ...(catalogue.studyVariables?[["索引记录的变量",catalogue.studyVariables]]:[]),
     ...(catalogue.reportedCoverage?[["目录所报覆盖",catalogue.reportedCoverage]]:[]),
     ...(catalogue.catalogueYears?[["目录登记年份",catalogue.catalogueYears[0]+"—"+(catalogue.catalogueYears[1]??"末年未载")]]:[]),
     ...(type==="data"?[["目录访问标记",catalogue.access==="public"?"公开":catalogue.access==="restricted"?"受限":"原回执未记录"]]:[]),
-    ["本轮依据",label+" · 未读取原数据文件"],
+    ["本轮依据",label+(type==="paper"?" · 未保存论文原文摘录":" · 未读取原数据文件")],
   ];
   const body=catalogue.description??item.excerpt;
   return {id:"saved-discovery-catalogue:"+batch.operationId+":"+batch.batchId+":"+item.id,title:item.title,

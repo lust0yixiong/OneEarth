@@ -19,6 +19,8 @@ const haina={
   url:"https://cn.zero2x.org/data-hub/portal/dataset?id=99100327&lang=zh",
 };
 const paper={kind:"asset",id:"earthnano:"+"5".repeat(64),title:"独立文献目录记录",source:"EarthNano",sourceChannel:"assertion"};
+const indexedPaper={kind:"paper",id:"earthnano:"+"8".repeat(64),title:"未记录外链的文献索引",source:"EarthNano",
+  catalogue:{level:"literature-index",studyVariables:"Canopy height"}};
 const dataCite={kind:"web",title:"外部 DOI 登记元数据",url:"https://doi.org/10.1000/source-fixture",referenceType:"data"};
 const readWeb={kind:"web",title:"标准机构的网页原段",url:"https://example.invalid/standard"};
 const excerpt="模拟登记说明：原登记只列河道位置和工期，不含原始测量值。";
@@ -67,6 +69,7 @@ const vite=await createServer({cacheDir,server:{host:"127.0.0.1",port:0,allowedH
 let browser;
 const errors=[],records=new Map(),archiveReads=[];
 const modelWrites=[],publisherNavigations=[];
+const paperDetailReads=[];
 let submissions=0,popups=0,external=0,materialReads=[],permitPublisher=false;
 try{
   await vite.listen();
@@ -96,6 +99,12 @@ try{
       }
       const json=(value,status=200)=>route.fulfill({status,json:value});
       if(url.pathname==="/api/settings/chat-home")return json({questions:[],revision:"a".repeat(64)});
+      if(decodeURIComponent(url.pathname)==="/api/paper-records/"+indexedPaper.id+"/evidence"){
+        assert.equal(req.method(),"GET");
+        paperDetailReads.push(indexedPaper.id);
+        return json({dataset:{title:indexedPaper.title},papers:[{title:"按原条目编号展开的论文",
+          paperId:"fixture-paper",datasetId:"fixture-dataset",quotes:[]}]});
+      }
       if(url.pathname==="/api/runtime/executors")return json(modelCatalog);
       if(url.pathname.startsWith("/api/runtime/model-profiles/")||/^\/api\/models\/(service|test)(?:\/|$)/u.test(url.pathname)){
         modelWrites.push({method:req.method(),path:url.pathname});
@@ -156,6 +165,7 @@ try{
     });
     const references=receipt.items.map(item=>({kind:"web",title:item.title,url:item.url,referenceType:"data",
       catalogueOrigin:{operationId:batch.operationId,batchId:batch.batchId,itemId:item.id}}));
+    receipt.items.push(indexedPaper);
     const runId=randomUUID(),time=Date.now(),result=fixedReply(0);
     result.message="原目录记录。"+references.map((_,index)=>"〔"+(index+1)+"〕").join("");
     result.answerNotes.references=references;
@@ -208,6 +218,20 @@ try{
           await focusReturns(page,card);
           assert.equal(await pane.evaluate(node=>node.scrollTop),scroll);
           assert.equal(await drawer.isVisible(),true);
+          const reads=paperDetailReads.length;
+          await drawer.getByRole("button",{name:"文献依据 1",exact:true}).click();
+          const literature=drawer.locator(".oe-network-dataset").filter({hasText:indexedPaper.title});
+          await literature.getByRole("button",{name:"打开本轮文献索引："+indexedPaper.title}).click();
+          await reader.getByRole("heading",{name:indexedPaper.title,exact:true}).waitFor();
+          await reader.getByRole("row").filter({hasText:"索引记录的变量"}).getByText("Canopy height").waitFor();
+          await requirePointerTarget(reader.getByRole("heading",{name:indexedPaper.title,exact:true}));
+          assert.equal(paperDetailReads.length,reads);
+          assert.equal(await literature.getAttribute("data-citation-number"),null);
+          assert.equal(await literature.locator(".oe-publisher-link").count(),0);
+          await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
+          await literature.locator("summary").click();
+          await literature.getByRole("heading",{name:"按原条目编号展开的论文"}).waitFor();
+          assert.equal(paperDetailReads.length,reads+1);
         }finally{await page.close();}
       }
     }finally{records.delete(runId);}
@@ -421,7 +445,7 @@ try{
     verified:[
       ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
-        "animated drawer pointer targets on desktop and narrow scrolled layout"]:[]),
+        "animated drawer pointer targets on desktop and narrow scrolled layout","URL-less literature index and explicit current detail"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));
 }finally{

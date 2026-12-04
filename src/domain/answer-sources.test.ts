@@ -3,10 +3,39 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {PaperEvidenceCard} from "../components/PaperEvidenceCard";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {citationDetails,evidenceGroups,linkedPapers,savedDatasetDocument} from "./answer-sources";
+import {answerSourceRows,citationDetails,evidenceGroups,linkedPapers,messageCitationDetails,savedDatasetDocument,sourcesFor} from "./answer-sources";
+import {savedDiscoveryCatalogueDocument} from "./answer-discovery-source";
 import {assets} from "./datasets";
 import {paperRecords} from "./paper-record";
-import type {AnswerReference,AnswerReferenceFact,DatasetMetadataFact} from "./types";
+import type {AnswerReference,AnswerReferenceFact,DatasetMetadataFact,Message} from "./types";
+
+test("a URL-less saved literature index enters the drawer without changing citations",()=>{
+  const operationId="11111111-1111-4111-8111-111111111111",batchId="22222222-2222-4222-8222-222222222222";
+  const item={kind:"paper",id:"earthnano:"+"8".repeat(64),title:"A saved literature index",source:"EarthNano",
+    catalogue:{level:"literature-index",studyVariables:"Canopy height"}} as const;
+  const changed={...item,catalogue:{...item.catalogue,studyVariables:"Forest cover"}};
+  const dataset={...item,kind:"dataset",id:"earthnano:"+"9".repeat(64),
+    catalogue:{level:"catalogue-metadata"}} as const;
+  const linked={...item,id:"earthnano:"+"7".repeat(64),url:"https://example.org/article"};
+  const haina={kind:"web",title:"Numbered data source",url:"https://example.org/data"} as const;
+  const message={answerNotes:{references:[haina],sources:[]},workspaceDiscoveries:[
+    {operationId,batchId,items:[item],complete:true,query:"Original research"},
+    {operationId:batchId,batchId:operationId,items:[changed,dataset,linked],complete:true,query:"Updated search"},
+    {operationId,batchId:operationId,items:[item],complete:true,query:"Repeated search"},
+  ]} as unknown as Message;
+  const rows=answerSourceRows(message,sourcesFor(message).refs);
+  assert.equal(rows.length,3);
+  assert.deepEqual(rows[0],{reference:haina,number:1});
+  assert.equal(rows[1].number,undefined);
+  assert.equal(rows[1].catalogue?.batch.operationId,operationId);
+  assert.equal(messageCitationDetails(rows[1].reference,message,undefined,rows[1].catalogue).type,"paper");
+  const saved=savedDiscoveryCatalogueDocument(rows[1].catalogue!);
+  assert.equal(saved.url,undefined);
+  assert.ok(saved.tabs[0].rows?.some(row=>row[1]==="Canopy height"));
+  assert.equal(rows[2].catalogue?.batch.operationId,batchId);
+  assert.equal(rows[2].catalogue?.item.catalogue.studyVariables,"Forest cover");
+  assert.deepEqual(message.answerNotes?.references,[haina]);
+});
 
 test("source tabs keep publisher catalogues apart from Haina data and paper evidence",()=>{
   const local=assets.find(a=>a.origins.includes("haina"))!;
