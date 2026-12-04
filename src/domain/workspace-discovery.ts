@@ -16,6 +16,7 @@ export type WorkspaceDiscoveryRunReference={runId:string;accessKey:string};
 export type WorkspaceDiscoveryAccepted={operationId:string;actionId:string;conversationId:string;status:"queued"};
 export type WorkspaceDiscoveryCatalogue = {
   level: "catalogue-metadata" | "literature-index";
+  access?: "public" | "restricted";
   description?: string;
   descriptionExcerpt?: true;
   version?: string;
@@ -31,6 +32,7 @@ export type WorkspaceDiscoveryItem={kind:"paper"|"dataset";id:string;title:strin
 export type WorkspaceDiscoveryResult={batchId:string;query:string;items:WorkspaceDiscoveryItem[];complete:boolean;limitation?:string;
   receiptVersion?:1;channels?:WorkspaceDiscoveryChannel[];diagnostic?:ResearchReceiptDiagnostic;truncated?:true};
 export type WorkspaceDiscoveryBatch=WorkspaceDiscoveryResult&{operationId:string};
+export type WorkspaceDiscoveryCitation={operationId:string;batchId:string;itemId:string};
 export type WorkspaceDiscoveryView=Omit<WorkspaceDiscoveryAccepted,"status">&{
   version:1;
   status:"queued"|"running"|"waiting-input"|"complete"|"failed"|"cancelled";
@@ -89,6 +91,10 @@ export const workspaceCatalogueTextLimits = {description:320,version:64,resource
 function readCatalogue(value:unknown):WorkspaceDiscoveryCatalogue|undefined{
   if(!object(value)||(value.level!=="catalogue-metadata"&&value.level!=="literature-index"))return;
   const catalogue:WorkspaceDiscoveryCatalogue={level:value.level};
+  if(value.access!==undefined){
+    if(value.access!=="public"&&value.access!=="restricted")return;
+    catalogue.access=value.access;
+  }
   for(const key of Object.keys(workspaceCatalogueTextLimits) as (keyof typeof workspaceCatalogueTextLimits)[]){
     const field=value[key];
     if(field!==undefined){
@@ -169,6 +175,11 @@ export function readWorkspaceDiscoveryBatches(value:unknown):WorkspaceDiscoveryB
     seen.add(entry.operationId);batches.push({...result,operationId:entry.operationId});
   }
   return batches;
+}
+
+export function readWorkspaceDiscoveryCitation(value:unknown):WorkspaceDiscoveryCitation|undefined{
+  if(!object(value)||!id(value.operationId)||!id(value.batchId)||!text(value.itemId,450))return;
+  return {operationId:value.operationId,batchId:value.batchId,itemId:value.itemId};
 }
 
 export function readWorkspaceDiscoveryRunInventory(value:unknown):WorkspaceDiscoveryRunInventory|undefined{

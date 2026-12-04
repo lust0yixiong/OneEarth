@@ -57,7 +57,7 @@ try{
  // Escape closes the preview first, keeping the source list active.
  await drawer.locator('a.oe-source-card[href="'+allowed+'"]').click();await reader.waitFor();await page.keyboard.press('Escape');
  await reader.waitFor({state:'detached'});assert.equal(await drawer.isVisible(),true);
- await drawer.getByRole('button',{name:'本地数据集 1',exact:true}).click();
+ await drawer.getByRole('button',{name:'专区数据 1',exact:true}).click();
  await drawer.locator('button.oe-source-card').click();
  const inspector=drawer.getByLabel('数据速览',{exact:true});await inspector.waitFor();assert.equal(await drawer.isVisible(),true);
  await inspector.getByLabel('关闭数据速览',{exact:true}).click();assert.equal(await drawer.isVisible(),true);

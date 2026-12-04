@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {webDocumentType,referenceCitationType,referenceChannel,citationTypeLabels} from "./citation-types";
+import {savedDiscoveryCatalogue,savedDiscoveryCatalogueDocument} from "./answer-discovery-source";
 import {citationDetails,messageCitationDetails} from "./answer-sources";
 import {assets} from "./datasets";
 import {AnswerContent} from "../components/AnswerContent";
@@ -19,7 +20,7 @@ test("document metadata identifies publications without turning network papers i
     assert.equal(webDocumentType({url}),'web',url);
   assert.equal(webDocumentType({url:'https://example.org',referenceType:'data'}),'data');
   assert.equal(webDocumentType({url:'https://example.org',referenceType:'constructor' as never}),'web');
-  assert.deepEqual(citationTypeLabels,{data:'本地数据集',paper:'文献依据',web:'网页来源'});
+  assert.deepEqual(citationTypeLabels,{data:'专区数据',paper:'文献依据',web:'网页来源'});
 });
 
 test("assertion datasets are literature evidence, managed Haina entities are local data, and public catalogues are web sources",()=>{
@@ -105,4 +106,52 @@ test("archived Haina catalogue links retain their purpose without claiming saved
  assert.equal(messageCitationDetails(ref,message).level,"catalogue");
  assert.equal(messageCitationDetails(ref,message).evidence,"海纳数据目录入口 · 未保存原文摘录");
  assert.equal(messageCitationDetails({...ref,url:url.replace("cn.zero2x.org","cn.zero2x.org.example")},message).level,undefined);
+});
+
+
+test("the original Haina directory record opens in zone data even when the same URL was also found on the web",()=>{
+  const operationId="11111111-1111-4111-8111-111111111111";
+  const batchId="22222222-2222-4222-8222-222222222222";
+  const title="海纳海面温度";
+  const url="https://cn.zero2x.org/data-hub/portal/dataset?id=1825331&lang=zh";
+  const itemId="haina:1825331";
+  const local={kind:"web",title,url,catalogueOrigin:{operationId,batchId,itemId}} as const;
+  const online={kind:"web",title,url} as const;
+  const references=[local,online];
+  const notes={references,webSources:[],sources:[],limitation:"",followUp:"",reviewed:2,elapsedMs:0,executor:"fixture"};
+  const message:Message={id:"reply",role:"assistant",time:0,text:"目录〔1〕 网页〔2〕",answerNotes:notes,
+    workspaceDiscoveries:[{operationId,batchId,query:title,complete:true,items:[
+      {id:itemId,kind:"dataset",title,url,source:"海纳",catalogue:{level:"catalogue-metadata",version:"7",access:"restricted"}},
+    ]}],
+    answerReferenceFacts:[{sourceRunId:"run",sourceTurnId:"turn",number:2,citationNumber:2,
+      reference:online,workspaceWebReceipt:{operationId:"web",stepId:"step"}}]};
+  assert.equal(messageCitationDetails(local,message,1).type,"data");
+  assert.equal(messageCitationDetails(online,message,2).type,"web");
+  assert.equal(savedDiscoveryCatalogue(online,message,2),undefined);
+  const sameUrlRead={title,url,snippet:"",stage:"page-excerpt",pageExcerpt:"A separate source was read."} as const;
+  const explicit:Message={...message,answerReferenceFacts:undefined,answerNotes:{...notes,webSources:[sameUrlRead]}};
+  assert.equal(messageCitationDetails(local,explicit,1).type,"data");
+  assert.equal(messageCitationDetails(local,explicit,1).level,"catalogue");
+  assert.equal(messageCitationDetails(online,explicit,2).level,"saved-read");
+  const webOnlyRef={...online,sourceChannel:"web"} as const;
+  const separate:Message={...message,answerReferenceFacts:undefined,answerNotes:{...notes,references:[local,webOnlyRef]}};
+  assert.equal(savedDiscoveryCatalogue(webOnlyRef,separate),undefined);
+  assert.equal(messageCitationDetails(webOnlyRef,separate,2).type,"web");
+
+  const original=savedDiscoveryCatalogue(local,message,1);
+  assert.ok(original);
+  const view=savedDiscoveryCatalogueDocument(original);
+  assert.equal(view.version,"7");
+  assert.deepEqual(view.tabs[0].rows?.find(row=>row[0]==="目录访问标记"),["目录访问标记","受限"]);
+  assert.equal(view.url,url);
+
+  const bare:Message={...message,workspaceDiscoveries:undefined,answerReferenceFacts:undefined,answerNotes:{...notes,references:[online]}};
+  assert.equal(messageCitationDetails(online,bare,1).type,"web");
+  const archive:Message={...bare,workspaceDiscoveries:message.workspaceDiscoveries};
+  assert.equal(messageCitationDetails(online,archive,1).type,"data");
+  assert.equal(messageCitationDetails({...local,catalogueOrigin:{...local.catalogueOrigin,itemId:"haina:1"}},message).type,"web");
+  const conflictingBatch={...message.workspaceDiscoveries![0],operationId:batchId,items:[
+    {...message.workspaceDiscoveries![0].items[0],catalogue:{level:"catalogue-metadata" as const,version:"8"}},
+  ]};
+  assert.equal(savedDiscoveryCatalogue(online,{...archive,workspaceDiscoveries:[...archive.workspaceDiscoveries!,conflictingBatch]},1),undefined);
 });

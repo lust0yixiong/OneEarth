@@ -269,7 +269,8 @@ export interface SearchRun {
 export type AnswerReference =
   | {kind:"asset"; id:string; title:string; source:string;referenceType?:CitationType;sourceChannel?:ReferenceChannel; evidenceLevel?:"catalogue-record"|"observation-file";
       observationEvidence?:import("./observation-evidence").ObservationEvidence}
-  | {kind:"web"; title:string; url:string;referenceType?:CitationType;sourceChannel?:ReferenceChannel};
+  | {kind:"web"; title:string; url:string;referenceType?:CitationType;sourceChannel?:ReferenceChannel;
+      catalogueOrigin?:import("./workspace-discovery").WorkspaceDiscoveryCitation};
 export type DatasetMetadataFact={
   id:string;title:string;source:string;publishedVersion:string|null;
   origin:"published-local"|"published-haina"|"published-paper";contentDigest:string;evidenceLevel:"catalogue-record";

@@ -20,8 +20,9 @@ interface Props {
   inCell?:ReadonlySet<string>; focused?:string; limitation?:string; open?:(refs:AnswerReference[])=>void;
   animate?:boolean; onComplete?:()=>void;
   savedActions?: ReadonlyMap<number,()=>void>;
+  catalogueActions?: ReadonlyMap<number,()=>void>;
 }
-export function AnswerContent({quote,selectedReferenceNumbers,text,references,details,inspect,hover,inCell,focused,limitation,open,onComplete,savedActions}:Props) {
+export function AnswerContent({quote,selectedReferenceNumbers,text,references,details,inspect,hover,inCell,focused,limitation,open,onComplete,savedActions,catalogueActions}:Props) {
   const {prose,evidence}=useMemo(()=>splitCatalogueTimeEvidence(answerBlocks(materialLinkDisplay(text))),[text]);
   // The server returns a fully validated answer, not model token deltas.
   // Display available text and its source actions in the same paint.
@@ -51,16 +52,26 @@ export function AnswerContent({quote,selectedReferenceNumbers,text,references,de
         const observation=ref.kind==="asset"&&ref.evidenceLevel==="observation-file";
         const label=parts[i-1]?.trimEnd().endsWith(ref.title)?part:citationLabel(ref.title)+part;
         return <CitationLink key={i} reference={ref} number={number} label={label} details={details?.[number-1] || citationDetails(ref)}
-          openSaved={ref.kind==="web"?savedActions?.get(number):undefined}
+          openSaved={ref.kind==="web"?savedActions?.get(number):undefined} openCatalogue={catalogueActions?.get(number)}
           quote={observation?undefined:quote} selected={selectedReferenceNumbers?.has(number)} inspect={id=>inspect(id,number)} hover={observation?undefined:hover} inCell={!!id&&inCell?.has(id)} focused={!!id&&focused===id}/>;
       }
       if(part.startsWith("**")&&part.endsWith("**"))return <strong key={i}>{inline(part.slice(2,-2))}</strong>;
       if(part.startsWith("`")&&part.endsWith("`"))return <code key={i}>{part.slice(1,-1)}</code>;
       const link=/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
-      const material=link && webMaterial(link[2]);
-      return link&&safeUrl(link[2])?<a key={i} href={link[2]} target="_blank" rel="noreferrer"
-        data-web-material={material?material.kind:undefined}
-        title={material?material.label+" · 入口类型不代表已读取数据":undefined}>{link[1]}</a>:part;
+      const href=link&&safeUrl(link[2]);
+      if(!link||!href)return part;
+      const material=webMaterial(href);
+      const matches=catalogueActions?.size?references.flatMap((ref,index)=>
+        ref.kind==="web"&&ref.title===link[1]&&safeUrl(ref.url)===href?[index+1]:[]):[];
+      const openCatalogue=matches.length===1?catalogueActions?.get(matches[0]):undefined;
+      return <a key={i} href={href} target="_blank" rel="noreferrer"
+        onClick={openCatalogue?event=>{
+          if(event.button!==0||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
+          event.preventDefault();
+          openCatalogue();
+        }:undefined}
+        data-web-material={material?.kind}
+        title={material?material.label+" · 入口类型不代表已读取数据":undefined}>{link[1]}</a>;
     });
   }
   function sourceButton(raw:string) {

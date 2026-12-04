@@ -1,4 +1,5 @@
 import type {AnswerReference,Message} from "./types";
+import {readWorkspaceDiscoveryCitation} from "./workspace-discovery";
 
 const limit=24;
 const byteLimit=16*1024;
@@ -15,6 +16,7 @@ export function validConversationReferences(value:unknown):value is AnswerRefere
     (ref.referenceType===undefined||["data","paper","web"].includes(ref.referenceType))&&
     (ref.sourceChannel===undefined||["local","assertion","web"].includes(ref.sourceChannel))&&
     (ref.kind!=="web"||ref.sourceChannel===undefined||ref.sourceChannel==="web")&&
+    (ref.catalogueOrigin===undefined||ref.kind==="web"&&!!readWorkspaceDiscoveryCitation(ref.catalogueOrigin))&&
     (ref.kind==="web"?validUrl(ref.url):ref.kind==="asset"&&typeof ref.id==="string"&&
       !!ref.id&&ref.id.length<=500&&typeof ref.source==="string"&&ref.source.length<=300));
 }

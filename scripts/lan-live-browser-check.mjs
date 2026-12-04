@@ -44,7 +44,7 @@ try{
   await fs.writeFile(out+'/turn-'+turn+'.json',JSON.stringify(record,null,2));await page.screenshot({path:out+'/turn-'+turn+'.png'});rows.push(record);console.log(JSON.stringify(record));
  }
  const sources=page.getByRole('button',{name:/^本轮来源与依据/});if(await sources.count()){
-  await sources.click();const drawer=page.getByRole('dialog');await drawer.getByRole('button',{name:/^本地数据集/}).waitFor();await drawer.getByRole('button',{name:/^文献依据/}).waitFor();await drawer.getByRole('button',{name:/^网页来源/}).waitFor();await page.keyboard.press('Escape');await drawer.waitFor({state:'detached'});
+  await sources.click();const drawer=page.getByRole('dialog');await drawer.getByRole('button',{name:/^专区数据/}).waitFor();await drawer.getByRole('button',{name:/^文献依据/}).waitFor();await drawer.getByRole('button',{name:/^网页来源/}).waitFor();await page.keyboard.press('Escape');await drawer.waitFor({state:'detached'});
  }
  await page.getByLabel('历史会话',{exact:true}).click();await page.getByLabel('历史会话列表',{exact:true}).waitFor();assert.deepEqual(errors,[]);
  await fs.writeFile(out+'/summary.json',JSON.stringify({base,sameHostLanIp:true,rows,errors},null,2));

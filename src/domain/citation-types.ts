@@ -2,7 +2,7 @@ import type {AnswerReference,CitationType,ReferenceChannel} from "./types";
 import type {Asset} from "./datasets";
 import type {Observation} from "./push-observations";
 
-export const citationTypeLabels:Record<CitationType,string>={data:"本地数据集",paper:"文献依据",web:"网页来源"};
+export const citationTypeLabels:Record<CitationType,string>={data:"专区数据",paper:"文献依据",web:"网页来源"};
 const channelTypes:Record<ReferenceChannel,CitationType>={local:"data",assertion:"paper",web:"web"};
 type CitationAsset=Pick<Asset,"holding"|"origins"|"datasetId">;
 /** Source groups follow acquisition, never a paper URL, DOI or dataset title. */

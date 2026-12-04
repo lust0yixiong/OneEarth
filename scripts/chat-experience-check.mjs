@@ -55,7 +55,7 @@ await p.route('**/api/chat',r=>r.fulfill({json:{message:'冰川观测用于核�
  assert.equal(await d.locator('.oe-paper-study').count(),1);
  assert.equal(await d.locator('blockquote').count(),2);
  assert.equal(await d.getByRole('heading',{name:'论文摘要',exact:true}).count(),1);
- assert.equal(await d.getByRole('button',{name:'文献依据 1'}).getAttribute('aria-pressed'),'true');assert.equal(await d.getByRole('button',{name:'本地数据集 0'}).isDisabled(),true);assert.equal(await d.getByRole('button',{name:'网页来源 0'}).isDisabled(),true);await p.keyboard.press('Escape');assert.ok(await btn.evaluate(el=>el===document.activeElement));
+ assert.equal(await d.getByRole('button',{name:'文献依据 1'}).getAttribute('aria-pressed'),'true');assert.equal(await d.getByRole('button',{name:'专区数据 0'}).isDisabled(),true);assert.equal(await d.getByRole('button',{name:'网页来源 0'}).isDisabled(),true);await p.keyboard.press('Escape');assert.ok(await btn.evaluate(el=>el===document.activeElement));
  await a.locator('.oe-sources-all').click();await p.getByRole('button',{name:'网页来源 1'}).click();assert.equal(await p.locator('dialog a').getAttribute('href'),url);await p.locator('dialog a').click();
  const reader=p.getByLabel('原始证据预览',{exact:true});await reader.waitFor();
  await reader.frameLocator('iframe').getByText('Publisher source').waitFor();

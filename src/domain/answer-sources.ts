@@ -6,6 +6,7 @@ import type {AnswerReference,DatasetMetadataFact,EvidenceDocument,Message,Citati
 import {referenceCitationType} from "./citation-types";
 import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage,webUrl} from "./web-preview";
 import {webMaterial} from "./web-material";
+import {discoveryCatalogueType,savedDiscoveryCatalogue} from "./answer-discovery-source";
 
 type CitationEvidence = "catalogue" | "saved-read";
 export interface CitationDetails {type:CitationType;channel:string;evidence:string;nature?:string;material?:string;level?:CitationEvidence}
@@ -58,9 +59,19 @@ export function messageCitationDetails(ref:AnswerReference,message:Message,numbe
   const numbered=numberedAnswerReference(message,number);
   const candidates=numbered ? [numbered.savedSource] : message.answerReferenceFacts?.length
     ? [] : message.answerNotes?.webSources ?? [];
-  const read=candidates.find(hit=>href!==undefined && webUrl(hit?.url)?.href===href && hasReadWebExcerpt(hit));
   const notes=message.answerReferenceFacts?.length ? undefined : message.answerNotes;
-  const details=read ? citationDetails(ref,{webSources:[{...read,url:ref.url}]}) : citationDetails(ref,notes,false);
+  const directory=savedDiscoveryCatalogue(ref,message,number);
+  const base=citationDetails(ref,notes,false);
+  const catalogueItem=directory?.item;
+  if(catalogueItem){
+    const type=discoveryCatalogueType(catalogueItem);
+    const channel=type==="data"?"海纳":literatureText(catalogueItem.source);
+    const evidence=type==="data"?"目录元数据 · 本轮未读取原文件":
+      (catalogueItem.catalogue.level==="literature-index"?"文献索引":"目录元数据")+" · 未保存原文摘录";
+    return {...base,type,channel,evidence,level:"catalogue"} as const;
+  }
+  const read=candidates.find(hit=>href!==undefined && webUrl(hit?.url)?.href===href && hasReadWebExcerpt(hit));
+  const details=read ? citationDetails(ref,{webSources:[{...read,url:ref.url}]}) : base;
   if(read){
     const when=read.previousRead?"此前已读":"已读";
     const extent=read.manifestIndex?"文件清单 · 文件内容未读":
@@ -69,14 +80,9 @@ export function messageCitationDetails(ref:AnswerReference,message:Message,numbe
       read.stage==="page-excerpt"?"网页摘录":"摘录 · 采集阶段未记录";
     return {...details,level:"saved-read",evidence:when+extent} as const;
   }
-  const catalogueItem=message.workspaceDiscoveries?.flatMap(batch=>batch.items).find(item=>
-    item.catalogue && href!==undefined && webUrl(item.url)?.href===href && item.title===ref.title);
   const dataCite=message.answerNotes?.searches?.some(run=>run.engine==="DataCite" &&
     run.hits.some(hit=>href!==undefined && webUrl(hit.url)?.href===href));
-  if(catalogueItem || dataCite)
-    return {...details,level:"catalogue",channel:catalogueItem?.source ?? "DataCite",evidence:
-      (catalogueItem?.catalogue?.level==="literature-index"?"文献索引":
-        catalogueItem?"目录元数据":"数据集 DOI 元数据")+" · 未保存原文摘录"} as const;
+  if(dataCite)return {...details,level:"catalogue",channel:"DataCite",evidence:"数据集 DOI 元数据 · 未保存原文摘录"} as const;
   const material=webMaterial(ref.url);
   if(material?.kind==="catalogue" || material?.kind==="metadata")
     return {...details,level:"catalogue",evidence:material.label+"入口 · 未保存原文摘录"} as const;

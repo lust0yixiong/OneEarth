@@ -167,6 +167,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
       description:record?.description||dataset.description,version:record?.version||dataset.version,
       resourceType:dataset.type,reportedCoverage:dataset.profile?.coverage,
     },dataset.profile);
+    if(record?.access==="Public"||record?.access==="Limited")catalogue.access=record.access==="Public"?"public":"restricted";
     add({...item,catalogue},discoverySourceNames.haina);
     if(catalogue.descriptionExcerpt)truncated=true;
   }

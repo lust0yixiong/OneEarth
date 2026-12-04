@@ -164,7 +164,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const origins=new Map<AnswerReference,CatalogueDeliveryIdentity>();
    for(const {workspaceDiscovery,answerNotes} of materials){
     for(const ref of answerNotes.references){
-     const matches=workspaceDiscovery.items.filter(item=>ref.kind==="web"&&item.url===ref.url);
+     if(ref.kind==="web"&&ref.catalogueOrigin){origins.set(ref,ref.catalogueOrigin);continue;}
+     const matches=workspaceDiscovery.items.filter(item=>ref.kind==="web"&&item.url===ref.url&&item.title===ref.title);
      const item=matches.length===1?matches[0]:undefined;
      if(item?.title===ref.title)origins.set(ref,{operationId:workspaceDiscovery.operationId,batchId:workspaceDiscovery.batchId,itemId:item.id});
     }

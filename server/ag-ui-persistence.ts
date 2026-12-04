@@ -242,18 +242,20 @@ export function workspaceDiscoveryReply(operationId:string,result:WorkspaceDisco
  const publicResult=readWorkspaceDiscoveryResult(modelSafeValue(result));
  if(!publicResult)throw Error("发现操作缺少有效的原始结果批次。");
  assertPublicAnswerSafe(JSON.stringify(publicResult));
- const references:AnswerReference[]=[],webSources:WebHit[]=[],indexByUrl=new Map<string,number>();
+ const references:AnswerReference[]=[],webSources:WebHit[]=[],indexBySource=new Map<string,number>();
  const items=publicResult.items.map((item,index)=>{
   let citation="";
   if(item.url){
-   let referenceIndex=indexByUrl.get(item.url);
+   const identity=item.catalogue?JSON.stringify([item.kind,item.id]):item.url;
+   let referenceIndex=indexBySource.get(identity);
    if(referenceIndex===undefined){
     const referenceType=item.kind==="paper"?"paper":"data";
-    references.push({kind:"web",title:item.title,url:item.url,referenceType});
+    references.push({kind:"web",title:item.title,url:item.url,referenceType,
+     ...(item.catalogue?{catalogueOrigin:{operationId,batchId:publicResult.batchId,itemId:item.id}}:{})});
     webSources.push({title:item.title,url:item.url,snippet:item.excerpt??"",referenceType,
      ...(item.excerpt?{stage:"search-snippet"}:{})});
     referenceIndex=references.length;
-    indexByUrl.set(item.url,referenceIndex);
+    indexBySource.set(identity,referenceIndex);
    }
    citation="〔"+referenceIndex+"〕";
   }

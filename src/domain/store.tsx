@@ -35,6 +35,7 @@ import {canAdoptCurrentSelection,hasExplicitTurnRange,prepareResearchRange,readR
   type ResearchRange,type ResearchRangeInput} from "./research-range";
 import {readWorkspaceResearchState,type WorkspaceResearchObservation,type WorkspaceResearchState} from "./workspace-research-state";
 import {newWorkspaceDiscoveryHandle,newWorkspaceOperationAccessKey,type WorkspaceDiscoveryAdmission} from "./workspace-discovery-client";
+import {needsDiscoveryArchive,recoverDiscoveryArchive} from "./answer-discovery-source";
 import {workspaceDiscoveryIntent,readWorkspaceDiscoveryBatches,type WorkspaceDiscoveryReference,type WorkspaceDiscoveryRunReference} from "./workspace-discovery";
 import {previewableTab} from "./web-preview";
 import {archivedAnswerDelivery,retainedWebReadings} from "./research-delivery";
@@ -695,11 +696,12 @@ async function loadInitialSession(): Promise<State> {
     const cachedResearch=researchId?state.messages.find(message=>message.id===researchId):undefined;
     const needsArchivedCatalogue=cachedResearch?.answerNotes?.references
       ?.some(reference=>reference.kind==="asset"&&reference.evidenceLevel==="catalogue-record");
+    const needsArchivedDiscovery=needsDiscoveryArchive(cachedResearch);
     const cachedReceipt=cachedResearch?.workspaceReceipt;
     const needsReceipt=!!cachedResearch?.workspaceEffect && (!cachedReceipt || cachedReceipt.observation?.state==="loading");
     const needsDelivery=!!cachedResearch&&!cachedResearch.answerDelivery&&cachedResearch.text.startsWith("回答整理未能完成。");
     const needsCataloguePresentation=cachedResearch?.candidates?.resultBatch?.kind==="catalogue";
-    if(researchId&&(!cachedResearch||needsArchivedCatalogue||needsReceipt||needsDelivery||needsCataloguePresentation)){
+    if(researchId&&(!cachedResearch||needsArchivedCatalogue||needsArchivedDiscovery||needsReceipt||needsDelivery||needsCataloguePresentation)){
       try{
         const saved=await loadResearchRecord(researchId);
         const reply=saved.result;
@@ -718,7 +720,7 @@ async function loadInitialSession(): Promise<State> {
           state.messages=mergeMessages(stored?.messages||[],messages);
           await writeSession(state.sessionId,saved.question,captureWorkspace(state),state.messages);
         }else if(saved.conversationId===state.sessionId && saved.turnId===cachedResearch.replyTo && saved.id===cachedResearch.id){
-          let updated=cachedResearch;
+          let updated=needsArchivedDiscovery?recoverDiscoveryArchive(cachedResearch,saved,state.sessionId):cachedResearch;
           if(needsDelivery && cachedResearch.text===reply.message){
             const [,message]=archivedChatMessages(saved);
             if(message.answerDelivery)updated={...updated,answerDelivery:message.answerDelivery,
@@ -1177,6 +1179,26 @@ function useWorkspaceValue(initialState: State) {
     void tracked.then(() => writes.current.delete(tracked));
     return tracked;
   }, []);
+  useEffect(()=>{
+    const sessionId=state.sessionId;
+    const controller=new AbortController();
+    const messages=latest.current.messages.filter(needsDiscoveryArchive);
+    async function restoreDiscoveryArchives(){
+      for(const message of messages){
+        if(controller.signal.aborted)return;
+        const record=await loadResearchRecord(message.id,controller.signal).catch(()=>undefined);
+        if(!record||controller.signal.aborted)continue;
+        const updated=recoverDiscoveryArchive(message,record,sessionId);
+        if(updated===message)continue;
+        dispatch({type:"messages",sessionId,messages:[updated]});
+        await recordWrite(writeSession(sessionId,"",undefined,[updated]).then(()=>channel.current?.postMessage({sessionId,id:message.id})),()=>{
+          if(latest.current.sessionId===sessionId)failedMessages.current.set(message.id,updated);
+        });
+      }
+    }
+    void restoreDiscoveryArchives();
+    return ()=>controller.abort();
+  },[state.sessionId,recordWrite]);
   const persistCataloguePresentation=useCallback(async(receipt:CataloguePresentation,target:CataloguePresentationTarget)=>{
     const session=target.conversationId,id=target.runId;
     const message=await readSessionMessage(session,id).catch(()=>null) ??

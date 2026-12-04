@@ -144,12 +144,11 @@ try{
   const inspectSources=async()=>{
     await page.locator(".composer-sources").click();
     const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据"});
-    await drawer.getByRole("button",{name:"已读来源 1"}).click();
+    await drawer.getByRole("button",{name:"网页来源 2"}).click();
     assert.match(await drawer.locator("[data-evidence-level='saved-read']").innerText(),/已读 PDF 原文摘录/);
     assert.equal(await drawer.getByRole("button",{name:"查看已保存依据"}).count(),1);
-    await drawer.getByRole("button",{name:"目录线索 1"}).click();
     assert.match(await drawer.locator("[data-evidence-level='catalogue']").innerText(),/目录元数据 · 未保存原文摘录/);
-    assert.equal(await drawer.getByRole("button",{name:"查看已保存依据"}).count(),0);
+    assert.equal(await drawer.locator("[data-evidence-level='catalogue']").getByRole("button",{name:"查看已保存依据"}).count(),0);
     await drawer.getByRole("button",{name:"关闭来源与依据"}).click();
   };
   await inspectSources();

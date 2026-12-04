@@ -5,7 +5,7 @@ import {once} from "node:events";
 import {randomBytes,randomUUID} from "node:crypto";
 import {EventSchema} from "@ag-ui/core/schemas";
 import {agUiWorkbench} from "./ag-ui-workbench";
-import {projectWorkspaceDiscoveryRun} from "./ag-ui-persistence";
+import {projectWorkspaceDiscoveryRun,workspaceDiscoveryReply} from "./ag-ui-persistence";
 import {postgresTaskStore} from "./postgres-task-store";
 import {workspaceResearchStateStore} from "./workspace-research-state";
 import {workspaceDiscoveryOperations} from "./workspace-discovery-operations";
@@ -13,6 +13,19 @@ import {runtimeTaskLease} from "./runtime-task-lease";
 import {taskStatusRoutes} from "./task-store";
 import {emptyFilters} from "../src/domain/spatial";
 import type {WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
+
+test("directory entries that share a URL retain their original citation numbers",()=>{
+ const operationId=randomUUID(),batchId=randomUUID(),url="https://example.org/shared-record";
+ const result:WorkspaceDiscoveryResult={batchId,query:"source metadata",complete:true,items:[
+  {kind:"dataset",id:"haina:23",title:"Dataset",url,source:"海纳",catalogue:{level:"catalogue-metadata",version:"4"}},
+  {kind:"paper",id:"earthnano:"+"a".repeat(64),title:"Research index",url,source:"文献资料",catalogue:{level:"literature-index"}},
+ ]};
+ const reply=workspaceDiscoveryReply(operationId,result);
+ assert.match(reply.message,/Dataset[^\n]+〔1〕/u);
+ assert.match(reply.message,/Research index[^\n]+〔2〕/u);
+ assert.deepEqual(reply.answerNotes.references.map(ref=>ref.kind==="web"?ref.catalogueOrigin:undefined),
+  result.items.map(item=>({operationId,batchId,itemId:item.id})));
+});
 
 const fixture=process.env.ONEEARTH_AGUI_TEST_DATABASE_URL;
 test("native workspace discovery links one protected operation and cites the same completed batch without another execution",

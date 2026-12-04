@@ -1,9 +1,11 @@
 import {useWebPreview} from "./use-web-preview";
 import {useEffect,useMemo,useRef,useState,type CSSProperties} from "react";
 import {createPortal} from "react-dom";
-import {X,ArrowLeft,ArrowUpRight,BookOpen,ListChecks} from "lucide-react";
+import {X,ArrowLeft,ArrowUpRight} from "lucide-react";
 import type {AnswerReference,CitationType,Message} from "../domain/types";
-import {assetById} from "../domain/datasets";
+import {assetById,loadRemoteAssetIds} from "../domain/datasets";
+import {savedDiscoveryCatalogue,savedDiscoveryCatalogueDocument} from "../domain/answer-discovery-source";
+import {literatureDisplay} from "../domain/literature-label";
 import {messageCitationDetails,doiFor,savedDatasetDocument,savedDatasetForReference,type AssetReference,type SourceRow} from "../domain/answer-sources";
 import {answerEvidence,answerMapBatch,evidenceAction} from "../domain/answer-map";
 import {useCatalogRevision} from "./use-catalog-revision";
@@ -27,12 +29,7 @@ function safeUrl(raw:string|undefined) {
   }catch{return undefined;}
 }
 
-type SourceGroup=CitationType|"catalogue"|"saved-read";
-const categories:{type:SourceGroup;name:string}[]=[
-  {type:"saved-read",name:"已读来源"},
-  {type:"catalogue",name:"目录线索"},
-  ...(['data','paper','web'] as const).map(type=>({type,name:citationTypeLabels[type]})),
-];
+const categories=(["data","paper","web"] as const).map(type=>({type,name:citationTypeLabels[type]}));
 
 function SavedPaperEvidence({assetId,entries}:{assetId:string;entries:Message["conversationAssertionEvidence"]}) {
   const saved=(Array.isArray(entries)?entries:[]).filter(entry=>entry?.stage==="assertion-excerpt" && entry.assetId===assetId &&
@@ -76,13 +73,12 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
   },[message,revision]);
   const groups=useMemo(()=>{
     const sources=rows.map(({reference,number})=>({reference,number,details:messageCitationDetails(reference,message,number)}));
-    return categories.map(category=>({...category,sources:sources.filter(s=>(s.details.level ?? s.details.type)===category.type)}))
-      .filter(group=>group.sources.length>0 || group.type!=="catalogue" && group.type!=="saved-read");
+    return categories.map(category=>({...category,sources:sources.filter(s=>s.details.type===category.type)}));
   },[rows,message,revision]);
   const dialog=useRef<HTMLDialogElement>(null);
   const {state:s,patch,inspectAsset,openVisualization,flyToEvidence,attachScope}=useWorkspace();
   const {byReferenceUrl}=useObservationCatalogue();
-  const [tab,setTab]=useState<SourceGroup>(()=>groups.find(g=>g.sources.length)?.type || "data");
+  const [tab,setTab]=useState<CitationType>(()=>groups.find(g=>g.sources.length)?.type || "data");
   useEffect(()=>{
     if(!groups.some(g=>g.type===tab && g.sources.length))setTab(groups.find(g=>g.sources.length)?.type || "data");
   },[groups,tab]);
@@ -103,7 +99,9 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     if((s.evidence && s.evidence!==initialPreview.current.evidence) ||
        (s.inspector && s.inspector!==initialPreview.current.inspector))setHost(previewHost.current);
   },[s.evidence,s.inspector,setHost]);
-  function inspect(ref:AssetReference) {
+  async function inspect(ref:AssetReference) {
+    if(!assetById.has(ref.id))await loadRemoteAssetIds([ref.id]).catch(()=>undefined);
+    if(!assetById.has(ref.id)){patch({error:"当前未能载入这条资料，请重试。"});return;}
     setHost(previewHost.current);
     inspectAsset(ref.id,message.candidates?.filters||emptyFilters(),message.candidates?.selection||null,message.candidates);
   }
@@ -141,8 +139,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     {question && <p className="source-question" title={question}>对应问题：{question}</p>}
     <nav aria-label="依据类型">{groups.map(group=><button key={group.type} data-reference-type={group.type}
       disabled={!group.sources.length} aria-pressed={tab===group.type} onClick={()=>setTab(group.type)}>
-      {group.type==="catalogue" ? <ListChecks size={15} aria-hidden="true"/> :
-        group.type==="saved-read" ? <BookOpen size={15} aria-hidden="true"/> : <CitationIcon type={group.type} size={15}/>}
+      <CitationIcon type={group.type} size={15}/>
       {group.name} {group.sources.length}
     </button>)}</nav>
     {groups.find(g=>g.type===tab)?.sources.map(({reference:r,details,number})=>{
@@ -150,12 +147,25 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
         const fact=numberedAnswerReference(message,number);
         const url=safeUrl(r.url),doi=message.answerReferenceFacts?.length?fact?.savedSource?.doi:
           message.answerNotes?.webSources?.find(hit=>hit.url===r.url)?.doi;
-        const evidence=savedWebDocument(r,message,number);
+        const catalogue=savedDiscoveryCatalogue(r,message,number);
+        const catalogueDocument=catalogue&&literatureDisplay(savedDiscoveryCatalogueDocument(catalogue));
+        const evidence=catalogueDocument??savedWebDocument(r,message,number);
         const openEvidence=()=>{
           if(!evidence)return;
           setHost(previewHost.current);
-          patch({inspector:null,evidence,previewKind:"text"});
+          patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
         };
+        if(catalogue&&catalogueDocument&&details.type!=="web")return <section className="oe-network-dataset"
+          data-reference-type={details.type} data-evidence-level={details.level} data-citation-number={number}
+          data-dataset-id={catalogue.item.id} data-published-version={catalogue.item.catalogue.version} key={number??r.url}>
+          <button type="button" className="oe-source-card" onClick={openEvidence}
+            aria-label={(details.type==="data"?"数据速览：":"打开本轮文献索引：")+r.title}>
+            <b><CitationIcon type={details.type}/><span>{r.title} <ArrowUpRight size={13}/></span></b>
+            <small>{details.channel} · {literatureDisplay(catalogue.item.source)}</small>
+            <small>{details.evidence}</small>
+          </button>
+          {url&&<a className="oe-publisher-link" href={url.href} data-external target="_blank" rel="noreferrer">来源入口 · {url.hostname} ↗</a>}
+        </section>;
         return url && <section className="oe-web-source" data-reference-type={details.type} data-evidence-level={details.level}
           data-citation-number={number} key={number??r.url}>
           <a className="oe-source-card" href={url.href} target="_blank" rel="noreferrer" onClick={fact?event=>{
@@ -168,7 +178,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
             <small>{details.evidence}</small>{doi && <small>DOI {doi}</small>}
           </a>
           {evidence && <button type="button" className="saved-web-evidence-action" data-source-url={r.url} data-citation-number={number}
-            onClick={openEvidence}>查看已保存依据</button>}
+            onClick={openEvidence}>{catalogueDocument?"查看本轮目录记录":"查看已保存依据"}</button>}
           {Array.from(byReferenceUrl.get(r.url) ?? [],([key,{material,dataUrl,catalogUrl,versionLabel}])=>{
             const attached=s.draftScope?.some(item=>item.kind==="observation" &&
               item.artifactId===material.artifactId && item.version===material.version);
@@ -197,7 +207,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
       }
       const dataset=savedDatasetForReference(message,r.id,number);
       if(dataset)return <section className="oe-network-dataset" data-reference-type={details.type}
-        data-dataset-id={dataset.id} data-published-version={dataset.publishedVersion??undefined} key={number??dataset.id}>
+        data-evidence-level={details.level} data-dataset-id={dataset.id} data-published-version={dataset.publishedVersion??undefined} key={number??dataset.id}>
         <button type="button" className="oe-source-card" aria-label={"打开本轮目录条目："+dataset.title} onClick={()=>{
           setHost(previewHost.current);
           patch({inspector:null,evidence:savedDatasetDocument(dataset),previewKind:"table"});
@@ -211,7 +221,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
       const hasPaperEvidence=details.type==="paper";
       const catalogueRecord=r.evidenceLevel==="catalogue-record";
       const layer=a && (regionalForDataset(a.datasetId)||(a.datasetId==="gfs-wind"?"gfs-wind":undefined));
-      return <section className="oe-network-dataset" data-reference-type={details.type} key={r.id}>
+      return <section className="oe-network-dataset" data-reference-type={details.type} data-evidence-level={details.level} key={r.id}>
         {archived && !catalogueRecord && paperId(r.id) && <SavedPaperEvidence assetId={r.id} entries={message.conversationAssertionEvidence}/>}
         {catalogueRecord && <button type="button" className="oe-source-card" aria-label={"打开本轮目录条目："+r.title} onClick={()=>inspect(r)}>
           <b><CitationIcon type={details.type}/><span>{r.title} <ArrowUpRight size={13}/></span></b>

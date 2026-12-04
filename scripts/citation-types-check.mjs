@@ -42,14 +42,14 @@ try{
   assert.ok(Math.abs(sourceRect.x+sourceRect.width-chatRect.x-chatRect.width)<2);
   assert.ok(chatRect.width-sourceRect.width>=16 && chatRect.width-sourceRect.width<=37);
   const tabs=sources.locator('nav button');
-  assert.deepEqual(await tabs.evaluateAll(nodes=>nodes.map(n=>[n.dataset.referenceType,n.innerText.trim()])),[['catalogue','目录线索 1'],['data','本地数据集 1'],['paper','文献依据 1'],['web','网页来源 2']]);
+  assert.deepEqual(await tabs.evaluateAll(nodes=>nodes.map(n=>[n.dataset.referenceType,n.innerText.trim()])),[['data','专区数据 1'],['paper','文献依据 1'],['web','网页来源 3']]);
   await sources.locator('nav').screenshot({path:out+'/source-tabs.png'});
-  assert.match(await sources.locator('.oe-web-source[data-evidence-level="catalogue"]').innerText(),/数据集 DOI 元数据 · 未保存原文摘录/);
   for(const [type,icon] of [['data','database'],['paper','book-open'],['web','globe']]){
     const tab=sources.locator('nav button[data-reference-type="'+type+'"]');
     assert.equal(await tab.locator('svg.lucide-'+icon).count(),1);
     await tab.click();
     assert.ok(await sources.locator(':scope > [data-reference-type="'+type+'"] svg.lucide-'+icon).count()>0);
+    if(type==='web')assert.match(await sources.locator('.oe-web-source[data-evidence-level="catalogue"]').innerText(),/数据集 DOI 元数据 · 未保存原文摘录/);
   }
   await sources.getByRole('button',{name:'关闭来源与依据',exact:true}).click();
 

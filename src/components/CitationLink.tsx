@@ -7,10 +7,11 @@ import type {CitationDetails} from "../domain/answer-sources";
 import type {AnswerReference} from "../domain/types";
 
 const safeUrl=(raw:string)=>{try{const u=new URL(raw);return /^https?:$/.test(u.protocol)&&!u.username&&!u.password?u.href:undefined;}catch{return undefined;}};
-export function CitationLink({reference,number,label,details,inspect,hover,inCell,focused,quote,selected,openSaved}:{
+export function CitationLink({reference,number,label,details,inspect,hover,inCell,focused,quote,selected,openSaved,openCatalogue}:{
   reference:AnswerReference;number:number;label:string;details:CitationDetails;inspect:(id:string)=>void;
   quote?:(reference:AnswerReference,number:number)=>void;selected?:boolean;
   openSaved?:()=>void;
+  openCatalogue?:()=>void;
   hover?:(id:string|null)=>void;inCell?:boolean;focused?:boolean;
 }){
   const [open,setOpen]=useState(false),[position,setPosition]=useState({left:12,top:12});
@@ -57,8 +58,10 @@ export function CitationLink({reference,number,label,details,inspect,hover,inCel
   const content=<><CitationIcon type={details.type} className="answer-citation-icon"/>
     {shortTitle && <span className="answer-citation-label">{shortTitle}</span>}<span className="answer-citation-number">{marker}</span></>;
   return <><span className="citation-inline-group">
-    {reference.kind==="web"?<a {...shared} ref={el=>{trigger.current=el;}} href={safeUrl(reference.url)} target="_blank" rel="noreferrer" onClick={hide}>{content}</a>:
-      <button {...shared} ref={el=>{trigger.current=el;}} type="button" data-asset-id={reference.id} onClick={()=>{hide();inspect(reference.id);}}>{content}</button>}
+    {reference.kind==="web"&&!openCatalogue?
+      <a {...shared} ref={el=>{trigger.current=el;}} href={safeUrl(reference.url)} target="_blank" rel="noreferrer" onClick={hide}>{content}</a>:
+      <button {...shared} ref={el=>{trigger.current=el;}} type="button" data-asset-id={id}
+        onClick={()=>{hide();if(openCatalogue)openCatalogue();else if(id)inspect(id);}}>{content}</button>}
     {quote && <button type="button" className="citation-followup" aria-label={"引用并追问 "+reference.title}
       title={selected?"已引用，可继续提问":"引用并追问"} onClick={()=>{hide();quote(reference,number);}}>
       {selected?<Check size={13}/>:<MessageCirclePlus size={13}/>}

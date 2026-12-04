@@ -167,7 +167,12 @@ export function mergeMessages(existing: Message[], incoming: Message[]) {
     }else if(previous){
       const taskLifecycle=mergeCancelledLifecycle(previous,message);
       const nativeInterrupt=mergeInterrupt(previous,message);
-      const enriched=withArchivedTrace(previous,message);
+      const trace=withArchivedTrace(previous,message);
+      const recoveredBatches=previous.role==="assistant"&&message.role==="assistant"&&previous.replyTo&&
+        previous.replyTo===message.replyTo&&previous.text===message.text&&
+        !previous.workspaceDiscoveries?.length&&message.workspaceDiscoveries?.length?message.workspaceDiscoveries:undefined;
+      const enriched=recoveredBatches?{...trace,workspaceDiscoveries:recoveredBatches,
+        answerNotes:message.answerNotes,answerReferenceFacts:message.answerReferenceFacts}:trace;
       if(enriched!==previous || (taskLifecycle && taskLifecycle!==previous.taskLifecycle) || nativeInterrupt!==previous.nativeInterrupt||
         cataloguePresentation!==previous.cataloguePresentation||workspaceEffects!==previous.workspaceEffects){
         messages.set(message.id,{...enriched,taskLifecycle:taskLifecycle??previous.taskLifecycle,cataloguePresentation,workspaceEffects,

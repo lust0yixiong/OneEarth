@@ -16,6 +16,7 @@ import {RunDetails} from "./RunDetails";
 import {SourceDrawer} from "./SourceDrawer";
 import {AnswerFooter} from "./AnswerFooter";
 import {sourcesFor,sourceRows,savedDatasetDocument,savedDatasetForReference,messageCitationDetails,type SourceRow} from "../domain/answer-sources";
+import {discoveryCatalogueType,savedDiscoveryCatalogue,savedDiscoveryCatalogueDocument} from "../domain/answer-discovery-source";
 import {savedWebDocument} from "../domain/web-preview";
 import {loadRemoteAssetIds} from "../domain/datasets";
 import type {ReactNode} from "react";
@@ -159,16 +160,27 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     inspectAsset(id,batch?.filters || emptyFilters(),batch?.selection || null,batch);
   };
   const {inline:inlineRefs,refs:references}=useMemo(()=>sourcesFor(m),[m,revision]);
-  const referenceDetails=useMemo(()=>inlineRefs.map((ref,index)=>messageCitationDetails(ref,m,index+1)),[inlineRefs,m,revision]);
+  const referenceDetails=useMemo(()=>inlineRefs.map((ref,index)=>messageCitationDetails(ref,message,index+1)),[inlineRefs,message,revision]);
+  const catalogueActions=useMemo(()=>{
+    const actions=new Map<number,()=>void>();
+    inlineRefs.forEach((ref,index)=>{
+      const source=savedDiscoveryCatalogue(ref,message,index+1);
+      if(source&&discoveryCatalogueType(source.item)!=="web"){
+        const evidence=literatureDisplay(savedDiscoveryCatalogueDocument(source));
+        actions.set(index+1,()=>patch({evidence,previewKind:"table",inspector:null}));
+      }
+    });
+    return actions;
+  },[inlineRefs,message,patch]);
   const savedActions=useMemo(()=>{
     const actions=new Map<number,()=>void>();
     inlineRefs.forEach((ref,index)=>{
-      if(ref.kind!=="web")return;
+      if(ref.kind!=="web"||catalogueActions.has(index+1))return;
       const number=index+1,evidence=savedWebDocument(ref,message,number);
       if(evidence)actions.set(number,()=>patch({evidence,previewKind:"text",inspector:null}));
     });
     return actions;
-  },[inlineRefs,message,patch]);
+  },[inlineRefs,message,patch,catalogueActions]);
   const shown=new Set([
     ...(notes?.sources.map(a=>a.id) || []),
     ...(m.research?.rows.flatMap(row=>row.ids) || []),
@@ -185,10 +197,12 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     <RunDetails initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} runs={notes?.searches} stage={notes?.paperTrace || notes?.basis} failed={m.failed} openFinding={inspect}/>
     <AnswerContent text={m.text} quote={onQuote?(ref,number)=>onQuote(message.answerNotes?.references?.[number-1]??ref,number):undefined} selectedReferenceNumbers={new Set(s.draftScope?.flatMap(i=>i.kind==="reference"&&i.messageId===m.id?[i.number]:[]))} references={inlineRefs} details={referenceDetails} inspect={inspect} hover={hover} inCell={active?inCell:undefined} focused={active?s.mapFocus?.assetId:undefined}
       limitation={m.answerDelivery?undefined:limitation} onComplete={finish} animate={animate && !m.failed} open={refs=>setDrawer({rows:sourceRows(m,refs),title:"本段来源与依据"})}
-      savedActions={savedActions}/>
+      savedActions={savedActions} catalogueActions={catalogueActions}/>
     <RetainedResearch message={m} open={ref=>{
       if(ref.kind==="asset"){void inspect(ref.id);return;}
       const index=inlineRefs.indexOf(ref);
+      const openCatalogue=catalogueActions.get(index+1);
+      if(openCatalogue){openCatalogue();return;}
       const evidence=savedWebDocument(ref,m,index<0?undefined:index+1);
       if(evidence)patch({evidence,previewKind:"text",inspector:null});
       else setDrawer({rows:sourceRows(m,[ref]),title:"本轮保留的依据"});
