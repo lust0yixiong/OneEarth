@@ -129,7 +129,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
       if(e.target!==e.currentTarget)return;
       if(s.evidence || s.inspector)setHost(previewHost.current);
     }}
-    onCancel={e=>{if(e.target!==e.currentTarget)return;if(previewHost.current?.childElementCount){e.preventDefault();patch({evidence:null,inspector:null});}else {e.preventDefault();continueChat();}}}
+    onCancel={e=>{if(e.target!==e.currentTarget)return;if(previewHost.current?.childElementCount){e.preventDefault();patch(s.evidence?{evidence:null}:{inspector:null});}else {e.preventDefault();continueChat();}}}
     onClick={e=>{previewWeb(e);if(e.target===e.currentTarget){const r=e.currentTarget.getBoundingClientRect();if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)continueChat();}}}>
     <div className="source-preview-host" ref={previewHost} style={previewVariables}/>
     <header><h2>{title}</h2><div className="source-page-actions">
@@ -153,7 +153,9 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
         const openEvidence=()=>{
           if(!evidence)return;
           setHost(previewHost.current);
-          patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
+          if(catalogue&&catalogueDocument&&details.type==="data"){
+            patch({inspector:{catalogueRecord:catalogueDocument,itemId:catalogue.item.id},evidence:null});
+          }else patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
         };
         if(catalogue&&catalogueDocument&&details.type!=="web")return <section className="oe-network-dataset"
           data-reference-type={details.type} data-evidence-level={details.level} data-citation-number={number}
@@ -206,17 +208,21 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
         </section>;
       }
       const dataset=savedDatasetForReference(message,r.id,number);
-      if(dataset)return <section className="oe-network-dataset" data-reference-type={details.type}
-        data-evidence-level={details.level} data-dataset-id={dataset.id} data-published-version={dataset.publishedVersion??undefined} key={number??dataset.id}>
-        <button type="button" className="oe-source-card" aria-label={"打开本轮目录条目："+dataset.title} onClick={()=>{
-          setHost(previewHost.current);
-          patch({inspector:null,evidence:savedDatasetDocument(dataset),previewKind:"table"});
-        }}>
-          <b><CitationIcon type={details.type}/><span>{dataset.title} <ArrowUpRight size={13}/></span></b>
-          <small>{dataset.source} · {dataset.publishedVersion??"目录未另列版次"}</small>
-          <small>{details.evidence}</small>
-        </button>
-      </section>;
+      if(dataset){
+        const catalogueRecord=savedDatasetDocument(dataset,numberedAnswerReference(message,number));
+        return <section className="oe-network-dataset" data-reference-type={details.type}
+          data-evidence-level={details.level} data-dataset-id={dataset.id} data-published-version={dataset.publishedVersion??undefined} key={number??dataset.id}>
+          <button type="button" className="oe-source-card" aria-label={"打开本轮目录条目："+dataset.title} onClick={()=>{
+            setHost(previewHost.current);
+            patch({inspector:{catalogueRecord,itemId:dataset.id},evidence:null});
+          }}>
+            <b><CitationIcon type={details.type}/><span>{dataset.title} <ArrowUpRight size={13}/></span></b>
+            <small>{dataset.source} · {dataset.publishedVersion??"目录未另列版次"}</small>
+            <small>{details.evidence}</small>
+          </button>
+          {catalogueRecord.url&&<a className="oe-publisher-link" href={catalogueRecord.url} data-external target="_blank" rel="noreferrer">来源入口 ↗</a>}
+        </section>;
+      }
       const a=assetById.get(r.id),url=safeUrl(a?.url),doi=doiFor(r.id);
       const hasPaperEvidence=details.type==="paper";
       const catalogueRecord=r.evidenceLevel==="catalogue-record";

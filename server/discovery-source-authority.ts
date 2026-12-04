@@ -43,3 +43,7 @@ export function discoveryFallbackQuestion(authority:DiscoverySourceAuthority|und
  if(authority?.policy?.mode==="restricted"&&authority.policy.fallback==="no_match")
   return authority.inheritedQuestion??authority.question;
 }
+
+export function discoveryWebFirstQuestion(authority:DiscoverySourceAuthority|undefined,question:string){
+ return authority?.inheritedQuestion??authority?.question??modelSafeText(question).trim();
+}

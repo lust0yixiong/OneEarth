@@ -6,7 +6,7 @@ import {modelSafeText} from "./model-context-safety";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
 import {TaskConflict} from "./task-store";
 import {researchEvidenceAuthority} from "./research-evidence";
-import {discoveryFallbackQuestion,readDiscoverySourceAuthority} from "./discovery-source-authority";
+import {discoveryFallbackQuestion,discoveryWebFirstQuestion,readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {supportsDiscoverySourceAuthority} from "./research-summary";
 import {discoveryRecoveryPolicy} from "./discovery-delegation-recovery";
 
@@ -34,11 +34,14 @@ export const discoveryActionDomain:RuntimeActionDomain={capabilities:["find_mate
  const freezesSource=supportsDiscoverySourceAuthority(c.executorBinding?.adapter.revision);
  const sourceAuthority=freezesSource?readDiscoverySourceAuthority(c.executorBinding?.discoverySourceAuthority):undefined;
  if(freezesSource&&(!sourceAuthority||sourceAuthority.question!==c.body?.query))throw new TaskConflict("原问题的发现渠道授权无法冻结。");
- const delegationQuery=discoveryFallbackQuestion(sourceAuthority)??refinedQuery;
+ const delegationQuery=discoveryFallbackQuestion(sourceAuthority)??
+  (c.catalogueFallbackAfterWeb&&c.body?discoveryWebFirstQuestion(sourceAuthority,c.body.query):refinedQuery);
  const recovery=discoveryRecoveryPolicy(c.executorBinding?.adapter.revision);
+ const searchScope=c.executorBinding?.capabilities?.includes("research_web")?"catalogue-handoff":"catalogue";
  const now=Date.now(),expiresAt=now+180000;
  return {kind:"discover-materials",input:{actionId:c.actionId,query:a.query,researchRevision:c.frozen.researchRevision,...(c.frozen.scope!==undefined?{scope:c.frozen.scope}:{}),
-  ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(sourceAuthority?{sourceAuthority}:{}),...(recovery?{discoveryRecovery:recovery}:{})},
+  ...(delegationQuery&&delegationQuery!==a.query?{delegationQuery}:{}),...(sourceAuthority?{sourceAuthority}:{}),...(recovery?{discoveryRecovery:recovery}:{}),
+  searchScope,...(c.catalogueFallbackAfterWeb?{catalogueFallbackAfterWeb:c.catalogueFallbackAfterWeb}:{})},
  checkpoint:{stepId:c.stepId,phase:"discover",expiresAt},wait:{stepId:c.stepId,kind:"service",request:{capability:"discover-materials"},expiresAt},wakeAt:now};
  },receipt(op){
  if(!["complete","failed","cancelled"].includes(op.status))return;

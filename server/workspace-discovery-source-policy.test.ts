@@ -6,6 +6,7 @@ import test from "node:test";
 import express from "express";
 import {Pool} from "pg";
 import {explicitDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
+import {readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import {continuationSourcePolicy,requiredDataSearch,type DataSearchResult} from "./data-search";
 import {discoveryFallbackQuestion,discoverySourceAuthority,readDiscoverySourceAuthority,type DiscoverySourceAuthority} from "./discovery-source-authority";
@@ -30,6 +31,7 @@ import type {RuntimeWebToolAuthority,WebGrantInput} from "./runtime-web-tool-sto
 const restricted="只查海纳，请找能用于湿度核验的公开数据。";
 const conditional="先查海纳，找不到再查论文，请找湿度核验资料。";
 const conditionalWeb="先查海纳，找不到再查网络，请找湿度核验资料。";
+const webFirst="先查网络，找不到再查海纳，请找湿度核验资料。";
 const prematureWeb="先查海纳，找不到再查网络，请找风速核验资料。";
 const hainaHit="先查海纳，找不到再查网络，请找已有海纳候选的公开资料。";
 const preferred="优先查海纳，看看有哪些湿度核验数据。";
@@ -94,7 +96,7 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  const research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
  let stop:Awaited<ReturnType<typeof workTasks>>|undefined;
  t.after(async()=>{await stop?.();await Promise.all([api.close(),worker.close(),db.end(),research.close()]);});
- const outbound:{id:string;query:string;fingerprint:string;channels:string[];grant:boolean;authority?:DiscoverySourceAuthority}[]=[];
+ const outbound:{id:string;query:string;fingerprint:string;channels:string[];grant:boolean;searchScope?:string;authority?:DiscoverySourceAuthority}[]=[];
  const recovered:string[]=[];
  const grants:WebGrantInput[]=[];
  const grantToken="a".repeat(43);
@@ -117,12 +119,12 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   const fingerprint=discoveryRequestFingerprint(kind,input);
   const authority=input.sourceAuthority===undefined?undefined:readDiscoverySourceAuthority(input.sourceAuthority);
   if(input.sourceAuthority!==undefined)assert.ok(authority);
-  outbound.push({id,query,fingerprint,channels,grant,authority});
+  outbound.push({id,query,fingerprint,channels,grant,authority,searchScope:input.searchScope});
   const broadPlan={questionMode:"preserve",dataQuestion:query,dataNeed:null,hainaQueries:["湿度数据"],
    paper:{name:"",facets:[{need:"湿度数据",queries:["humidity observations"]}],region:[],scenario:[]},
    web:[{web:"humidity observations",dataset:"humidity data"}]};
   const result=await requiredDataSearch(query,new AbortController().signal,{
-   lockedSourcePolicy:authority?.policy,
+   lockedSourcePolicy:authority?.policy,searchScope:input.searchScope,catalogueFallbackAfterWeb:input.catalogueFallbackAfterWeb,
    plan:async()=>JSON.stringify({...broadPlan,...(query===restricted||authority?{sourcePolicy:{mode:"restricted",sources:["web"]}}:{})}),
    report:()=>{},stage:()=>{},
    haina:async()=>{
@@ -132,7 +134,11 @@ test("executor discovery preserves original channel scope through PostgreSQL and
     return {assets,total:assets.length,synced:"",endpoint:"fixture",warning:""};
    },
    paper:async()=>{channels.push("paper");return {records:[],incomplete:[],tools:[]};},
-   web:async()=>{channels.push("web");if(authority)throw Error("fixture web unavailable");return [];},
+   web:async()=>{
+    channels.push("web");assert.ok(grant,"only the dedicated web operation may search");
+    return [{engine:"Bing",query:"humidity observations",status:"done",
+     hits:query===webFirst?[]:[{url:"https://example.org/humidity",title:"Public humidity panel",snippet:"Printed public metadata."}]}];
+   },
   });
   const taskId=randomUUID();
   const task={id:taskId,contextId:taskId,status:{state:"TASK_STATE_COMPLETED"},
@@ -163,11 +169,14 @@ test("executor discovery preserves original channel scope through PostgreSQL and
   accepts:()=>true,available:()=>({available:true}),
   async decide(input){
    const original=input.context.body?.query;
+   if(original===webFirst&&input.phase===0)return {decision:{kind:"operations",operations:[{
+    action:{capability:"research_web",proposal:{mode:"search",query:"humidity observations"}},completion:"await-result",cancelScope:"run",
+   }]}};
    if(input.binding.adapter.revision===discoverySourceAuthorityRevision){
     if(original===inheritedQuery)assert.equal(input.context.webTargets,undefined);
-    if(input.phase===0)return {decision:{kind:"operations",operations:[{action:{capability:"find_materials",query:proposedOnlyWeb},
+    if(input.phase===0||original===webFirst&&input.phase===1)return {decision:{kind:"operations",operations:[{action:{capability:"find_materials",query:proposedOnlyWeb},
      completion:"await-result",cancelScope:"run"}]}};
-    if(input.phase===1)return {decision:{kind:"record_research_audit",brief:{
+    if(input.phase===(original===webFirst?2:1))return {decision:{kind:"record_research_audit",brief:{
      target:"按已核范围整理资料。",method:{kind:"limited_delivery",state:"limited",scope:"原目录索引",
       plan:{work:"先核对原目录身份。",deliverable:"来源表。",readyWhen:"确认记录版次。"}},
      evidence:{claims:"仅核目录入口。",limits:"实际记录仍须另取。"},action:"核对目录。"}}};
@@ -208,8 +217,8 @@ test("executor discovery preserves original channel scope through PostgreSQL and
    // Reproduce persisted pre-fix rows while keeping the original Chat, admission
    // authority and operation ID. No discovery upstream request has been made.
    await api.operations.transaction(async tx=>{
-    await tx.query("UPDATE runtime_operations SET body=body #- '{input,delegationQuery}' WHERE operation_id=$1",[op.operationId]);
-    await tx.query("UPDATE runtime_action_admissions SET preparation=preparation #- '{input,delegationQuery}' WHERE operation_id=$1",[op.operationId]);
+    await tx.query("UPDATE runtime_operations SET body=body #- '{input,delegationQuery}' #- '{input,searchScope}' WHERE operation_id=$1",[op.operationId]);
+    await tx.query("UPDATE runtime_action_admissions SET preparation=preparation #- '{input,delegationQuery}' #- '{input,searchScope}' WHERE operation_id=$1",[op.operationId]);
     if(legacy==="submitted"){
      const scoped=scopedQuestionContext([],null),messageId=randomUUID();
      const oldInput={query:proposal,history:[],references:[],currentDatasets:[],deepseekTools:{search:false,fetch:false},
@@ -243,35 +252,46 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  assert.equal(matching.operations[0].input.delegationQuery,undefined);
  assert.equal(outbound[2].query,allowedRefinement);assert.deepEqual(outbound[2].channels,["haina"]);
  const open=await submit("请查湿度核验数据。");
- assert.equal(open.operations[0].input.delegationQuery,undefined);
- assert.equal(outbound[3].query,proposal);assert.ok(outbound[3].channels.includes("web"));
+ const openCatalogue=open.operations.find(op=>op.kind==="discover-materials")!;
+ const openWeb=open.operations.find(op=>op.kind==="research-web")!;
+ assert.equal(openCatalogue.input.delegationQuery,undefined);
+ assert.deepEqual(outbound.slice(3,5).map(row=>[row.query,row.channels,row.grant,row.searchScope]),[
+  [proposal,["paper","haina"],false,"catalogue-handoff"],["humidity observations",["web"],true,"web"],
+ ]);
+ assert.deepEqual(readWorkspaceDiscoveryResult(openCatalogue.result?.result)?.channels?.find(row=>row.source==="网络检索")?.diagnostic,
+  {stage:"delegation",reason:"separate-web-action"});
+ assert.equal(openWeb.status,"complete");
+ const auto=(await db.query("SELECT phase,metadata->>'webHandoffOperation' AS operation FROM runtime_action_calls WHERE metadata->>'webHandoffOperation'=$1",
+  [openCatalogue.operationId])).rows;
+ assert.deepEqual(auto,[{phase:1,operation:openCatalogue.operationId}]);
+ assert.equal(grants.length,1);
  const forbidden=await submit("只依据所引材料，不再查找。");
  assert.equal(forbidden.output.kind,"reply");assert.deepEqual(forbidden.operations,[]);
- assert.equal(outbound.length,4);
+ assert.equal(outbound.length,5);
  const legacyQuery="只查海纳，请找旧工作项的湿度资料。";
  const queued=await submit(legacyQuery,"queued");
  assert.equal(queued.operations[0].status,"complete");
- assert.equal(outbound[4].query,legacyQuery);assert.deepEqual(outbound[4].channels,["haina"]);
+ assert.equal(outbound[5].query,legacyQuery);assert.deepEqual(outbound[5].channels,["haina"]);
  const incompatible=await submit(legacyQuery,"submitted");
  assert.equal(incompatible.operations[0].status,"failed");
  assert.match(String((incompatible.operations[0].result?.result as {limitation?:string})?.limitation),/无法核对原委托的发现渠道/u);
- assert.equal(outbound.length,5);
+ assert.equal(outbound.length,6);
  assert.equal(recovered.length,1);
  const blockedWeb=await submit(prematureWeb);
  assert.deepEqual(blockedWeb.operations,[]);
- assert.equal(grants.length,0);assert.equal(outbound.length,5);
+ assert.equal(grants.length,1);assert.equal(outbound.length,6);
  const priorHasHit=await submit(hainaHit);
  assert.equal(priorHasHit.operations.length,1);assert.equal(priorHasHit.operations[0].kind,"discover-materials");
- assert.deepEqual(outbound[5].channels,["haina"]);
- assert.equal(grants.length,0);
+ assert.deepEqual(outbound[6].channels,["haina"]);
+ assert.equal(grants.length,1);
  const confirmed=await submit(conditionalWeb);
  // The inventory is ordered by UUID. The following outbound log records the actual call order.
  const completed=[...confirmed.operations].sort((left,right)=>left.kind.localeCompare(right.kind));
  assert.deepEqual(completed.map(op=>[op.kind,op.status]),[["discover-materials","complete"],["research-web","complete"]]);
- assert.deepEqual(outbound.slice(6).map(row=>[row.query,row.channels,row.grant]),[
-  [conditionalWeb,["haina","web"],false],[conditionalWeb,["haina","web"],true],
+ assert.deepEqual(outbound.slice(7).map(row=>[row.query,row.channels,row.grant]),[
+  [conditionalWeb,["haina"],false],[conditionalWeb,["web"],true],
  ]);
- assert.equal(grants.length,1);
+ assert.equal(grants.length,2);
  const authorityRegistry=createRuntimeActionRegistry([{...adapter,capabilities:{...adapter.capabilities,
   identity:{...adapter.capabilities.identity,revision:discoverySourceAuthorityRevision}}}]);
  await stop();
@@ -284,7 +304,7 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  const afterOpen=outbound.at(-1)!;
  assert.equal(afterOpen.query,proposedOnlyWeb);
  assert.deepEqual(afterOpen.authority,{version:1,question:originalOpen,policy:null});
- assert.deepEqual(new Set(afterOpen.channels),new Set(["web","haina","paper"]));
+ assert.deepEqual(new Set(afterOpen.channels),new Set(["haina","paper"]));
  assert.ok((openNew.operations[0]?.result?.result as {items?:{id:string}[]}).items?.some(item=>item.id==="haina:1"));
  const restrictedNew=await submit(originalHaina,undefined,newAPI);
  assert.equal(restrictedNew.operations[0]?.status,"complete");
@@ -304,8 +324,16 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  assert.equal(actualScoped.query,conditionalWeb);
  assert.equal(actualScoped.authority?.inheritedQuestion,conditionalWeb);
  assert.deepEqual(actualScoped.channels,["haina"]);
+ const reverse=await submit(webFirst,undefined,newAPI);
+ const reverseCatalogue=reverse.operations.find(op=>op.kind==="discover-materials")!;
+ const reverseWeb=reverse.operations.find(op=>op.kind==="research-web")!;
+ assert.deepEqual(outbound.slice(-2).map(row=>[row.query,row.channels,row.grant]),[
+  [webFirst,["web"],true],[webFirst,["haina"],false],
+ ]);
+ assert.equal(reverseCatalogue.input.catalogueFallbackAfterWeb,reverseWeb.operationId);
+ assert.equal(readWorkspaceDiscoveryResult(reverseCatalogue.result?.result)?.channels?.find(row=>row.source==="网络检索")?.diagnostic?.reason,"prior-web-zero");
  console.log(JSON.stringify({posts:outbound.length,restricted:outbound[0].channels,conditional:outbound[1].channels,
   sameScopeRefinement:outbound[2].channels,open:outbound[3].channels,recoveredOnce:recovered.length,forbiddenOperations:forbidden.operations.length,
   oldQueued:queued.operations[0].status,oldIncompatible:incompatible.operations[0].status,prematureWebOperations:blockedWeb.operations.length,
-  webAfterCandidate:outbound[5].channels,confirmedWebGrants:grants.length}));
+  webAfterCandidate:outbound[6].channels,confirmedWebGrants:grants.length}));
 });

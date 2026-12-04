@@ -1,6 +1,6 @@
 import type {RuntimeModelCatalog} from "./runtime-model-catalog";
 import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
-import {buildRuntimeWebTargets,confirmedWorkspaceWebFallback,workspaceWebResearchDomain} from "./workspace-web-research";
+import {buildRuntimeWebTargets,confirmedWorkspaceWebFallback,workspaceCatalogueFallback,workspaceWebResearchDomain} from "./workspace-web-research";
 import {workspaceCollectionActionDomain} from "./workspace-collection-operation";
 import {workspaceControlActionDomain} from "./workspace-control-action";
 import {explicitMapNavigation} from "./navigation-command-grant";
@@ -50,6 +50,8 @@ export async function deriveRuntimeActionPhaseContext(operations:RuntimeOperatio
     });
     const webTargets=buildRuntimeWebTargets(derived.body,web,confirmedWorkspaceWebFallback(derived,all,phase),derived.executorBinding?.discoverySourceAuthority?.policy);
     derived={...derived,webTargets:webTargets&&derived.independentDiscoveryBlocked?{...webTargets,search:false}:webTargets};
+   const catalogueFallbackAfterWeb=workspaceCatalogueFallback(derived,all,phase);
+   if(catalogueFallbackAfterWeb)derived={...derived,catalogueFallbackAfterWeb};
    }
    const rangeView=(view:import("../src/domain/workspace-view-context").WorkspaceViewContext|undefined)=>hasOwnRange===undefined?view:canonicalResearchRangeControl(view,hasOwnRange);
    if(hasOwnRange!==undefined&&derived.body)derived={...derived,body:{...derived.body,context:{...derived.body.context,workspaceView:rangeView(derived.body.context.workspaceView)}}};

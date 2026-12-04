@@ -22,7 +22,7 @@ import { ResearchAssessment } from "./ResearchAssessment";
 import { BatchSpatialSummary } from "./BatchSpatialSummary";
 import { BatchContext, SaveResearchList } from "./ResearchLists";
 import { SeptemberComparison } from "./SeptemberComparison";
-import { Fragment, useState, useEffect, useLayoutEffect, useMemo } from "react";
+import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   ChartNoAxesCombined,
   FileSearch,
@@ -463,6 +463,28 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
   const [collapsed, setCollapsed] = useState(false);
   const previewWeb=useWebPreview();
   const item = s.inspector;
+  const catalogue=item && "catalogueRecord" in item ? item.catalogueRecord : null;
+  const recordButton=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{
+    if(!catalogue)return;
+    const trigger=document.activeElement;
+    recordButton.current?.focus({preventScroll:true});
+    return ()=>{
+      if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true});
+    };
+  },[catalogue]);
+  useEffect(()=>{
+    if(!catalogue||s.evidence)return;
+    const closeOnEscape=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape"||event.defaultPrevented)return;
+      const activeDialog=document.querySelector("dialog[open]");
+      if(activeDialog&&!activeDialog.contains(recordButton.current))return;
+      event.preventDefault();
+      patch({inspector:null});
+    };
+    document.addEventListener("keydown",closeOnEscape);
+    return ()=>document.removeEventListener("keydown",closeOnEscape);
+  },[catalogue,s.evidence,patch]);
   useCatalogRevision();
   const assetId=item && "assetId" in item?item.assetId:undefined;
   const summary=!!assetId && !!paperRecords.get(assetId)?.catalogSummary;
@@ -526,8 +548,19 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
           </button>
         </div>
       </div>
-      <h2>{asset?.title || comparison?.title || batch?.title}</h2>
+      <h2>{catalogue?.title || asset?.title || comparison?.title || batch?.title}</h2>
       <div className="overview-body" hidden={compact}>
+        {catalogue && <>
+          {catalogue.tabs.filter(tab=>tab.kind==="text"&&tab.body).map(tab=><p key={tab.label}>{tab.body}</p>)}
+          <dl>{catalogue.tabs.find(tab=>tab.kind==="table")?.rows?.map(([field,value])=>
+            <Fragment key={String(field)+String(value)}><dt>{String(field)}</dt><dd>{String(value)}</dd></Fragment>)}</dl>
+          <button ref={recordButton} type="button" onClick={()=>patch({evidence:catalogue,previewKind:"table"})}>
+            <FileSearch size={15}/>预览原目录记录
+          </button>
+          {catalogue.url && <a href={catalogue.url} data-external target="_blank" rel="noreferrer">
+            来源入口 <ExternalLink size={13}/>
+          </a>}
+        </>}
         {activeHaina && <HainaLayerDetails haina={haina} selection={activeHaina}/>}
         {parent && <BatchContext batch={parent} />}
         {asset && parent && "assetId" in item &&

@@ -62,6 +62,10 @@ function focus(state: State): WorkspaceViewContext["focus"] {
       locator: label(evidence.locator?.material ?? tab?.kind, 200),
     };
   }
+  if (inspector && "catalogueRecord" in inspector) {
+    const doc=inspector.catalogueRecord;
+    return {kind:"dataset",id:id(inspector.itemId),title:label(doc.title,240)??"当前资料",version:label(doc.version??undefined,180)};
+  }
   if (inspector && "comparison" in inspector) {
     return {kind: "comparison", title: label(inspector.comparison.title, 240) ?? "资料对照"};
   }

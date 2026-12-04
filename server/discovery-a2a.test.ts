@@ -546,6 +546,13 @@ process.stdout.write(JSON.stringify(stage));
   assert.deepEqual(scopedCalls.slice(closedScopeStart),["haina","haina"]);
   assert.deepEqual(seen.at(-1)?.sourceAuthority,frozenConditional);
 
+  scopedHaina="match";
+  const dedicatedCatalogue=await task(await submit(randomUUID(),{...scopedLookingProposal,searchScope:"catalogue-handoff"},false),true);
+  const beforeScopedSupplement=seen.length;
+  const supplement={...scopedLookingProposal,continuation:{previousId:dedicatedCatalogue.id,focus:"补原记录的字段定义"}};
+  assert.equal((await submit(randomUUID(),supplement,false)).status,400);
+  assert.equal((await submit(randomUUID(),{...supplement,searchScope:"catalogue-handoff"},false)).status,400);
+  assert.equal(seen.length,beforeScopedSupplement);
 
   const messageId = randomUUID();
   const receipts = await Promise.all(Array.from({length:8},() => submit(messageId,business).then(r=>task(r,true))));

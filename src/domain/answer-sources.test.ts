@@ -3,10 +3,10 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {PaperEvidenceCard} from "../components/PaperEvidenceCard";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {citationDetails,evidenceGroups,linkedPapers} from "./answer-sources";
+import {citationDetails,evidenceGroups,linkedPapers,savedDatasetDocument} from "./answer-sources";
 import {assets} from "./datasets";
 import {paperRecords} from "./paper-record";
-import type {AnswerReference} from "./types";
+import type {AnswerReference,AnswerReferenceFact,DatasetMetadataFact} from "./types";
 
 test("source tabs keep publisher catalogues apart from Haina data and paper evidence",()=>{
   const local=assets.find(a=>a.origins.includes("haina"))!;
@@ -90,4 +90,19 @@ test("a grid catalogue citation does not advertise excerpts bundled with its exa
     assert.equal(scoped.type,"paper");
     assert.equal(scoped.evidence,"所附网格内可定位的已保存目录条目");
   }finally{paperRecords.delete(ref.id);}
+});
+
+
+test("saved dataset previews keep their published revision, exact citation batch and publisher entry",()=>{
+  const dataset:DatasetMetadataFact={id:"D",title:"Archived title",source:"Publisher",publishedVersion:"r2",origin:"published-local",
+    evidenceLevel:"catalogue-record",contentDigest:"saved-content",description:"Survey catalogue",
+    limitation:"Catalogue only",metadata:{url:"https://example.org/catalogue"},boundBatches:["previous","current"]};
+  const quoted:AnswerReferenceFact={sourceRunId:"run2",sourceTurnId:"turn2",number:1,citationNumber:1,
+    reference:{kind:"asset",id:"D",title:dataset.title,source:dataset.source},batch:{batchId:"current"}};
+  const doc=savedDatasetDocument(dataset,quoted);
+  assert.equal(doc.version,"r2");
+  assert.equal(doc.url,"https://example.org/catalogue");
+  assert.deepEqual(doc.tabs[0].rows?.filter(row=>String(row[0]).includes("批次")),[["资料批次","current"]]);
+  assert.equal(doc.tabs[0].rows?.some(row=>row.includes("saved-content")),true);
+  assert.equal(savedDatasetDocument({...dataset,metadata:{url:"javascript:alert(1)"}}).url,undefined);
 });

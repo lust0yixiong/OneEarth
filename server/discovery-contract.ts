@@ -7,11 +7,20 @@ import type { AnswerReference, DiscoveryContext, QuestionDecision, SearchFinding
 import { setTimeout as delay } from "node:timers/promises";
 import { TaskCancelled } from "./task-cancellation";
 
+export type DiscoverySearchScope = "catalogue" | "catalogue-handoff" | "web";
+
+export function validDiscoverySearchScope(scope:unknown,grant:unknown):scope is DiscoverySearchScope {
+  if(scope==="web")return typeof grant==="string"&&grant.length>0;
+  return (scope==="catalogue"||scope==="catalogue-handoff")&&grant===undefined;
+}
+
 export interface DiscoveryInput {
   query: string;
   config: ChatModel;
   deepseekTools?: DeepSeekTools;
   runtimeWebToolGrant?:string;
+  searchScope?:DiscoverySearchScope;
+  catalogueFallbackAfterWeb?:string;
   sourceAuthority?:import("./discovery-source-authority").DiscoverySourceAuthority;
   decision?: QuestionDecision;
   clarificationReply?: {text:string;afterSeq:number};

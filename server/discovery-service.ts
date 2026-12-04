@@ -126,7 +126,9 @@ await workTasks(store, async ({id,body}: {id:string;body:DiscoveryInput|SourceRe
   const stage = (message: string) => emit({stage:message});
   const tools = webTools(input.runtimeWebToolGrant,(!config.provider || config.provider === "native") && config.executor === "codex");
   const result = await requiredDataSearch(query, signal, {
-    initialPlan, conversationContext, previousResearchIntent, history, references, lockedSourcePolicy,
+    initialPlan, conversationContext, previousResearchIntent, history, references, searchScope:input.searchScope,
+    catalogueFallbackAfterWeb:input.catalogueFallbackAfterWeb,
+    lockedSourcePolicy: lockedSourcePolicy===undefined&&input.searchScope==="web"?explicitDiscoverySourcePolicy(query)??null:lockedSourcePolicy,
     lockQuestion:!!continuation && !clarificationReply, resumingClarification:!!clarificationReply,
     planned: planned => emit({planned}),
     finding: finding => emit({finding}),
@@ -153,8 +155,8 @@ await workTasks(store, async ({id,body}: {id:string;body:DiscoveryInput|SourceRe
       }), signal, {outputSchema:dataSearchSchema}),
     paper:publishedPaperLookup(papers,signal,stage,call=>emit({call})),
     haina: queries => haina.search(queries, signal),
-    refineWeb: (request, readSignal) => executeDiscoveryModel(config, webComplementInstructions + "\n" + JSON.stringify(request),
-      readSignal, {outputSchema:complementSchema(request)}),
+    ...(input.searchScope!=="web"?{refineWeb:(request, readSignal) => executeDiscoveryModel(config, webComplementInstructions + "\n" + JSON.stringify(request),
+      readSignal, {outputSchema:complementSchema(request)})}:{}),
     web: async (queries, options) => {
       if (process.env.ONEEARTH_TEST_FAIL_CHANNEL === "web") {
         await import("node:timers/promises").then(({setTimeout})=>setTimeout(2500,undefined,{signal}));
@@ -162,6 +164,7 @@ await workTasks(store, async ({id,body}: {id:string;body:DiscoveryInput|SourceRe
       }
       return searchSources(queries, signal, searches => emit({stage:"正在检索公开网络来源", searches}), {
         ...options, deepseekTools, archiveQuestion:query, priorArchiveTargets:conversationEvidence, tools,
+        ...(input.searchScope==="web"?{readPages:false,keywordOnly:true}:{}),
       });
     },
   }, decision);

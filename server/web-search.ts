@@ -45,7 +45,7 @@ function failure(error:unknown) {
   return "检索请求失败";
 }
 type SearchOptions={deepseekTools?: DeepSeekTools;fetchImpl?:typeof fetch;timeoutMs?:number;
-  initialRuns?:SearchRun[];readPages?:boolean;focus?:WebComplementPlan;regionHints?:string[];
+  initialRuns?:SearchRun[];readPages?:boolean;keywordOnly?:boolean;focus?:WebComplementPlan;regionHints?:string[];
   originRead?:typeof readOriginPage|false;
   archiveRead?:typeof readArchiveIndex|false;
   pdfRead?:DiscoveryWebTools["pdfRead"];
@@ -103,7 +103,7 @@ export async function searchSources(queries:SearchQuery[],signal:AbortSignal,upd
     ((r.engine==="Bing" || r.engine==="DuckDuckGo" || r.engine==="DeepSeek Search") && r.query===query.web ||
       r.engine==="Codex Web" && r.query.split("；").includes(query.web)) && r.hits.length)).map(q=>q.web))];
   const nativeSearch=tools ? tools.nativeSearch : options.nativeSearch;
-  if(options.readPages!==false && nativeSearch && missing.length && !options.focus?.strict){
+  if((options.readPages!==false||options.keywordOnly) && nativeSearch && missing.length && !options.focus?.strict){
     signal.throwIfAborted();
     const row:SearchRun={engine:"Codex Web",query:missing.join("；"),status:"running",hits:[],startedAt:new Date().toISOString()};
     runs.push(row);publish();const start=Date.now();

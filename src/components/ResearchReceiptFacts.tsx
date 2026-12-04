@@ -6,6 +6,7 @@ const reasons={
  "awaiting-input":"等待补充或确认","source-excluded":"超出本轮限定来源","fallback-not-confirmed":"前置渠道未确认成功零命中",
  "preferred-source-matched":"优先渠道已返回候选","planning-incomplete":"检索规划未完成","scope-unverified":"原范围无法核实",
  "tool-unavailable":"工具不可用","grant-unavailable":"工具授权不可用","binding-mismatch":"原委托身份未通过核验",
+ "separate-web-action":"待独立网页检索","prior-web-zero":"同轮网页回执已确认零命中",
  "outcome-unknown":"结果仍待核实","egress-denied":"执行环境的出站策略拦截","timeout":"请求超时","access-denied":"服务拒绝访问",
  "rate-limited":"服务限流","upstream-unavailable":"上游服务不可用","request-failed":"请求失败","not-read":"未取得原文",
  "locations-incomplete":"指定位置未完整取得","receipt-limit":"超过回执保存上限",

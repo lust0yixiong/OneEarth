@@ -17,7 +17,7 @@ import {SourceDrawer} from "./SourceDrawer";
 import {AnswerFooter} from "./AnswerFooter";
 import {sourcesFor,sourceRows,savedDatasetDocument,savedDatasetForReference,messageCitationDetails,type SourceRow} from "../domain/answer-sources";
 import {discoveryCatalogueType,savedDiscoveryCatalogue,savedDiscoveryCatalogueDocument} from "../domain/answer-discovery-source";
-import {savedWebDocument} from "../domain/web-preview";
+import {numberedAnswerReference,savedWebDocument} from "../domain/web-preview";
 import {loadRemoteAssetIds} from "../domain/datasets";
 import type {ReactNode} from "react";
 import { AnswerContent } from "./AnswerContent";
@@ -150,7 +150,11 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
   const hover=(id:string|null)=>focusAnswerEvidence(m,id);
   const inspect=async(id:string,number?:number)=>{
     const dataset=savedDatasetForReference(message,id,number);
-    if(dataset){patch({evidence:savedDatasetDocument(dataset),previewKind:"table",inspector:null});return;}
+    if(dataset){
+      const catalogueRecord=savedDatasetDocument(dataset,numberedAnswerReference(message,number));
+      patch({inspector:{catalogueRecord,itemId:id},evidence:null});
+      return;
+    }
     const observation=notes?.references?.find(ref=>ref.kind==="asset"&&ref.id===id&&ref.evidenceLevel==="observation-file");
     if(observation){setDrawer({rows:sourceRows(m,[observation]),title:"本轮观测文件依据"});return;}
     if(!assetById.has(id))await loadRemoteAssetIds([id]).catch(()=>undefined);
@@ -165,9 +169,12 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     const actions=new Map<number,()=>void>();
     inlineRefs.forEach((ref,index)=>{
       const source=savedDiscoveryCatalogue(ref,message,index+1);
-      if(source&&discoveryCatalogueType(source.item)!=="web"){
+      const type=source&&discoveryCatalogueType(source.item);
+      if(source&&type!=="web"){
         const evidence=literatureDisplay(savedDiscoveryCatalogueDocument(source));
-        actions.set(index+1,()=>patch({evidence,previewKind:"table",inspector:null}));
+        actions.set(index+1,()=>type==="data"
+          ?patch({inspector:{catalogueRecord:evidence,itemId:source.item.id},evidence:null})
+          :patch({evidence,previewKind:"table",inspector:null}));
       }
     });
     return actions;

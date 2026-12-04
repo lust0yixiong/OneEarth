@@ -7,7 +7,7 @@ import {branchResearchRevisions,supportsAuditedResearchMethod,supportsCandidateM
 import {classifyResearchWorkflow,factorClarificationQuestion,groundedFactorName,permittedFactorRouteOperations} from "./research-workflow-route";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../src/domain/discovery-source-policy";
-import {buildRuntimeWebTargets} from "./workspace-web-research";
+import {buildRuntimeWebTargets,pendingWorkspaceWebHandoff} from "./workspace-web-research";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {hasMapControlGrant} from "./workspace-control-action";
 import {RuntimeActionExecutionStopped,runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
@@ -56,7 +56,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
- metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
+ metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown;webHandoffOperation?:string;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
 function assertCandidateMaterialAnswer(input:RuntimeActionAdapterInput,decision:RuntimeActionDecision,plan:unknown){
  const readiness=isReadinessPreparation(input);
  const facts=readiness?readinessPlanCatalogueFacts(input):candidatePlanCatalogueFacts(input);
@@ -510,9 +510,15 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     return saved.rowCount?runtimeDelivery.decision:undefined;
    });
   }
+  const handoff=!reviewStage&&!routedFactor&&!correction&&adapter.capabilities.actions.includes("research_web")?
+   pendingWorkspaceWebHandoff(context,all.filter(op=>Number(op.input.executorCycle)<phase),phase):undefined;
+  const handoffDecision:RuntimeActionDecision|undefined=handoff?
+   {kind:"operations",operations:[{action:{capability:"research_web",proposal:handoff.proposal},completion:"await-result",cancelScope:"run"}]}:undefined;
   if(existing){
    if(Object.hasOwn(existing.metadata??{},"factorResultPhase"))throw new TaskConflict("原单因素答复的来源阶段已改变。");
    if(!isDeepStrictEqual(existing.input,input))throw new TaskConflict("原模型调用输入已改变。");if(existing.decision){
+    if(existing.metadata?.webHandoffOperation&&(!handoff||existing.metadata.webHandoffOperation!==handoff.operationId||
+       !isDeepStrictEqual(existing.decision,handoffDecision)))throw new TaskConflict("已保存的网页接续无法按原目录回执复现。");
     assertFactorResolution(adapterInput,all.length>0,existing.decision,existing.metadata?.factorResolution);
     if(!isDeepStrictEqual(bindResearchReview(existing.decision,existing.metadata?.candidateMaterialPlan),existing.decision))
      throw new TaskConflict("已保存的科研答复未通过复核阶段。");
@@ -531,6 +537,18 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=$4 WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,metadata]);});return decision;
   }
   if(!allowDispatch)return;
+  if(handoff&&handoffDecision){
+   signal.throwIfAborted();
+   return operations.transaction(async db=>{
+    await lockActionRun(db,id,body.conversationId,body.turnId);
+    const session=await actionSessionForRun(db,id);
+    if(session?.session_id!==binding.sessionId||!isDeepStrictEqual(session.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
+    const saved=await db.query(`INSERT INTO runtime_action_calls(session_id,phase,input,state,decision,metadata)
+     VALUES($1,$2,$3,'complete',$4,$5) ON CONFLICT DO NOTHING`,
+     [binding.sessionId,phase,input,handoffDecision,{webHandoffOperation:handoff.operationId}]);
+    return saved.rowCount?handoffDecision:undefined;
+   });
+  }
   const reserved=await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);const session=await actionSessionForRun(db,id);if(session?.session_id!==binding.sessionId)throw new TaskConflict("原模型会话已被领取。");return !!(await db.query("INSERT INTO runtime_action_calls(session_id,phase,input) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[binding.sessionId,phase,input])).rowCount;});
   if(!reserved)return;
   try{
@@ -650,7 +668,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(!dependent.length)return deliver(context,accepted,"已受理"+current.length+"项独立资料查找，可在本会话资料记录查看进展和结果。");
   const pending=dependent.filter(op=>op.status==="queued"||op.status==="running");
   if(pending.length){
-   const waitingOnDiscovery=pending.some(op=>op.kind==="discover-materials");
+   const waitingOnDiscovery=pending.some(op=>op.kind==="discover-materials"||op.kind==="research-web");
    return park(undefined,undefined,accepted,waitingOnDiscovery);
   }
   if(dependent.some(op=>op.status==="cancelled"))return deliver(context,accepted,"操作已取消，保留已经取得的资料。",{error:"本轮依赖的操作已取消。",code:"EXECUTOR_DEPENDENCY_CANCELLED"});

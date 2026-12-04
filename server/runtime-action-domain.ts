@@ -18,6 +18,7 @@ export type RuntimeActionContext={operationId:string;stepId:string;conversationI
  webCitationFacts?:import("../src/domain/types").AnswerReferenceFact[];
  independentDiscoveryBlocked?:true;
  webTargets?:import("./workspace-web-research").RuntimeWebTargets;
+ catalogueFallbackAfterWeb?:string;
  navigationTargets?:Record<string,RuntimeNavigationTarget>;
  rangeTargets?:Record<string,{capability?:"adopt_research_range"|"clear_research_range";range?:ResearchRangeInput;expectedRevision:number;targetActionId?:string|null;explicitlyAuthorized?:boolean}>;
  catalogueQueryTargets?:Record<string,RuntimeCatalogueQueryTarget>;

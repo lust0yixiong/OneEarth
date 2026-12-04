@@ -13,12 +13,13 @@ import {allowedDiscoveryTools, type DiscoveryConfiguration} from "./discovery-co
 import type {DiscoveryInput} from "./discovery-contract";
 import type {DiscoveryA2aStore, DiscoveryContinuation} from "./discovery-a2a-store";
 import type {DataSearchResult} from "./data-search";
+import {validDiscoverySearchScope} from "./discovery-contract";
 import {changesDiscoverySourceScope,discoverySourceAuthority,readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {webToolGrantPattern} from "./web-tool-contract";
 
 const businessFields = new Set([
   "query","deepseekTools","decision","clarificationReply","continuedFrom","continuation","researchGoal","evidenceGap",
-  "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence","runtimeWebToolGrant","sourceAuthority",
+  "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence","runtimeWebToolGrant","sourceAuthority","searchScope","catalogueFallbackAfterWeb",
 ]);
 const shortText = (value: unknown, limit: number): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= limit;
@@ -46,6 +47,10 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
     if (!input || !shortText(input.query,4000) || !validChatModel(input.config) || !validHistory(input.history) ||
       (input.runtimeWebToolGrant !== undefined &&
         (typeof input.runtimeWebToolGrant !== "string" || !webToolGrantPattern.test(input.runtimeWebToolGrant))) ||
+      (input.searchScope!==undefined&&(!a2a||!validDiscoverySearchScope(input.searchScope,input.runtimeWebToolGrant)||
+        input.continuation!==undefined)) ||
+      (input.catalogueFallbackAfterWeb!==undefined&&(input.searchScope!=="catalogue-handoff"||
+        typeof input.catalogueFallbackAfterWeb!=="string"||!taskIdPattern.test(input.catalogueFallbackAfterWeb))) ||
       (input.deepseekTools !== undefined && !validDeepSeekTools(input.deepseekTools)) ||
       (input.sourceAuthority!==undefined&&(!a2a||!readDiscoverySourceAuthority(input.sourceAuthority)||
         input.continuedFrom!==undefined||input.continuation!==undefined||input.decision!==undefined)) ||
@@ -80,6 +85,7 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
       if (parent?.status !== "complete" || !result || result.questionCheck || result.clarification)
         return "前一次发现任务没有可用于继续发现的结果。";
       const prior = JSON.parse(parent.body) as DiscoveryInput;
+      if(prior.searchScope!==undefined)return "分渠道操作请沿原工作台轮次重新委托。";
       const current = effective(input as DiscoveryInput);
       const sameAccess = configuration.kind === "configured"
         ? sameModel(prior.config,current.config) && isDeepStrictEqual(prior.deepseekTools ?? toolsOff,current.deepseekTools)
@@ -129,7 +135,8 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
           return {issue:"发现服务没有对应的待澄清问题。"};
         const prior = JSON.parse(parent.body) as DiscoveryInput;
         const authorized = effective(prior);
-        if (!sameModel(prior.config,authorized.config) || !isDeepStrictEqual(prior.deepseekTools,authorized.deepseekTools))
+        if (!sameModel(prior.config,authorized.config) || !isDeepStrictEqual(prior.deepseekTools,authorized.deepseekTools)||
+          prior.searchScope!==undefined&&!validDiscoverySearchScope(prior.searchScope,grant))
           return {issue:"发现服务模型或工具授权已经改变，请重新委托。"};
         const {runtimeWebToolGrant: _priorGrant,...context} = authorized;
         return {body:{...context,continuedFrom:confirmation.jobId,clarificationReply:reply,
@@ -164,7 +171,8 @@ export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configur
         const result = (await store.terminal(confirmation.jobId))?.result as DataSearchResult|undefined;
         if (!parent || !result) return {issue:"发现服务没有对应的待确认结果。"};
         const prior = JSON.parse(parent.body) as DiscoveryInput;
-        if (prior.query !== body.query || !isDeepStrictEqual(prior.scope,body.scope) ||
+        if (prior.query !== body.query || !isDeepStrictEqual(prior.scope,body.scope) || prior.searchScope!==body.searchScope ||
+          prior.catalogueFallbackAfterWeb!==body.catalogueFallbackAfterWeb ||
           !sameModel(prior.config,authorized.config) || !isDeepStrictEqual(prior.deepseekTools,authorized.deepseekTools))
           return {issue:"续行须对应原委托的问题、范围及访问授权。"};
         const check = result.questionCheck;

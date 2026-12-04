@@ -1,7 +1,7 @@
 export const researchReceiptStages=["planning","scope","authorization","delegation","catalogue","search","source-read","projection"] as const;
 export const researchReceiptReasons=[
  "awaiting-input","source-excluded","fallback-not-confirmed","preferred-source-matched","planning-incomplete","scope-unverified",
- "tool-unavailable","grant-unavailable","binding-mismatch","outcome-unknown","egress-denied","timeout","access-denied",
+ "tool-unavailable","grant-unavailable","separate-web-action","prior-web-zero","binding-mismatch","outcome-unknown","egress-denied","timeout","access-denied",
  "rate-limited","upstream-unavailable","request-failed","not-read","locations-incomplete","receipt-limit",
 ] as const;
 

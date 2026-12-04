@@ -1,4 +1,4 @@
-import {discoveryFallbackQuestion} from "./discovery-source-authority";
+import {discoveryFallbackQuestion,discoveryWebFirstQuestion} from "./discovery-source-authority";
 import {supportsEvidenceContinuity} from "./research-summary";
 import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import {createHash} from "node:crypto";
@@ -25,12 +25,20 @@ import {researchEvidenceAuthority} from "./research-evidence";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 import {projectResearchChannels,projectWebSearches,researchFailure} from "./research-receipt-projection";
 import {discoveryRecoveryPolicy,unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
+import {assertPublicAnswerSafe} from "./public-answer-stream";
 
 export type RuntimeWebTargets={search:boolean;sources:{url:string;title:string}[];confirmedFallback?:true};
 type WebOperationInput={
  proposal:RuntimeWebResearchProposal;urls:string[];question:string;config:NonNullable<RuntimeActionContext["body"]>["config"];
  tools:NonNullable<RuntimeActionContext["body"]>["deepseekTools"];scope:RuntimeActionContext["frozen"]["scope"];confirmedFallback?:true;sourcePolicy?:DiscoverySourcePolicy|null;
+ searchScope?:"web";fallbackQuery?:string;
 };
+
+export function readWebHandoffQuery(value:unknown){
+ if(typeof value!=="string"||value!==value.trim()||!value||value.length>120||value!==modelSafeText(value)||
+    /https?:\/\/|[\u0000-\u001f\u007f]/iu.test(value))return;
+ try{assertPublicAnswerSafe(value);return value;}catch{return;}
+}
 
 function allowsWeb(question:string,authority?:DiscoverySourcePolicy|null){
  const policy=authority===undefined?explicitDiscoverySourcePolicy(question):authority;
@@ -45,6 +53,35 @@ function webFallbackPredecessors(question:string,authority?:DiscoverySourcePolic
 function webFallbackAllowed(question:string,confirmed=false,authority?:DiscoverySourcePolicy|null){
  return !webFallbackPredecessors(question,authority).length||confirmed;
 }
+export function workspaceCatalogueFallback(context:RuntimeActionContext,operations:RuntimeOperation[],phase:number){
+ const binding=context.executorBinding,question=context.body?.query;
+ if(!binding||!question)return;
+ const authority=binding.discoverySourceAuthority;
+ const policy=authority?authority.policy:explicitDiscoverySourcePolicy(question);
+ if(!policy||!(policy.mode==="restricted"&&policy.fallback==="no_match"||policy.mode==="preferred")||
+    policy.sources[0]!=="web")return;
+ const original=discoveryWebFirstQuestion(authority,question);
+ const searches=operations.filter(op=>{
+  const input=op.input.webResearch as WebOperationInput|undefined;
+  return op.kind==="research-web"&&op.input.executorSessionId===binding.sessionId&&
+   op.runId===binding.originRunId&&op.turnId===binding.originTurnId&&op.conversationId===context.conversationId&&
+   op.input.accessHash===context.accessHash&&Number(op.input.executorCycle)<phase&&
+   op.input.researchRevision===context.frozen.researchRevision&&
+   input?.searchScope==="web"&&input.proposal.mode==="search"&&(input.fallbackQuery??input.question)===original&&
+   isDeepStrictEqual(input.scope,context.frozen.scope)&&isDeepStrictEqual(input.sourcePolicy,authority?.policy);
+ });
+ if(searches.some(op=>{
+  const receipt=readSavedWebResearch(op);
+  return receipt?.channels?.some(row=>row.source===discoverySourceNames.web&&row.count>0)||
+   receipt?.searches.some(run=>(run.resultCount??run.hits.length)>0);
+ })||searches.some(op=>op.status==="queued"||op.status==="running"))return;
+ const source=searches.at(-1);
+ if(source?.status!=="complete")return;
+ const receipt=readSavedWebResearch(source),web=receipt?.channels?.find(row=>row.source===discoverySourceNames.web);
+ if(receipt?.receiptVersion===1&&receipt.complete&&!receipt.truncated&&web?.status==="done"&&web.count===0&&
+    !web.truncated&&receipt.searches.length&&receipt.searches.every(run=>run.status==="done"&&run.resultCount===0))
+  return source.operationId;
+}
 export function confirmedWorkspaceWebFallback(context:RuntimeActionContext,all:RuntimeOperation[],phase:number){
  const question=context.body?.query,binding=context.executorBinding;
  if(!question||!binding)return false;
@@ -52,18 +89,28 @@ export function confirmedWorkspaceWebFallback(context:RuntimeActionContext,all:R
  const predecessors=webFallbackPredecessors(question,authority?.policy);
  if(!predecessors.length||predecessors.includes("constellation"))return false;
  const original=discoveryFallbackQuestion(authority)??modelSafeText(question).trim();
- return all.some(op=>{
-  if(op.kind!=="discover-materials"||op.status!=="complete"||op.runId!==binding.originRunId||op.turnId!==binding.originTurnId||
+ const prior=all.filter(op=>{
+  if(op.kind!=="discover-materials"||op.runId!==binding.originRunId||op.turnId!==binding.originTurnId||
     op.conversationId!==context.conversationId||op.input.executorSessionId!==binding.sessionId||!(Number(op.input.executorCycle)<phase)||
     op.input.researchRevision!==context.frozen.researchRevision||!isDeepStrictEqual(op.input.scope,context.frozen.scope)||
     (authority&&!isDeepStrictEqual(op.input.sourceAuthority,authority))||
     (op.input.delegationQuery??op.input.query)!==original)return false;
+  return true;
+ });
+ if(prior.some(op=>op.status==="running"||op.status==="queued"))return false;
+ const originalReceipts=prior.flatMap(op=>{
   const result=readWorkspaceDiscoveryResult(op.result?.result);
-  if(result?.batchId!==op.operationId||result.receiptVersion!==1||!result.channels)return false;
-  const receipts=new Map(result.channels.map(channel=>[channel.source,channel]));
-  if(receipts.size!==result.channels.length)return false;
+  return result?.batchId===op.operationId&&result.receiptVersion===1&&result.channels?[{op,channels:result.channels}]:[];
+ });
+ if(originalReceipts.some(({channels})=>channels.some(channel=>
+   predecessors.some(source=>source!=="constellation"&&channel.source===discoverySourceNames[source])&&channel.count>0)))return false;
+ return originalReceipts.some(({op,channels})=>{
+  if(op.status!=="complete")return false;
+  const receipts=new Map(channels.map(channel=>[channel.source,channel]));
   const web=receipts.get(discoverySourceNames.web);
-  return !!web&&web.status!=="not_requested"&&predecessors.every(source=>{
+  const handoff=web?.status==="not_requested"&&web.diagnostic?.reason==="separate-web-action"&&web.count===0;
+  const webEligible=op.input.searchScope==="catalogue-handoff"?handoff:!!web&&web.status!=="not_requested";
+  return webEligible&&predecessors.every(source=>{
    const prior=source==="constellation"?undefined:receipts.get(discoverySourceNames[source]);
    return prior?.status==="done"&&prior.count===0&&prior.truncated!==true;
   });
@@ -101,6 +148,26 @@ export function verifySavedRuntimeWebBinding(proposal:RuntimeWebResearchProposal
  return urls.every((url,index)=>url&&url===proposal.sources[index].url&&targets.sources.some(target=>target.url===url))&&new Set(urls).size===urls.length;
 }
 
+export function pendingWorkspaceWebHandoff(context:RuntimeActionContext,operations:RuntimeOperation[],phase:number){
+ const binding=context.executorBinding,question=context.body?.query;
+ if(!binding?.capabilities.includes("research_web")||!question||!context.webTargets?.search||
+    operations.some(op=>op.kind==="research-web"&&(op.input.webResearch as WebOperationInput|undefined)?.proposal.mode==="search"))return;
+ for(const op of operations){
+  if(op.kind!=="discover-materials"||op.status!=="complete"||op.input.searchScope!=="catalogue-handoff"||
+     op.input.executorCompletion!=="await-result"||op.input.executorCycle!==phase-1||
+     op.input.executorSessionId!==binding.sessionId||op.runId!==binding.originRunId||op.turnId!==binding.originTurnId||
+     op.conversationId!==context.conversationId||op.input.accessHash!==context.accessHash||
+     op.input.researchRevision!==context.frozen.researchRevision||!isDeepStrictEqual(op.input.scope,context.frozen.scope))continue;
+  const result=readWorkspaceDiscoveryResult(op.result?.result),query=readWebHandoffQuery(op.result?.webHandoffQuery);
+  if(result?.batchId!==op.operationId||result.query!==op.input.query||
+     !result.channels?.some(channel=>channel.source===discoverySourceNames.web&&channel.status==="not_requested"&&
+      channel.count===0&&channel.diagnostic?.reason==="separate-web-action")||!query)continue;
+  const proposal={mode:"search",query} as const;
+  if(verifyRuntimeWebProposal(proposal,context.webTargets,question,binding.discoverySourceAuthority?.policy))
+   return {operationId:op.operationId,proposal};
+ }
+}
+
 /** Provider-specific choices stay frozen with the original action. The old
  * authority still independently checks approval, replay, host and budget. */
 export function workspaceWebResearchDomain():RuntimeActionDomain{
@@ -110,11 +177,17 @@ export function workspaceWebResearchDomain():RuntimeActionDomain{
    throw new TaskConflict("网页取证未获原用户范围或原来源授权。");
   const body=context.body,now=Date.now(),expiresAt=now+180000;
   const recovery=discoveryRecoveryPolicy(context.executorBinding?.adapter.revision);
+  const authority=context.executorBinding?.discoverySourceAuthority;
+  const policy=authority?authority.policy:explicitDiscoverySourcePolicy(body.query);
+  const fallbackQuery=discoveryFallbackQuestion(authority)??(policy?.mode==="preferred"&&policy.sources[0]==="web"?
+   discoveryWebFirstQuestion(authority,body.query):undefined);
   const input:WebOperationInput={proposal:action.proposal,question:body.query,config:body.config,tools:body.deepseekTools,
    urls:action.proposal.mode==="read"?action.proposal.sources.map(source=>source.url):[],scope:context.frozen.scope,
+   ...(action.proposal.mode==="search"?{searchScope:"web"}:{}),
+   ...(action.proposal.mode==="search"&&fallbackQuery?{fallbackQuery}:{}),
    ...(context.webTargets?.confirmedFallback===true?{confirmedFallback:true}:{}),
    ...(sourcePolicy!==undefined?{sourcePolicy}:{})};
-  return {kind:"research-web",input:{webResearch:input,
+  return {kind:"research-web",input:{webResearch:input,researchRevision:context.frozen.researchRevision,
    ...(supportsEvidenceContinuity(context.executorBinding?.adapter.revision)?{webResearchStepId:context.stepId}:{}),
    ...(recovery?{discoveryRecovery:recovery}:{})},checkpoint:{stepId:context.stepId},wait:{stepId:context.stepId,kind:"service",
    request:{capability:"research_web",mode:action.proposal.mode},expiresAt},wakeAt:now};
@@ -233,9 +306,10 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
  if(!dispatch)return new TaskParked();
  const {proposal,question,config,tools}=input;
  const read=proposal.mode==="read";
- const expected=webGrantInput(op.operationId,dispatch.requestId,config,tools,read?{kind:"source-read",question,urls:input.urls}:{kind:"discovery",question});
+ const allowedTools=input.searchScope==="web"&&tools?{...tools,fetch:false}:tools;
+ const expected=webGrantInput(op.operationId,dispatch.requestId,config,allowedTools,read?{kind:"source-read",question,urls:input.urls}:{kind:"discovery",question});
  if(!expected){await finish("failed",failed({stage:"authorization",reason:"grant-unavailable"},!prior?.delegation.submitted&&!prior?.delegation.binding));return new TaskParked();}
- const hash=createHash("sha256").update(JSON.stringify({proposal,question,config,tools,inputScope:input.scope})).digest("hex");
+ const hash=createHash("sha256").update(JSON.stringify({proposal,question,config,tools,inputScope:input.scope,searchScope:input.searchScope,fallbackQuery:input.fallbackQuery})).digest("hex");
  if(prior&&(prior.delegation.messageId!==dispatch.requestId||prior.delegation.inputHash!==hash)){
   await finish("failed",failed({stage:"delegation",reason:"binding-mismatch"}));
   return new TaskParked();
@@ -290,7 +364,8 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
   const {filters,selection,caseId,citation,attachedScope}=scopedQuestionContext(scope?[scope]:[],null);
   const request:SourceReadInput|DiscoveryBusinessInput=read?{question:modelSafeText(question),deepseekFetch:tools?.fetch===true,
    targets:proposal.sources.map(source=>({kind:"web",url:source.url,title:source.url,...(source.locators?{locators:source.locators}:{})})),runtimeWebToolGrant:grant}
-   :{query:explicitDiscoverySourcePolicy(question)?.mode==="restricted"?modelSafeText(question):proposal.query,history:[],references:[],currentDatasets:[],deepseekTools:tools,
+   :{query:input.fallbackQuery??(explicitDiscoverySourcePolicy(question)?.mode==="restricted"?modelSafeText(question):proposal.query),history:[],references:[],currentDatasets:[],deepseekTools:allowedTools,
+     ...(input.searchScope==="web"?{searchScope:input.searchScope}:{}),
      scope:{filters,selection,caseId,citation,attachedScope},runtimeWebToolGrant:grant};
   const result=read?await readSourcesThroughA2A(dispatch.requestId,request as SourceReadInput,signal,()=>{},options)
    :await discoverThroughA2A(dispatch.requestId,request as DiscoveryBusinessInput,signal,()=>{},options);

@@ -163,6 +163,7 @@ function Workspace() {
             key={
               "assetId" in s.inspector
                 ? s.inspector.assetId
+                : "catalogueRecord" in s.inspector ? s.inspector.catalogueRecord.id
                 : "batch" in s.inspector
                   ? s.inspector.batch.title
                   : "comparison"

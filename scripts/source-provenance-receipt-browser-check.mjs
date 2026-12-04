@@ -8,6 +8,9 @@ import {createServer} from "vite";
 import {nativeChatFixture} from "./native-chat-fixture.mjs";
 import {nativeChatSubmission} from "./read-native-chat.mjs";
 
+const settingsOnly=process.argv.includes("--settings-only");
+const catalogueOnly=process.argv.includes("--catalogue-only");
+assert.ok(!settingsOnly||!catalogueOnly);
 const id="haina:99100327",version="release-2026-04-original";
 const haina={
   kind:"web",title:"归档登记中的模拟河道测量清册",referenceType:"data",
@@ -43,29 +46,59 @@ function fixedReply(index){
   };
 }
 
-const cacheDir=await mkdtemp(join(tmpdir(),"oneearth-source-provenance-vite-"));
-const vite=await createServer({cacheDir,server:{host:"127.0.0.1",port:0}});
+const lanHost="oneearth-lan.invalid";
+const modelId={modelServiceId:"deepseek",modelId:"deepseek-flash"};
+const modelCatalog={
+  executors:[{id:"oneearth",label:"OneEarth 内置执行器",availability:{state:"available"}}],
+  models:[{...modelId,serviceLabel:"浏览器验收部署预设"}],
+  profiles:[{id:"flash-structured",label:"OneEarth 内置执行器",selection:{executorId:"oneearth",...modelId},
+    config:{executor:"codex",provider:"deepseek",model:modelId.modelId,adapterId:"flash-structured"},
+    adapter:{id:"flash-structured",revision:"flash-structured.v3"},availability:{state:"available"},
+    capabilities:["find_materials"],inputKinds:["query"],recoveryMode:"application-checkpoint-only",
+    stopMode:"abort-http",usageSource:"provider-response",
+  }],
+};
+const personalProfile={id:"user-"+"a".repeat(32),label:"样例个人连接",modelId:"browser-test",baseUrl:"https://model-fixture.invalid/v1",
+  protocol:"responses",hasKey:true};
+const cacheDir=await mkdtemp(join(tmpdir(),"oneearth-inspector-lan-vite-"));
+const vite=await createServer({cacheDir,server:{host:"127.0.0.1",port:0,allowedHosts:[lanHost],hmr:false}});
 let browser;
 const errors=[],records=new Map(),archiveReads=[];
-let submissions=0,popups=0,external=0,materialReads=[];
+const modelWrites=[],publisherNavigations=[];
+let submissions=0,popups=0,external=0,materialReads=[],permitPublisher=false;
 try{
   await vite.listen();
   const origin=new URL(vite.resolvedUrls.local[0]).origin;
+  const port=new URL(origin).port;
+  const lanOrigin="http://"+lanHost+":"+port;
   browser=await chromium.launch({
     executablePath:process.env.CHROME_PATH||"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    headless:true,args:["--enable-unsafe-swiftshader"],
+    headless:true,args:["--enable-unsafe-swiftshader","--no-proxy-server",
+      "--host-resolver-rules=MAP "+lanHost+" 127.0.0.1"],
   });
-  async function open(){
+  async function open(address=origin){
     // A new context has no prior IndexedDB, localStorage or in-memory Haina registry.
     const page=await browser.newPage({viewport:{width:1420,height:956}});
     page.setDefaultTimeout(10000);
     page.on("pageerror",error=>errors.push(error.message));
     page.on("popup",()=>popups++);
-    await page.route("**/*",async route=>{
+    await page.context().route("**/*",async route=>{
       const req=route.request(),url=new URL(req.url());
-      if(url.origin!==origin){external++;return route.abort();}
+      if(url.origin!==address){
+        if(permitPublisher&&url.href===haina.url&&req.isNavigationRequest()){
+          publisherNavigations.push(url.href);
+          return route.fulfill({contentType:"text/html; charset=utf-8",body:"<!doctype html><h1>已拦截的发布方校验页</h1>"});
+        }
+        external++;
+        return route.abort();
+      }
       const json=(value,status=200)=>route.fulfill({status,json:value});
       if(url.pathname==="/api/settings/chat-home")return json({questions:[],revision:"a".repeat(64)});
+      if(url.pathname==="/api/runtime/executors")return json(modelCatalog);
+      if(url.pathname.startsWith("/api/runtime/model-profiles/")||/^\/api\/models\/(service|test)(?:\/|$)/u.test(url.pathname)){
+        modelWrites.push({method:req.method(),path:url.pathname});
+        return json({},403);
+      }
       if(url.pathname==="/api/ag-ui"){
         const input=nativeChatSubmission(req),last=input.messages.at(-1);
         const index=questions.indexOf(last.content);
@@ -96,18 +129,56 @@ try{
     });
     return page;
   }
-  async function checkSavedCatalogue(page,fieldsPresent){
+  async function focusReturns(page,control){
+    const element=await control.elementHandle();
+    assert.ok(element);
+    await page.waitForFunction(target=>document.activeElement===target,element,{timeout:4000});
+    await element.dispose();
+  }
+
+  async function checkSavedCatalogue(page,trigger,fieldsPresent,{publisher=false,escape=false}={}){
+    const inspector=page.getByLabel("数据速览",{exact:true});
     const preview=page.getByLabel("原始证据预览",{exact:true});
+    await trigger.focus();
+    await trigger.press("Enter");
+    await inspector.getByRole("heading",{name:haina.title,exact:true}).waitFor({timeout:5000});
+    assert.equal(await preview.count(),0,"opening an entry must stop at the first-stage inspector");
+    const openOriginal=inspector.getByRole("button",{name:"预览原目录记录",exact:true});
+    await openOriginal.waitFor();
+    if(publisher){
+      const link=inspector.locator('a[href="'+haina.url+'"]');
+      assert.equal(await link.count(),1);
+      assert.equal(await link.getAttribute("target"),"_blank");
+      permitPublisher=true;
+      const [popup]=await Promise.all([page.waitForEvent("popup"),link.click()]);
+      try{
+        await popup.getByRole("heading",{name:"已拦截的发布方校验页"}).waitFor({timeout:5000});
+        assert.equal(popup.url(),haina.url);
+        assert.equal(await popup.evaluate(()=>window.opener===null),true);
+      }finally{await popup.close();permitPublisher=false;}
+      assert.equal(await preview.count(),0);
+    }
+    await openOriginal.focus();
+    await openOriginal.press("Enter");
     await preview.getByRole("heading",{name:haina.title,exact:true}).waitFor();
-    await preview.getByText("数据速览 · 本轮海纳目录记录",{exact:false}).waitFor();
+    await preview.getByText("本轮海纳目录记录",{exact:false}).first().waitFor();
     for(const [field,value] of [["条目编号",id],["目录版次",fieldsPresent?version:"原回执未记录"],
       ["目录访问标记",fieldsPresent?"受限":"原回执未记录"]]){
       const row=preview.getByRole("row").filter({hasText:field});
       await row.getByText(value,{exact:true}).waitFor();
     }
     assert.match(await preview.innerText(),/未读取原数据文件/u);
-    await preview.getByRole("button",{name:"关闭预览",exact:true}).click();
+    if(escape)await page.keyboard.press("Escape");
+    else await preview.getByRole("button",{name:"关闭预览",exact:true}).click();
+    await preview.waitFor({state:"detached"});
+    await inspector.getByRole("heading",{name:haina.title,exact:true}).waitFor();
+    await focusReturns(page,openOriginal);
+
+    await inspector.getByRole("button",{name:"关闭数据速览",exact:true}).click();
+    await inspector.waitFor({state:"detached"});
+    await focusReturns(page,trigger);
   }
+  let publisherChecked=false;
   async function inspect(page,runId,trusted,fieldsPresent=true){
     const answer=page.locator("#message-"+runId),citations=answer.locator(".answer-citation");
     await citations.nth(3).waitFor();
@@ -126,8 +197,9 @@ try{
       assert.equal(await card.count(),1);
       assert.match(await card.innerText(),/目录/u);
       const before=materialReads.length;
-      await card.click();
-      await checkSavedCatalogue(page,fieldsPresent);
+      await checkSavedCatalogue(page,card,fieldsPresent,{publisher:!publisherChecked});
+      publisherChecked=true;
+      assert.ok(await drawer.isVisible(),"closing the inspector must reveal the original drawer");
       assert.equal(materialReads.length,before);
     }
     await tabs.filter({hasText:"网页来源"}).click();
@@ -149,71 +221,130 @@ try{
     const rawLink=prose.getByRole("link",{name:haina.title,exact:true}).or(prose.getByRole("button",{name:haina.title,exact:true}));
     assert.equal(await rawLink.count(),1);
     if(trusted){
-      await citations.first().click();
-      await checkSavedCatalogue(page,fieldsPresent);
-      await rawLink.click();
-      await checkSavedCatalogue(page,fieldsPresent);
+      await checkSavedCatalogue(page,citations.first(),fieldsPresent,{escape:true});
+      await checkSavedCatalogue(page,rawLink,fieldsPresent);
     }else{
       assert.equal(await citations.first().getAttribute("href"),haina.url);
       assert.equal(await rawLink.getAttribute("href"),haina.url);
     }
   }
 
-  const live=await open();
-  await live.goto(origin+"/?view=chat");
-  for(const [index,query] of questions.entries()){
-    await live.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).fill(query);
-    await live.getByRole("button",{name:"发送消息",exact:true}).click();
-    await live.getByText(replyText[index],{exact:false}).first().waitFor();
-    const record=[...records.values()].at(-1);
-    assert.equal(record?.question,query);
-    await inspect(live,record.id,index===0);
+  let cleanArchives=0;
+  if(!settingsOnly){
+    const live=await open();
+    await live.goto(origin+"/?view=chat");
+    for(const [index,query] of questions.entries()){
+      await live.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).fill(query);
+      await live.getByRole("button",{name:"发送消息",exact:true}).click();
+      await live.getByText(replyText[index],{exact:false}).first().waitFor();
+      const record=[...records.values()].at(-1);
+      assert.equal(record?.question,query);
+      await inspect(live,record.id,index===0);
+    }
+
+    // Older persisted batches can still provide their exact saved registration.
+    const legacy=structuredClone([...records.values()][0]);
+    legacy.id=randomUUID();legacy.turnId=randomUUID();legacy.conversationId=randomUUID();
+    delete legacy.result.answerNotes.references[0].catalogueOrigin;
+    delete legacy.result.workspaceDiscoveries[0].items[0].catalogue.version;
+    delete legacy.result.workspaceDiscoveries[0].items[0].catalogue.access;
+    records.set(legacy.id,legacy);
+
+    archiveReads.length=0;
+    for(const record of records.values()){
+      const archived=await open();
+      await archived.goto(origin+"/?research="+record.id);
+      await inspect(archived,record.id,!!record.result.workspaceDiscoveries?.length,record.id!==legacy.id);
+      await archived.close();
+    }
+    assert.deepEqual([...new Set(archiveReads)],[...records.keys()],"every archive was opened via read-only /record");
+    cleanArchives=new Set(archiveReads).size;
+
+    // Reproduce an existing browser cache that retained the answer but dropped
+    // the batch. Even a plausible returned registration needs the exact turn.
+    const cached=[...records.values()][1];
+    const recovered={...cached,result:{...cached.result,workspaceDiscoveries:[batch]}};
+    const recoveryUrl=origin+"/?research="+cached.id;
+    records.set(cached.id,{...recovered,turnId:randomUUID()});
+    const beforeWrongTurn=archiveReads.length;
+    await live.goto(recoveryUrl);
+    await inspect(live,cached.id,false);
+    assert.ok(archiveReads.slice(beforeWrongTurn).includes(cached.id),"cache repair checks the original turn");
+
+    await live.getByRole("button",{name:"开始新对话",exact:true}).click();
+    const beforeHistory=archiveReads.length;
+    records.set(cached.id,recovered);
+    await live.getByRole("button",{name:"历史会话",exact:true}).click();
+    await live.getByRole("region",{name:"历史会话列表",exact:true}).locator('[data-session-id="'+cached.conversationId+'"]').click();
+    assert.ok(!new URL(live.url()).searchParams.has("research"));
+    await inspect(live,cached.id,true);
+    assert.ok(archiveReads.slice(beforeHistory).includes(cached.id),"history recovery must consult the original archive");
+    await live.close();
+    assert.equal(submissions,2,"reopening an archive did not trigger a new run");
+    assert.deepEqual(publisherNavigations,[haina.url]);
+    assert.equal(popups,1,"only an explicit publisher link may open a new tab");
+    assert.deepEqual(materialReads.filter(path=>path!=="/api/haina/catalog"),[],"opening the saved registration never fetched live material");
   }
-
-  // Older persisted batches can still provide their exact saved registration.
-  const legacy=structuredClone([...records.values()][0]);
-  legacy.id=randomUUID();legacy.turnId=randomUUID();legacy.conversationId=randomUUID();
-  delete legacy.result.answerNotes.references[0].catalogueOrigin;
-  delete legacy.result.workspaceDiscoveries[0].items[0].catalogue.version;
-  delete legacy.result.workspaceDiscoveries[0].items[0].catalogue.access;
-  records.set(legacy.id,legacy);
-
-  archiveReads.length=0;
-  for(const record of records.values()){
-    const archived=await open();
-    await archived.goto(origin+"/?research="+record.id);
-    await inspect(archived,record.id,!!record.result.workspaceDiscoveries?.length,record.id!==legacy.id);
-    await archived.close();
+  if(!catalogueOnly)for(const [address,secure] of [[lanOrigin,false],[origin,true]]){
+    const settingsPage=await open(address);
+    await settingsPage.addInitScript(profile=>{
+      localStorage.setItem("oneearth.model-profiles.v1",JSON.stringify([profile]));
+    },personalProfile);
+    await settingsPage.goto(address+"/?view=chat");
+    assert.equal(await settingsPage.evaluate(()=>isSecureContext),secure);
+    await settingsPage.getByRole("button",{name:"设置",exact:true}).click();
+    const settings=settingsPage.getByRole("region",{name:"模型与执行器",exact:true});
+    const add=settings.getByRole("button",{name:"添加模型服务",exact:true});
+    await add.waitFor();
+    const service=settings.getByRole("combobox",{name:/^模型服务/u});
+    const personal=service.locator("option").filter({hasText:personalProfile.label});
+    await personal.waitFor({state:"attached"});
+    assert.equal(await personal.evaluate(option=>option.disabled),!secure);
+    await service.selectOption({label:"浏览器验收部署预设 · deepseek-flash（部署预设）"});
+    const apply=settings.getByRole("button",{name:"应用对话设置",exact:true});
+    assert.equal(await apply.isEnabled(),true);
+    await apply.click();
+    await settings.getByText("已应用到下一次新对话。",{exact:true}).waitFor();
+    assert.equal(await add.isEnabled(),true);
+    assert.equal(await settings.locator('input[type="password"]').count(),0);
+    await add.focus();
+    await add.press("Enter");
+    const form=settings.getByRole("form",{name:"配置模型服务",exact:true});
+    if(secure){
+      await form.getByLabel("API Key",{exact:true}).waitFor();
+      assert.equal(await form.getByRole("button",{name:"测试连接"}).isEnabled(),true);
+      await form.getByRole("button",{name:"取消",exact:true}).click();
+      await form.waitFor({state:"detached"});
+    }else{
+      assert.equal(await add.getAttribute("aria-expanded"),"true");
+      const helpId=await add.getAttribute("aria-controls");
+      assert.ok(helpId);
+      const help=settings.locator('[id="'+helpId+'"]');
+      await help.waitFor();
+      assert.match(await help.innerText(),/HTTPS/u);
+      const guidance=await help.innerText();
+      assert.match(guidance,/在运行 OneEarth 的电脑/u);
+      assert.ok(guidance.includes("http://127.0.0.1:"+port+"/"));
+      assert.equal(await help.getByRole("link").count(),0);
+      assert.equal(await form.count(),0);
+      assert.equal(await settings.locator('input[type="password"]').count(),0);
+      assert.equal(await settings.getByRole("button",{name:"保存模型服务"}).count(),0);
+      await add.press("Enter");
+      assert.equal(await add.getAttribute("aria-expanded"),"false");
+      assert.equal(await help.isVisible(),false);
+    }
+    assert.equal(await settingsPage.evaluate(()=>localStorage.getItem("oneearth.model-profiles.v1.owner")),null);
+    await settingsPage.close();
   }
-  assert.deepEqual([...new Set(archiveReads)],[...records.keys()],"every archive was opened via read-only /record");
-  const cleanArchives=new Set(archiveReads).size;
-
-  // Reproduce an existing browser cache that retained the answer but dropped
-  // the batch. Even a plausible returned registration needs the exact turn.
-  const cached=[...records.values()][1];
-  const recovered={...cached,result:{...cached.result,workspaceDiscoveries:[batch]}};
-  const recoveryUrl=origin+"/?research="+cached.id;
-  records.set(cached.id,{...recovered,turnId:randomUUID()});
-  const beforeWrongTurn=archiveReads.length;
-  await live.goto(recoveryUrl);
-  await inspect(live,cached.id,false);
-  assert.ok(archiveReads.slice(beforeWrongTurn).includes(cached.id),"cache repair checks the original turn");
-
-  await live.getByRole("button",{name:"开始新对话",exact:true}).click();
-  const beforeHistory=archiveReads.length;
-  records.set(cached.id,recovered);
-  await live.getByRole("button",{name:"历史会话",exact:true}).click();
-  await live.getByRole("region",{name:"历史会话列表",exact:true}).locator('[data-session-id="'+cached.conversationId+'"]').click();
-  assert.ok(!new URL(live.url()).searchParams.has("research"));
-  await inspect(live,cached.id,true);
-  assert.ok(archiveReads.slice(beforeHistory).includes(cached.id),"history recovery must consult the original archive");
-  await live.close();
-  assert.equal(submissions,2,"reopening an archive did not trigger a new run");
-  assert.equal(popups,0);
-  assert.deepEqual(materialReads.filter(path=>path!=="/api/haina/catalog"),[],"opening the saved registration never fetched live material");
+  assert.deepEqual(modelWrites,[]);
   assert.deepEqual(errors,[]);
+  assert.equal(external,0);
   console.log(JSON.stringify({browser:"Chromium",submissions,archives:cleanArchives,externalRequestsBlocked:external,
-    verified:["three source groups","Haina registry provenance and version","three opening paths","missing access and version remain unknown","same-link web isolation","cached answer accepts only same-turn archive through history","DataCite web card","saved read web card"]}));
+    verified:[
+      ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
+        "publisher link navigation","missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards"]:[]),
+      ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
+    ]}));
 }finally{
   await browser?.close();
   await vite.close();

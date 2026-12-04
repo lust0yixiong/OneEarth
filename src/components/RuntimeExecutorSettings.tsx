@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useId,useState} from "react";
 import {SlidersHorizontal} from "lucide-react";
 import {chatModelChoiceKey,type ChatExecutorId} from "../domain/chat-executor-selection";
 import {readChatModel,readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
@@ -21,6 +21,8 @@ export function RuntimeExecutorSettings(){
  const [connection,setConnection]=useState("");
  const [profiles,setProfiles]=useState(localModelProfiles);
  const [draft,setDraft]=useState<ModelProfileDraft|null>(null);
+ const [accessHelp,setAccessHelp]=useState(false);
+ const accessHelpId=useId();
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [error,setError]=useState(""),[notice,setNotice]=useState("");
  const [attempt,setAttempt]=useState(0);
@@ -92,12 +94,19 @@ export function RuntimeExecutorSettings(){
   </select></label>
   {selected&&<p><code>{selected.baseUrl}</code> · {protocolNames[selected.protocol]}{selected.lanAccess&&` · 局域网 ${selected.lanAccess.toUpperCase()}`}</p>}
   {issue&&<p role="status">{issue}</p>}
-  {!personalModelAccess&&<p>{modelProfileSecureAccessMessage}</p>}
   <div className="provider-settings-buttons">
-   <button type="button" disabled={busy||!personalModelAccess} onClick={()=>{setDraft({...emptyDraft});setNotice("");setError("");}}>添加模型服务</button>
+   <button type="button" disabled={busy} aria-expanded={personalModelAccess?undefined:accessHelp}
+    aria-controls={personalModelAccess?undefined:accessHelpId} onClick={()=>{
+     if(!personalModelAccess){setAccessHelp(shown=>!shown);return;}
+     setDraft({...emptyDraft});setNotice("");setError("");
+    }}>添加模型服务</button>
    {selected&&<button type="button" disabled={busy||!personalModelAccess} onClick={()=>{edit(selected);setError("");setNotice("");}}>编辑模型服务</button>}
    <button type="button" className="settings-save" disabled={loading||busy||!canApply} onClick={apply}>应用对话设置</button>
   </div>
+  {!personalModelAccess&&<div id={accessHelpId} hidden={!accessHelp} role="status">
+   <p>{modelProfileSecureAccessMessage} 请在运行 OneEarth 的电脑上打开 <code>http://127.0.0.1:{location.port||"5474"}/</code>，或使用管理员提供的 HTTPS 地址。</p>
+   <p>当前局域网 HTTP 页面可使用部署预设。</p>
+  </div>}
   {personalModelAccess&&draft&&<form aria-label="配置模型服务" onSubmit={event=>{event.preventDefault();void submitProfile("save");}}>
    <label>服务名称<input required maxLength={80} disabled={busy} value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
    <label>Base URL<input required type="url" autoCapitalize="none" spellCheck={false} placeholder="https://gateway.example/v1" disabled={busy} value={draft.baseUrl} onChange={e=>setDraft({...draft,baseUrl:e.target.value,apiKey:""})}/></label>

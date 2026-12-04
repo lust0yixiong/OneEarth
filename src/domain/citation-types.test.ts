@@ -142,6 +142,7 @@ test("the original Haina directory record opens in zone data even when the same 
   assert.ok(original);
   const view=savedDiscoveryCatalogueDocument(original);
   assert.equal(view.version,"7");
+  assert.deepEqual(view.tabs[0].rows?.slice(0,3),[["条目编号",itemId],["发现操作",operationId],["资料批次",batchId]]);
   assert.deepEqual(view.tabs[0].rows?.find(row=>row[0]==="目录访问标记"),["目录访问标记","受限"]);
   assert.equal(view.url,url);
 
@@ -150,6 +151,10 @@ test("the original Haina directory record opens in zone data even when the same 
   const archive:Message={...bare,workspaceDiscoveries:message.workspaceDiscoveries};
   assert.equal(messageCitationDetails(online,archive,1).type,"data");
   assert.equal(messageCitationDetails({...local,catalogueOrigin:{...local.catalogueOrigin,itemId:"haina:1"}},message).type,"web");
+  const duplicate={...message.workspaceDiscoveries![0],operationId:batchId};
+  const copies={...archive,workspaceDiscoveries:[...archive.workspaceDiscoveries!,duplicate]};
+  assert.equal(savedDiscoveryCatalogue(online,copies,1),undefined);
+  assert.equal(savedDiscoveryCatalogue(local,{...message,workspaceDiscoveries:copies.workspaceDiscoveries},1)?.batch.operationId,operationId);
   const conflictingBatch={...message.workspaceDiscoveries![0],operationId:batchId,items:[
     {...message.workspaceDiscoveries![0].items[0],catalogue:{level:"catalogue-metadata" as const,version:"8"}},
   ]};

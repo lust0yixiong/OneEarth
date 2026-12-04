@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {buildRuntimeWebTargets,confirmedWorkspaceWebFallback,verifyRuntimeWebProposal,workspaceWebResearchDomain} from "./workspace-web-research";
+import {buildRuntimeWebTargets,confirmedWorkspaceWebFallback,verifyRuntimeWebProposal,workspaceCatalogueFallback,workspaceWebResearchDomain} from "./workspace-web-research";
 import {readRuntimeWebResearchProposal} from "../src/domain/runtime-web-research";
 import type {RuntimeOperation} from "./runtime-operations";
 import {discoverySourceAuthority} from "./discovery-source-authority";
 import type {RuntimeActionContext} from "./runtime-action-domain";
 import {projectWebSearches,researchFailure} from "./research-receipt-projection";
 import {publicRuntimeActionReceipt,runtimeReceiptSummary} from "./runtime-action-public-input";
+import {discoveryActionDomain} from "./workspace-discovery-action-domain";
+import {discoverySourceAuthorityRevision} from "./research-summary";
 
 const url="https://example.org/field-report.pdf";
 const body=(query:string)=>({query}) as NonNullable<RuntimeActionContext["body"]>;
@@ -151,4 +153,39 @@ test("an inherited no-match fallback requires zero hits for the exact original d
  assert.equal(confirmedWorkspaceWebFallback(context,[operation],1),false);
  const verified={...operation,input:{...operation.input,delegationQuery:original}};
  assert.equal(confirmedWorkspaceWebFallback(context,[verified],1),true);
+ const hitId="55555555-5555-4555-8555-555555555555";
+ const hit={...verified,operationId:hitId,result:{result:{...verified.result?.result as object,batchId:hitId,
+  channels:[{source:"海纳专区检索",status:"partial",count:1}]}}};
+ for(const order of [[verified,hit],[hit,verified]])
+  assert.equal(confirmedWorkspaceWebFallback(context,order,1),false);
+});
+
+test("a later zero cannot open a directory fallback after the same web scope already returned a candidate",()=>{
+ const question="先查网络，找不到再查海纳。";
+ const runId="11111111-1111-4111-8111-111111111111",turnId="22222222-2222-4222-8222-222222222222";
+ const conversationId="44444444-4444-4444-8444-444444444444";
+ const context={body:body(question),conversationId,accessHash:"fixture",frozen:{researchRevision:0},
+  executorBinding:{originRunId:runId,originTurnId:turnId,sessionId:runId}} as RuntimeActionContext;
+ const make=(operationId:string,count:number):RuntimeOperation=>({
+  type:"workspace-operation",kind:"research-web",status:"complete",operationId,runId,turnId,conversationId,
+  input:{accessHash:context.accessHash,researchRevision:0,executorSessionId:runId,executorCycle:0,
+   webResearch:{searchScope:"web",question,proposal:{mode:"search",query:"temperature data"}}},
+  result:{webResearch:{mode:"search",complete:true,receiptVersion:1,channels:[{source:"网络检索",status:"done",count}],
+   searches:[{engine:"Bing",kind:"search",status:"done",resultCount:count,query:"temperature data",
+    hits:count?[{title:"Data",url:"https://example.org/record",snippet:"Catalogue entry"}]:[]}]}}
+ });
+ const zero=make("33333333-3333-4333-8333-333333333333",0);
+ const hit=make("55555555-5555-4555-8555-555555555555",1);
+ assert.equal(workspaceCatalogueFallback(context,[zero],1),zero.operationId);
+ for(const order of [[zero,hit],[hit,zero]])assert.equal(workspaceCatalogueFallback(context,order,1),undefined);
+});
+
+test("directory fallback carries the original inherited web-first question",async()=>{
+ const original="优先查公开网络的湿度观测数据。",question="继续查各地湿度记录。";
+ const authority=discoverySourceAuthority(question,[],discoverySourceAuthority(original));
+ const context={body:body(question),frozen:{researchRevision:0},catalogueFallbackAfterWeb:"original-web-operation",
+  executorBinding:{adapter:{revision:discoverySourceAuthorityRevision},capabilities:["find_materials","research_web"],discoverySourceAuthority:authority}} as RuntimeActionContext;
+ const prepared=await discoveryActionDomain.prepare(null as never,context,{capability:"find_materials",query:"补查湿度观测目录。"});
+ assert.equal(prepared.input.delegationQuery,original);
+ assert.equal(prepared.input.catalogueFallbackAfterWeb,context.catalogueFallbackAfterWeb);
 });

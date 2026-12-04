@@ -2,7 +2,7 @@ import {literatureText} from "./literature-label";
 import {assetById,type Asset} from "./datasets";
 import {paperRecords} from "./paper-record";
 import {observationById} from "./push-observations";
-import type {AnswerReference,DatasetMetadataFact,EvidenceDocument,Message,CitationType,AnswerNotes} from "./types";
+import type {AnswerReference,AnswerReferenceFact,DatasetMetadataFact,EvidenceDocument,Message,CitationType,AnswerNotes} from "./types";
 import {referenceCitationType} from "./citation-types";
 import {hasReadWebExcerpt,numberedAnswerReference,webEvidenceStage,webUrl} from "./web-preview";
 import {webMaterial} from "./web-material";
@@ -109,12 +109,16 @@ export function savedDatasetForReference(message:Message,id:string,number?:numbe
   if(quoted?.reference.kind==="asset"&&quoted.reference.id===id)return quoted.datasetMetadata;
   return message.datasetMetadata?.find(item=>item.id===id);
 }
-export function savedDatasetDocument(fact:DatasetMetadataFact):EvidenceDocument{
+export function savedDatasetDocument(fact:DatasetMetadataFact,quoted?:AnswerReferenceFact):EvidenceDocument{
+  const origin=quoted?.reference.kind==="asset"&&quoted.reference.id===fact.id?quoted:undefined;
+  const batchId=origin?.batch?.batchId;
   const details=[["数据集编号",fact.id],["发布版次",fact.publishedVersion??"目录未另列版次"],["发布方",fact.source],
+    ...(origin?[["来源运行",origin.origin?.sourceRunId??origin.sourceRunId],["来源轮次",origin.origin?.sourceTurnId??origin.sourceTurnId]]:[]),
+    ...(batchId?[["资料批次",batchId]]:fact.boundBatches?.map(id=>["关联批次",id])??[]),
     ...(fact.publication?[["目录同步时间",fact.publication.synced]]:[]),
     ["原记录摘要",fact.contentDigest]];
   return {id:"saved-dataset:"+fact.id+":"+fact.contentDigest,title:fact.title,scope:"本轮保存的目录资料",
-    source:fact.source,version:fact.publishedVersion,tabs:[
+    source:fact.source,version:fact.publishedVersion,url:typeof fact.metadata?.url==="string"?webUrl(fact.metadata.url)?.href:undefined,tabs:[
       {kind:"table",label:"原目录身份",columns:["字段","原记录"],rows:details},
       {kind:"text",label:"原目录说明",body:[fact.description,fact.limitation].filter(Boolean).join("\n\n")},
     ]};

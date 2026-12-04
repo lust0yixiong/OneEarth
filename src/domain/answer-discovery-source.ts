@@ -45,7 +45,8 @@ export function savedDiscoveryCatalogue(
         [{batch,item:{...item,url:item.url,catalogue:item.catalogue}}]:[]);
   });
   const [first]=entries;
-  return first&&entries.every(({item})=>JSON.stringify(item)===JSON.stringify(first.item))?first:undefined;
+  return first&&entries.every(({batch,item})=>batch.operationId===first.batch.operationId&&
+    batch.batchId===first.batch.batchId&&JSON.stringify(item)===JSON.stringify(first.item))?first:undefined;
 }
 
 export function discoveryCatalogueType(item:CatalogueItem):CitationType {
@@ -61,6 +62,8 @@ export function savedDiscoveryCatalogueDocument({batch,item}:SavedCatalogueSourc
   const label=catalogue.level==="literature-index"?"文献索引":"目录元数据";
   const fields=[
     ["条目编号",item.id],
+    ["发现操作",batch.operationId],
+    ["资料批次",batch.batchId],
     ["目录版次",catalogue.version??"原回执未记录"],
     ["来源",item.source],
     ...(catalogue.resourceType?[["数据类型",catalogue.resourceType]]:[]),

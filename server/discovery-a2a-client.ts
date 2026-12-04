@@ -4,7 +4,7 @@ import {publicPage} from "./fetch-pages";
 import {parseSourceReadLocators,validAvailableSourceLocator,validSourceReadLocatorResult} from "../src/domain/source-read-locator";
 import {setTimeout as delay} from "node:timers/promises";
 import type {DataSearchResult} from "./data-search";
-import type {DiscoveryInput, DiscoveryEvent} from "./discovery-contract";
+import {validDiscoverySearchScope,type DiscoveryInput,type DiscoveryEvent} from "./discovery-contract";
 import {TaskCancelled} from "./task-cancellation";
 import {randomUUID} from "node:crypto";
 import {paperId,validPaperRecord} from "../src/domain/paper-record";
@@ -55,7 +55,9 @@ export function discoveryBusinessInput(input:DiscoveryA2AInput):DiscoveryA2AInpu
     return {continuedFrom:input.continuedFrom,clarificationReply:{text:reply.text,afterSeq:reply.afterSeq},...(input.runtimeWebToolGrant?{runtimeWebToolGrant:input.runtimeWebToolGrant}:{})};
   }
   const clean:Record<string,unknown>={};
-  for(const key of ["query","decision","continuedFrom","continuation","researchGoal","evidenceGap","runtimeWebToolGrant",
+  if(input.searchScope!==undefined&&!validDiscoverySearchScope(input.searchScope,input.runtimeWebToolGrant))
+    throw new DiscoveryA2AError("发现执行渠道与网络工具授权不符。");
+  for(const key of ["query","decision","continuedFrom","continuation","researchGoal","evidenceGap","runtimeWebToolGrant","searchScope","catalogueFallbackAfterWeb",
     "conversationContext","previousResearchIntent","history","references","scope","currentDatasets","conversationEvidence"] as const)
     if(input[key]!==undefined)clean[key]=input[key];
   if(input.sourceAuthority!==undefined){

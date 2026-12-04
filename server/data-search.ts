@@ -13,6 +13,7 @@ import type {AnswerReference,QuestionCheck,QuestionDecision,SearchQuery,SearchRu
 import {validQuestionDecision} from "../src/domain/question-confirmation";
 import type {HainaCatalogStatus,HainaSearchResult} from "./haina-search";
 import type {ResearchReceiptChannel} from "../src/domain/research-receipt";
+import type {DiscoverySearchScope} from "./discovery-contract";
 import {validWindow,windowFilters,type UtcWindow} from "../src/domain/time-window";
 import {sourceIdentityInstructions} from "./source-identity";
 import {complementInput,complementPlan,type WebComplementInput,type WebComplementPlan} from "./web-complement";
@@ -49,7 +50,7 @@ export interface DataSearchResult {
   searches:SearchRun[];
   webChecks?:WebComplementPlan;
   issues:string[];
-  sourceStatus:Array<Pick<ResearchReceiptChannel,"source"|"status"|"count"|"truncated">&{detail:string}>;
+  sourceStatus:Array<Omit<ResearchReceiptChannel,"projectedCount">&{detail:string}>;
 }
 
 /** A smaller evidence gap cannot reopen a fallback withheld for the original goal. */
@@ -253,6 +254,8 @@ export function parseDataSearch(raw:string,query:string,forcedPolicy?:DiscoveryS
     web:allowsDiscoverySource(policy,"web")?parseSearchPlan(JSON.stringify(value.web)):[]},policy);
 }
 type Dependencies={
+  searchScope?:DiscoverySearchScope;
+  catalogueFallbackAfterWeb?:string;
   /** undefined is a new delegation. null explicitly preserves a prior open delegation. */
   lockedSourcePolicy?:DiscoverySourcePolicy|null;
   initialPlan?:string;
@@ -388,9 +391,27 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
     }
   }
   const blockedSources=new Map<keyof typeof discoverySourceNames,string>();
+  const policy=plan.sourcePolicy;
+  const priorWebZero=!!deps.catalogueFallbackAfterWeb&&deps.searchScope==="catalogue-handoff"&&policy?.sources[0]==="web"&&
+    (policy.mode==="preferred"||policy.fallback==="no_match");
   function runSource<T>(source:keyof typeof discoverySourceNames, work:()=>Promise<T>):Promise<T|undefined> {
+    if(deps.searchScope==="web"&&source!=="web")return Promise.resolve(undefined);
     const allowed=allowsDiscoverySource(plan.sourcePolicy,source);
     const blocked=blockedSources.get(source);
+    if(allowed&&!blocked&&source==="web"&&priorWebZero){
+      sourceStatus.push({source:discoverySourceNames.web,status:"not_requested",count:0,
+        detail:"同轮已有可核实的网页零命中回执。",
+        diagnostic:{stage:"delegation",reason:"prior-web-zero"}});
+      return Promise.resolve(undefined);
+    }
+    if(allowed&&!blocked&&source==="web"&&!plan.skippedSources?.web&&plan.web.length&&
+       (deps.searchScope==="catalogue"||deps.searchScope==="catalogue-handoff")){
+      const handoff=deps.searchScope==="catalogue-handoff";
+      sourceStatus.push({source:discoverySourceNames.web,status:"not_requested",count:0,
+        detail:handoff?"本次目录委托未发起网页检索，网页取证使用独立操作。":"本次操作仅检索目录与文献。",
+        diagnostic:{stage:"delegation",reason:handoff?"separate-web-action":"grant-unavailable"}});
+      return Promise.resolve(undefined);
+    }
     const detail=!allowed ? "未请求：超出本轮限定的来源。"
       : blocked ?? plan.skippedSources?.[source];
     if (!detail) return work();
@@ -474,9 +495,12 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
     haina:()=>hainaTask??=lookupHaina(),
     web:()=>webTask??=lookupWeb(),
   };
-  const policy=plan.sourcePolicy;
   const receiptFor=(source:keyof typeof discoverySourceNames)=>sourceStatus.find(row=>row.source===discoverySourceNames[source]);
-  if(policy?.mode==="restricted"&&policy.fallback==="no_match"){
+  if(deps.searchScope==="web"){
+    // The runtime validates ordered-channel prerequisites before granting this
+    // operation. Re-running a predecessor here would change the original evidence.
+    await tasks.web();
+  }else if(policy?.mode==="restricted"&&policy.fallback==="no_match"){
     let confirmedZero=true;
     for(const source of policy.sources){
       if(source==="constellation"){
@@ -487,7 +511,7 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
       if(!confirmedZero)blockedSources.set(source,"未请求：先行来源未确认零命中。");
       await tasks[source]();
       const receipt=receiptFor(source);
-      confirmedZero=receipt?.status==="done"&&receipt.count===0&&receipt.truncated!==true;
+      confirmedZero=source==="web"&&priorWebZero || receipt?.status==="done"&&receipt.count===0&&receipt.truncated!==true;
     }
   }else if(policy?.mode==="restricted"){
     for(const source of policy.sources)if(source!=="constellation")await tasks[source]();
@@ -495,9 +519,11 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
     for(const source of policy.sources){
       if(source==="constellation")continue;
       await tasks[source]();
-      if((receiptFor(source)?.count??0)>0){
+      const receipt=receiptFor(source);
+      const deferred=receipt?.status==="not_requested"&&receipt.diagnostic?.reason==="separate-web-action";
+      if((receipt?.count??0)>0||deferred){
         for(const remaining of Object.keys(discoverySourceNames) as (keyof typeof discoverySourceNames)[]){
-          if(!receiptFor(remaining))blockedSources.set(remaining,"未请求：优先来源已返回候选。");
+          if(!receiptFor(remaining))blockedSources.set(remaining,deferred?"未请求：先行来源未确认是否命中。":"未请求：优先来源已返回候选。");
         }
         break;
       }

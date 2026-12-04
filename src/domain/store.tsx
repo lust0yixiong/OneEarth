@@ -134,6 +134,7 @@ type Inspector =
       selection: Selection | null;
       parent?: CandidateSet;
     }
+  | { catalogueRecord: EvidenceDocument; itemId: string }
   | { comparison: EvidenceDocument; comparedBatch?: CandidateSet }
   | { batch: CandidateSet };
 export interface State {
