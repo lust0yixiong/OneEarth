@@ -100,7 +100,7 @@ function Workspace() {
           <img
             src="/brand/OneEarth-lockup-light-transparent@1x.png"
             alt="OneEarth"
-            width="704"
+            width="853"
             height="244"
           />
         </button>

@@ -89,6 +89,10 @@ try{
   const status=page.locator("[data-chat-progress-status]");
   const viewport=page.locator(".chat-scroll");
   const jump=page.getByRole("button",{name:"回到最新位置"});
+  const waitForBottom=()=>page.waitForFunction(()=>{
+    const scroll=document.querySelector(".chat-scroll");
+    return scroll && scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<=2;
+  });
   async function inView(selector){
     await page.waitForFunction(sel=>{
       const r=document.querySelector(sel)?.getBoundingClientRect();
@@ -134,13 +138,21 @@ try{
   const terminal=Math.round(performance.now()-longStart);
   assert.equal(await viewport.evaluate(el=>el.scrollTop),earlierTop);
   await jump.click();
-  await inView(".message.assistant:last-child [data-answer-start]");
+  await waitForBottom();
+  const lastParagraph=latest.getByText("第 45 段用于验证长答的首段及滚动位置。",{exact:true});
+  assert.ok(await lastParagraph.evaluate(node=>{
+    const paragraph=node.getBoundingClientRect(),scroll=node.closest(".chat-scroll").getBoundingClientRect();
+    return paragraph.top>=scroll.top&&paragraph.bottom<=scroll.bottom;
+  }));
   assert.equal(await jump.count(),0);
-  await viewport.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await viewport.hover();
+  await page.mouse.wheel(0,-850);
   await jump.waitFor();
-  assert.ok(await viewport.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<=2));
-  await jump.click();
-  await inView(".message.assistant:last-child [data-answer-start]");
+  await viewport.press("End");
+  await jump.waitFor({state:"hidden"});
+  await waitForBottom();
+  await page.setViewportSize({width:1260,height:700});
+  await waitForBottom();
   const inspectSources=async()=>{
     await page.locator(".composer-sources").click();
     const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据"});
@@ -159,7 +171,7 @@ try{
   assert.deepEqual(errors,[]);
   assert.equal(runs.length,2);
   console.log(JSON.stringify({fixture:"offline",timingsMs:{fastVisible,firstStatus,firstDraft,firstVisible,terminal},
-    phases:steps,checks:["first paragraph visible", "older scroll retained", "return control", "partial read", "source groups", "reload"]},null,2));
+    phases:steps,checks:["first paragraph visible", "older scroll retained", "return reaches bottom", "bottom survives resize", "manual scroll reaches bottom", "partial read", "source groups", "reload"]},null,2));
 }finally{
   await browser?.close();
   await vite.close();
