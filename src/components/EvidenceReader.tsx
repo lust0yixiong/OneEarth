@@ -81,6 +81,8 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   }
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      const modal=document.activeElement?.closest("dialog:modal");
+      if(modal&&!modal.contains(host.current))return;
       if (e.key === "Escape") {
         if(host.current?.closest("dialog.oe-source-dialog"))e.preventDefault();
         if (expanded) setExpanded(false);

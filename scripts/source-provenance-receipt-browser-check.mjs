@@ -221,6 +221,11 @@ try{
           const heading=inspector.getByRole("heading");
           await heading.waitFor();
           await requirePointerTarget(heading);
+          const sideFrame=await drawer.locator(".oe-source-pane").boundingBox();
+          const dock=await inspector.boundingBox();
+          assert.ok(dock.x>=sideFrame.x && dock.x+dock.width<=sideFrame.x+sideFrame.width);
+          assert.ok(Math.abs(dock.y+dock.height-(sideFrame.y+sideFrame.height-6))<=2);
+          assert.ok(dock.height<=340,"quick look stays bounded inside the source pane");
           const openRecord=inspector.getByRole("button",{name:"预览原目录记录",exact:true});
           await openRecord.scrollIntoViewIfNeeded();
           await requirePointerTarget(openRecord);
@@ -228,6 +233,8 @@ try{
           const reader=drawer.getByLabel("原始证据预览",{exact:true});
           await reader.getByRole("heading").waitFor();
           await requirePointerTarget(reader.getByRole("heading"));
+          const readingFrame=await reader.boundingBox();
+          assert.ok(readingFrame.x>=sideFrame.x && readingFrame.x+readingFrame.width<=sideFrame.x+sideFrame.width);
           await reader.getByRole("button",{name:"放大预览",exact:true}).click();
           await requirePointerTarget(reader.getByRole("heading"));
           await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
@@ -268,6 +275,28 @@ try{
             assert.equal(await literature.getByText("库内摘要仍可查看",{exact:true}).isVisible(),true);
             assert.equal(await drawer.isVisible(),true);
           }else assert.equal(doiReads.length,previousReads);
+          if(viewport.width>600){
+            await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
+            const global=page.locator(".main-workspace").getByLabel("数据速览",{exact:true});
+            await page.locator("#message-"+runId+" .answer-citation").first().click();
+            const firstTitle=receipt.items[0].title;
+            await global.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
+            await global.getByRole("button",{name:"预览原目录记录",exact:true}).click();
+            const originalReader=page.locator(".app > .evidence-reader");
+            await originalReader.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
+            await opener.click();
+            await page.keyboard.press("Escape");
+            assert.equal(await drawer.count(),0);
+            await originalReader.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
+            await originalReader.getByRole("button",{name:"关闭预览",exact:true}).click();
+            await opener.click();
+            assert.equal(await drawer.locator(".source-preview-host > .overview-inspector").count(),0);
+            await drawer.locator(".oe-source-card").nth(1).click();
+            await drawer.getByRole("heading",{name:receipt.items[1].title,exact:true}).waitFor();
+            await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
+            await global.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
+            assert.equal(await drawer.count(),0);
+          }
         }finally{await page.close();}
       }
     }finally{records.delete(runId);}
@@ -482,7 +511,7 @@ try{
     verified:[
       ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
-        "animated drawer pointer targets on desktop and narrow scrolled layout","URL-less literature index and explicit current detail",
+        "drawer previews stay in the source pane on desktop and narrow scrolled layout","source drawer restores the map's original quick look","URL-less literature index and explicit current detail",
         "optional DOI resolution, including an unavailable DOI"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));

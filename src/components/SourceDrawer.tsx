@@ -17,7 +17,7 @@ import {PaperEvidenceCard} from "./PaperEvidenceCard";
 import {paperId} from "../domain/paper-record";
 import {CitationIcon} from "./CitationIcon";
 import {citationTypeLabels} from "../domain/citation-types";
-import {useSourcePreviewHost,usePreviewPosition} from "./SourcePreviewHost";
+import {useSourcePreviewHost} from "./SourcePreviewHost";
 import {numberedAnswerReference,savedWebDocument} from "../domain/web-preview";
 import {observationAttachment,useObservationCatalogue} from "./observation-catalogue";
 import {ObservationFileEvidence} from "./ObservationFileEvidence";
@@ -53,10 +53,12 @@ function SavedPaperEvidence({assetId,entries}:{assetId:string;entries:Message["c
 export function SourceDrawer({rows,title,message,archived,question,close}:{rows:SourceRow[];title:string;message:Message;archived:boolean;question?:string;close:()=>void}) {
   const previewHost=useRef<HTMLDivElement>(null);
   const {setHost,frame}=useSourcePreviewHost();
-  const previewPosition=usePreviewPosition();
+  const previewOpenedHere=useRef(false);
   const targetUrls=archived?[]:rows.flatMap(({reference:r})=>r.kind==="web"?[r.url]:assetById.get(r.id)?.url?[assetById.get(r.id)!.url!]:[]);
   const webSources=message.answerNotes?.webSources;
-  const previewWeb=useWebPreview(archived?undefined:webSources,()=>patch({inspector:null}),targetUrls,()=>webSources);
+  const previewWeb=useWebPreview(archived?undefined:webSources,()=>{
+    openPreview();patch({inspector:null});
+  },targetUrls,()=>webSources);
   const revision=useCatalogRevision();
   const locations=useMemo(()=>{
     const batch=answerMapBatch(message);
@@ -71,6 +73,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
   const dialog=useRef<HTMLDialogElement>(null);
   const assetOpen=useRef(0);
   const {state:s,patch,inspectAsset,openVisualization,flyToEvidence,attachScope}=useWorkspace();
+  const previousPreview=useRef({inspector:s.inspector,evidence:s.evidence,previewKind:s.previewKind,readerPosition:s.readerPosition});
   const [assetStatus,setAssetStatus]=useState("");
   const {byReferenceUrl}=useObservationCatalogue();
   const [tab,setTab]=useState<CitationType>(()=>groups.find(g=>g.sources.length)?.type || "data");
@@ -81,7 +84,6 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     const d=dialog.current!,trigger=document.activeElement;
     const host=previewHost.current;
     d.showModal();
-    setHost(host);
     return ()=>{
       assetOpen.current++;
       d.close();
@@ -89,6 +91,10 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
       if(trigger instanceof HTMLElement && trigger.isConnected)trigger.focus({preventScroll:true});
     };
   },[setHost]);
+  function openPreview() {
+    previewOpenedHere.current=true;
+    setHost(previewHost.current);
+  }
   async function inspect(ref:AssetReference) {
     const request=++assetOpen.current;
     if(!assetById.has(ref.id)){
@@ -98,9 +104,11 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     if(request!==assetOpen.current||!dialog.current?.open)return;
     if(!assetById.has(ref.id)){setAssetStatus("当前未能载入这条资料，请重试。");return;}
     setAssetStatus("");
+    openPreview();
     inspectAsset(ref.id,message.candidates?.filters||emptyFilters(),message.candidates?.selection||null,message.candidates);
   }
   function continueChat() {
+    if(previewOpenedHere.current)patch(previousPreview.current);
     close();
   }
   const reveal=frame?Math.min(36,Math.max(16,frame.width*.06)):0;
@@ -108,24 +116,20 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
     left:frame.x+reveal,top:frame.y,width:frame.width-reveal,height:frame.height,
     right:"auto",bottom:"auto",maxHeight:"none",
   }:undefined;
-  const fitsBeside=!!frame&&!!previewPosition&&Number(previewPosition.left)+Number(previewPosition.width)<frame.x;
-  const hostPosition=fitsBeside?previewPosition:position&&{
-    left:position.left+6,top:position.top+6,width:position.width-12,height:position.height-12,
-    right:"auto",bottom:"auto",
-  };
   const initialCitation=useRef(s.citation);
   useEffect(()=>{
-    if(s.citation && s.citation!==initialCitation.current)close();
+    if(s.citation && s.citation!==initialCitation.current)continueChat();
   },[s.citation,close]);
   function mapAction(ref:AssetReference) {
     const action=evidenceAction(locations.get(ref.id));
-    return action?<button className="chat-layer-link" onClick={()=>{close();flyToEvidence(message,ref.id);}}>{action}</button>
+    return action?<button className="chat-layer-link" onClick={()=>{continueChat();flyToEvidence(message,ref.id);}}>{action}</button>
       :<small className="oe-location-unavailable">暂无可定位范围</small>;
   }
   return createPortal(<dialog className="oe-source-dialog" ref={dialog} aria-label={title}
     onCancel={e=>{if(e.target!==e.currentTarget)return;if(previewHost.current?.childElementCount){e.preventDefault();patch(s.evidence?{evidence:null}:{inspector:null});}else {e.preventDefault();continueChat();}}}
     onClick={e=>{if(e.target===e.currentTarget)continueChat();}}>
-    <div className="oe-source-drawer" style={position} onClick={previewWeb} onClickCapture={e=>{
+    <div className="oe-source-pane" style={position}>
+    <div className="oe-source-drawer" onClick={previewWeb} onClickCapture={e=>{
       const control=e.target instanceof Element?e.target.closest<HTMLElement>("button, a[href], summary"):null;
       if(control){
         assetOpen.current++;
@@ -149,9 +153,11 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
       const catalogueDocument=catalogue&&literatureDisplay(savedDiscoveryCatalogueDocument(catalogue));
       if(catalogue&&catalogueDocument&&details.type!=="web"){
         const url=safeUrl(catalogue.item.url);
-        const openCatalogue=()=>details.type==="data"
-          ?patch({inspector:{catalogueRecord:catalogueDocument,itemId:catalogue.item.id},evidence:null})
-          :patch({inspector:null,evidence:catalogueDocument,previewKind:"table"});
+        const openCatalogue=()=>{
+          openPreview();
+          if(details.type==="data")patch({inspector:{catalogueRecord:catalogueDocument,itemId:catalogue.item.id},evidence:null});
+          else patch({inspector:null,evidence:catalogueDocument,previewKind:"table"});
+        };
         return <section className="oe-network-dataset"
           data-reference-type={details.type} data-evidence-level={details.level} data-citation-number={number}
           data-dataset-id={catalogue.item.id} data-published-version={catalogue.item.catalogue.version} key={number??catalogueDocument.id}>
@@ -173,6 +179,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
         const evidence=catalogueDocument??savedWebDocument(r,message,number);
         const openEvidence=()=>{
           if(!evidence)return;
+          openPreview();
           patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
         };
         return url && <section className="oe-web-source" data-reference-type={details.type} data-evidence-level={details.level}
@@ -220,6 +227,7 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
         return <section className="oe-network-dataset" data-reference-type={details.type}
           data-evidence-level={details.level} data-dataset-id={dataset.id} data-published-version={dataset.publishedVersion??undefined} key={number??dataset.id}>
           <button type="button" className="oe-source-card" aria-label={"打开本轮目录条目："+dataset.title} onClick={()=>{
+            openPreview();
             patch({inspector:{catalogueRecord,itemId:dataset.id},evidence:null});
           }}>
             <b><CitationIcon type={details.type}/><span>{dataset.title} <ArrowUpRight size={13}/></span></b>
@@ -249,11 +257,12 @@ export function SourceDrawer({rows,title,message,archived,question,close}:{rows:
         {url?<a className="oe-publisher-link" href={url.href} target="_blank" rel="noreferrer">来源入口 · {url.hostname} ↗</a>
           :<small>{catalogueRecord?"目录条目暂无原站地址":"本轮未保存来源链接"}</small>}
         {mapAction(r)}
-        {layer && <button className="chat-layer-link" onClick={()=>{close();openVisualization(layer,null);}}>在数据地球打开图层</button>}
+        {layer && <button className="chat-layer-link" onClick={()=>{continueChat();openVisualization(layer,null);}}>在数据地球打开图层</button>}
         {a && <EntityVisualization asset={a}/>}
       </section>;
     })}
     </div>
-    <div className="source-preview-host" ref={previewHost} style={hostPosition}/>
+    <div className="source-preview-host" ref={previewHost}/>
+    </div>
   </dialog>,document.body);
 }
