@@ -2,17 +2,20 @@ import {CitationIcon} from "./CitationIcon";
 import {citationDetails} from "../domain/answer-sources";
 import {useEffect,useMemo,useState} from "react";
 import {assetById} from "../domain/datasets";
-import {paperId,paperRecords,type PaperDatasetEvidence} from "../domain/paper-record";
+import {doiResolverUrl,paperId,paperRecords,paperUsageDois,type PaperDatasetEvidence} from "../domain/paper-record";
 import {doiFor,paperCards,linkedPapers,type AssetReference} from "../domain/answer-sources";
 
 type Paper=PaperDatasetEvidence["papers"][number];
 function savedPapers(id:string):Paper[] {
-  const tabs=paperRecords.get(id)?.need.tabs || assetById.get(id)?.tabs || [];
+  const record=paperRecords.get(id);
+  const tabs=record?.need.tabs || assetById.get(id)?.tabs || [];
+  const doiForPaper=paperUsageDois(record?.catalogSummary?undefined:record);
   const cards=paperCards(id);
   return (tabs.find(t=>t.label==="论文用法（本页）")?.rows||[]).map(row=>{
     const title=String(row[0]||row[4]||"论文");
     return {
       paperId:String(row[4]),datasetId:String(row[5]),title,abstract:null,
+      doi:doiForPaper(String(row[4]),String(row[5])),
       usage:String(row[1]||""),variables:String(row[2]||""),context:String(row[3]||""),
       quotes:cards.filter(c=>c.type==="原文" && c.title===title)
         .map(c=>({blockId:"",section:c.section||"",quote:c.text,claims:[]})),
@@ -48,14 +51,10 @@ function AssertionPaperEvidence({reference:r,deferCurrentEvidence}:{reference:As
   const [status,setStatus]=useState<"loading"|"ready"|"failed">(data?"ready":"loading");
   const [attempt,retry]=useState(0);
   const fallback=useMemo(()=>savedPapers(r.id),[r.id]);
-  const a=assetById.get(r.id),doi=doiFor(r.id);
+  const a=assetById.get(r.id);
+  const datasetDoi=doiResolverUrl(data?.datasetDoi??doiFor(r.id));
   const dataset=data?.dataset;
   const resolution=[metadataText(dataset?.spatialResolution),metadataText(dataset?.temporalResolution)].filter(Boolean).join("\n");
-  const rows=paperRecords.get(r.id)?.need.tabs.find(t=>t.label==="论文用法（本页）")?.rows || [];
-  const paperDoi=(paperId:string,datasetId:string)=>{
-    const row=rows.find(row=>row[4]===paperId && row[5]===datasetId);
-    return typeof row?.[6]==="string" && /^10\.\S+$/.test(row[6])?row[6]:undefined;
-  };
   const papers=data?.papers.length?data.papers:fallback;
   useEffect(()=>{
     if(!expanded || data)return;
@@ -84,19 +83,19 @@ function AssertionPaperEvidence({reference:r,deferCurrentEvidence}:{reference:As
         {dataset?.resourceType && <><dt>类型</dt><dd>{metadataText(dataset.resourceType)}</dd></>}
         {resolution && <><dt>分辨率记录</dt><dd><details><summary>查看来源记录</summary><EvidenceText text={resolution}/></details></dd></>}
         {a?.profile?.coverage && <><dt>覆盖范围</dt><dd>{a.profile.coverage}</dd></>}
-        {doi && <><dt>数据集 DOI</dt><dd><a href={"https://doi.org/"+doi} target="_blank" rel="noreferrer">{doi}</a></dd></>}
+        {datasetDoi && <><dt>关联数据集</dt><dd><a href={datasetDoi} data-external target="_blank" rel="noreferrer">通过 DOI 打开数据集 ↗</a></dd></>}
       </dl>
-      {!dataset?.description && status!=="loading" && <small>数据集简介尚未取得，可通过 DOI 核对发布方说明。</small>}
+      {!dataset?.description && status!=="loading" && <small>数据集简介尚未取得。</small>}
       <small>数据集元数据与论文用法来自文献资料</small>
     </section>
     {status==="loading" && <p role="status">正在读取论文摘要与原文…</p>}
     {status==="failed" && <p className="oe-evidence-error" role="status">论文摘要与原文暂时无法补取。<button onClick={()=>retry(n=>n+1)}>重试</button></p>}
     {papers.map(p=>{
       const method=p.quotes.filter(isMethod),evidence=p.quotes.filter(q=>!isMethod(q));
-      const doi=paperDoi(p.paperId,p.datasetId);
+      const resolver=doiResolverUrl(p.doi);
       return <article className="oe-paper-study" key={p.paperId+":"+p.datasetId}>
         <h3><CitationIcon type="paper"/> {p.title}</h3>
-        {doi && <a href={"https://doi.org/"+doi} target="_blank" rel="noreferrer">论文 DOI {doi}</a>}
+        {resolver && <a href={resolver} data-external target="_blank" rel="noreferrer">通过 DOI 查找论文原页 ↗</a>}
         <section><h4>论文摘要</h4>{p.abstract?<EvidenceText text={p.abstract}/>:<small>本轮资料尚未取得论文摘要。</small>}</section>
         <details className="oe-paper-method-detail"><summary>研究方法与数据用法</summary>
           {p.usage && <p>{p.usage}</p>}

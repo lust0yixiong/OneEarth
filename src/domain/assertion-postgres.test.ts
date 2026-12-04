@@ -4,7 +4,7 @@ import type pg from "pg";
 import { assertionPgConfig, assertionReader, type AssertionDatasetRow } from "../../server/assertion-postgres";
 import { assertionDataset, datasetWindow } from "../../server/assertion-dataset";
 import { paperCatalogAccess } from "../../server/paper-catalog-access";
-import { validPaperRecord } from "./paper-record";
+import { doiResolverUrl, paperUsageDois, validPaperRecord } from "./paper-record";
 import { registerPapers } from "./datasets";
 import { emptyFilters, spatialEntries } from "./spatial";
 
@@ -157,7 +157,7 @@ test("published richer metadata still takes its title, version and scope from da
 test("published ds_meta evidence returns stored metadata and reads papers only for real usage",async()=>{
   const metadata={source:"original-archive",title:"Dataset at its repository",publisher:"Public archive",version:"v3",
     resourceType:"Dataset",description:"Repository summary.",spatial:null,temporal:null};
-  const raw={...row,rich_metadata:false,official:[metadata]};
+  const raw={...row,ds_key:"doi:10.1000/registered-dataset",paper_doi:"10.1000/fixture",rich_metadata:false,official:[metadata]};
   const linked=assertionDataset(raw).record!;
   const quiet=assertionDataset({...raw,usage_paper_id:null,dataset_id:null}).record!;
   const records=new Map([[linked.id,linked],[quiet.id,quiet]]);
@@ -180,10 +180,25 @@ test("published ds_meta evidence returns stored metadata and reads papers only f
   });
   const stored={title:metadata.title,description:metadata.description,publisher:metadata.publisher,version:metadata.version,
     resourceType:metadata.resourceType,spatialResolution:null,temporalResolution:null};
-  assert.deepEqual((await catalog.evidence(quiet.id)).data,{dataset:stored,papers:[]});
+  assert.deepEqual((await catalog.evidence(quiet.id)).data,{datasetDoi:"10.1000/registered-dataset",dataset:stored,papers:[]});
   assert.equal(reads,0);
   const evidence=(await catalog.evidence(linked.id)).data;
   assert.deepEqual(evidence.dataset,stored);
+  assert.equal(evidence.datasetDoi,"10.1000/registered-dataset");
   assert.deepEqual(evidence.papers.map(paper=>paper.paperId),["paper-1"]);
+  assert.equal(evidence.papers[0].doi,"10.1000/fixture");
   assert.equal(reads,1);
+});
+
+test("DOI links use an unambiguous published paper identifier and encode it as a resolver path",()=>{
+  const record=assertionDataset({...row,paper_doi:"https://doi.org/10.1000/Fixture%3Fv%232"}).record!;
+  const tab=record.need.tabs.find(tab=>tab.label==="论文用法（本页）")!;
+  const [$row]=tab.rows!;
+  const doi=paperUsageDois(record);
+  assert.equal(doi("paper-1","D1"),"10.1000/fixture?v#2");
+  assert.equal(doi("paper-1","D2"),undefined);
+  assert.equal(doiResolverUrl(doi("paper-1","D1")),"https://doi.org/10.1000/fixture%3Fv%232");
+  assert.equal(doiResolverUrl("https://wrong.example/10.1000/fixture"),undefined);
+  tab.rows!.push([...$row.slice(0,6),"10.1000/different"]);
+  assert.equal(paperUsageDois(record)("paper-1","D1"),undefined);
 });

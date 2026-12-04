@@ -70,6 +70,10 @@ let browser;
 const errors=[],records=new Map(),archiveReads=[];
 const modelWrites=[],publisherNavigations=[];
 const paperDetailReads=[];
+const doiNavigation=new Map([["https://doi.org/10.1000/dataset",[200,"已打开数据集 DOI 来源"]],
+  ["https://doi.org/10.1000/known%233",[200,"已打开论文 DOI 来源"]],
+  ["https://doi.org/10.1000/unavailable",[404,"DOI 暂无可用入口"]]]);
+const doiReads=[],doiPreviewChecks=[];
 let submissions=0,popups=0,external=0,materialReads=[],permitPublisher=false;
 try{
   await vite.listen();
@@ -90,6 +94,12 @@ try{
     await page.context().route("**/*",async route=>{
       const req=route.request(),url=new URL(req.url());
       if(url.origin!==address){
+        const landing=doiNavigation.get(url.href);
+        if(landing&&req.isNavigationRequest()){
+          doiReads.push(url.href);
+          assert.equal(req.headers().referer,undefined);
+          return route.fulfill({status:landing[0],contentType:"text/html; charset=utf-8",body:"<!doctype html><h1>"+landing[1]+"</h1>"});
+        }
         if(permitPublisher&&url.href===haina.url&&req.isNavigationRequest()){
           publisherNavigations.push(url.href);
           return route.fulfill({contentType:"text/html; charset=utf-8",body:"<!doctype html><h1>已拦截的发布方校验页</h1>"});
@@ -102,8 +112,11 @@ try{
       if(decodeURIComponent(url.pathname)==="/api/paper-records/"+indexedPaper.id+"/evidence"){
         assert.equal(req.method(),"GET");
         paperDetailReads.push(indexedPaper.id);
-        return json({dataset:{title:indexedPaper.title},papers:[{title:"按原条目编号展开的论文",
-          paperId:"fixture-paper",datasetId:"fixture-dataset",quotes:[]}]});
+        return json({datasetDoi:"10.1000/dataset",dataset:{title:indexedPaper.title},papers:[
+          {title:"按原条目编号展开的论文",paperId:"fixture-paper",datasetId:"fixture-dataset",doi:"10.1000/known#3",abstract:"库内论文摘要",quotes:[]},
+          {title:"DOI 暂无可用入口的论文",paperId:"fixture-unavailable",datasetId:"fixture-dataset",doi:"10.1000/unavailable",abstract:"库内摘要仍可查看",quotes:[]},
+          {title:"无 DOI 的论文",paperId:"fixture-no-doi",datasetId:"fixture-dataset",abstract:"无 DOI 时仍提供摘要",quotes:[]},
+        ]});
       }
       if(url.pathname==="/api/runtime/executors")return json(modelCatalog);
       if(url.pathname.startsWith("/api/runtime/model-profiles/")||/^\/api\/models\/(service|test)(?:\/|$)/u.test(url.pathname)){
@@ -132,7 +145,11 @@ try{
       if(url.pathname.startsWith("/api/")){
         // Link-disposition preflights may run in the background; they supply
         // no material. Neither a live directory nor a web reader is available.
-        if(url.pathname==="/api/source-preview/check")return json({disposition:"external"});
+        if(url.pathname==="/api/source-preview/check"){
+          const target=req.postDataJSON()?.url;
+          if(doiNavigation.has(target))doiPreviewChecks.push(target);
+          return json({disposition:"external"});
+        }
         if(url.pathname.startsWith("/api/source-preview")||url.pathname.includes("/haina"))materialReads.push(url.pathname);
         return json({},404);
       }
@@ -232,6 +249,25 @@ try{
           await literature.locator("summary").click();
           await literature.getByRole("heading",{name:"按原条目编号展开的论文"}).waitFor();
           assert.equal(paperDetailReads.length,reads+1);
+          const links=literature.getByRole("link",{name:/^通过 DOI /u});
+          const urls=[...doiNavigation.keys()];
+          assert.deepEqual(await links.evaluateAll(elements=>elements.map(link=>link.href)),urls);
+          assert.equal(await links.evaluateAll(elements=>elements.every(link=>link.hasAttribute("data-external"))),true);
+          assert.equal(await literature.getByText("无 DOI 时仍提供摘要",{exact:true}).isVisible(),true);
+          const previousReads=doiReads.length;
+          if(viewport.width>600&&engine==="chromium"){
+            assert.equal(previousReads,0,"expanding paper details does not contact the resolver");
+            for(const [index,[url,[,expected]]] of [...doiNavigation].entries()){
+              const [tab]=await Promise.all([page.waitForEvent("popup"),links.nth(index).click()]);
+              try{
+                await tab.getByRole("heading",{name:expected,exact:true}).waitFor();
+                assert.equal(tab.url(),url);
+              }finally{await tab.close();}
+            }
+            assert.deepEqual(doiReads,urls);
+            assert.equal(await literature.getByText("库内摘要仍可查看",{exact:true}).isVisible(),true);
+            assert.equal(await drawer.isVisible(),true);
+          }else assert.equal(doiReads.length,previousReads);
         }finally{await page.close();}
       }
     }finally{records.delete(runId);}
@@ -386,6 +422,7 @@ try{
     assert.equal(popups,engine==="chromium"?1:0,"only an explicit publisher link may open a new tab");
     assert.deepEqual(materialReads.filter(path=>path!=="/api/haina/catalog"),[],"opening the saved registration never fetched live material");
     await checkPointerDrawer();
+    assert.deepEqual(doiPreviewChecks,[],"DOI navigation never enters the server preview path");
   }
   if(!catalogueOnly)for(const [address,secure] of [[lanOrigin,false],[origin,true]]){
     const settingsPage=await open(address);
@@ -445,7 +482,8 @@ try{
     verified:[
       ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
-        "animated drawer pointer targets on desktop and narrow scrolled layout","URL-less literature index and explicit current detail"]:[]),
+        "animated drawer pointer targets on desktop and narrow scrolled layout","URL-less literature index and explicit current detail",
+        "optional DOI resolution, including an unavailable DOI"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));
 }finally{

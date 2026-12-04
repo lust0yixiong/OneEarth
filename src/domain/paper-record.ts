@@ -46,6 +46,45 @@ export function paperMapSummary(record:PaperRecord):PaperRecord {
     tabs:usage&&row?[{kind:"table",label:usage.label,rows:[[row[0],"","","",row[4],row[5],...(row.length>6?[row[6]]:[])]]}]:[]}};
 }
 export const paperId = (id: string) => /^earthnano:[a-f0-9]{64}$/.test(id);
+
+/** Use only DOI values explicitly published for the exact paper and dataset. */
+export function paperUsageDois(record:PaperRecord|undefined) {
+  const rows=record?.need.tabs.find(tab=>tab.label==="论文用法（本页）")?.rows??[];
+  const candidates=new Map<string,Set<string>>();
+  for(const row of rows){
+    const paper=row[4],dataset=row[5],doi=doiIdentifier(row[6]);
+    if(typeof paper!=="string"||typeof dataset!=="string"||!doi)continue;
+    const key=JSON.stringify([paper,dataset]);
+    const found=candidates.get(key)??new Set<string>();
+    found.add(doi);
+    candidates.set(key,found);
+  }
+  return (paper:string,dataset:string)=>{
+    const found=candidates.get(JSON.stringify([paper,dataset]));
+    return found?.size===1?[...found][0]:undefined;
+  };
+}
+
+export function doiIdentifier(value:unknown):string|undefined {
+  if(typeof value!=="string")return;
+  let doi=value.trim().replace(/^doi:\s*/iu,"");
+  if(/^https?:\/\/(?:dx\.)?doi\.org\//iu.test(doi)){
+    try{
+      const url=new URL(doi);
+      if(url.search||url.hash)return;
+      doi=decodeURIComponent(url.pathname.slice(1));
+    }catch{return;}
+  }
+  if(doi.length<=500&&/^10\.\d{4,9}\/[^\s\p{C}]+$/u.test(doi))return doi.toLowerCase();
+}
+
+export function doiResolverUrl(value:unknown):string|undefined {
+  const doi=doiIdentifier(value);
+  if(!doi)return;
+  const slash=doi.indexOf("/"),suffix=doi.slice(slash+1);
+  return "https://doi.org/"+doi.slice(0,slash)+(suffix==="."||suffix===".."?"%2F":"/")+encodeURIComponent(suffix);
+}
+
 export function validPaperRecord(value: unknown): value is PaperRecord {
   const r = value as Partial<PaperRecord> | null;
   return !!r && typeof r.id === "string" && paperId(r.id) &&
@@ -92,12 +131,14 @@ export function paperModel(record: PaperRecord): SpatialModel {
 }
 
 export interface PaperDatasetEvidence {
+  datasetDoi?:string;
   dataset: {
     title:string; description:string|null; publisher:string|null; version:string|null;
     spatialResolution:string|null; temporalResolution:string|null; resourceType:string|null;
   } | null;
   papers: {
     paperId:string; datasetId:string; title:string; abstract:string|null;
+    doi?:string;
     usage:string|null; variables:string|null; context:string|null;
     methods?:{stepId:string;name:string;purpose:string|null;method:string|null;order:number}[];
     quotes:{blockId:string;section:string;quote:string;claims:string[]}[];

@@ -93,7 +93,7 @@ test("isolated PostgreSQL and loopback exercise the A2A provider and legacy comp
     id:"earthnano:"+"a".repeat(64),dsKey:"fixture:paper",papers:1,paperTitle:"Archived paper",studyContext:"",points:[],
     need:{name:"Fixture need",product:"Archived dataset",type:"Fixture",detail:"",status:"",source:"文献资料",
       profile:{role:"data",spatial:"nonspatial",coverage:"",access:"",limitation:""},
-      tabs:[{kind:"table",label:"论文用法（本页）",columns:[],rows:[["Archived usage","","","","paper-1","dataset-1"]]}]},
+      tabs:[{kind:"table",label:"论文用法（本页）",columns:[],rows:[["Archived usage","","","","paper-1","dataset-1","10.1000/EarthNano#fixture"]]}]},
   };
   const nextPaper = {...paper,id:"earthnano:"+"b".repeat(64),paperTitle:"Current paper"};
   const absentPaper = "earthnano:"+"c".repeat(64);
@@ -312,8 +312,9 @@ test("isolated PostgreSQL and loopback exercise the A2A provider and legacy comp
   assert.equal(imported.records[0].id,nextPaper.id);
   assert.deepEqual(await queryValue({operation:"questions",id:paper.id,cursor:"fixture-cursor"},"questions"),
     await (await request("/api/paper-records/"+paper.id+"/questions?cursor=fixture-cursor")).json());
-  assert.deepEqual(await queryValue({operation:"evidence",id:paper.id},"evidence"),
-    await (await request("/api/paper-records/"+paper.id+"/evidence")).json());
+  const evidence=await queryValue({operation:"evidence",id:paper.id},"evidence");
+  assert.equal(evidence.papers[0].doi,"10.1000/earthnano#fixture");
+  assert.deepEqual(evidence,await (await request("/api/paper-records/"+paper.id+"/evidence")).json());
   assert.equal((await query({operation:"evidence",id:absentPaper})).status,404);
   assert.equal((await query({operation:"list",view:"map",cursor:"",limit:0})).status,400);
   assert.equal((await query({...records,config:{model:"caller"}})).status,400);
@@ -376,7 +377,7 @@ test("isolated PostgreSQL and loopback exercise the A2A provider and legacy comp
   const actual = events(readDone).at(-1)!.sourceReadResult as SourceReadResult;
   assert.deepEqual(actual.papers,[paper]);
   assert.equal(actual.paperEvidence?.[0].id,paper.id);
-  assert.deepEqual(actual.paperEvidence?.[0].evidence,assertion);
+  assert.deepEqual(actual.paperEvidence?.[0].evidence,evidence);
   assert.ok(Date.parse(actual.paperEvidence![0].readAt));
   const pdf = actual.searches.find(row=>row.query===pdfUrl);
   assert.equal(pdf?.hits[0].stage,"pdf-excerpt");

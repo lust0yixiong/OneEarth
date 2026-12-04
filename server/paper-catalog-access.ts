@@ -1,6 +1,6 @@
 import {literatureDisplay} from "../src/domain/literature-label";
 import {randomUUID} from "node:crypto";
-import {paperCatalogSummary, paperId, paperMapSummary, type PaperDatasetEvidence, type PaperRecord} from "../src/domain/paper-record";
+import {doiIdentifier, paperCatalogSummary, paperId, paperMapSummary, paperUsageDois, type PaperDatasetEvidence, type PaperRecord} from "../src/domain/paper-record";
 import {configuredAssertionReader} from "./assertion-postgres";
 import {searchPapers, type paperCache} from "./earthnano";
 import {PaperCatalogUninitialized,type PaperCatalogStorage} from "./postgres-paper-catalog";
@@ -93,7 +93,9 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
       const record = await get(id);
       if (!record) throw new PaperCatalogError(404);
       const stored=storedDatasetMetadata(record);
-      if(record.assertionCatalogKind==="metadata-only")return {data:{dataset:stored,papers:[]},cached:true};
+      const datasetDoi=record.dsKey.startsWith("doi:")?doiIdentifier(record.dsKey):undefined;
+      const identity=datasetDoi?{datasetDoi}:{};
+      if(record.assertionCatalogKind==="metadata-only")return {data:{...identity,dataset:stored,papers:[]},cached:true};
       const reader = assertion();
       if (!reader) throw new PaperCatalogError(503,"论文原文连接暂未配置");
       const cached = evidenceCache.get(record.id);
@@ -102,7 +104,11 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
         .flatMap(row => typeof row[4] === "string" && typeof row[5] === "string" ? [{paperId:row[4],datasetId:row[5]}] : []);
       try {
         const fetched = await reader.evidence(record.dsKey,identities);
-        const data = fetched.dataset || !stored ? fetched : {...fetched,dataset:stored};
+        const paperDoi=paperUsageDois(record);
+        const data:PaperDatasetEvidence={...identity,dataset:fetched.dataset??stored,papers:fetched.papers.map(paper=>{
+          const doi=paperDoi(paper.paperId,paper.datasetId);
+          return doi?{...paper,doi}:paper;
+        })};
         signal?.throwIfAborted();
         evidenceCache.set(record.id,{time:Date.now(),data});
         if (evidenceCache.size > 128) evidenceCache.delete(evidenceCache.keys().next().value!);
