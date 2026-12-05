@@ -1,6 +1,7 @@
 import express from "express";
 import { resultIdPattern,snapshotMaxBytes,validResultSnapshot } from "../src/domain/result-snapshot";
 import { productDatabase } from "./product-database";
+import {httpRequestBudget} from "./http-request-budget";
 
 export async function resultSnapshots(){
   const database=productDatabase("RUNTIME");
@@ -8,6 +9,7 @@ export async function resultSnapshots(){
     await database.query("CREATE TABLE IF NOT EXISTS result_snapshots (id uuid PRIMARY KEY, snapshot jsonb NOT NULL)");
   }catch(error){await database.end();throw error;}
   const router=express.Router();
+  const writes=httpRequestBudget({concurrency:2,perMinute:120,perClientPerMinute:30,timeoutMs:10_000});
   router.param("id",(_req,res,next,id)=>{
     if(!resultIdPattern.test(id)){res.status(400).json({error:"结果链接编号无效。"});return;}
     next();
@@ -22,12 +24,38 @@ export async function resultSnapshots(){
       res.status(400).json({error:"结果快照的格式或范围无效。"});return;
     }
     const input=JSON.stringify(req.body);
-    const prior=await database.query("INSERT INTO result_snapshots VALUES ($1,$2::jsonb) ON CONFLICT(id) DO NOTHING",
-      [req.params.id,input]);
-    if(prior.rowCount){res.sendStatus(201);return;}
-    const row=(await database.query("SELECT snapshot=$2::jsonb AS equal FROM result_snapshots WHERE id=$1",[req.params.id,input])).rows[0];
-    if(!row?.equal){res.status(409).json({error:"该编号已属于另一份结果。"});return;}
-    res.sendStatus(200);
+    await writes(req,res,async signal=>{
+      const client=await database.connect();
+      try{
+        await client.query("BEGIN");
+        await client.query("SET LOCAL statement_timeout='4000ms'");
+        // Admission and usage are serialized across API processes. Existing IDs
+        // retain their original idempotency even when new storage is full.
+        await client.query("SELECT pg_advisory_xact_lock(7142534)");
+        signal.throwIfAborted();
+        const existing=(await client.query("SELECT snapshot=$2::jsonb AS equal FROM result_snapshots WHERE id=$1",[req.params.id,input])).rows[0];
+        if(existing){
+          await client.query("COMMIT");
+          if(!res.destroyed&&!signal.aborted){
+            if(existing.equal)res.sendStatus(200);
+            else res.status(409).json({error:"该编号已属于另一份结果。"});
+          }
+          return;
+        }
+        const usage=(await client.query<{count:string;bytes:string;requested:number}>(
+          "SELECT count(*) AS count,coalesce(sum(octet_length(snapshot::text)),0) AS bytes,octet_length($1::jsonb::text) AS requested FROM result_snapshots",[input])).rows[0];
+        if(Number(usage.count)>=10_000||Number(usage.bytes)+usage.requested>256*1024*1024){
+          await client.query("ROLLBACK");
+          if(!res.destroyed&&!signal.aborted)res.status(507).json({error:"结果快照存储已满，请联系服务管理员。"});
+          return;
+        }
+        signal.throwIfAborted();
+        await client.query("INSERT INTO result_snapshots VALUES ($1,$2::jsonb)",[req.params.id,input]);
+        await client.query("COMMIT");
+        if(!res.destroyed&&!signal.aborted)res.sendStatus(201);
+      }catch(error){await client.query("ROLLBACK").catch(()=>{});if(!signal.aborted)throw error;}
+      finally{client.release();}
+    });
   });
   return {router,close:()=>database.end()};
 }

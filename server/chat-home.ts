@@ -3,6 +3,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {mkdirSync,readFileSync,writeFileSync,renameSync,rmSync} from "node:fs";
 import path from "node:path";
 import {defaultHomeQuestions,parseHomeQuestions} from "../src/domain/chat-home";
+import {localAdministrationOnly} from "./access";
 
 export function chatHomeSettings(filename:string){
   const router=Router();
@@ -19,7 +20,7 @@ export function chatHomeSettings(filename:string){
     try{res.set("Cache-Control","no-store").json(read());}
     catch{res.status(500).json({error:"无法读取首页问题配置，请稍后重试。"});}
   });
-  router.put("/",(req,res)=>{
+  router.put("/",localAdministrationOnly,(req,res)=>{
     if(!req.is("application/json")){res.status(403).json({error:"请通过设置页面保存首页问题。"});return;}
     let questions:string[];
     try{

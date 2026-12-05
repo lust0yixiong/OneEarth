@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createServer,type Server} from "node:http";
+import {createServer as tcpServer} from "node:net";
+import {nativeProviderBridge} from "./native-executors/provider-bridge";
 import express from "express";
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {modelProfileAccessHeader,readModelProfileDraft,type ModelProfileDraft} from "../src/domain/user-model-profile";
+import {modelProfileAccessHeader,readModelProfileDraft,savedMessagesAuth,type ModelProfileDraft} from "../src/domain/user-model-profile";
 import {userModelProfiles} from "./user-model-profiles";
-import {approvedLanModelBase,configuredProviderRequest,modelConnectionPolicy,modelEndpointFromBase} from "./user-model-transport";
+import {approvedLanModelBase,configuredProviderRequest,sendProviderBody,providerProbe,modelConnectionPolicy,modelEndpointFromBase} from "./user-model-transport";
 import {acceptsRuntimeModel,createRuntimeModelCatalog,loadRuntimeModelCatalog,type RuntimeModel} from "./runtime-model-catalog";
 import {createRuntimeActionRegistry,flashRuntimeActionAdapters} from "./runtime-action-registry";
 import {userModelProfileRoutes} from "./user-model-profile-routes";
@@ -24,6 +26,8 @@ test("model service credentials and revisions are bound to the original owner an
  assert.equal(store.authorize(first.id,undefined),false);
  assert.equal(store.credentials({...draft,previousId:first.id,apiKey:undefined},owner),draft.apiKey);
  assert.equal(store.credentials({...draft,baseUrl:"https://another.example/v1",previousId:first.id,apiKey:undefined},owner),undefined);
+ assert.equal(store.credentials({...draft,baseUrl:"https://models.example/unrelated",previousId:first.id,apiKey:undefined},owner),undefined);
+ assert.equal(store.credentials({...draft,baseUrl:draft.baseUrl+"/",previousId:first.id,apiKey:undefined},owner),draft.apiKey);
  assert.throws(()=>store.credentials({...draft,previousId:first.id,apiKey:undefined},other),{code:"MODEL_PROFILE_UNKNOWN"});
  const second=store.save({...draft,modelId:"second-user-model",previousId:first.id,apiKey:undefined},owner,false);
  assert.notEqual(second.id,first.id);
@@ -135,4 +139,52 @@ test("personal LAN authorization requires the exact configured base and the sele
  assert.equal(userModelProfiles(root).get(profile.id,profile.modelId)?.allowedLocal,true);
  process.env.ONEEARTH_MODEL_LAN_BASE_URLS=http.baseUrl;
  assert.equal(userModelProfiles(root).get(profile.id,profile.modelId),undefined);
+});
+
+test("Messages auth choices are identical in the profile probe and native bridge",async t=>{
+ const seen:Array<[string|undefined,string|string[]|undefined]>=[];
+ const upstream=createServer(async(req,res)=>{
+  for await(const _ of req){}
+  seen.push([req.headers.authorization,req.headers["x-api-key"]]);
+  res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({id:"msg_fixture",role:"assistant",type:"message",stop_reason:"end_turn",content:[{type:"text",text:"ok"}]}));
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ t.after(()=>{upstream.closeAllConnections();upstream.close();});
+ const baseUrl="http://127.0.0.1:"+(upstream.address() as {port:number}).port;
+ const root=mkdtempSync(join(tmpdir(),"personal-messages-auth-"));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const store=userModelProfiles(root),owner="a".repeat(64);
+ for(const mode of [undefined,"bearer"] as const){
+  const profile=readModelProfileDraft({...draft,baseUrl,protocol:"messages",messagesAuth:mode})!;
+  const saved=store.save(profile,owner,true),model=store.get(saved.id,profile.modelId)!;
+  assert.equal(model.messagesAuth,mode??"x-api-key");
+  await providerProbe(profile,model.token,true);
+  const bridge=await nativeProviderBridge(model,root,new AbortController().signal);
+  try{
+   const res=await fetch(bridge.endpoint+"/v1/messages",{method:"POST",headers:{authorization:"Bearer "+bridge.token},body:JSON.stringify({model:model.modelId})});
+   assert.equal(res.status,200);
+  }finally{await bridge.close();}
+ }
+ assert.deepEqual(seen,[[undefined,draft.apiKey],[undefined,draft.apiKey],["Bearer "+draft.apiKey,undefined],["Bearer "+draft.apiKey,undefined]]);
+ assert.equal(savedMessagesAuth({baseUrl:"https://api.anthropic.com/v1"}),"x-api-key");
+ assert.equal(savedMessagesAuth({baseUrl:"https://gateway.example/messages"}),"bearer");
+ assert.equal(readModelProfileDraft({...draft,messagesAuth:"x-api-key"}),undefined);
+});
+test("dispatch starts only after TCP and verified TLS policy allow an HTTP body",async t=>{
+ const upstream=tcpServer(socket=>socket.once("data",()=>socket.destroy()));
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ t.after(()=>upstream.close());
+ const port=(upstream.address() as {port:number}).port;
+ const dispatch=async(url:URL,options:import("node:http").RequestOptions={})=>{
+  let entered=0;
+  await new Promise<void>((resolve,reject)=>{
+   const req=configuredProviderRequest(url,{method:"POST",signal:AbortSignal.timeout(1500),...options},true,true,()=>reject(Error("Unexpected response")));
+   req.once("error",()=>resolve());
+   sendProviderBody(req,"fixture",()=>{entered++;});
+  });
+  return entered;
+ };
+ assert.equal(await dispatch(new URL("https://127.0.0.1:"+port)),0);
+ assert.equal(await dispatch(new URL("http://localhost:"+port),{lookup:(_host,_options,callback)=>callback(Error("fixture lookup failure"),"",4)}),0);
+ assert.equal(await dispatch(new URL("http://127.0.0.1:"+port)),1);
 });

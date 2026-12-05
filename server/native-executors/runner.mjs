@@ -15,17 +15,26 @@ function journal(value){appendFileSync(join(command.directory,"native.ndjson"),J
 function save(name,value){const path=join(command.directory,name),tmp=path+".tmp";writeFileSync(tmp,JSON.stringify(value),{mode:0o600});renameSync(tmp,path);}
 async function waitFor(read,label){const until=Date.now()+command.timeoutMs;while(Date.now()<until){const value=read();if(value)return value;if(stopped)throw Error("Native executor exited before "+label);await delay(10);}throw Error("Native executor timed out at "+label);}
 async function run(){
+ const binding=JSON.parse(process.argv[2]);
+ const ownerNonce=process.argv[3].slice("--oneearth-native-owner=".length);
  command=JSON.parse((await inbox.next()).value);
+ const expectedEndpoint="http://127.0.0.1:"+binding.port+(binding.kind==="codex"?"/v1":"");
+ if(command.kind!==binding.kind||command.directory!==binding.directory||command.runDirectory!==binding.runDirectory||
+    command.binary!==binding.configured||command.endpoint!==expectedEndpoint||command.ownerNonce!==ownerNonce||
+    command.parentPid!==binding.parentPid||!Number.isSafeInteger(command.timeoutMs)||command.timeoutMs<1||command.timeoutMs>60000)
+  throw Error("Native command does not match its supervisor binding.");
+ command.binary=binding.binary;
+ let lastHeartbeat=performance.now();
  guardian=setInterval(()=>{
-  let live=false;
-  try{const lease=JSON.parse(readFileSync(join(command.directory,"lease.json"),"utf8"));live=process.ppid===command.parentPid&&lease.parentPid===command.parentPid&&lease.ownerNonce===command.ownerNonce&&Date.now()-lease.at<6000;}catch{}
-  if(!live){try{process.kill(-process.pid,"SIGKILL");}catch{process.exit(1);}}
+  if(process.ppid!==binding.parentPid||performance.now()-lastHeartbeat>6000){
+   try{process.kill(-process.pid,"SIGKILL");}catch{process.exit(1);}
+  }
  },500);
  const {kind,directory,runDirectory,binary,model,endpoint,token,tools,input,prior}=command;
  const home=join(runDirectory,"home"),tmp=join(runDirectory,"tmp"),workspace=join(runDirectory,"workspace"),config=join(runDirectory,"config");
  for(const path of [home,tmp,workspace,config])mkdirSync(path,{recursive:true,mode:0o700});
  save("manifest.json",{tools,input,originalReceipts:command.originalReceipts,requireReadback:kind==="claude"&&command.requireReceipts,timeoutMs:command.timeoutMs});
- const env={PATH:"/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",LANG:"en_US.UTF-8",HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:config,XDG_CACHE_HOME:config};
+ const env={PATH:"/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",LANG:"en_US.UTF-8",OPENSSL_CONF:"/dev/null",HOME:home,TMPDIR:tmp,XDG_CONFIG_HOME:config,XDG_CACHE_HOME:config};
  let threadId,turnId,rootTurnId,terminal,usage;
  const messages=[],nativeTools=new Map(),pending=new Map(),processed=new Set();
  let nextRpc=0,exitReason,resolveExit;
@@ -68,11 +77,11 @@ async function run(){
  const interval=setInterval(()=>{void pump().catch(error=>{pumpError=error;child?.kill("SIGKILL");});},10);
  let acknowledgeSession;
  const sessionCheckpoint=async value=>{const persisted=new Promise(resolve=>{acknowledgeSession=resolve;});emit({session:value});await persisted;};
- const acknowledgements=(async()=>{for await(const line of inbox){const ack=JSON.parse(line);if(ack.sessionAcknowledged){if(!acknowledgeSession)throw Error("Unexpected session acknowledgement.");acknowledgeSession();acknowledgeSession=undefined;continue;}if(!pending.has(ack.key))throw Error("Unexpected proposal acknowledgement.");save("response-"+ack.key+".json",ack);pending.delete(ack.key);}})();
+ const acknowledgements=(async()=>{for await(const line of inbox){const ack=JSON.parse(line);if(ack.heartbeat===ownerNonce){lastHeartbeat=performance.now();continue;}if(ack.sessionAcknowledged){if(!acknowledgeSession)throw Error("Unexpected session acknowledgement.");acknowledgeSession();acknowledgeSession=undefined;continue;}if(!pending.has(ack.key))throw Error("Unexpected proposal acknowledgement.");save("response-"+ack.key+".json",ack);pending.delete(ack.key);}})();
  void acknowledgements.catch(error=>{pumpError=error;child?.kill("SIGKILL");});
  try{
   if(kind==="codex"){
-   writeFileSync(join(config,"config.toml"),`model = ${JSON.stringify(model)}\nmodel_provider = "oneearth_runtime"\napproval_policy = "never"\nsandbox_mode = "read-only"\nweb_search = "disabled"\ncli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n[features]\nshell_tool = false\nunified_exec = false\nplugins = false\nmulti_agent = false\napps = false\n[model_providers.oneearth_runtime]\nname = "OneEarth controlled native transport"\nbase_url = ${JSON.stringify(endpoint)}\nwire_api = "responses"\nenv_key = "ONEEARTH_NATIVE_TRANSPORT_TOKEN"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\nsupports_websockets = false\n[mcp_servers.oneearth]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([mcpPath,directory])}\nstartup_timeout_sec = 10\ntool_timeout_sec = 60\nrequired = true\n`,{mode:0o600});
+   writeFileSync(join(config,"config.toml"),`model = ${JSON.stringify(model)}\nmodel_provider = "oneearth_runtime"\napproval_policy = "never"\nsandbox_mode = "read-only"\nweb_search = "disabled"\ncli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n[features]\nshell_tool = false\nunified_exec = false\nplugins = false\nmulti_agent = false\napps = false\n[model_providers.oneearth_runtime]\nname = "OneEarth controlled native transport"\nbase_url = ${JSON.stringify(endpoint)}\nwire_api = "responses"\nenv_key = "ONEEARTH_NATIVE_TRANSPORT_TOKEN"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\nsupports_websockets = false\n[mcp_servers.oneearth]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify(["--openssl-config=/dev/null",mcpPath,directory])}\nstartup_timeout_sec = 10\ntool_timeout_sec = 60\nrequired = true\n`,{mode:0o600});
    launch(["app-server","--listen","stdio://","--strict-config"],{CODEX_HOME:config,ONEEARTH_NATIVE_TRANSPORT_TOKEN:token});
    await rpc("initialize",{clientInfo:{name:"oneearth_runtime",title:"OneEarth runtime native adapter",version:"1"},capabilities:{experimentalApi:true,requestAttestation:false,explicitGatewayOauth:true}});send({method:"initialized"});
    const bindings={model,modelProvider:"oneearth_runtime",cwd:workspace,approvalPolicy:"never",sandbox:"read-only"};
@@ -97,9 +106,9 @@ async function run(){
   }else{
    threadId=prior?.sessionId??randomUUID();turnId=randomUUID();rootTurnId=prior?.rootTurnId??turnId;
    await sessionCheckpoint({sessionId:threadId,...(prior?{parentTurnId:prior.turnId,rootTurnId}:{})});
-   const configJSON=JSON.stringify({mcpServers:{oneearth:{command:process.execPath,args:[mcpPath,directory]}}});
+   const configJSON=JSON.stringify({mcpServers:{oneearth:{command:process.execPath,args:["--openssl-config=/dev/null",mcpPath,directory]}}});
    const args=["--bare","--print","--verbose","--input-format","stream-json","--output-format","stream-json","--replay-user-messages","--model",model,"--system-prompt",command.instructions,"--setting-sources","","--settings","{}","--strict-mcp-config","--mcp-config",configJSON,"--tools","","--permission-mode","dontAsk","--allowedTools",...tools.map(t=>"mcp__oneearth__"+t.name),prior?"--resume":"--session-id",threadId];
-   launch(args,{CLAUDE_CONFIG_DIR:config,ANTHROPIC_BASE_URL:endpoint,ANTHROPIC_API_KEY:token,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1",DISABLE_TELEMETRY:"1",DISABLE_ERROR_REPORTING:"1",DISABLE_AUTOUPDATER:"1"});
+   launch(args,{CLAUDE_CODE_TMPDIR:tmp,CLAUDE_CONFIG_DIR:config,ANTHROPIC_BASE_URL:endpoint,ANTHROPIC_API_KEY:token,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1",DISABLE_TELEMETRY:"1",DISABLE_ERROR_REPORTING:"1",DISABLE_AUTOUPDATER:"1"});
    const text=command.humanContinuation?JSON.stringify({oneearthHumanContinuation:input}):prior?JSON.stringify({oneearthContinuation:{phase:input.phase,callId:command.callId},instruction:"Call read_runtime_receipts to obtain the complete original receipts and authorized context, then decide."}):JSON.stringify(input);
    send({type:"user",message:{role:"user",content:[{type:"text",text}]},session_id:threadId,parent_tool_use_id:null,uuid:turnId});child.stdin.end();
    const result=await waitFor(()=>get(p=>p.type==="result"),"Claude terminal result");const code=await exit;

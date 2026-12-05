@@ -129,10 +129,13 @@ test("registry phases keep full current receipts, read exact old facts locally, 
  const stopped=await start("budget-stop"),stoppedResult=await drain();
  assert.equal(stoppedResult.code,"MODEL_BUDGET_EXCEEDED");assert.equal((await tasks.get(stopped.id))?.status,"failed");assert.equal(stoppedResult.executionStop.phaseOutcome,"unknown");assert.equal(stoppedResult.result.workspaceDiscoveries.length,1);assert.equal((await tasks.operations.listForRun(stopped.id)).length,1);
  const stoppedCall=(await db.query("SELECT state,error,decision,metadata FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[stopped.id])).rows[0];assert.equal(stoppedCall.state,"stopped");assert.equal(stoppedCall.decision,null);assert.equal(stoppedCall.metadata.executionStop.forwardedRequests,1);
+ // Simulate a native checkpoint committed by a previous API before its worker handoff.
+ const lostHandoff=t.mock.method(tasks.chat,"promote",async()=>false);
  const gap=await start("checkpoint"),before=dispatches;assert.equal((await tasks.operations.listForRun(gap.id)).length,0);
- await restartApi();
+ lostHandoff.mock.restore();await restartApi();
  assert.equal(dispatches,before);assert.ok(recoveries>0);assert.equal((await tasks.operations.listForRun(gap.id)).length,1);assert.equal((await db.query("SELECT ready FROM runtime_action_calls WHERE session_id=$1",[gap.id])).rows[0].ready,true);
  await tasks.finish(gap.id,"cancelled",{error:"fixture done",code:"cancelled"});
- const stoppedGap=await start("stop-checkpoint"),beforeStopRecovery=dispatches;await restartApi();
+ const lostStopHandoff=t.mock.method(tasks.chat,"promote",async()=>false);
+ const stoppedGap=await start("stop-checkpoint"),beforeStopRecovery=dispatches;lostStopHandoff.mock.restore();await restartApi();
  assert.equal(dispatches,beforeStopRecovery);assert.equal((await tasks.get(stoppedGap.id))?.status,"failed");assert.equal((await db.query("SELECT error->>'code' code FROM runtime_action_calls WHERE session_id=$1",[stoppedGap.id])).rows[0].code,"MODEL_BUDGET_EXCEEDED");assert.equal((await tasks.operations.listForRun(stoppedGap.id)).length,0);
 });

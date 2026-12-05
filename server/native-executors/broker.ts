@@ -4,7 +4,7 @@ import {PassThrough} from "node:stream";
 import {spawnNativeRunner,stopVerifiedNativeRunner} from "./spawn-runner.mjs";
 import type {NativeProcessIdentity} from "./checkpoint";
 
-type RunnerRequest={directory:string;port:number;ownerNonce:string};
+type RunnerRequest={kind:"codex"|"claude";directory:string;port:number;ownerNonce:string};
 type Exit={code:number|null;signal:NodeJS.Signals|null};
 type Runner={
  pid:number|undefined;parentPid:number;identity?:string;stdout:NodeJS.ReadableStream;stderr:NodeJS.ReadableStream;
@@ -15,7 +15,7 @@ export async function openNativeRunner(request:RunnerRequest,signal:AbortSignal)
  signal.throwIfAborted();
  const path=process.env.ONEEARTH_NATIVE_BROKER_SOCKET,key=process.env.ONEEARTH_NATIVE_BROKER_KEY;
  if(!path&&!key&&process.env.ONEEARTH_NATIVE_BROKER_REQUIRED!=="true"){
-  const child=spawnNativeRunner(request);
+  const child=spawnNativeRunner(request,process.env.ONEEARTH_NATIVE_STATE_DIR);
   child.stdin.on("error",()=>{});
   const exit=new Promise<Exit>(resolve=>{
    child.once("error",()=>resolve({code:null,signal:null}));

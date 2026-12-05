@@ -1,0 +1,16 @@
+{"choice":"original","actualTaskStable":"559d297e-a26c-465c-9a4c-b19ccacfce02","originalQuestionUnchanged":true,"decisionFromArchive":true,"invalidZeroModel":true,"delegationRequests":2,"oneParentClaim":true}
+✔ native QuestionCheck keeps original three-way approval: original (1297.291834ms)
+{"choice":"proposed","actualTaskStable":"a252ad5f-88f5-42f1-b3e3-2c75d2b94950","originalQuestionUnchanged":true,"decisionFromArchive":true,"invalidZeroModel":true,"delegationRequests":2,"oneParentClaim":true}
+✔ native QuestionCheck keeps original three-way approval: proposed (1514.265958ms)
+{"choice":"edited","actualTaskStable":"35ac9ff9-ed60-4233-a7ee-ba202b0039f9","originalQuestionUnchanged":true,"decisionFromArchive":true,"invalidZeroModel":true,"delegationRequests":2,"oneParentClaim":true}
+✔ native QuestionCheck keeps original three-way approval: edited (1406.419791ms)
+✔ a persisted runtime-origin QuestionCheck starts one new delegation with the selected goal and no provider approval mirror (1088.00025ms)
+✔ explicit native abandonment of QuestionCheck consumes only the question and preserves its original archive (705.759875ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6477.705375

@@ -5,15 +5,10 @@ import {worldLightning} from "./world-lightning";
 import {lightning} from "./lightning";
 
 import {administrativeOrientation} from "./admin-orientation";
-import { createModelService, deepSeekKey, runtimeModelCredentialIssue } from "./model-service";
+import { deepSeekKey } from "./model-service";
 import { mkdirSync } from "node:fs";
 import { accessGuard, ipv4LoopbackOnly, workbenchLan } from "./access";
 import { staticAssets } from "./static-assets";
-import { listModels } from "./model-list";
-import { randomUUID } from "node:crypto";
-import { runExecutor } from "./executor";
-import { modelExecutionContext } from "./model-execution-context";
-import { validChatModel } from "../src/domain/chat-model";
 import {chatHomeSettings} from "./chat-home";
 import {sourcePreview} from "./source-preview";
 import { simulationGrid } from "./simulation-grid";
@@ -30,13 +25,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { decodeWind, installWindData } from "../src/domain/wind";
 import { cases } from "../src/domain/catalog";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-if (existsSync(path.join(root, ".env")))
+if (!process.env.ONEEARTH_ROLE && existsSync(path.join(root, ".env")))
   process.loadEnvFile(path.join(root, ".env"));
 const distDir=process.env.ONEEARTH_DIST_DIR || path.join(root,"dist");
 const stateDir=process.env.ONEEARTH_STATE_DIR||path.join(root,".local");
 const dataDir =
   process.env.ONEEARTH_DATA_DIR ||
-  path.resolve(root, "../产品设计/prototype/oneearth-data-globe/dist");
+  path.join(root, ".local", "globe-data");
 const windFile = path.join(root, "public/visualizations/gfs/wind.bin");
 if (existsSync(windFile)) {
   const bytes = readFileSync(windFile);
@@ -58,8 +53,12 @@ const runtime = await createRuntimeApi(stateDir).catch(async error => {
   await vite?.close();
   throw error;
 });
-const modelSettings = createModelService();
 app.disable("x-powered-by");
+app.use((_req,res,next)=>{
+  res.set({"X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",
+    "X-Frame-Options":"DENY","Content-Security-Policy":"frame-ancestors 'none'"});
+  next();
+});
 app.all(webToolPath, ipv4LoopbackOnly, accessGuard(), runtime.internal);
 app.use("/internal", (_req,res)=>res.status(404).json({error:"未找到对应接口。"}));
 app.use(accessGuard(process.env.ONEEARTH_ALLOWED_HOSTS,lan));
@@ -98,47 +97,10 @@ app.use("/api/models",(req,res,next)=>{
   }
   next();
 });
-app.post("/api/models/service/:action",async(req,res)=>{
-  const {config,key}=req.body || {};
-  if (!validChatModel(config) || !config.provider || config.provider==="native") {res.status(400).json({error:"请核对模型服务地址。"});return;}
-  if(req.params.action==="key" && typeof key==="string" && key.trim() && key.length<8192 && !/[\r\n]/.test(key)){
-    modelSettings.setServiceKey(config,key.trim());res.json({ok:true});return;
-  }
-  if(req.params.action==="status"){
-    const error=runtimeModelCredentialIssue(config);
-    res.set("Cache-Control","no-store").json({ready:!error,...(error?{error}:{})});
-    return;
-  }
-  if(req.params.action!=="list"){res.status(400).json({error:"无效的服务设置。"});return;}
-  try {res.set("Cache-Control","no-store").json({models:await modelSettings.serviceModels(config)});}
-  catch(err){res.status(502).json({error:err instanceof Error?err.message:"无法读取模型清单。"});}
-});
 app.get("/api/models/deepseek/tools", (_req,res) => res.set("Cache-Control","no-store").json({
   configured:!!deepSeekKey()?.trim(),
   defaults:{search:process.env.ONEEARTH_DEEPSEEK_SEARCH==="true",fetch:process.env.ONEEARTH_DEEPSEEK_FETCH==="true"},
 }));
-app.get("/api/models/:executor",async(req,res)=>{
-  const executor=req.params.executor;
-  if(executor!=="codex" && executor!=="claude"){res.status(400).json({error:"未知执行器。"});return;}
-  try {res.set("Cache-Control","no-store").json({models:await listModels(executor)});}
-  catch(err){res.status(502).json({error:err instanceof Error?err.message:"无法读取模型列表。"});}
-});
-app.post("/api/models/test",async(req,res)=>{
-  const config=req.body;
-  if(!validChatModel(config)||(config.provider&&config.provider!=="native"&&!config.model)){res.status(400).json({error:"模型配置无效。"});return;}
-  const credentialIssue=runtimeModelCredentialIssue(config);
-  if(credentialIssue){res.status(409).json({error:credentialIssue});return;}
-  const controller=new AbortController();
-  res.once("close",()=>{if(!res.writableEnded)controller.abort();});
-  try {
-    const token="OneEarth-"+randomUUID().slice(0,8);
-    const start=Date.now();
-    const reply=await modelExecutionContext.run({role:"foreground"},()=>runExecutor(
-      config,"Reply with exactly this text: "+token,controller.signal));
-    if(!reply.includes(token))throw Error("执行器已响应，但回复未通过连接校验。");
-    res.json({elapsedMs:Date.now()-start});
-  } catch(err){if(!controller.signal.aborted)res.status(502).json({error:err instanceof Error?err.message:"连接失败。"});}
-});
 app.use("/grid-data", express.static(path.join(dataDir, "grid-data")));
 app.use("/s2-data", express.static(path.join(dataDir, "s2-data")));
 app.use(["/grid-data", "/s2-data"], (_req, res) =>

@@ -72,7 +72,7 @@ test("synthetic historical phase-1 planning recovery rederives original range/qu
   await tasks.chat.acquire((runId,input)=>loop.recoverPlanning(runId,input));
   const status=await tasks.chat.get(id),ops=await tasks.operations.listForRun(id),saved=(await db.query("SELECT ready,decision FROM runtime_action_calls WHERE session_id=$1 AND phase=1",[id])).rows[0];
   assert.deepEqual((await db.query("SELECT binding,context FROM runtime_action_sessions WHERE session_id=$1",[id])).rows[0],{binding:JSON.parse(JSON.stringify(binding)),context:JSON.parse(JSON.stringify(context))});
-  if(mode==="unknown"){assert.equal(status?.status,"running");assert.equal(ops.length,1);assert.equal(saved.decision,null);}
+  if(mode==="unknown"){assert.equal(status?.status,"queued");assert.equal(typeof (await tasks.step!(id))?.executorWaitStarted,"number");assert.equal(ops.length,1);assert.equal(saved.decision,null);}
   else if(mode==="wrong-input"){assert.equal((await tasks.chat.terminal(id))?.code,"EXECUTOR_RESUME_BINDING_INVALID");assert.equal(ops.length,1);}
   else{assert.equal(status?.status,"queued");assert.equal((await db.query("SELECT status FROM runtime_chat_messages WHERE id=$1",[id])).rows[0].status,"handed_off");assert.equal(ops.length,2);assert.equal(saved.ready,true);assert.deepEqual(saved.decision,decision);const target=ops.find(op=>op.input.executorCycle===1)!;assert.equal((await tasks.operations.readStep(target.operationId,target.currentStepId!))?.kind,"human");}
   await tasks.finish(id,"cancelled",{error:"synthetic fixture complete",code:"cancelled"});

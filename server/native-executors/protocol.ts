@@ -39,7 +39,7 @@ export function nativeTools(binding:ExecutorBinding,context:RuntimeActionContext
    "Propose a public research materials search. The discovery service plans which permitted catalogue, literature and web channels to use. The runtime grants tools, then returns the actual receipts.":descriptions[capability];
   tools.push({name:capability,description,inputSchema:{type:"object",properties,required,additionalProperties:false},annotations:{readOnlyHint:["find_materials","query_catalogue"].includes(capability),destructiveHint:false,idempotentHint:false,openWorldHint:capability==="find_materials"}});
  }
- tools.push({name:"clarify",description:"Ask the original user a concrete question. This does not confirm or execute any operation.",inputSchema:{type:"object",properties:{message:{type:"string",minLength:1,maxLength:1200},options:{type:"array",items:{type:"string"},minItems:2,maxItems:8}},required:["message","options"],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false}});
+ tools.push({name:"clarify",description:"Ask the original user a concrete question. This does not confirm or execute any operation.",inputSchema:{type:"object",properties:{message:{type:"string",minLength:1,maxLength:500},options:{type:"array",items:{type:"string",minLength:1,maxLength:100},minItems:2,maxItems:4}},required:["message","options"],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false}});
  if(readback)tools.unshift({name:"read_runtime_receipts",description:"Read the full current original operation receipts and authorized continuation context before deciding the next action or answer.",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
  if(originalPhases.length)tools.push({name:"read_original_receipts",description:"Read complete already authorized original receipts referenced by a verified earlier phase summary. This does not start or repeat an operation.",inputSchema:{type:"object",properties:{phase:{type:"integer",enum:originalPhases},operationIds:{type:"array",items:{type:"string"},minItems:1}},required:["phase"],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
  return tools;
@@ -47,8 +47,15 @@ export function nativeTools(binding:ExecutorBinding,context:RuntimeActionContext
 export function nativeProposalDecision(proposal:Pick<NativeProposal,"toolName"|"arguments">,tools:NativeTool[]):RuntimeActionDecision{
  const tool=tools.find(t=>t.name===proposal.toolName);if(!tool||proposal.toolName==="read_runtime_receipts")throw Error("Native tool is not granted in this phase.");
  const args=proposal.arguments;if(!args||typeof args!=="object"||Array.isArray(args))throw Error("Invalid native tool arguments.");
- if(proposal.toolName==="clarify")return readRuntimeActionDecision(JSON.stringify({kind:"clarify",...args}));
- const a=args as Record<string,unknown>,allowed=proposal.toolName==="find_materials"?["query","completion","cancelScope"]:["targetRef"];
+ const a=args as Record<string,unknown>;
+ if(proposal.toolName==="clarify"){
+  if(Object.keys(a).some(key=>key!=="message"&&key!=="options")||
+   typeof a.message!=="string"||!a.message.trim()||a.message.length>500||
+   !Array.isArray(a.options)||a.options.length<2||a.options.length>4||
+   a.options.some(option=>typeof option!=="string"||!option.trim()))throw Error("Invalid native clarification.");
+  return readRuntimeActionDecision(JSON.stringify({kind:"clarify",message:a.message,options:a.options}));
+ }
+ const allowed=proposal.toolName==="find_materials"?["query","completion","cancelScope"]:["targetRef"];
  if(Object.keys(a).some(k=>!allowed.includes(k)))throw Error("Invalid native proposal fields.");
  const action=readRuntimeActionProposal({capability:proposal.toolName,...(proposal.toolName==="find_materials"?{query:a.query}:{targetRef:a.targetRef})});
  if(!action||action.capability==="set_map_control"||action.capability==="workspace_collection"||action.capability==="research_web")throw Error("Invalid native action proposal.");
@@ -59,7 +66,11 @@ export function nativeRecordedDecision(proposals:Array<Pick<NativeProposal,"tool
  if(proposals.length){
   const decisions=proposals.map(p=>nativeProposalDecision(p,tools));
   if(decisions.some(d=>d.kind==="clarify")){if(decisions.length!==1||decisions[0].kind!=="clarify")throw Error("Native clarification cannot be combined with operations.");return decisions[0];}
-  return {kind:"operations",operations:decisions.flatMap(d=>d.kind==="operations"?d.operations:[])};
+  const operations=decisions.flatMap(decision=>{
+   if(decision.kind!=="operations"||!decision.operations.length)throw Error("Native proposal did not produce an operation.");
+   return decision.operations;
+  });
+  return {kind:"operations",operations};
  }
  if(!text.trim())throw Error("Native executor returned no final answer.");
  const decision=text.trim().startsWith("{")?readRuntimeActionDecision(text):readRuntimeActionDecision(JSON.stringify({kind:"answer",message:text}));

@@ -62,7 +62,7 @@ app.use(express.json({limit:"384kb"}));
 app.use("/api/paper-records",paperCatalogRoutes(catalog));
 app.get("/api/health", (_req, res) => res.json({status:"ok", service:"discovery"}));
 app.post("/v1/discoveries", (_req,res,next) => {
-  if (configuration.kind === "invalid") {res.status(503).json({error:configuration.issue});return;}
+  if (configuration.kind !== "configured") {res.status(503).json({error:configuration.issue});return;}
   next();
 });
 taskRoutes(app, "/v1/discoveries", discoveryLegacyStore(store,delegations,configuration,prepare), prepare.legacy);

@@ -1,7 +1,7 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from "node:crypto";
-import {closeSync,constants,fstatSync,linkSync,mkdirSync,openSync,readFileSync,unlinkSync,writeFileSync} from "node:fs";
+import {closeSync,constants,fstatSync,linkSync,lstatSync,mkdirSync,openSync,readFileSync,unlinkSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {type ModelProfileDraft,type SavedModelProfile,userModelServiceId} from "../src/domain/user-model-profile";
+import {savedMessagesAuth,type ModelProfileDraft,type SavedModelProfile,userModelServiceId} from "../src/domain/user-model-profile";
 import type {RuntimeModel} from "./runtime-model-catalog";
 import {AgUiInputError} from "./ag-ui-input";
 import {approvedLanModelBase} from "./user-model-transport";
@@ -20,19 +20,25 @@ function privateFile(file:string):Buffer {
 }
 export function userModelProfiles(stateDir:string){
  const root=join(stateDir,"user-model-profiles"),secret=join(root,"key");
+ function checkDirectory(){
+  const stat=lstatSync(root);
+  if(!stat.isDirectory()||stat.uid!==process.getuid?.()||stat.mode&0o077)throw Error("Invalid model profile directory.");
+ }
  function vaultKey(create=false){
   if(create){
    mkdirSync(root,{recursive:true,mode:0o700});
+   checkDirectory();
    const tmp=join(root,randomBytes(16).toString("hex")+".tmp");
    writeFileSync(tmp,randomBytes(32),{mode:0o600,flag:"wx"});
    try{linkSync(tmp,secret);}catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
    finally{unlinkSync(tmp);}
   }
+  checkDirectory();
   return privateFile(secret);
  }
  function read(id:string):Record|undefined {
   if(!userModelServiceId(id))return;
-  try{return JSON.parse(privateFile(join(root,id+".json")).toString());}
+  try{checkDirectory();return JSON.parse(privateFile(join(root,id+".json")).toString());}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return;throw e;}
  }
  function decrypt(row:Record){
@@ -47,12 +53,12 @@ export function userModelProfiles(stateDir:string){
   const prev=draft.previousId?read(draft.previousId):undefined;
   if(draft.previousId&&(!prev||prev.owner!==ownerHash(owner)))throw new AgUiInputError("无法读取该模型服务配置。",404,"MODEL_PROFILE_UNKNOWN");
   return draft.apiKey??(prev&&prev.view.protocol===draft.protocol&&
-   new URL(prev.view.baseUrl).origin===new URL(draft.baseUrl).origin?decrypt(prev):undefined);
+   new URL(prev.view.baseUrl).href.replace(/\/+$/u,"")===new URL(draft.baseUrl).href.replace(/\/+$/u,"")?decrypt(prev):undefined);
  }
  function save(draft:ModelProfileDraft,owner:string,allowedLocal:boolean):SavedModelProfile {
   const token=credentials(draft,owner),key=vaultKey(true),id="user-"+randomBytes(16).toString("hex");
   const {label,baseUrl,modelId,protocol,lanAccess}=draft;
-  const view={id,label,baseUrl,modelId,protocol,hasKey:!!token,...(lanAccess?{lanAccess}:{})};
+  const view={id,label,baseUrl,modelId,protocol,hasKey:!!token,...(protocol==="messages"?{messagesAuth:draft.messagesAuth??"x-api-key"}:{}),...(lanAccess?{lanAccess}:{})};
   let encrypted:string|undefined;
   if(token){
    const iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,iv);
@@ -70,6 +76,7 @@ export function userModelProfiles(stateDir:string){
   if(row.view.lanAccess&&!approvedLanModelBase(row.view))return;
   const {baseUrl,protocol,label}=row.view,token=decrypt(row);
   return {modelId,modelServiceId:id,serviceLabel:label,endpoint:baseUrl,protocol,credentialEnv:"",
+   ...(protocol==="messages"?{messagesAuth:savedMessagesAuth(row.view)}:{}),
    personal:true,allowedLocal:row.allowedLocal,token,anonymous:!token,revision:id,
    capabilities:protocol==="responses"?["tool-calling","structured-text"]:["tool-calling"]};
  }

@@ -184,7 +184,7 @@
 
 运行时在发出委托前建立能力记录，通过委托的内部字段 `runtimeWebToolGrant` 传递本轮临时凭据。收到有效 A2A 受理后绑定实际 Task。补查及确认续行使用本次消息自己的授权。凭据不进入规划输入、公开任务事件或研究引用。
 
-工具入口与工作台共用端口，常驻地址为 `127.0.0.1:5474` 上的 `POST /internal/discovery-web-tool/v1`。局域网或浏览器请求该路径返回 404。发现服务使用 `Authorization: Bearer <runtimeWebToolGrant>`，发送 JSON `{taskId,messageId,callId,operation}`。例如一笔关键词查找的 `operation` 是 `{"kind":"search","provider":"Bing","query":"NASA IMERG Final Run"}`。取回正文时，`operation` 使用 `kind:"fetch"`，带提供方、所选 `url` 和来源标识 `hit`。原生搜索使用 `kind:"native-search"` 和 `queries`，仅凭运行时已授权的原生执行器配置运行。
+工具入口与工作台共用端口，常驻地址为 `127.0.0.1:5474` 上的 `POST /internal/discovery-web-tool/v1`。局域网或浏览器请求该路径返回 404。发现服务使用 `Authorization: Bearer <runtimeWebToolGrant>`，发送 JSON `{taskId,messageId,callId,operation}`。例如一笔关键词查找的 `operation` 是 `{"kind":"search","provider":"Bing","query":"NASA IMERG Final Run"}`。取回正文时，`operation` 使用 `kind:"fetch"`，带提供方、所选 `url` 和来源标识 `hit`。历史原生搜索保留 `kind:"native-search"` 和 `queries` 的回执识别；该能力尚未接入受控原生适配器，返回 `WEB_NATIVE_UNAVAILABLE`。Bing、DuckDuckGo、DataCite、DeepSeek Search 及 Fetch 继续通过运行时获准工具执行。
 
 运行时先检查授权仍有效、父研究仍在运行，再按相同授权和原 `callId`、原输入读回结果。排队和回执由运行时 API 自己的执行队列管理。发现服务在 202、425 或部分网络中断时，使用同一授权和逐字相同的请求重试。已保存的调用复用原回执。执行中断且结果未知时，恢复同一调用可在授权有效期间读回失败回执，避免重复调用上游。
 
@@ -365,9 +365,9 @@ Mac mini 隔离候选 `287b8dd` 接受显式能力输入 `POST /api/tasks` 的 `
 
 ## 部署与兼容
 
-发现进程单独读取并校验 `ONEEARTH_DISCOVERY_CHAT_MODEL`，启动器只向发现角色传递此选择。已有授权的原生执行器模型或 DeepSeek 模型可以按部署配置启用，部署使用自己的凭据来源。缺少有效配置时，新的开放发现委托返回 `UNAVAILABLE`。已保存任务、确定性论文查询及可用来源的精确补读继续各走原路径。运行时模型和执行器仍取其原有授权配置。参见[部署与恢复手册](部署与恢复.md)。
+发现进程单独读取并校验 `ONEEARTH_DISCOVERY_CHAT_MODEL`，启动器只向发现角色传递此选择。当前开放发现模型使用部署端 DeepSeek Flash API 配置，部署使用自己的凭据来源。旧原生 CLI 模型配置返回不可用，待完成发现侧受控适配器后再开放。缺少有效配置时，新的开放发现委托返回 `UNAVAILABLE`。已保存任务、确定性论文查询及可用来源的精确补读继续各走原路径。运行时模型和执行器仍取其原有授权配置。参见[部署与恢复手册](部署与恢复.md)。
 
-旧调用方可以继续使用 `/v1/discoveries` 的 HTTP+NDJSON 接口及发现端旧纸本路由。发现服务配置了有效的本地模型时，v1 使用该模型。未设置独立模型时，v1 沿用其请求中的合法配置，新 A2A 开放发现返回 503。连接只提供旧接口的发现服务时，`ONEEARTH_DISCOVERY_PROTOCOL=v1` 仅用于开放发现。公开网络工具需要实际运行时委托授权，缺少授权或工具通道不可用时保留渠道失败与已得材料。当前论文查询和精确补读需要提供对应 A2A 操作的发现服务。研究记录保持原本的任务 ID 和引用。
+旧调用方可以继续使用 `/v1/discoveries` 的 HTTP+NDJSON 接口及发现端旧纸本路由。发现服务配置了有效模型时，v1 使用该模型。缺少配置或配置无效时，新的 v1 POST 返回 503，新的 A2A 开放发现返回 `UNAVAILABLE`；请求方不能提供模型配置代替部署授权。已保存任务读取和已核原身份的续行仍按持久事实处理，旧 CLI 调用无法安全执行时保存明确的失败回执。连接只提供旧接口的发现服务时，`ONEEARTH_DISCOVERY_PROTOCOL=v1` 仅用于开放发现。公开网络工具需要实际运行时委托授权，缺少授权或工具通道不可用时保留渠道失败与已得材料。当前论文查询和精确补读需要提供对应 A2A 操作的发现服务。研究记录保持原本的任务 ID 和引用。
 
 A2A Task 的受理关系、消息去重和作业映射随发现 PostgreSQL 库保存，由停写产品备份包含。内部计划由发现服务产生，归档产物沿用的结果结构仍包含历史计划字段。
 

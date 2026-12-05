@@ -20,13 +20,17 @@ import {projectAgUiOperationResearchProgress} from "./ag-ui-run-progress";
 import {readResearchFocus} from "../src/domain/research-region";
 import {readResearchProgressFact} from "./research-progress";
 import {runtimeModelBudgetSchema} from "./runtime-model-budget";
-import {runtimeActionCheckpointKind} from "./runtime-action-session";
+import {executorWaitEvent,runtimeActionCheckpointKind} from "./runtime-action-session";
 
 import {workspaceDiscoveryStepKind} from "./runtime-step";
 
 type StoreTask=Task&{task_type?:"run"|"operation"};
 function isRuntimeActionDiscoveryWait(checkpoint?:Payload|null){
   return checkpoint?.kind===runtimeActionCheckpointKind&&checkpoint.waitingOnDiscovery===true;
+}
+
+function isRuntimeActionWait(checkpoint?:Payload|null){
+  return isRuntimeActionDiscoveryWait(checkpoint)||checkpoint?.kind===runtimeActionCheckpointKind&&typeof checkpoint.executorWaitStarted==="number";
 }
 
 export function postgresTaskStore(namespace:"runtime"):Promise<TaskStore & {chat:PostgresChatMessages;cataloguePresentation:CataloguePresentationStore;workspaceEffects:WorkspaceEffectsStore;operations:RuntimeOperationsStore}>;
@@ -147,7 +151,8 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         return current?row(current):existing;
       }
     }
-    const waiting=options?.workspaceEffectExpires!==undefined;
+    const executorWaiting=options?.handoff&&checkpoint?.kind===runtimeActionCheckpointKind&&typeof checkpoint.executorWaitStarted==="number";
+    const waiting=options?.workspaceEffectExpires!==undefined||executorWaiting;
     const inserted=await db.query<Task>(`INSERT INTO ${tasks}(id,body,fingerprint,status,created,updated)
       VALUES ($1,$2,$3,$6,$4,$5) ON CONFLICT(id) DO NOTHING RETURNING *`,[id,raw,hash,options?.created??now,now,waiting?"running":"queued"]);
     if(!inserted.rowCount){
@@ -167,7 +172,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     }
     if(waiting){
       await db.query("UPDATE runtime_tasks SET recovered_fence=lease_fence WHERE id=$1",[id]);
-      await write(db,id,{runtimePhase:{phase:"waiting-workspace"},chatPhase:"research"},now);
+      await write(db,id,{...(executorWaiting?executorWaitEvent:{runtimePhase:{phase:"waiting-workspace"}}),chatPhase:"research"},now);
     }else await write(db,id,{queued:true,queuedAt:now,runtimePhase:{phase:"queued"},...(options?.handoff?{chatPhase:"research"}:{})},now);
     return row(inserted.rows[0]);
   }
@@ -301,7 +306,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
           body=operation.body;
         }
         const step=namespace==="runtime"?(await db.query<{checkpoint:Payload}>("UPDATE runtime_steps SET wake_at=NULL WHERE id=$1 RETURNING checkpoint",[selected.id])).rows[0]:undefined;
-        if(selected.task_type!=="operation"&&(selected.status==="queued"||!isRuntimeActionDiscoveryWait(step?.checkpoint))){
+        if(selected.task_type!=="operation"&&(selected.status==="queued"||!isRuntimeActionWait(step?.checkpoint))){
           await write(db,selected.id,{...(selected.status==="queued"?{started:true,startedAt:now}:{}),runtimePhase:{phase:selected.status==="queued"?"executing":"resuming"}},now);
         }
         return {id:selected.id,body,...(step?{checkpoint:step.checkpoint}:{}),...(lease?{lease}:{})};
@@ -413,7 +418,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
               await db.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL,recovered_fence=lease_fence WHERE id=$1",[item.id]);
               await db.query("UPDATE runtime_steps SET wake_at=LEAST(coalesce(wake_at,$2),$2) WHERE id=$1",[item.id,Date.now()]);
               if(item.task_type!=="operation")await write(db,item.id,{stepRecovered:true,
-                ...(!isRuntimeActionDiscoveryWait(item.checkpoint)?{runtimePhase:{phase:"resuming"}}:{})});
+                ...(!isRuntimeActionWait(item.checkpoint)?{runtimePhase:{phase:"resuming"}}:{})});
             }else{
               const now=Date.now(),payload={error:"后台进程中断，原执行结果不确定；未重复启动。",code:"worker_interrupted",runtimePhase:{phase:"failed"}};
               await db.query("UPDATE runtime_tasks SET status='failed',updated=$2,lease_owner=NULL,lease_until=NULL WHERE id=$1",[item.id,now]);

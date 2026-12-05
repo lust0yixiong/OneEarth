@@ -7,7 +7,7 @@ import {providerCliInstructions,projectProviderRequest} from "./provider-cli-req
 import {modelSafeText,assertModelContextSafe} from "./model-context-safety";
 import {ExecutorFailure,type ExecutorFailureKind} from "./executor-failure";
 import {modelUsage,type ModelHttpDelivery,type ModelResponsesTerminalOutcome,type ReserveModelRequest,type ModelUsage} from "./runtime-model-budget";
-import {configuredProviderRequest} from "./user-model-transport";
+import {configuredProviderRequest,sendProviderBody} from "./user-model-transport";
 import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import type {ChatModel} from "../src/domain/chat-model";
 
@@ -149,11 +149,15 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
   const personal=options.model?.personal;
   if(!personal)enterTransport();
   const request=personal
-   ?configuredProviderRequest(endpoint,requestOptions,true,!!options.model?.allowedLocal,receive,enterTransport)
+   ?configuredProviderRequest(endpoint,requestOptions,true,!!options.model?.allowedLocal,receive)
    :transport(requestOptions,receive);
   request.on("error",()=>reject(fail(deadline.aborted?(signal.aborted?"aborted":"timeout"):"network")));
-  request.end(wire);
- });}finally{
+  if(personal)sendProviderBody(request,wire,enterTransport);
+  else request.end(wire);
+ });}catch(error){
+  if(options.model?.personal&&delivery.state==="not-sent")throw new ModelRequestNotSent("preparation","configured-provider-before-send");
+  throw error;
+ }finally{
   observer.close();
   await recordDelivery(delivery,usage);
  }

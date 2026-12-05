@@ -21,6 +21,25 @@ test("local safety, configuration and budget refusals prove zero transport entry
  await assert.rejects(runFlashApi('safe fixed text','CONTROLLED_KEY',new AbortController().signal,{transport,reserveRequest:async()=>{reservations++;throw Error("local budget rejected");}}),e=>e instanceof ModelRequestNotSent&&e.reason==="budget");
  assert.equal(reservations,1);assert.equal(transports,0);
 });
+test("the product executor rejects the old PATH CLI path before any process or model dispatch",async()=>{
+ let transports=0;
+ const run=createModelExecutor(undefined,(()=>{transports++;throw Error("must not dispatch");}) as typeof https.request);
+ for(const executor of ["codex","claude"] as const)
+  await assert.rejects(run({executor,model:executor==="codex"?"gpt-6-luna":"claude-sonnet-4-6"},"fixed local test",AbortSignal.timeout(1000)),
+   error=>error instanceof ModelRequestNotSent&&error.stage==="legacy-cli-path-disabled");
+ assert.equal(transports,0);
+});
+test("missing official API credentials are locally unsent in either product role",async()=>{
+ const previous=process.env.DEEPSEEK_API_KEY;delete process.env.DEEPSEEK_API_KEY;
+ const tasks=openTaskStore(":memory:");let transports=0;
+ const run=createModelExecutor(undefined,(()=>{transports++;throw Error("must not dispatch");}) as typeof https.request);
+ try{
+  for(const role of ["foreground","background"] as const)
+   await assert.rejects(modelExecutionContext.run({role,taskId:randomUUID(),tasks},()=>run({executor:"codex",provider:"deepseek",model:"deepseek-flash"},"fixed test",AbortSignal.timeout(1000))),
+    error=>error instanceof ModelRequestNotSent&&error.reason==="configuration");
+  assert.equal(transports,0);
+ }finally{tasks.close();if(previous===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=previous;}
+});
 test("any transport factory entry is conservatively unknown even if it throws synchronously",async()=>{
  let transports=0;const tasks=openTaskStore(":memory:"),run=createModelExecutor((_config,_args,env)=>{env.ONEEARTH_EXECUTOR_KEY="CONTROLLED_KEY";},(()=>{transports++;throw Error("socket factory failed");}) as typeof https.request);
  try{await assert.rejects(modelExecutionContext.run({role:"foreground",taskId:randomUUID(),tasks},()=>run({executor:"codex",provider:"deepseek",model:"deepseek-flash"},"safe fixed text",new AbortController().signal,{directFlash:true})),e=>!(e instanceof ModelRequestNotSent));assert.equal(transports,1);}finally{tasks.close();}
@@ -55,6 +74,18 @@ test("personal Responses HTTP rejection and disconnect are never classified as l
   upstream.closeAllConnections();
   await new Promise<void>(resolve=>upstream.close(()=>resolve()));
  }
+});
+
+test("personal Responses before-send failure preserves the unsent receipt and never enters transport",async()=>{
+ const model:RuntimeModel={modelServiceId:"fixture",serviceLabel:"Fixture",modelId:"personal-fixture",protocol:"responses",
+  capabilities:["structured-text"],endpoint:"http://127.0.0.1:1/v1",credentialEnv:"FIXTURE_TOKEN",revision:"fixture",personal:true,allowedLocal:false};
+ let entered=0;const deliveries:unknown[]=[];
+ const reserveRequest:import("./runtime-model-budget").ReserveModelRequest=async()=>({recordUsage:async()=>{},
+  recordHttpDelivery:async fact=>{deliveries.push(fact);}});
+ await assert.rejects(runFlashApi("fixed input","FIXTURE_TOKEN",AbortSignal.timeout(1500),{model,reserveRequest,onTransportEntered:()=>{entered++;}}),
+  error=>error instanceof ModelRequestNotSent&&error.stage==="configured-provider-before-send");
+ assert.equal(entered,0);
+ assert.deepEqual(deliveries,[{state:"not-sent"}]);
 });
 
 const deliveryDatabase=process.env.ONEEARTH_MODEL_REQUEST_DELIVERY_TEST_DATABASE_URL;
@@ -97,7 +128,7 @@ test("direct Responses accounting retains HTTP 429, interrupted response and act
  for(const [path,kind] of [["rejected","rate-limit"],["interrupted","network"],["no-response","network"]] as const)
   await assert.rejects(run(path),error=>error instanceof ExecutorFailure&&error.diagnostic.kind===kind);
  assert.equal(await run("completed"),"原答复");
- await assert.rejects(run("local-refusal",false),/must be HTTPS/u);
+ await assert.rejects(run("local-refusal",false),error=>error instanceof ModelRequestNotSent&&error.stage==="configured-provider-before-send");
  assert.deepEqual(requests,["/rejected/responses","/interrupted/responses","/no-response/responses","/completed/responses"]);
  const {rows}=await pool.query(`SELECT ordinal,http_delivery,provider_input_tokens,provider_output_tokens
   FROM runtime_model_request_receipts WHERE task_id=$1 ORDER BY ordinal`,[runId]);

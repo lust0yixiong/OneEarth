@@ -6,9 +6,11 @@ import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import {modelConnectionPolicy,modelEndpointFromBase,providerProbe} from "./user-model-transport";
 import {AgUiInputError} from "./ag-ui-input";
 import {allowsPersonalModelRequest} from "./access";
+import {httpRequestBudget} from "./http-request-budget";
 
 export function userModelProfileRoutes(store:ReturnType<typeof userModelProfiles>,configured:ReadonlyArray<RuntimeModel>){
  const router=Router();
+ const probes=httpRequestBudget({concurrency:2,perMinute:30,perClientPerMinute:6,timeoutMs:15_000});
  router.use(json({limit:"10kb"}));
  router.post(["/test","/save"],async(req,res,next)=>{
   res.set("Cache-Control","no-store");
@@ -31,8 +33,12 @@ export function userModelProfileRoutes(store:ReturnType<typeof userModelProfiles
     if(executor==="oneearth"&&draft.protocol!=="responses")throw new AgUiInputError("OneEarth 内置执行器需要 Responses 接口。该模型服务仍可保存。",422,"MODEL_PROTOCOL_UNAVAILABLE");
     const issue=modelCredentialIssue(executor as ChatExecutorId,!!token,allowedLocal);
     if(issue)throw new AgUiInputError(issue,422,"EXECUTOR_ADAPTER_UNAVAILABLE");
-    await providerProbe(draft,token,allowedLocal,bridge);
-    res.json({ok:true,protocol:draft.protocol,bridged:bridge});return;
+    await probes(req,res,async signal=>{
+     try{
+      await providerProbe(draft,token,allowedLocal,bridge,signal);
+      if(!signal.aborted&&!res.destroyed)res.json({ok:true,protocol:draft.protocol,bridged:bridge});
+     }catch(error){if(!signal.aborted)throw error;}
+    });return;
    }
    res.json({profile:store.save(draft,owner,allowedLocal)});
   }catch(error){

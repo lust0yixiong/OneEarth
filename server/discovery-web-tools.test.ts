@@ -128,7 +128,7 @@ test("runtime failure preserves a retrieved search hit and missing grant cannot 
     query:"固定查找",scope:{filters:{need:-1,type:"",source:"",place:"",period:null,depth:null,maxDem:null},selection:null,caseId:null,citation:null},
     history:[],references:[],currentDatasets:[],runtimeWebToolGrant:first,deepseekTools:{search:false,fetch:false},
   };
-  const config=discoveryConfiguration({ONEEARTH_DISCOVERY_CHAT_MODEL:'{"executor":"codex","model":"gpt-6-luna"}'});
+  const config=discoveryConfiguration({ONEEARTH_DISCOVERY_CHAT_MODEL:'{"executor":"codex","model":"deepseek-flash","provider":"deepseek"}',DEEPSEEK_API_KEY:"fixture-only-key"});
   assert.equal(config.kind,"configured");
   if(config.kind!=="configured")return;
   const preparation=discoveryInput({

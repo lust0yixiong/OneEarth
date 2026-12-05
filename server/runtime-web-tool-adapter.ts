@@ -5,7 +5,6 @@ import type {ChatModel} from "../src/domain/chat-model";
 import {deepSeekFetch,deepSeekSearch,DeepSeekRequestError} from "./deepseek-web";
 import {searchBing,searchDuckDuckGo} from "./web-search-leaves";
 import {searchDataCite} from "./datacite-search";
-import {nativeWebSearch} from "./native-web-search";
 import {readOriginPage} from "./origin-page";
 import {readPdfPage} from "./read-pdf-page";
 import {readArchiveIndex,zenodoRecordId} from "./archive-index";
@@ -36,7 +35,7 @@ export async function runWebTool(operation:WebToolOperation,parent:AbortSignal,o
     const model=options.nativeModel;
     if(model?.executor!=="codex"||(model.provider&&model.provider!=="native"))
       throw new SourceReadError("本轮运行时没有获准的原生搜索执行器。","WEB_NATIVE_NOT_AUTHORIZED");
-    return nativeWebSearch(model,operation.queries,signal);
+    throw new SourceReadError("原生网页搜索尚未接入受控适配器。请使用已授权的公开搜索渠道。","WEB_NATIVE_UNAVAILABLE");
   }
   const {hit,url,focus,question,locators}=operation;
   switch(operation.provider){

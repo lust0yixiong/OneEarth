@@ -8,6 +8,7 @@ import path from "node:path";
 import {setTimeout as wait} from "node:timers/promises";
 import {parseEnv} from "node:util";
 import {Pool} from "pg";
+import {roleSandbox} from "./macos-role-profile.mjs";
 import {macosApplicationJobs} from "./macos-application-jobs.mjs";
 import {requireRuntimeReleaseCompatibility} from "./runtime-release-schema-guard.mjs";
 
@@ -228,16 +229,6 @@ if(action==="install"){
   mkdirSync(logDir,{recursive:true,mode:0o700});
   mkdirSync(socket,{recursive:true,mode:0o700});
   const env={HOME:home,PATH:[path.join(home,".local/bin"),path.dirname(node),"/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin","/usr/sbin","/sbin"].join(":")};
-  const prototypeDir=fileURLToPath(new URL("../../oneearth-app",import.meta.url));
-  const legacyDeployment=path.join(home,"Applications/OneEarth");
-  const legacyAgent=path.join(agents,"org.oneearth.prototype.plist");
-  const profile=[
-    "(version 1)","(allow default)",'(deny network-outbound (remote tcp "*:5174"))',
-    "(deny file-read* (subpath "+JSON.stringify(prototypeDir)+") (subpath "+JSON.stringify(legacyDeployment)+
-      ") (literal "+JSON.stringify(legacyAgent)+"))",
-  ].join("\n");
-  const runtimeLabel=applicationLabels[2];
-  const previousProfile=inheritedSandbox(runtimeLabel)??inheritedSandbox(labels.app);
   const roleArgs=[node,"--env-file="+config,path.join(release,"scripts/launch.mjs")];
   const previousAppEnvironment=appEnvironment(applicationLabels[2]);
   const legacyEnvironment=appEnvironment(labels.app);
@@ -260,7 +251,18 @@ if(action==="install"){
   const flags={...parseEnv(readFileSync(config,"utf8")),...environment};
   const nativeState=flags.ONEEARTH_NATIVE_STATE_DIR;
   if(nativeState){applicationPath(nativeState);validPrivate(nativeState);}
-  const sandbox=previousProfile??profile;
+  const prototype=flags.ONEEARTH_PROTOTYPE_DIR??fileURLToPath(new URL("../../oneearth-app",import.meta.url));
+  const legacyProfile=inheritedSandbox(labels.app);
+  const roleProfiles=new Map(applicationLabels.map(label=>[label,inheritedSandbox(label)]));
+  const runtimeProfile=roleProfiles.get(applicationLabels[2])??legacyProfile;
+  const programs=[node,garage,postgres];
+  // Already registered storage jobs may still use a previous installation path.
+  for(const label of [labels.db,labels.objects]){
+    validPrivate(file(label));
+    programs.push(execFileSync("/usr/bin/plutil",["-extract","ProgramArguments.0","raw","-o","-",file(label)],{encoding:"utf8"}).trim());
+  }
+  const modulePaths=["NODE_PATH","DYLD_LIBRARY_PATH","DYLD_FRAMEWORK_PATH","DYLD_FALLBACK_LIBRARY_PATH","DYLD_FALLBACK_FRAMEWORK_PATH","DYLD_INSERT_LIBRARIES"]
+    .flatMap(key=>(flags[key]??"").split(path.delimiter)).filter(Boolean).map(value=>path.resolve(release,value));
   const savedRecoveryToken = appEnvironment(applicationLabels[3]).ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
   const recoveryToken = savedRecoveryToken || randomBytes(32).toString("base64url");
   const jobs = applicationRoles.map(({role,label})=>{
@@ -268,6 +270,17 @@ if(action==="install"){
     if (role==="worker" || role==="discovery") roleEnvironment.ONEEARTH_DISCOVERY_RECOVERY_TOKEN = recoveryToken;
     if (role==="worker") roleEnvironment.ONEEARTH_OBSERVATION_COORDINATOR = String(label===applicationLabels[3]);
     const supervised=nativeState&&(role==="workbench"||role==="worker");
+    const sandbox=roleSandbox(roleProfiles.get(label)??runtimeProfile,{
+      prototype,home,release,product:realpathSync(root),config,credentials:flags.ONEEARTH_CREDENTIALS_FILE,previousProfiles:[legacyProfile,...roleProfiles.values()],
+      role,state:flags.ONEEARTH_STATE_DIR??".local/state",nativeState,pgSocket:socket,programs,modulePaths,
+      adminBoundaryDir:flags.ONEEARTH_ADMIN_BOUNDARY_DIR,observationDb:flags.ONEEARTH_OBSERVATION_DB,coverageDb:flags.ONEEARTH_COVERAGE_DB,
+    });
+    if(supervised){
+      for(const kind of ["CODEX","CLAUDE"]){
+        const name="ONEEARTH_NATIVE_"+kind+"_BINARY";
+        if(flags[name])roleEnvironment[name]=flags[name];
+      }
+    }
     const launcher=supervised?[node,path.join(release,"scripts/macos-native-supervisor.mjs"),nativeState,sandbox]:["/usr/bin/sandbox-exec","-p",sandbox];
     return {label,content:jobContent(label,release,[...launcher,...roleArgs,role],roleEnvironment)};
   });

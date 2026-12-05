@@ -4,7 +4,7 @@ import {chatModelChoiceKey,type ChatExecutorId} from "../domain/chat-executor-se
 import {readChatModel,readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
 import {runtimeExecutorProfileForConfig,runtimeExecutorCatalog,type RuntimeExecutorCatalog} from "../domain/runtime-executor-client";
 import {allowsPersonalModelProfiles,localModelProfiles,modelProfileSecureAccessMessage,rememberModelProfile,submitModelProfile} from "../domain/user-model-profile-client";
-import {modelCredentialIssue,readModelProfileDraft,type ModelApiFormat,type ModelLanAccess,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
+import {modelCredentialIssue,savedMessagesAuth,type MessagesAuth,readModelProfileDraft,type ModelApiFormat,type ModelLanAccess,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
 
 const emptyDraft:ModelProfileDraft={label:"",baseUrl:"",modelId:"",protocol:"responses"};
 const protocolNames:Record<ModelApiFormat,string>={responses:"Responses",messages:"Messages","chat-completions":"Chat Completions"};
@@ -49,7 +49,7 @@ export function RuntimeExecutorSettings(){
    (executorStatus?"当前执行器不可用。":"当前执行器可用状态尚未确认。")):
   connection&&!preset?"所选模型服务未为当前执行器提供所需接口。":preset?.availability.reason;
  const canApply=selected?personalModelAccess&&!issue:preset?.availability.state==="available";
- const edit=(row:SavedModelProfile)=>setDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,lanAccess:row.lanAccess,previousId:row.id});
+ const edit=(row:SavedModelProfile)=>setDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,lanAccess:row.lanAccess,messagesAuth:row.protocol==="messages"?savedMessagesAuth(row):undefined,previousId:row.id});
  function changeLanAccess(mode:ModelLanAccess,checked:boolean){
   setDraft(current=>current?{...current,lanAccess:checked?mode:undefined}:current);
   setError("");setNotice("");
@@ -117,9 +117,12 @@ export function RuntimeExecutorSettings(){
     <small id="model-lan-access-description">Base URL 须由部署管理员登记，开关须与地址协议一致。</small>
     {draft.lanAccess==="http"&&<small role="status">API Key 和模型请求将以明文发送，请仅用于可信网络内的服务。</small>}
    </fieldset>
-   <label>API 格式<select disabled={busy} value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value as ModelApiFormat,apiKey:""})}>
+   <label>API 格式<select disabled={busy} value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value as ModelApiFormat,messagesAuth:undefined,apiKey:""})}>
     {Object.entries(protocolNames).map(([id,name])=><option value={id} key={id}>{name}</option>)}
    </select></label>
+   {draft.protocol==="messages"&&<label>鉴权方式<select disabled={busy} value={draft.messagesAuth??"x-api-key"} onChange={e=>setDraft({...draft,messagesAuth:e.target.value as MessagesAuth})}>
+    <option value="x-api-key">Anthropic API Key（x-api-key）</option><option value="bearer">Bearer Token</option>
+   </select></label>}
    <label>模型 ID<input required maxLength={100} spellCheck={false} disabled={busy} value={draft.modelId} onChange={e=>setDraft({...draft,modelId:e.target.value})}/></label>
    <label>API Key<input type="password" autoComplete="off" disabled={busy} placeholder={draft.previousId?"留空保留当前地址的密钥":""} value={draft.apiKey??""} onChange={e=>setDraft({...draft,apiKey:e.target.value})}/></label>
    <div className="provider-settings-buttons">

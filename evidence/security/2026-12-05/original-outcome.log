@@ -1,0 +1,11 @@
+✔ only bounded final HTTP rejection headers qualify as a direct rejection (0.44525ms)
+phase0 natural deadline elapsedMs=120050 requests=1 events=1
+✔ bound direct HTTP rejection and Responses terminal settle the original AG-UI phase without redispatch (120920.303625ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 121376.997

@@ -48,6 +48,9 @@ test("invalid native authority and upstream failure stay failures without an alt
   await assert.rejects(runWebTool({kind:"native-search",queries:["forest"]},active()),error=>{
     assert.equal(webToolFailure(error).code,"WEB_NATIVE_NOT_AUTHORIZED");return true;
   });
+  await assert.rejects(runWebTool({kind:"native-search",queries:["forest"]},active(),{nativeModel:{executor:"codex",model:"gpt-6-luna"}}),error=>{
+    assert.equal(webToolFailure(error).code,"WEB_NATIVE_UNAVAILABLE");return true;
+  });
   const calls:string[]=[];
   const fetchImpl:typeof fetch=async address=>{
     calls.push(String(address));

@@ -1,5 +1,6 @@
 import {validChatModel, type ChatModel} from "../src/domain/chat-model";
 import type {DeepSeekTools} from "../src/domain/deepseek-tools";
+import {authorizedFlashApi} from "./flash-api";
 
 export type DiscoveryConfiguration = {
   kind: "configured";
@@ -20,6 +21,7 @@ export function discoveryConfiguration(env = process.env): DiscoveryConfiguratio
       (model.provider !== undefined && model.provider !== "native" && model.provider !== "deepseek"))
       return {kind:"invalid", issue:name + " 须指定已授权的 native 或 DeepSeek 模型。"};
     if (!model.model) return {kind:"invalid", issue:name + " 缺少模型名称。"};
+    if(!authorizedFlashApi(model))return {kind:"invalid",issue:"发现服务当前需要部署端 DeepSeek Flash API 配置，旧原生 CLI 模型尚未接入受控适配器。"};
     if (model.provider === "deepseek" && !env.DEEPSEEK_API_KEY?.trim())
       return {kind:"invalid", issue:"发现服务选用了 DeepSeek 模型，但缺少部署凭据。"};
     return {

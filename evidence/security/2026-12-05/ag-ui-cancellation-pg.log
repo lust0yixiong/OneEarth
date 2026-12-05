@@ -1,0 +1,14 @@
+{"order":"cancel-first-late-stop","physicalWorkers":2,"submits":1,"stopRequests":1,"remoteBusinessTransitions":1,"standardEndings":1,"originalRunId":"ff050464-5db6-4151-9436-1c6078ed9433","lateReceiptNeverReopensStream":true}
+✔ native run cancellation ordering with two physical workers: cancel-first-late-stop (900.807208ms)
+{"order":"complete-first","physicalWorkers":2,"submits":1,"stopRequests":0,"remoteBusinessTransitions":0,"standardEndings":1,"originalRunId":"4573d988-d4ab-4b20-9f3b-b089e17094e4","lateReceiptNeverReopensStream":true}
+✔ native run cancellation ordering with two physical workers: complete-first (2140.562834ms)
+{"order":"cancel-first-remote-completes","physicalWorkers":2,"submits":1,"stopRequests":0,"remoteBusinessTransitions":0,"standardEndings":1,"originalRunId":"83b30e4b-b318-40a1-9585-447626056f60","lateReceiptNeverReopensStream":true}
+✔ native run cancellation ordering with two physical workers: cancel-first-remote-completes (1071.942709ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4599.969042

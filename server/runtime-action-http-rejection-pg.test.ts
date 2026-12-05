@@ -1,3 +1,4 @@
+import type {Payload} from "./task-store";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -225,6 +226,14 @@ test("bound direct HTTP rejection and Responses terminal settle the original AG-
  assert.equal((await fetch(origin+"/api/tasks/"+native.id,{method:"DELETE"})).status,204);
  await native.response.text();
 
+ // Preserve one legacy planning snapshot for each terminal receipt the old
+ // API left behind. The disconnect case below uses the normal handoff.
+ const originalPromote=api.chat.promote.bind(api.chat);
+ const legacyHandoff=t.mock.method(api.chat,"promote",async(id:string,handoff?:Payload,checkpoint?:Payload)=>{
+  const task=await api.chat.get(id),query=task&&JSON.parse(task.body).query;
+  if(typeof query==="string"&&(query.startsWith("recover ")||query==="legacy unbound"))return false;
+  return originalPromote(id,handoff,checkpoint);
+ });
  const recovery=await submit("recover exact"),legacy=await submit("legacy unbound"),
   interrupted=await submit("interrupted stream"),unknown=await submit("unknown socket"),mismatched=await submit("mismatched terminal");
  const resumedTerminals=await Promise.all((["recover provider failed","recover provider incomplete","recover empty"] as const)
@@ -240,7 +249,7 @@ test("bound direct HTTP rejection and Responses terminal settle the original AG-
  assert.deepEqual((await readLedger(unknown.id))[0].http_delivery,{state:"unconfirmed"});
  await db.query("UPDATE runtime_model_request_receipts SET action_session_id=NULL,action_phase=NULL WHERE execution_task_id=$1",[legacy.id]);
  await db.query("DROP TRIGGER fixture_phase_write ON runtime_action_calls");
- await chat.close();api.chat.release();
+ await chat.close();legacyHandoff.mock.restore();api.chat.release();
  await db.query("SELECT pg_advisory_xact_lock(7142531)");
  const before=new Map(sends);
  await replacement.chat.acquire((id,body)=>recoveryLoop.recoverPlanning(id,body));
@@ -260,5 +269,17 @@ test("bound direct HTTP rejection and Responses terminal settle the original AG-
  await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
  assert.deepEqual(sends,before);
  assert.ok([...sends.values()].every(count=>count===1),"each original direct phase sends exactly once");
- for(const run of unresolved)assert.equal(await api.finish(run.id,"cancelled",{error:"Fixture cleanup",code:"cancelled"}),true);
+ const firstWait=(await worker.step!(unknown.id))?.executorWaitStarted;
+ assert.equal(typeof firstWait,"number");
+ const waitEvents=async()=>(await db.query("SELECT 1 FROM runtime_events WHERE id=$1 AND payload ? 'executorRecovery'",[unknown.id])).rowCount;
+ assert.equal(await waitEvents(),1);
+ await db.query("UPDATE runtime_steps SET checkpoint=jsonb_set(checkpoint,'{executorWaitStarted}',$2::jsonb),wake_at=0 WHERE id=$1",
+  [unknown.id,JSON.stringify(Date.now()-120001)]);
+ await waitFor(async()=>(await api.terminal(unknown.id))?.code==="PRODUCT_EXECUTOR_OUTCOME_UNKNOWN");
+ assert.equal(await waitEvents(),1);
+ assert.equal(sends.get("unknown socket:0"),1);
+ assert.equal((await readLedger(unknown.id)).length,1);
+ assert.equal((await phase(unknown.id)).state,"started");
+ assert.deepEqual((await api.chat.agUiEvents(unknown.id)).map(row=>row.event.type).filter(type=>type==="RUN_ERROR"||type==="RUN_FINISHED"),["RUN_ERROR"]);
+ for(const run of unresolved.filter(run=>run.id!==unknown.id))assert.equal(await api.finish(run.id,"cancelled",{error:"Fixture cleanup",code:"cancelled"}),true);
 });

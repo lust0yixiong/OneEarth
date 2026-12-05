@@ -23,6 +23,13 @@ test("native proposals cannot widen target, authority or independent write seman
  for(const proposal of [{toolName:"adopt_research_range",arguments:{targetRef:"foreign"}},{toolName:"adopt_research_range",arguments:{targetRef:"range1",confirmed:true}},{toolName:"adopt_research_range",arguments:{targetRef:"range1",completion:"independent"}},{toolName:"shell",arguments:{command:"true"}},{toolName:"find_materials",arguments:{query:"q",cancelScope:"independent"}}])assert.throws(()=>nativeProposalDecision(proposal,tools));
  assert.deepEqual(nativeProposalDecision({toolName:"find_materials",arguments:{query:"q",completion:"independent",cancelScope:"independent"}},tools),{kind:"operations",operations:[{action:{capability:"find_materials",query:"q"},completion:"independent",cancelScope:"independent"}]});
 });
+test("clarify accepts only its advertised question and options",()=>{
+ const args={message:"采用哪个时段？",options:["2020","2021"]};
+ const decide=(value:unknown)=>nativeProposalDecision({toolName:"clarify",arguments:value},tools);
+ assert.equal(decide(args).kind,"clarify");
+ for(const extra of [{kind:"answer"},{kind:"operations"},{targetRef:"scope1"}])assert.throws(()=>decide({...args,...extra}));
+ for(const options of [undefined,[],["one"],["one",2],Array(9).fill("x")])assert.throws(()=>decide({...args,options}));
+});
 test("MCP refuses post-receipt actions until actual receipt read and cannot ACK admission",async()=>{
  const directory=mkdtempSync(join(tmpdir(),"native-mcp-protocol-"));
  writeFileSync(join(directory,"manifest.json"),JSON.stringify({tools,input:{receipts:[{operationId:"original",stepId:"step",source:{version:"v1"}}]},originalReceipts:[{phase:1,receipts:[{operationId:"original",stepId:"step"}]}],requireReadback:true,timeoutMs:2000}));

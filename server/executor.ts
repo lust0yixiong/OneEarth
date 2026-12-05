@@ -81,16 +81,20 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
   let dir:string|undefined;
   let relay:Awaited<ReturnType<typeof providerReasoningRelay>>|undefined;
   try {
-    if(options?.directModel||(execution?.role==="foreground"||options?.directFlash)&&authorizedFlashApi(config)){
+    if(options?.directModel||(configure===configureService||execution?.role==="foreground"||options?.directFlash)&&authorizedFlashApi(config)){
       if(options?.webSearch)throw Error("前台模型未获准直接调用网络工具。");
       const target=options?.directModel;
-      const env:NodeJS.ProcessEnv={};if(!target)configure(config,[],env);
+      const env:NodeJS.ProcessEnv={};
+      if(!target){
+        try{configure(config,[],env);}catch{throw new ModelRequestNotSent("configuration","model-executor-key");}
+      }
       const key=target?target.token:env.ONEEARTH_EXECUTOR_KEY||env.ANTHROPIC_API_KEY;
       if(!key)throw new ModelRequestNotSent("configuration","model-executor-key");
       timing.transport="api";
       const value=await runFlashApi(prompt,key,signal,{transport:providerTransport,reasoning:options?.providerReasoning,schema:options?.outputSchema,onOutputDelta:options?.publicText?.onDelta,reserveRequest,model:target,onTransportEntered,returnCompletedEmpty:!!options?.directActionPhase});
       timing.outputBytes=Buffer.byteLength(value);return value;
     }
+    if(configure===configureService)throw new ModelRequestNotSent("configuration","legacy-cli-path-disabled");
     timing.transport="cli";
     dir=await mkdtemp(path.join(tmpdir(),"oneearth-chat-"));
     const args=config.executor==="codex"

@@ -1,0 +1,6 @@
+waiting for server to start.... done
+server started
+{"passed":true,"roleEnvFileIgnored":true,"legacyNativeAdapterDenied":true,"discoveryMissingConfigRejected":true,"admissionCase":"paused","removedLegacyRoutes":4,"headers":true,"sharedSettingsGuard":true,"normalHealthToolsAndHtml":true,"gracefulExit":0,"externalModelCalls":0}
+{"passed":true,"roleEnvFileIgnored":true,"legacyNativeAdapterDenied":true,"discoveryMissingConfigRejected":false,"admissionCase":"disabled","removedLegacyRoutes":4,"headers":true,"sharedSettingsGuard":true,"normalHealthToolsAndHtml":true,"gracefulExit":0,"externalModelCalls":0}
+waiting for server to shut down.... done
+server stopped

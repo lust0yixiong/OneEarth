@@ -1,4 +1,5 @@
 import {taskObservationDeliveryView} from "./observation-delivery";
+import {authorizedFlashApi} from "./flash-api";
 import {userModelProfiles} from "./user-model-profiles";
 import {userModelProfileRoutes} from "./user-model-profile-routes";
 import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
@@ -147,6 +148,8 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
        if(parent&&native.adapter.revision!==parent.revision)throw new AgUiInputError("原追问执行器版本暂不可用。",409,"PRODUCT_CLARIFICATION_ADAPTER_UNAVAILABLE");
        return prepareExecutorLoop(id,native.body,operationKey,native.adapter,tasks,workspaceDiscovery,workspaceResearch,native.adapter.capabilities?.approvedContext?{operations:tasks.operations,sources}:undefined);
       }
+      if(!reservedParent&&!body.serverProductClarification&&!authorizedFlashApi(body.config))
+        throw new AgUiInputError("当前执行器没有已启用的受控适配器，请选择可用执行器后重试。",422,"EXECUTOR_ADAPTER_UNAVAILABLE");
       return prepareRuntimeChat(services,id,input,tasks.chat.latestCompleted,{publicAnswer:true,caseObservation,layerObservation});
     },
       resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery,body=>!!runtimeActions?.enabled(body)||!!executorLoopForInput(adapters,body)?.adapter.capabilities?.approvedContext,tasks.operations,async(id,body)=>await runtimeActions?.recoverPlanning(id,body)||recoverProductPlanning(tasks,workspaceDiscovery,adapters,id,body),runtimeActions?.configForSelection);

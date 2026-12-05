@@ -429,6 +429,15 @@ async function finishLocked(db:PoolClient,operation:OperationRow,status:TaskTerm
   if(options.project)await options.project(db,operationView({...operation,status,result:result??null,current_step_id:null}));
   if(!options.settleWithRun&&(operation.body.kind==="discover-materials"||operation.body.kind==="research-web"))
     await projectAgUiOperationResearchProgress(db,operationId);
+  if(operation.run_id&&operation.body.input.executorSessionId&&!options.settleWithRun){
+    // A concurrent park/claim may already own this step. Its bounded fallback
+    // will recheck the operation without reversing the parent/operation locks.
+    await db.query(`WITH waiter AS (
+      SELECT id FROM runtime_steps WHERE id=$1 AND wake_at>$3
+        AND checkpoint->'waitingOperationIds' ? $2::text FOR UPDATE SKIP LOCKED
+    ) UPDATE runtime_steps s SET wake_at=$3 FROM waiter WHERE s.id=waiter.id`,
+      [operation.run_id,operationId,Date.now()]);
+  }
   return true;
 }
 async function finishInTransaction(db:PoolClient,operationId:string,status:TaskTerminal,result?:Payload,project?:OperationProjection) {

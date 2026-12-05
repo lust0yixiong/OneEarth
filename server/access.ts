@@ -26,6 +26,16 @@ export function allowsPersonalModelRequest(req:Pick<Request,"secure"|"socket">){
   return req.secure || ["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress??"");
 }
 
+/** Shared deployment settings are managed from the server's own browser. */
+export const localAdministrationOnly:RequestHandler=(req,res,next)=>{
+ const loopback=["127.0.0.1","::1","::ffff:127.0.0.1"];
+ const forwarded=["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto"].some(name=>req.get(name)!==undefined);
+ if(!forwarded&&loopback.includes(req.socket.localAddress??"")&&loopback.includes(req.socket.remoteAddress??"")){
+  next();return;
+ }
+ res.status(403).json({error:"请在服务器本机管理共享设置。"});
+};
+
 /** Resolve only the explicitly selected interface, with one private IPv4 address. */
 export function workbenchLan(name:string|undefined, interfaces=networkInterfaces()):WorkbenchLan|undefined {
   if(!name)return;
@@ -49,6 +59,9 @@ export function accessGuard(configuredHosts = "",lan?:WorkbenchLan): RequestHand
     hosts.add(entry);
   }
   return (req, res, next) => {
+    if(!["GET","HEAD","OPTIONS"].includes(req.method)&&req.get("sec-fetch-site")==="cross-site"){
+      res.status(403).json({error:"请通过 OneEarth 页面提交请求。"});return;
+    }
     const host = req.get("host") || "";
     let approved = false;
     try {

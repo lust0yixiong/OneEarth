@@ -240,13 +240,34 @@ test("frozen coverage recovery handles outage, expiry, cancellation and unknown 
 
   const unknown=await start("供应商结果未知");
   assert.equal((await unknown.run()).kind,"handed-off");
+  const initial=await api.step!(unknown.id);
+  assert.equal(initial?.phase,0);
+  assert.equal(typeof initial?.executorWaitStarted,"number");
+  const legacy=await start("供应商结果未知");
+  // The old API could exit after the durable call but before any worker handoff.
+  const interruptedHandoff=t.mock.method(api.chat,"promote",async()=>false);
+  try{await legacy.run();}finally{interruptedHandoff.mock.restore();}
+  const orphan=await start("已受理但没有阶段账本");
   api.chat.release();
   await waitForReleasedChatOwner(db);
   await api.chat.acquire((id,body)=>loop.recoverPlanning(id,body));
-  assert.equal(await worker.claim(),undefined);
-  assert.deepEqual(await readCall(unknown.id),{decision:null,error:null,ready:false,admission_recovery_deadline:null});
-  assert.deepEqual(phaseCalls.get(unknown.id),[0]);
-  assert.deepEqual(await endings(unknown.id),[]);
-  assert.equal(await api.finish(unknown.id,"cancelled",{error:"用户取消",code:"cancelled"}),true);
-  assert.equal((await endings(unknown.id)).length,1);
+  assert.equal((await api.step!(unknown.id))?.executorWaitStarted,initial?.executorWaitStarted);
+  assert.equal(typeof (await api.step!(legacy.id))?.executorWaitStarted,"number");
+  assert.equal((await api.terminal(orphan.id))?.code,"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN");
+  assert.equal(phaseCalls.get(orphan.id),undefined);
+  assert.equal(await readCall(orphan.id),undefined);
+  assert.deepEqual(await endings(orphan.id),["RUN_ERROR"]);
+  for(const run of [unknown,legacy]){
+    assert.deepEqual(await readCall(run.id),{decision:null,error:null,ready:false,admission_recovery_deadline:null});
+    // Expire both original phase-zero checkpoints without waiting two real minutes.
+    await db.query("UPDATE runtime_steps SET checkpoint=jsonb_set(checkpoint,'{executorWaitStarted}',$2::jsonb),wake_at=0 WHERE id=$1",
+      [run.id,JSON.stringify(Date.now()-120001)]);
+    const outcome=await advance(run.id);
+    assert.ok(!(outcome instanceof TaskParked));
+    assert.equal(outcome.code,"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN");
+    assert.deepEqual(outcome.modelDelivery,{state:"unconfirmed"});
+    assert.deepEqual(phaseCalls.get(run.id),[0]);
+    assert.deepEqual(await endings(run.id),["RUN_ERROR"]);
+    assert.equal((await db.query("SELECT 1 FROM runtime_events WHERE id=$1 AND payload ? 'executorRecovery'",[run.id])).rowCount,1);
+  }
 });

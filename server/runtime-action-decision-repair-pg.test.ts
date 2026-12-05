@@ -350,12 +350,25 @@ test("Flash v7 and v8 preserve the one confirmed format correction and its origi
 
   const unknown=request("unknown correction"),unknownStream=await unknown.send();
   await until(async()=>(await ledger(unknown.id))[1]?.http_delivery?.state==="unconfirmed");
+  const waitCheckpoint=async()=>(await db.query("SELECT checkpoint,wake_at FROM runtime_steps WHERE id=$1",[unknown.id])).rows[0];
+  await until(async()=>typeof (await waitCheckpoint())?.checkpoint?.executorWaitStarted==="number");
+  const firstWait=await waitCheckpoint();
+  assert.ok(Number(firstWait.wake_at)-firstWait.checkpoint.executorWaitStarted>=2000);
+  const recoveryEvents=async()=>(await db.query("SELECT payload FROM runtime_events WHERE id=$1 AND payload ? 'executorRecovery'",[unknown.id])).rows;
+  assert.equal((await recoveryEvents()).length,1);
   await stopWorker();await startWorker();
   await until(async()=>((await db.query("SELECT lease_fence FROM runtime_tasks WHERE id=$1",[unknown.id])).rows[0]?.lease_fence??0)>1);
+  assert.equal((await waitCheckpoint()).checkpoint.executorWaitStarted,firstWait.checkpoint.executorWaitStarted);
+  // Age the original checkpoint while this fixture's worker is stopped.
+  await stopWorker();
+  await db.query("UPDATE runtime_steps SET checkpoint=jsonb_set(checkpoint,'{executorWaitStarted}',$2::jsonb),wake_at=0 WHERE id=$1",
+    [unknown.id,JSON.stringify(Date.now()-120_001)]);
+  await startWorker();
+  await ending(unknownStream,"RUN_ERROR");
+  assert.equal((await api.terminal(unknown.id))?.code,"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN");
+  assert.equal((await recoveryEvents()).length,1);
   assert.deepEqual(requests.get(unknown.query),[0,1]);
   assert.equal(await call(unknown.id,2),undefined);
-  await cancel(unknown);
-  assert.equal((await ending(unknownStream,"RUN_FINISHED")).outcome.type,"cancelled");
 
   const incomplete=request("incomplete original"),incompleteStream=await incomplete.send();
   await until(async()=>(await ledger(incomplete.id))[0]?.http_delivery?.outcome==="incomplete");

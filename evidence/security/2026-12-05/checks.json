@@ -1,0 +1,24 @@
+{
+  "baseline": "3b3ea28736a8de90f62cac73629f4eda44559f01",
+  "fullSuite": {
+    "tests": 1726,
+    "pass": 1646,
+    "fail": 0,
+    "skipped": 80,
+    "cancelled": 0
+  },
+  "fullSuiteUsesSyntheticFixturePreload": true,
+  "dependencyLockSha256": "13e3d283a99e34e0fe2dc0ac8d5cf003ad91151e6563b0b4e3072e4c5db9909d",
+  "typeCheck": "passed",
+  "build": "passed",
+  "nativeClis": {
+    "realClis": true,
+    "preload": false,
+    "pass": 43,
+    "skip": 0,
+    "upstream": "loopback only"
+  },
+  "researchProviderCalls": 0,
+  "deployed5474": "v0.3.1-3b3ea28",
+  "deploymentChanged": false
+}

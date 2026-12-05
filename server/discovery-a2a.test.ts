@@ -30,8 +30,8 @@ import {hainaRecord} from "../src/domain/haina-record";
 import {hainaService} from "./haina-search";
 import type {DataSearchResult} from "./data-search";
 
-const fixtureModel = '{"executor":"codex","model":"gpt-6-luna"}';
-const configuration = discoveryConfiguration({ONEEARTH_DISCOVERY_CHAT_MODEL:fixtureModel,
+const fixtureModel = {executor:"codex",model:"deepseek-flash",provider:"deepseek"} as const;
+const configuration = discoveryConfiguration({ONEEARTH_DISCOVERY_CHAT_MODEL:JSON.stringify(fixtureModel),
   ONEEARTH_DEEPSEEK_SEARCH:"true",ONEEARTH_DEEPSEEK_FETCH:"true",DEEPSEEK_API_KEY:"fixture-not-a-key"});
 const business: Omit<DiscoveryInput,"config"> = {
   query:"固定资料缺口",history:[],references:[],currentDatasets:[],
@@ -44,6 +44,7 @@ const result = {plan:{questionMode:"preserve",dataQuestion:business.query},paper
 
 test("provider model and optional tools use local authorization without exposing credential values", () => {
   assert.equal(discoveryConfiguration({}).kind,"missing");
+  assert.equal(discoveryConfiguration({ONEEARTH_DISCOVERY_CHAT_MODEL:'{"executor":"codex","model":"gpt-6-luna"}'}).kind,"invalid");
   const invalid = discoveryConfiguration({ONEEARTH_DISCOVERY_CHAT_MODEL:'{"apiKey":"fixture-secret"}'});
   assert.equal(invalid.kind,"invalid");
   assert.doesNotMatch(JSON.stringify(invalid),/fixture-secret/);
@@ -581,7 +582,7 @@ process.stdout.write(JSON.stringify(stage));
   assert.equal((await request("/tasks/"+id+":subscribe","POST")).status,400);
   assert.equal((await request("/tasks/"+id+":cancel","POST",{})).status,400);
   assert.equal(seen.filter(b=>b.query===business.query).length,1);
-  assert.equal(seen[0].config.model,"gpt-6-luna");
+  assert.deepEqual(seen[0].config,fixtureModel);
 
   const running = await task(await submit(randomUUID(),{...business,query:"保持运行"}),true);
   await waitState(running.id,"TASK_STATE_WORKING");
@@ -725,7 +726,7 @@ process.stdout.write(JSON.stringify(stage));
   for (const suffix of ["","/events"])
     assert.equal((await fetch(origin+"/v1/discoveries/"+jobId+suffix)).status,404);
   assert.equal((await fetch(origin+"/v1/discoveries/"+jobId,{method:"DELETE"})).status,404);
-  assert.deepEqual(JSON.parse((await service.store.get(legacyId))!.body).config,{executor:"codex",model:"gpt-6-luna",provider:"native"});
+  assert.deepEqual(JSON.parse((await service.store.get(legacyId))!.body).config,fixtureModel);
 
   // Reopen only after the intentionally queued legacy work has settled.
   for (let i=0; i<120 && (await service.store.get(legacyId))?.status !== "complete"; i++) await delay(25);

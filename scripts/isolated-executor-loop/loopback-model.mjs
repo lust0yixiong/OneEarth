@@ -181,7 +181,7 @@ function respondToReceipt(directory, receipt) {
     : "资料目录查询未完成。" };
 }
 
-function writeCodex(response, model, choice, nativeCallId) {
+export function writeCodex(response, model, choice, nativeCallId) {
   const id = randomUUID().replaceAll("-", "");
   const item = choice.tool ? {
     type: "function_call", id: "fc_" + id, call_id: nativeCallId, ...choice.tool,
@@ -219,7 +219,7 @@ function writeCodex(response, model, choice, nativeCallId) {
   response.end();
 }
 
-function writeClaude(response, model, choice, nativeCallId) {
+export function writeClaude(response, model, choice, nativeCallId) {
   const envelope = {
     id: "msg_isolated_" + randomUUID().replaceAll("-", ""), type: "message", role: "assistant", model,
     content: [], stop_reason: null, stop_sequence: null,

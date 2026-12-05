@@ -3,9 +3,10 @@ import {createHash} from "node:crypto";
 import {isAbsolute} from "node:path";
 import {validModelId,validModelServiceId,type ChatExecutorId,type ChatModelSelection} from "../src/domain/chat-executor-selection";
 import type {ChatModel} from "../src/domain/chat-model";
-import {userModelServiceId,type ModelApiFormat} from "../src/domain/user-model-profile";
+import {userModelServiceId,type ModelApiFormat,type MessagesAuth} from "../src/domain/user-model-profile";
 import {modelEndpointFromBase} from "./user-model-transport";
 import type {userModelProfiles} from "./user-model-profiles";
+import {isLoopbackProviderBaseUrl} from "../vendor/open-science-providers/transport/url-security";
 
 export type ModelProtocol = ModelApiFormat;
 export type ModelCapability = "tool-calling" | "structured-text";
@@ -19,6 +20,7 @@ export type RuntimeModel = ChatModelSelection & {
   token?:string;
   revision:string;
   personal?:boolean;
+  messagesAuth?:MessagesAuth;
   allowedLocal?:boolean;
   anonymous?:boolean;
 };
@@ -27,7 +29,14 @@ export type RuntimeModelCatalog = ReturnType<typeof createRuntimeModelCatalog>;
 export function createRuntimeModelCatalog(models:RuntimeModel[],profiles?:ReturnType<typeof userModelProfiles>){
   const records=new Map(models.map(model=>[JSON.stringify([model.modelServiceId,model.modelId]),model]));
   if(records.size!==models.length)throw Error("模型服务中存在重复模型。");
-  return {models, authorize:profiles?.authorize, get:(serviceId:string,id:string)=>records.get(JSON.stringify([serviceId,id]))??profiles?.get(serviceId,id)};
+  return {models, authorize:profiles?.authorize, get:(serviceId:string,id:string)=>{
+    const configured=records.get(JSON.stringify([serviceId,id]));
+    if(configured)return configured;
+    const personal=profiles?.get(serviceId,id);
+    if(personal&&isLoopbackProviderBaseUrl(personal.endpoint)&&!models.some(model=>
+      model.protocol===personal.protocol&&runtimeModelEndpoint(model).href===runtimeModelEndpoint(personal).href))return;
+    return personal;
+  }};
 }
 
 export function acceptsRuntimeModel(requirements:ModelRequirements,model:RuntimeModel){

@@ -43,7 +43,8 @@ fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({kind,hash:createHash('s
  const id=randomUUID(),body=input();await tasks.submit(id,body);
  async function start(){
   if(fixture){
-   const child=spawn(process.execPath,["--import","tsx",fileURLToPath(new URL("./runtime-worker.ts",import.meta.url))],{cwd:fileURLToPath(new URL("../",import.meta.url)),env:{...process.env,ONEEARTH_STATE_DIR:path.join(dir,"worker-state")},stdio:["ignore","ignore","pipe"]});
+   const child=spawn(process.execPath,["--import",new URL("../scripts/test-legacy-executor.mjs",import.meta.url).href,"--import","tsx",
+    fileURLToPath(new URL("./runtime-worker.ts",import.meta.url))],{cwd:fileURLToPath(new URL("../",import.meta.url)),env:{...process.env,ONEEARTH_STATE_DIR:path.join(dir,"worker-state")},stdio:["ignore","ignore","pipe"]});
    let error="";child.stderr.on("data",chunk=>{error=(error+chunk).slice(-2000);});const exited=new Promise<void>((resolve,reject)=>{child.once("error",reject);child.once("exit",code=>code===0?resolve():reject(Error("controlled worker stopped: "+code+" "+error)));});
    stop=async()=>{child.kill("SIGTERM");await exited;};return;
   }

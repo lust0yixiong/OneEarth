@@ -1,21 +1,27 @@
 import {execFile,spawn} from "node:child_process";
-import {homedir} from "node:os";
-import {join} from "node:path";
-import {fileURLToPath} from "node:url";
+import {realpathSync} from "node:fs";
+import {dirname} from "node:path";
+import {stageNativeExecutable} from "./binary.mjs";
+import {nativeRunPaths,nativeSandboxProfile,runner} from "./isolation.mjs";
 import {promisify} from "node:util";
 
 const exec=promisify(execFile);
-const runner=fileURLToPath(new URL("./runner.mjs",import.meta.url));
-const runnerEnv={PATH:"/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",LANG:"en_US.UTF-8"};
+const runnerEnv={PATH:"/usr/bin:/bin",LANG:"en_US.UTF-8",OPENSSL_CONF:"/dev/null"};
 
-export function spawnNativeRunner({directory,port,ownerNonce,blockedPaths=[]}) {
- const blocked=[join(homedir(),".codex"),join(homedir(),".claude"),join(homedir(),"Library/Keychains"),...blockedPaths]
-  .map(path=>"(subpath "+JSON.stringify(path)+")").join(" ");
- const profile=`(version 1) (allow default) (deny network*) (allow network-outbound (remote ip "localhost:${port}")) (deny file-read* file-write* ${blocked}) (deny mach-lookup (global-name "com.apple.securityd"))`;
- return spawn("/usr/bin/sandbox-exec",["-p",profile,process.execPath,runner,"--oneearth-native-owner="+ownerNonce],
-  {detached:true,cwd:directory,env:runnerEnv,stdio:["pipe","pipe","pipe"]});
+export function spawnNativeRunner({directory,port,ownerNonce,kind},stateRoot,controlRoot="/private/tmp") {
+ if(!stateRoot||!(/^[a-f0-9-]{36}$/u).test(ownerNonce))throw Error("Invalid native runner binding.");
+ const paths=nativeRunPaths(stateRoot,directory),stage=stageNativeExecutable(kind,controlRoot);
+ try{
+  const profile=nativeSandboxProfile(paths,stage.binary,port,kind);
+  const binding={kind,binary:stage.binary,configured:stage.configured,directory,runDirectory:dirname(directory),port,parentPid:process.pid};
+  const child=spawn("/usr/bin/sandbox-exec",["-p",profile,realpathSync(process.execPath),runner,JSON.stringify(binding),"--oneearth-native-owner="+ownerNonce],
+   {detached:true,cwd:directory,env:runnerEnv,stdio:["pipe","pipe","pipe"]});
+  child.once("close",()=>{
+   try{stage.remove();}catch{console.error("Could not remove the private native executable staging directory.");}
+  });
+  return child;
+ }catch(error){stage.remove();throw error;}
 }
-
 
 export async function nativeRunnerIdentity(pid,ownerNonce) {
  if(!Number.isSafeInteger(pid)||pid<2||!(/^[a-f0-9-]{36}$/u).test(ownerNonce))throw Error("Invalid native process identity.");

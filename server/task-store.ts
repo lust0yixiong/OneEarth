@@ -379,11 +379,13 @@ export async function workTasks(store: TaskStore, run: (task: {id:string; body:a
     try{
       if(store.renewLease&&Date.now()-lastSweep>=5000){lastSweep=Date.now();await store.recoverInterrupted();}
       await options.maintenance?.();
+      if(stopped)return;
       const task=await store.claim();
       if(!task)return;
       await runtimeTaskLease.run(task.lease,async()=>{
       const controller=new AbortController();
       active=controller;
+      if(stopped)controller.abort();
       let leaseLost:ReturnType<typeof setTimeout>|undefined;
       const resetLease=()=>{clearTimeout(leaseLost);leaseLost=setTimeout(()=>controller.abort(Error("后台步骤租约已失效。")),runtimeTaskLeaseMs-1000);leaseLost.unref();};
       if(task.lease)resetLease();
@@ -401,6 +403,7 @@ export async function workTasks(store: TaskStore, run: (task: {id:string; body:a
       let pending=Promise.resolve();
       let appendFailed=false;
       try{
+        controller.signal.throwIfAborted();
         const payload=await run(task,controller.signal,event=>{
           pending=pending.then(async()=>{
             if(!appendFailed)await store.append(task.id,event);

@@ -59,7 +59,10 @@ test("Runtime API upgrades the request ledger before restoring an old planning c
    const prepared=await original.prepare(id,body,randomBytes(32).toString("hex"),research);
    assert.ok("kind" in prepared&&prepared.kind==="foreground");
    await api.chat.admit(id,body,4,{threadId:body.conversationId,turnId:body.turnId,fingerprint:id},undefined,undefined,prepared.executorAuthority);
+   // This old database has a planning message and a reserved call, but no worker handoff.
+   const oldHandoff=t.mock.method(api.chat,"promote",async()=>false);
    const out=await modelExecutionContext.run({role:"foreground",taskId:id,tasks:api},()=>prepared.run(id,new AbortController().signal,()=>{}));
+   oldHandoff.mock.restore();
    assert.equal(out.kind,"handed-off");assert.equal(dispatches,1);
    await api.close();api=undefined;
    // Seed an older schema without ever initializing the model capacity table.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type {Request, Response} from "express";
 import type {NetworkInterfaceInfoIPv4} from "node:os";
-import {accessGuard, ipv4LoopbackOnly, workbenchLan, type WorkbenchLan} from "./access";
+import {accessGuard, ipv4LoopbackOnly, localAdministrationOnly,workbenchLan, type WorkbenchLan} from "./access";
 
 const entry:NetworkInterfaceInfoIPv4={
   address:"10.23.48.143",netmask:"255.255.248.0",family:"IPv4",cidr:"10.23.48.143/21",mac:"",internal:false,
@@ -62,4 +62,17 @@ test("the LAN socket requires its own address, same origin and a direct source i
   assert.equal(allowed(source,{host,origin:"http://"+host+"/unexpected"},lan),403);
   assert.equal(allowed({localAddress,remoteAddress:"10.23.56.1"},{host,"x-forwarded-for":"10.23.49.5"},lan),403);
   assert.equal(allowed({localAddress,remoteAddress:"198.51.100.22"},{host},lan),403);
+});
+
+test("shared settings require a direct local connection and reject forwarded loopback claims",()=>{
+  const status=(localAddress:string,remoteAddress:string,headers:Record<string,string>={})=>{
+    let code=200;
+    const req={socket:{localAddress,remoteAddress},get:(name:string)=>headers[name]} as unknown as Request;
+    const res={status:(value:number)=>{code=value;return res;},json:()=>{}} as unknown as Response;
+    localAdministrationOnly(req,res,()=>{});return code;
+  };
+  assert.equal(status("127.0.0.1","127.0.0.1"),200);
+  assert.equal(status(entry.address,"10.23.48.144"),403);
+  assert.equal(status(entry.address,"127.0.0.1"),403);
+  assert.equal(status("127.0.0.1","127.0.0.1",{"x-forwarded-proto":"https"}),403);
 });

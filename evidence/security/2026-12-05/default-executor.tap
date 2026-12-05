@@ -1,0 +1,15 @@
+✔ local safety, configuration and budget refusals prove zero transport entry without weakening guards (2.848ms)
+✔ the product executor rejects the old PATH CLI path before any process or model dispatch (0.628458ms)
+✔ missing official API credentials are locally unsent in either product role (0.8765ms)
+✔ any transport factory entry is conservatively unknown even if it throws synchronously (0.562833ms)
+✔ personal Responses HTTP rejection and disconnect are never classified as locally unsent (14.871791ms)
+✔ personal Responses before-send failure preserves the unsent receipt and never enters transport (0.192125ms)
+﹣ direct Responses accounting retains HTTP 429, interrupted response and actual returned usage separately (0.036167ms) # SKIP
+ℹ tests 7
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 429.677208

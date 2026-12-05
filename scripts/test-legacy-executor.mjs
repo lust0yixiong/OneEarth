@@ -1,0 +1,8 @@
+// Explicit test-only dependency injection. Product launchers never import this.
+import {registerHooks} from "node:module";
+const real=new URL("../server/executor.ts",import.meta.url).href;
+const fixture=new URL("./testing/legacy-model-executor.mjs",import.meta.url).href;
+registerHooks({resolve(specifier,context,next){
+ const resolved=next(specifier,context);
+ return resolved.url===real&&context.parentURL!==fixture?{...resolved,url:fixture}:resolved;
+}});

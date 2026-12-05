@@ -12,7 +12,7 @@ function fixture(){
   conversationId,kind:"discover-materials",status:"complete",input:{query:"原资料 "+index,accessHash:hash,researchRevision:1,executorCycle:index,executorCallOrder:0},
   result:{result:{batchId:operationId,query:"原资料 "+index,complete:true,items:[{kind:"dataset",id:"haina:"+index,title:"原第"+(index+1)+"批",source:"固定目录"}]}}}));
  const authority={conversation_id:conversationId,turn_id:turnId,access_hash:hash,source_bindings:[]};
- const operations={read:async(id:string)=>ops.find(op=>op.operationId===id),listForRun:async()=>[ops[1],ops[0]],
+ const operations={read:async(id:string)=>ops.find(op=>op.operationId===id),listForRun:async()=>[...ops].reverse(),
   transaction:async(work:(db:unknown)=>unknown)=>work({query:async()=>({rows:[authority]})})} as unknown as RuntimeOperationsStore;
  const tasks={get:async()=>({id:runId,status:"complete",body:JSON.stringify({conversationId,turnId,query:"找两批"})}),
   terminal:async()=>({result:{message:"两批资料已保存。"}}),workspaceDiscoveryArchive:async()=>({executorRunId:runId})} as unknown as TaskStore;
@@ -52,4 +52,30 @@ test("legacy batch identities stay distinct from operation identities, including
  assert.deepEqual(result.materialContexts.map(source=>[source.operationId,source.batchId]),f.ops.map(op=>[op.operationId,batchId]));
  assert.deepEqual(result.materials.map(material=>material.batchId),[batchId,batchId]);
  await assert.rejects(executorAuthorizedSources(f.operations,f.tasks,f.conversationId,undefined,{discoveryReference:{operationId:f.ops[0].operationId,batchId:randomUUID(),accessKey:f.key}}));
+});
+
+test("long histories retain the selected original operation, cited batch and attached dataset within sixteen snapshots",async()=>{
+ const f=fixture();
+ for(let i=2;i<24;i++){
+  const op=structuredClone(f.ops[0]),id=randomUUID();
+  op.operationId=id;op.input.executorCycle=i;
+  op.result!.result={batchId:randomUUID(),query:op.input.query,complete:true,items:[{kind:"dataset",id:"haina:"+i,title:"资料 "+i,source:"原目录"}]};
+  f.ops.push(op);
+ }
+ const original=f.ops[2],batchId=(original.result!.result as {batchId:string}).batchId;
+ const citedBatch=(f.ops[3].result!.result as {batchId:string}).batchId;
+ const request={discoveryRunReference:{runId:f.runId,accessKey:f.key},discoveryReference:{operationId:original.operationId,batchId,accessKey:f.key}};
+ const source=await executorAuthorizedSources(f.operations,f.tasks,f.conversationId,f.runId,request,undefined,false,{
+  materialIds:["haina:1"],references:[{fact:{sourceRunId:f.runId,sourceTurnId:f.turnId,number:1,citationNumber:1,
+   reference:{kind:"asset",id:"haina:3",title:"资料 3",source:"原目录"},batch:{batchId:citedBatch}}}],
+ });
+ assert.deepEqual(source.sources.map(s=>s.operationId),[original,f.ops[1],f.ops[3],...f.ops.slice(-13)].map(op=>op.operationId));
+ assert.equal(source.materials.length,16);
+ assert.deepEqual(source.sources.map(s=>s.batchId),source.materialContexts.map(s=>s.batchId));
+ assert.equal(source.materialContexts[0].operationId,original.operationId);
+ assert.equal(source.materialContexts[0].batchId,batchId);
+ await assert.rejects(executorAuthorizedSources(f.operations,f.tasks,f.conversationId,f.runId,
+  {...request,discoveryReference:{...request.discoveryReference,accessKey:"b".repeat(64)}}),/读取权限/u);
+ await assert.rejects(executorAuthorizedSources(f.operations,f.tasks,f.conversationId,f.runId,request,undefined,false,
+  {materialIds:f.ops.map((_op,i)=>"haina:"+i)}),{status:422,code:"EXECUTOR_SOURCE_SNAPSHOT_LIMIT"});
 });

@@ -253,7 +253,13 @@ export function constellationService(filename: string, sources: PushSources) {
   }
   const router = express.Router();
   const clients = new Set<express.Response>();
+  const pendingRefresh=new Set<express.Response>();
+  const clientCounts=new Map<string,number>();
   router.get("/events", (req, res) => {
+    const address=req.socket.remoteAddress??"unknown",count=clientCounts.get(address)??0;
+    if(clients.size>=64||count>=8){
+      res.set("Retry-After","5").status(503).json({error:"实时连接已达到容量，请稍后重试。"});return;
+    }
     res.set({
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-store",
@@ -262,9 +268,15 @@ export function constellationService(filename: string, sources: PushSources) {
     res.flushHeaders();
     res.write("retry: 3000\nevent: ready\ndata: {}\n\n");
     clients.add(res);
-    const keepalive = setInterval(() => res.write(": heartbeat\n\n"), 25000);
+    clientCounts.set(address,count+1);
+    const flushRefresh=()=>{if(pendingRefresh.delete(res)&&!res.destroyed)res.write("event: observation\ndata: {}\n\n");};
+    res.on("drain",flushRefresh);
+    const keepalive = setInterval(() => {if(!res.writableNeedDrain)res.write(": heartbeat\n\n");}, 25000);
     res.once("close", () => {
       clients.delete(res);
+      pendingRefresh.delete(res);res.removeListener("drain",flushRefresh);
+      const remaining=(clientCounts.get(address)??1)-1;
+      if(remaining)clientCounts.set(address,remaining);else clientCounts.delete(address);
       clearInterval(keepalive);
     });
   });
@@ -345,8 +357,10 @@ export function constellationService(filename: string, sources: PushSources) {
           );
         if (result.changes) {
           satelliteCache = undefined;
-          for (const client of clients)
-            client.write("event: observation\ndata: {}\n\n");
+          for (const client of clients){
+            if(client.writableNeedDrain)pendingRefresh.add(client);
+            else client.write("event: observation\ndata: {}\n\n");
+          }
           res
             .status(201)
             .json({

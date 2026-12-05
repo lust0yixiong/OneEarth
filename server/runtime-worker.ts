@@ -21,15 +21,26 @@ const webTools=await runtimeWebToolStore();
 const services=runtimeServices(state,tasks,webTools);
 const engine=process.env.ONEEARTH_SKILL_REGISTRY&&(process.env.ONEEARTH_SKILL_SERVICE_TOKEN?.length??0)>=32?
   await observationExecution({follower:process.env.ONEEARTH_OBSERVATION_COORDINATOR==="false"}):undefined;
+const runtimeActions=await createRuntimeActions(tasks,loadRuntimeModelCatalog(process.env,userModelProfiles(state)));
 const runner=runtimeWorkerRunner(services,engine,{chatHandoff:id=>tasks.chat.handoff(id),workspaceEffects:tasks.workspaceEffects,operations:tasks.operations,
-  runtimeActions:await createRuntimeActions(tasks,loadRuntimeModelCatalog(process.env,userModelProfiles(state))),workspaceDiscoveryProjection:projectWorkspaceDiscoveryRun,executorLoopChat:tasks.chat,executorLoopAdapters:await productExecutorAdapters(tasks.operations)});
+  runtimeActions,workspaceDiscoveryProjection:projectWorkspaceDiscoveryRun,executorLoopChat:tasks.chat,executorLoopAdapters:await productExecutorAdapters(tasks.operations)});
 const stop=await workTasks(services.tasks, (task, signal, emit) => {
   const timings:ExecutorTiming[]=[];
   return requestPerformance.run(timings, () => runner.run(task,signal,emit));
 },{maintenance:runner.maintenance});
 let stopping=false;
-const shutdown=()=>{if(stopping)return;stopping=true;void stop().then(()=>engine?.close()).then(async()=>{
-  await Promise.all([webTools.close(),services.tasks.close(),closeRuntimeModelCapacity()]);
-}).then(()=>process.exit(0),()=>process.exit(1));};
+async function shutdown(){
+  if(stopping)return;
+  stopping=true;
+  const deadline=setTimeout(()=>process.exit(1),15_000);
+  try{
+    const stopped=await Promise.allSettled([runtimeActions.stopActive(),stop()]);
+    if(stopped.some(result=>result.status==="rejected"))console.error("OneEarth worker could not complete shutdown or persist its stop receipt");
+    await engine?.close();
+    services.push.close();
+    await Promise.all([webTools.close(),services.tasks.close(),closeRuntimeModelCapacity()]);
+    process.exit(stopped.some(result=>result.status==="rejected")?1:0);
+  }catch{process.exit(1);}finally{clearTimeout(deadline);}
+}
 process.once("SIGTERM",shutdown);process.once("SIGINT",shutdown);
 console.log("OneEarth runtime worker started");

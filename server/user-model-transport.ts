@@ -3,12 +3,11 @@ import https from "node:https";
 import {lookup} from "node:dns";
 import {readFileSync} from "node:fs";
 import {BlockList,isIP} from "node:net";
-import {Readable} from "node:stream";
 import tls from "node:tls";
 import {isSecureProviderUrl,isLoopbackProviderBaseUrl} from "../vendor/open-science-providers/transport/url-security";
 import {normalizeMessagesRootUrl,appendChatCompletionsPath} from "../vendor/open-science-providers/protocols/endpoints";
 import {createResponsesAdapter} from "../vendor/open-science-providers/responses/adapter";
-import type {ModelApiFormat,ModelProfileDraft} from "../src/domain/user-model-profile";
+import type {MessagesAuth,ModelApiFormat,ModelProfileDraft} from "../src/domain/user-model-profile";
 import {AgUiInputError} from "./ag-ui-input";
 
 const privateAddresses=new BlockList();
@@ -90,11 +89,10 @@ export function modelConnectionPolicy(draft:ModelProfileDraft,token:string|undef
  return loopback;
 }
 
-export function configuredProviderRequest(target:URL,options:http.RequestOptions,personal:boolean,allowedLocal:boolean,callback:(reply:http.IncomingMessage)=>void,onTransportEntered?:()=>void){
+export function configuredProviderRequest(target:URL,options:http.RequestOptions,personal:boolean,allowedLocal:boolean,callback:(reply:http.IncomingMessage)=>void){
  const transport=target.protocol==="https:"?https.request:http.request;
  if(personal&&!allowedLocal&&target.protocol!=="https:")throw Error("Remote model address must be HTTPS.");
  if(!personal){
-  onTransportEntered?.();
   return transport(target,options,callback);
  }
  const lan=allowedLocal&&!isLoopbackProviderBaseUrl(target.href);
@@ -104,18 +102,39 @@ export function configuredProviderRequest(target:URL,options:http.RequestOptions
  const caFile=lan&&target.protocol==="https:"?process.env.ONEEARTH_MODEL_LAN_CA_FILE:undefined;
  const ca=caFile?[...(tls.getCACertificates?.("default")??tls.rootCertificates),readFileSync(caFile,"utf8")]:undefined;
  // Personal requests must resolve under this profile policy, even for a shared hostname.
- onTransportEntered?.();
  return transport(target,{...options,agent:false,hostname:host,...(lan?{lookup:localNetworkLookup}:!allowedLocal?{lookup:publicLookup}:{}),
   ...(target.protocol==="https:"?{rejectUnauthorized:true,...(ca?{ca}:{})}:{})},callback);
 }
 
-export async function providerProbe(draft:ModelProfileDraft,token:string|undefined,allowedLocal:boolean,bridge=false){
- const url=modelEndpointFromBase(draft.baseUrl,draft.protocol),signal=AbortSignal.timeout(12000);
- const headers:Record<string,string>={"content-type":"application/json",accept:"application/json"};
- if(draft.protocol==="messages"){
-  headers["anthropic-version"]="2023-06-01";
-  if(token)headers.authorization="Bearer "+token;
- }else if(token)headers.authorization="Bearer "+token;
+/** Do not queue HTTP headers or the body until DNS, TCP and TLS policy succeeded. */
+export function sendProviderBody(request:http.ClientRequest,body:Buffer|string,onTransportEntered:()=>void){
+ const send=()=>{
+  if(request.destroyed)return;
+  try{onTransportEntered();request.end(body);}
+  catch(error){request.destroy(error instanceof Error?error:Error("Model dispatch failed."));}
+ };
+ request.once("socket",socket=>{
+  if(socket instanceof tls.TLSSocket){
+   if(socket.authorized)send();
+   else socket.once("secureConnect",()=>{if(socket.authorized)send();else request.destroy(Error("Unverified provider TLS connection."));});
+  }else if(socket.remoteAddress&&!socket.destroyed)send();
+  else socket.once("connect",send);
+ });
+}
+export function providerHeaders(protocol:ModelApiFormat,token?:string,messagesAuth:MessagesAuth="x-api-key"){
+ const headers:Record<string,string>={"content-type":"application/json"};
+ if(protocol==="messages")headers["anthropic-version"]="2023-06-01";
+ if(token){
+  if(protocol==="messages"&&messagesAuth==="x-api-key")headers["x-api-key"]=token;
+  else headers.authorization="Bearer "+token;
+ }
+ return headers;
+}
+
+export async function providerProbe(draft:ModelProfileDraft,token:string|undefined,allowedLocal:boolean,bridge=false,callerSignal?:AbortSignal){
+ const timeout=AbortSignal.timeout(12000),signal=callerSignal?AbortSignal.any([timeout,callerSignal]):timeout;
+ const url=modelEndpointFromBase(draft.baseUrl,draft.protocol);
+ const headers={...providerHeaders(draft.protocol,token,draft.messagesAuth),accept:"application/json"};
  const prompt="Reply with OK.",message={role:"user",content:prompt};
  const adapter=bridge?createResponsesAdapter():undefined;
  const probeTool={type:"function",name:"oneearth_connection_probe",description:"Verify this connection can call a function.",

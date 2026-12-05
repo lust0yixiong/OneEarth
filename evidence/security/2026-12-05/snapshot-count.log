@@ -1,0 +1,13 @@
+waiting for server to start.... done
+server started
+✔ snapshot quota is atomic across concurrent writers and preserves existing share links (96.644042ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 601.472667
+waiting for server to shut down.... done
+server stopped

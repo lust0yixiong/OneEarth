@@ -836,7 +836,7 @@ test("Flash durable delivery, revision-bound recovery and blind research review"
  assert.match(String(((await tasks.chat.terminal(approved.id))?.result as {message?:string})?.message),/缺实际记录/u);
  assert.deepEqual(await tasks.operations.listForRun(approved.id),[]);
  const unknown=await start("unknown"),unknownCalls=calls;
- assert.equal((await tasks.operations.listForRun(unknown.id)).length,0);assert.equal((await tasks.chat.get(unknown.id))?.status,"running");
+ assert.equal((await tasks.operations.listForRun(unknown.id)).length,0);assert.equal((await tasks.get(unknown.id))?.status,"running");
  tasks.chat.release();
  await waitForReleasedChatOwner(db);
  await tasks.chat.acquire((id,body)=>loop.recoverPlanning(id,body));assert.equal(calls,unknownCalls);

@@ -25,6 +25,7 @@ type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:Worksp
 type ExecutorHistoryEntry={role:"user"|"assistant";text:string};
 type HistoryTurn=Pick<import("./runtime-turn-handoff").RuntimeTurnInput,"conversationId"|"turnId"|"query"|"previousTaskId"|"serverExecutorInput"|"serverRuntimeAction">;
 export type ExecutorAuthorizedContext={workspaceHistory?:WorkspaceHistoryItem[];priorCatalogueSources?:PriorCatalogueSource[];selectedContext?:import("./runtime-executor-input").RuntimeExecutorSelectedContext;researchRevision:number;scope?:unknown;materials:WorkspaceDiscoveryResult[];materialContexts?:{operationId:string;batchId?:string;researchRevision:number;scope?:unknown}[];history?:ExecutorHistoryEntry[];researchMemory?:ResearchMemory;researchContext?:ResearchBranchContext};
+const sourceSnapshotLimit=16;
 export const executorAuthoritySchema=`
  CREATE TABLE IF NOT EXISTS runtime_executor_run_authority (
   run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,
@@ -46,7 +47,7 @@ export async function authorizeExecutorAuthority(db:Reader,runId:string,conversa
  return !!binding&&binding.conversation_id===conversationId&&equalExecutorKey(binding.access_hash,key);
 }
 export async function admitExecutorAuthority(db:PoolClient,runId:string,conversationId:string,turnId:string,authority:ExecutorRunAuthority){
- if(!validWorkspaceDiscoveryKey(authority.accessHash)||authority.sources.length>16)throw new TaskConflict("原执行器资料授权无效。");
+ if(!validWorkspaceDiscoveryKey(authority.accessHash)||authority.sources.length>sourceSnapshotLimit)throw new TaskConflict("原执行器资料授权无效。");
  if(authority.answerReferences?.length)await verifyAnswerReferenceBindings(db,conversationId,authority.answerReferences);
  for(const source of authority.sources){
   const {rows:[op]}=await db.query<{body:{conversationId:string;input:Payload};result:{result?:unknown}|null}>(
@@ -278,10 +279,42 @@ async function verifiedResearchHistory(operations:RuntimeOperationsStore,parent:
  return {history:history.reverse(),researchMemory,researchContext};
 }
 
+type SelectedSourceInputs={materialIds?:string[];references?:AnswerReferenceBinding[]};
+
+/** Keep the newest authorized operations in their original order. Explicit
+ * citations and active research evidence keep their original source identities. */
+function boundedSourceSnapshot(sources:ExecutorSourceBinding[],explicitOperation:string|undefined,
+ selected:SelectedSourceInputs,research?:ResearchBranchContext){
+ if(sources.length<=sourceSnapshotLimit)return sources;
+ const operations=new Set<string>(),batches=new Set<string>(),materials=new Set(selected.materialIds);
+ if(explicitOperation)operations.add(explicitOperation);
+ for(const {fact} of selected.references??[]){
+  const original=fact.reference.kind==="web"?fact.reference.catalogueOrigin:undefined;
+  if(original)operations.add(original.operationId);
+  if(fact.batch)batches.add(fact.batch.batchId);
+  for(const batch of fact.datasetMetadata?.boundBatches??[])batches.add(batch);
+  if(fact.reference.kind==="asset"&&!fact.batch)materials.add(fact.reference.id);
+ }
+ const evidence=research?.items.filter(item=>item.status!=="withdrawn").flatMap(item=>[
+  ...(item.evidence??[]),...(item.evidenceUses??[]).map(use=>use.origin),
+ ])??[];
+ for(const origin of [...evidence,...(research?.previousWorkPlan?.evidenceUses??[]).map(use=>use.origin)]){
+  if(origin.operationId)operations.add(origin.operationId);
+  else if(origin.batchId)batches.add(origin.batchId);
+  else if(origin.kind==="catalogue")materials.add(origin.materialId);
+ }
+ const keep=new Set(sources.filter(source=>operations.has(source.operationId)||batches.has(source.batchId)||
+  source.result.items.some(item=>materials.has(item.id))));
+ if(keep.size>sourceSnapshotLimit)
+  throw new AgUiInputError("本轮引用及研究依据涉及超过 16 个资料批次。请减少引用，或从所需原资料单独发起研究。",422,"EXECUTOR_SOURCE_SNAPSHOT_LIMIT");
+ for(let i=sources.length-1;i>=0&&keep.size<sourceSnapshotLimit;i--)keep.add(sources[i]);
+ return sources.filter(source=>keep.has(source));
+}
+
 /** Source capabilities are consumed before any model dispatch. The resulting
  * snapshot contains no raw key, and never rebinds old operations to this run. */
 export async function executorAuthorizedSources(operations:RuntimeOperationsStore,tasks:TaskStore,
- conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory:boolean|typeof branchResearchRevisions[number]=false){
+ conversationId:string,previousTaskId:string|undefined,request:ExecutorSourceRequest={},projectWorkspace?:(op:RuntimeOperation)=>RuntimeActionReceipt|undefined,includeResearchMemory:boolean|typeof branchResearchRevisions[number]=false,selected:SelectedSourceInputs={}){
  const sources:ExecutorSourceBinding[]=[],history:ExecutorHistoryEntry[]=[],workspaceHistory:WorkspaceHistoryItem[]=[];
  let protectedObservationParent=false,researchMemory:ResearchMemory|undefined,researchContext:ResearchBranchContext|undefined;
  const add=async(operationId:string,expectedBatchId?:string,hash?:string)=>{
@@ -376,6 +409,6 @@ export async function executorAuthorizedSources(operations:RuntimeOperationsStor
    }
   }
  }
- if(sources.length>16)throw Error("SOURCE_SNAPSHOT_LIMIT");
- return {sources,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),...(researchMemory?{researchMemory}:{}),...(researchContext?{researchContext}:{}),materialContexts:modelSafeValue(sources.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(sources.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
+ const retained=boundedSourceSnapshot(sources,request.discoveryReference?.operationId,selected,researchContext);
+ return {sources:retained,protectedObservationParent,workspaceHistory:workspaceHistory.slice(-8),history:modelSafeValue(history),...(researchMemory?{researchMemory}:{}),...(researchContext?{researchContext}:{}),materialContexts:modelSafeValue(retained.map(({operationId,batchId,researchRevision,scope})=>({operationId,batchId,researchRevision,...(scope!==undefined?{scope}:{})}))),materials:modelSafeValue(retained.map(source=>source.result)),...(run?{parentRunId:run.runId}:{})};
 }

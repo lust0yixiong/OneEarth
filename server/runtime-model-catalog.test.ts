@@ -3,7 +3,8 @@ import test from "node:test";
 import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {acceptsRuntimeModel,loadRuntimeModelCatalog,runtimeModelEndpoint} from "./runtime-model-catalog";
+import {acceptsRuntimeModel,createRuntimeModelCatalog,loadRuntimeModelCatalog,runtimeModelEndpoint} from "./runtime-model-catalog";
+import {userModelProfiles} from "./user-model-profiles";
 
 test("the independent directory reads multiple models and keeps credentials out of revisions",t=>{
  const directory=mkdtempSync(join(tmpdir(),"oe-model-catalog-"));
@@ -45,4 +46,16 @@ test("the earlier pinned CLI model configuration is imported at the catalog boun
  assert.equal(catalog.get("openai","gpt-5.4")?.token,"legacy-codex-fixture");
  assert.equal(catalog.get("anthropic","claude-sonnet-4-6")?.protocol,"messages");
  assert.equal(catalog.get("anthropic","claude-sonnet-4-6")?.token,undefined);
+});
+test("saved loopback profiles lose dispatch authority when their exact configured endpoint is removed",t=>{
+ const directory=mkdtempSync(join(tmpdir(),"oe-model-revoke-"));
+ t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const profiles=userModelProfiles(directory),owner="a".repeat(64);
+ const saved=profiles.save({label:"fixture",baseUrl:"http://127.0.0.1:18080/v1",modelId:"one",protocol:"responses",apiKey:"fixture-key"},owner,true);
+ const configured=loadRuntimeModelCatalog({ONEEARTH_NATIVE_CODEX_ENDPOINT:"http://127.0.0.1:18080/v1"}).models;
+ assert.ok(createRuntimeModelCatalog(configured,profiles).get(saved.id,"one"));
+ assert.equal(createRuntimeModelCatalog([],profiles).get(saved.id,"one"),undefined);
+ assert.equal(createRuntimeModelCatalog(configured.map(model=>({...model,endpoint:"http://127.0.0.1:18081/v1"})),profiles).get(saved.id,"one"),undefined);
+ assert.equal(createRuntimeModelCatalog(configured.map(model=>({...model,protocol:"messages"})),profiles).get(saved.id,"one"),undefined);
+ assert.ok(profiles.authorize(saved.id,owner),"the owner can still read/edit its existing profile");
 });

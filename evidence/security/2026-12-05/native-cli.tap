@@ -1,0 +1,52 @@
+✔ native executor config contains the installed CLI and its isolation only (0.72ms)
+✔ digest checks the opened regular file across replacement and same-size rewrites (5.415834ms)
+✔ native policy confines the spawned process to its phase, persistent state and assigned listener (241.977875ms)
+✔ Mach lookup grants are individually scoped to the runtime's managed policy lookup (161.092666ms)
+✔ reinstalled application roles retain data writes while protecting control files, deployments and parent directories (2951.499375ms)
+✔ codex pinned CLI retains the original session and receipts through the supervised runner (4513.04275ms)
+✔ claude pinned CLI retains the original session and receipts through the supervised runner (12019.332541ms)
+✔ native tools advertise only granted typed targets and the correct domain effect (1.244292ms)
+✔ native proposals cannot widen target, authority or independent write semantics (0.547792ms)
+✔ clarify accepts only its advertised question and options (0.458375ms)
+✔ MCP refuses post-receipt actions until actual receipt read and cannot ACK admission (223.839917ms)
+✔ native wire compacts only older original-session contexts using verified summaries (5.96ms)
+✔ provider bridge pins model, strips native paths and builtins, counts actual requests and preserves usage (357.125458ms)
+✔ provider bridge rejects ungranted tool output before native execution and never retries unknown supplier output (118.980958ms)
+✔ vendored OpenScience conversion preserves allowed namespaced tool identities and rejects ungranted functions (266.113792ms)
+✔ native bridge rejects overlapping requests before reserving and blocks retries after supplier failure (51.751ms)
+✔ native bridge can proceed after a local budget refusal and after a successful request (32.807459ms)
+▶ personal native bridges require confirmed protocol completion before another supplier request
+  ✔ responses typed failure (33.374ms)
+  ✔ responses incomplete (34.15275ms)
+  ✔ responses no terminal (12.354292ms)
+  ✔ responses success followed by error (9.315833ms)
+  ✔ responses stream success (11.102834ms)
+  ✔ responses JSON success (15.069833ms)
+  ✔ messages typed error (6.526833ms)
+  ✔ messages closed before stop (10.864708ms)
+  ✔ messages unfinished stop frame (8.9405ms)
+  ✔ messages stream success (120.388166ms)
+  ✔ messages JSON success (20.097667ms)
+  ✔ messages JSON error (24.3225ms)
+✔ personal native bridges require confirmed protocol completion before another supplier request (308.627458ms)
+✔ converted incomplete Chat replies block native delivery and a second dispatch (12.640375ms)
+✔ Responses keeps a granted streamed identity and its complete arguments from add through terminal (1.489333ms)
+✔ SSE accepts multiline data, pings and CR separators, and rejects ambiguous or unfinished frames (0.177834ms)
+✔ Messages tool input deltas require a granted open block and complete input (0.339458ms)
+✔ Chat conversion requires a witnessed terminal before optional usage and DONE (0.275084ms)
+✔ Chat conversion requires original tool identities and arguments, preserving valid fragments (0.31325ms)
+✔ native text requires well-formed fields and the final message matches streamed text (0.433542ms)
+✔ model service credentials and revisions are bound to the original owner and endpoint (16.088125ms)
+✔ provider endpoints preserve a custom path and reject unauthorised private connections (5.304584ms)
+✔ profile test and admission agree on the built-in key requirement without changing inventory storage (335.023625ms)
+✔ personal LAN authorization requires the exact configured base and the selected scheme (5.9465ms)
+✔ Messages auth choices are identical in the profile probe and native bridge (260.87325ms)
+✔ dispatch starts only after TCP and verified TLS policy allow an HTTP body (29.517541ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 43
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20073.492667

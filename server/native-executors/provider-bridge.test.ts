@@ -14,12 +14,13 @@ test("native wire compacts only older original-session contexts using verified s
 });
 
 test("provider bridge pins model, strips native paths and builtins, counts actual requests and preserves usage",async()=>{
- const calls:any[]=[],upstream=createServer(async(req,res)=>{const chunks=[];for await(const c of req)chunks.push(c);calls.push({body:JSON.parse(Buffer.concat(chunks).toString()),authorization:req.headers.authorization});res.setHeader("content-type","application/json");res.end(JSON.stringify({output:[],usage:{input_tokens:19,output_tokens:7,total_tokens:26}}));});
+ const calls:any[]=[],upstream=createServer(async(req,res)=>{const chunks=[];for await(const c of req)chunks.push(c);calls.push({body:JSON.parse(Buffer.concat(chunks).toString()),authorization:req.headers.authorization});res.setHeader("content-type","application/json");res.end(JSON.stringify({object:"response",status:"completed",output:[],usage:{input_tokens:19,output_tokens:7,total_tokens:26}}));});
  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));const address=upstream.address() as {port:number};
  const directory=mkdtempSync(join(tmpdir(),"native-bridge-protocol-")),config={protocol:"responses",modelId:"pinned",endpoint:`http://127.0.0.1:${address.port}/v1`,token:"literal-controlled-server-token"} as RuntimeModel,recorded:any[]=[];
  const bridge=await nativeProviderBridge(config,directory,new AbortController().signal,async body=>{recorded.push({bytes:body.length});return {async recordUsage(usage){recorded.at(-1).usage=usage;}};},["find_materials"]);
  const post=(body:unknown)=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token,"content-type":"application/json"},body:JSON.stringify(body)});
  try{
+  assert.equal((await post({model:"pinned",tool_choice:{type:"web_search"}})).status,400);
   assert.equal((await post({model:"other"})).status,400);assert.equal(calls.length,0);assert.equal(recorded.length,0);
   const answer=await post({model:"pinned",input:[{type:"message",role:"user",content:[{type:"input_text",text:"cwd=/private/tmp/native-private/workspace and use the receipt"}]}],tools:[{type:"function",name:"shell"},{type:"function",name:"mcp__oneearth__find_materials"}]});assert.equal(answer.status,200);await answer.text();
   assert.equal(calls.length,1);assert.equal(calls[0].authorization,"Bearer literal-controlled-server-token");assert.deepEqual(calls[0].body.tools.map((t:any)=>t.name),["mcp__oneearth__find_materials"]);assert.equal(JSON.stringify(calls[0].body).includes("/private/tmp"),false);assert.equal(JSON.stringify(calls[0].body).includes(bridge.token),false);
@@ -27,7 +28,7 @@ test("provider bridge pins model, strips native paths and builtins, counts actua
  }finally{await bridge.close();upstream.closeAllConnections();await new Promise<void>(resolve=>upstream.close(()=>resolve()));rmSync(directory,{recursive:true,force:true});}
 });
 test("provider bridge rejects ungranted tool output before native execution and never retries unknown supplier output",async()=>{
- let calls=0;const upstream=createServer(async(req,res)=>{for await(const _ of req){}calls++;res.setHeader("content-type","application/json");res.end(JSON.stringify({output:[{type:"function_call",name:"shell",call_id:"forbidden",arguments:"{}"}]}));});
+ let calls=0;const upstream=createServer(async(req,res)=>{for await(const _ of req){}calls++;res.setHeader("content-type","application/json");res.end(JSON.stringify({object:"response",status:"completed",output:[{type:"function_call",name:"shell",call_id:"forbidden",arguments:"{}"}]}));});
  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));const address=upstream.address() as {port:number},directory=mkdtempSync(join(tmpdir(),"native-bridge-reject-"));
  const bridge=await nativeProviderBridge({protocol:"responses",modelId:"pinned",endpoint:`http://127.0.0.1:${address.port}/v1`,token:"literal-controlled-server-token"} as RuntimeModel,directory,new AbortController().signal,undefined,["find_materials"]);
  try{
@@ -123,7 +124,7 @@ test("native bridge can proceed after a local budget refusal and after a success
  const upstream=createServer(async(req,res)=>{
   for await(const _ of req){}
   calls++;
-  res.writeHead(200,{"content-type":"application/json"}).end('{"output":[]}');
+  res.writeHead(200,{"content-type":"application/json"}).end('{"object":"response","status":"completed","output":[]}');
  });
  await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
  const {port}=upstream.address() as {port:number};
@@ -157,10 +158,10 @@ test("native bridge can proceed after a local budget refusal and after a success
 test("personal native bridges require confirmed protocol completion before another supplier request",async t=>{
  const sse=(type:string,data:unknown)=>`event: ${type}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`;
  const usage={input_tokens:2,output_tokens:3};
- const responseSuccess={object:"response",status:"completed",output:[{type:"message",content:[{type:"output_text",text:"literal response.failed"}]}],usage};
+ const responseSuccess={object:"response",status:"completed",output:[{type:"message",id:"msg_response",role:"assistant",content:[{type:"output_text",text:"literal response.failed"}]}],usage};
  const completed={type:"response.completed",response:responseSuccess};
  const failed={type:"response.failed",response:{...responseSuccess,status:"failed",error:{code:"server_error",message:"fixed failure"}}};
- const messageStart={type:"message_start",message:{id:"msg_fixture",type:"message",stop_reason:null,usage:{input_tokens:2}}};
+ const messageStart={type:"message_start",message:{id:"msg_fixture",role:"assistant",type:"message",stop_reason:null,usage:{input_tokens:2}}};
  const messageDelta={type:"message_delta",delta:{stop_reason:"end_turn"},usage:{output_tokens:3}};
  const messageStop={type:"message_stop"};
  const messageError={type:"error",error:{type:"overloaded_error",message:"fixed failure"}};
@@ -174,8 +175,8 @@ test("personal native bridges require confirmed protocol completion before anoth
   {protocol:"messages",name:"typed error",wire:sse(messageStart.type,messageStart)+sse(messageError.type,messageError),success:false},
   {protocol:"messages",name:"closed before stop",wire:sse(messageStart.type,messageStart)+sse(messageDelta.type,messageDelta),success:false,usage:true},
   {protocol:"messages",name:"unfinished stop frame",wire:sse(messageStart.type,messageStart)+sse(messageDelta.type,messageDelta)+sse(messageStop.type,messageStop).slice(0,-2),success:false,usage:true},
-  {protocol:"messages",name:"stream success",wire:sse(messageStart.type,messageStart)+sse("content_block_delta",{type:"content_block_delta",delta:{text:"literal overloaded_error"}})+sse(messageDelta.type,messageDelta)+sse(messageStop.type,messageStop),success:true,usage:true},
-  {protocol:"messages",name:"JSON success",wire:JSON.stringify({type:"message",stop_reason:"tool_use",content:[],usage}),success:true,json:true,usage:true},
+  {protocol:"messages",name:"stream success",wire:sse(messageStart.type,messageStart)+sse("content_block_start",{type:"content_block_start",index:0,content_block:{type:"text",text:""}})+sse("content_block_delta",{type:"content_block_delta",index:0,delta:{type:"text_delta",text:"literal overloaded_error"}})+sse("content_block_stop",{type:"content_block_stop",index:0})+sse(messageDelta.type,messageDelta)+sse(messageStop.type,messageStop),success:true,usage:true},
+  {protocol:"messages",name:"JSON success",wire:JSON.stringify({id:"msg_fixture",role:"assistant",type:"message",stop_reason:"end_turn",content:[],usage}),success:true,json:true,usage:true},
   {protocol:"messages",name:"JSON error",wire:JSON.stringify(messageError),success:false,json:true},
  ] as const;
  let calls=0,contentType="",wire="";
@@ -200,8 +201,10 @@ test("personal native bridges require confirmed protocol completion before anoth
    const request=()=>fetch(bridge.endpoint+path,{method:"POST",headers:{authorization:"Bearer "+bridge.token},body:JSON.stringify({model:"pinned"})});
    try{
     const first=await request();
-    assert.equal(first.status,200);
-    assert.equal(await first.text(),wire);
+    assert.equal(first.status,fixture.success?200:502);
+    const delivered=await first.text();
+    if(fixture.success)assert.ok(delivered.includes(fixture.protocol==="responses"?"completed":"stop_reason"));
+    else assert.equal(delivered,"");
     assert.deepEqual({status:(await request()).status,calls:calls-priorCalls,outcome:bridge.observations[0].outcome},
      {status:fixture.success?200:400,calls:fixture.success?2:1,outcome:fixture.success?"complete":"unknown"});
     if("usage" in fixture)assert.deepEqual(recorded[0],{inputTokens:2,outputTokens:3});
@@ -214,4 +217,23 @@ test("personal native bridges require confirmed protocol completion before anoth
   upstream.closeAllConnections();
   await new Promise<void>(resolve=>upstream.close(()=>resolve()));
  }
+});
+test("converted incomplete Chat replies block native delivery and a second dispatch",async t=>{
+ let calls=0;
+ const upstream=createServer(async(req,res)=>{
+  for await(const _ of req){}
+  calls++;
+  res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({choices:[{message:{content:"partial"},finish_reason:"length"}]}));
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ t.after(()=>{upstream.closeAllConnections();upstream.close();});
+ const directory=mkdtempSync(join(tmpdir(),"native-converted-stop-"));
+ t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const model={protocol:"chat-completions",modelId:"pinned",endpoint:"http://127.0.0.1:"+(upstream.address() as {port:number}).port} as RuntimeModel;
+ const bridge=await nativeProviderBridge(model,directory,new AbortController().signal);
+ t.after(()=>bridge.close());
+ const post=()=>fetch(bridge.endpoint+"/responses",{method:"POST",headers:{authorization:"Bearer "+bridge.token},body:JSON.stringify({model:"pinned",stream:false,input:"sample"})});
+ const reply=await post();
+ assert.equal(reply.status,502);assert.equal(await reply.text(),"");
+ assert.equal((await post()).status,400);assert.equal(calls,1);assert.equal(bridge.observations[0].outcome,"unknown");
 });

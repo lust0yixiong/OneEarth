@@ -1,0 +1,16 @@
+{"mode":"accepted-restart","posts":1,"gets":2,"lookups":0,"modelKinds":["plan","evidence","answer"],"sameTaskId":"88189281-01d3-4272-8d32-e044762bf095","workerReleasedForOtherTask":true}
+✔ ordinary production worker durable A2A: accepted-restart (2116.215667ms)
+{"mode":"lost-accepted","posts":1,"gets":3,"lookups":1,"modelKinds":["plan","evidence","answer"],"sameTaskId":"711e6347-e500-4c18-a2ed-5b704ee83e1e","workerReleasedForOtherTask":true}
+✔ ordinary production worker durable A2A: lost-accepted (3239.701458ms)
+{"mode":"missing-resend","posts":2,"gets":2,"lookups":1,"modelKinds":["plan","evidence","answer"],"sameTaskId":"de49e47e-6553-4827-a03c-41cd94006595","workerReleasedForOtherTask":true}
+✔ ordinary production worker durable A2A: missing-resend (3382.262541ms)
+✔ ordinary production worker durable A2A: unknown-no-resend (1815.216ms)
+✔ ordinary production worker durable A2A: cancel-after-accept (756.872375ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12042.832333

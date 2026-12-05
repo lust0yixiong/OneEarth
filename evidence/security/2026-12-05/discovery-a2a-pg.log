@@ -1,0 +1,15 @@
+✔ provider model and optional tools use local authorization without exposing credential values (1.117166ms)
+✔ isolated PostgreSQL and loopback exercise the A2A provider and legacy compatibility (9448.094708ms)
+ℹ Scoped runtime match: [{"source":"海纳专区检索","status":"done","count":1},{"source":"文献资料检索","status":"not_requested","count":0},{"source":"网络检索","status":"not_requested","count":0}]
+ℹ Scoped runtime empty: [{"source":"海纳专区检索","status":"done","count":0},{"source":"文献资料检索","status":"not_requested","count":0},{"source":"网络检索","status":"not_requested","count":0}]
+ℹ Scoped runtime unavailable: [{"source":"海纳专区检索","status":"failed","count":0},{"source":"文献资料检索","status":"not_requested","count":0},{"source":"网络检索","status":"not_requested","count":0}]
+ℹ Conditional fallback scope: parent hit -> supplemental zero, Haina only in both
+ℹ HTTP and worker reopened on the same isolated PostgreSQL storage without replaying work
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10213.454084

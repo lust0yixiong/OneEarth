@@ -11,6 +11,7 @@ import {bindRuntimeModelBudgetOwner} from "./runtime-model-budget";
 import {lockWorkspaceResearchState,WorkspaceResearchConflict} from "./workspace-research-state";
 
 export const runtimeActionCheckpointKind="runtime-action-loop.v2";
+export const executorWaitEvent={runtimePhase:{phase:"waiting-executor"},executorRecovery:{state:"unconfirmed",code:"PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"}};
 export type RuntimeActionSessionInput={binding:ExecutorBinding;context:RuntimeActionContext;phase:number;claimParentHash?:string;resumeView?:RuntimeTurnInput["context"]["workspaceView"];humanAnswer?:unknown};
 export async function actionSessionForRun(db:PoolClient,id:string){
  if(!(await db.query("SELECT to_regclass('runtime_action_sessions') AS relation")).rows[0]?.relation)return;

@@ -2,7 +2,8 @@ import {ExecutorFailure,type ExecutorDiagnostic} from "./executor-failure";
 import type {ModelResponsesTerminalOutcome} from "./runtime-model-budget";
 
 /** A local witness, not an inference from provider error text. Callers may
- * construct this only before entering the provider transport factory. */
+ * construct this only before dispatch, including a personal connection whose
+ * HTTP headers and body have yet to be handed to its socket. */
 export type ModelRequestNotSentReason="input"|"configuration"|"budget"|"preparation";
 export class ModelRequestNotSent extends Error{
  readonly code="EXECUTOR_REQUEST_NOT_SENT";
