@@ -1,0 +1,160 @@
+{
+  "checkedAt": "2026-12-05T13:42:09.272Z",
+  "commit": "25d35a161e433f6ad87c0040ab9dcfd0a643463c",
+  "tree": "9264ce30fb519981410429417da2bb60311cb57f",
+  "version": "0.3.2",
+  "health": [
+    {
+      "port": 5474,
+      "status": "ok",
+      "version": "0.3.2"
+    },
+    {
+      "port": 5475,
+      "status": "ok"
+    },
+    {
+      "port": 5476,
+      "status": "ok"
+    }
+  ],
+  "roles": [
+    {
+      "role": "runtime",
+      "source": "v0.3.2-25d35a1",
+      "policySha256": "f421d82b92378fa33da702afc96a3580ad25e3d6a3dc71f1bcea6e9f68da1eed",
+      "currentControlRestrictions": true
+    },
+    {
+      "role": "worker",
+      "source": "v0.3.2-25d35a1",
+      "policySha256": "8b07551815ef942daceeee48ad845f0ed09a8531aa5c9d207237db6f66e58e40",
+      "currentControlRestrictions": true
+    },
+    {
+      "role": "worker.2",
+      "source": "v0.3.2-25d35a1",
+      "policySha256": "8b07551815ef942daceeee48ad845f0ed09a8531aa5c9d207237db6f66e58e40",
+      "currentControlRestrictions": true
+    },
+    {
+      "role": "discovery",
+      "source": "v0.3.2-25d35a1",
+      "policySha256": "a56fbad2e161d0bcc6d03dd64ee9e747e182582c75baaac9c58a39cb93445f56",
+      "currentControlRestrictions": true
+    },
+    {
+      "role": "spatial",
+      "source": "v0.3.2-25d35a1",
+      "policySha256": "a56fbad2e161d0bcc6d03dd64ee9e747e182582c75baaac9c58a39cb93445f56",
+      "currentControlRestrictions": true
+    }
+  ],
+  "assetCount": 6,
+  "homeSha256": "6f681b545a64c64fd85b92a2855106462860bebfe6e33574986f2ad141cc057d",
+  "oldRoutes": [
+    {
+      "method": "GET",
+      "path": "/api/models/codex",
+      "status": 404
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/claude",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/test",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/service/create",
+      "status": 404
+    }
+  ],
+  "safeHeaders": true,
+  "flashRevision": "flash-structured.v12",
+  "native": [
+    {
+      "executor": "codex",
+      "state": "available"
+    },
+    {
+      "executor": "claude",
+      "state": "available"
+    }
+  ],
+  "webTools": {
+    "configured": true,
+    "defaults": {
+      "search": true,
+      "fetch": true
+    }
+  },
+  "homeSettingsForwardedWriteStatus": 403,
+  "localCallbackWithoutGrantStatus": 403,
+  "sync": {
+    "release": "v0.3.2-25d35a1",
+    "intervalSeconds": 21600,
+    "runAtLoad": false,
+    "sourceReadOnly": true
+  },
+  "newModelCalls": 0,
+  "scienceReinspection": "paused",
+  "browser": {
+    "aboutVersion": "0.3.2",
+    "checkedAt": "2026-12-05T13:46:08.148Z",
+    "url": "http://127.0.0.1:5474/",
+    "viewport": {
+      "width": 1440,
+      "height": 960
+    },
+    "chrome": "158.0.8127.108",
+    "homeStatus": 200,
+    "composerVisible": true,
+    "canvasVisible": true,
+    "coveragePaintComplete": true,
+    "brandImages": [
+      {
+        "src": "/brand/OneEarth-lockup-light-transparent@1x.png",
+        "loaded": true
+      }
+    ],
+    "pageErrors": [],
+    "blockedExternalOrigins": [],
+    "researchOrModelPosts": []
+  },
+  "deployment": {
+    "previousCommit": "3b3ea28736a8de90f62cac73629f4eda44559f01",
+    "deployedCommit": "25d35a161e433f6ad87c0040ab9dcfd0a643463c",
+    "deployedTree": "9264ce30fb519981410429417da2bb60311cb57f",
+    "newRunAdmission": true,
+    "unifiedDelivery": true,
+    "applicationRoles": 5,
+    "researchWorkers": 2,
+    "primaryStoragePidsPreserved": true,
+    "originalManualCardsPreserved": 1,
+    "sourcePackageVerifiedFiles": 4474,
+    "distManifestFiles": 3714
+  },
+  "backup": {
+    "currentWriteBarrierExport": true,
+    "format": 3,
+    "databases": 3,
+    "objects": 12969,
+    "manifestSha256": "e6f33d1be9aecb47994973210d3d474a6fb9bb9b4ea60f24dc77063c6e08b003",
+    "isolatedRestored": true,
+    "countsFactsCardsAndCompositeKeyMatched": true,
+    "temporaryRestoreRemovedAfterVerification": true,
+    "privateBackupsRetained": true
+  },
+  "githubIdentity": {
+    "tag": "v0.3.2",
+    "tagTarget": "25d35a161e433f6ad87c0040ab9dcfd0a643463c",
+    "oldTagUnchanged": "v0.3.1",
+    "mainMayContainDocumentationOnlySuccessor": true
+  },
+  "verificationLimit": "read-only live checks; no real model invocation; scientific reinspection paused"
+}
