@@ -1579,8 +1579,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
         {s.flight?.kind==="catalogue" && <button type="button" aria-label="取消飞行查目录" title="取消飞行查目录" onClick={cancelCatalogueFlight}>
           ×
         </button>}
-        <button type="button" className="map-chat-toggle" aria-label={s.chatOpen?"收起对话":"展开对话"} title={s.chatOpen?"收起对话":"展开对话"}
-          aria-pressed={!s.chatOpen} onClick={()=>patch({chatOpen:!s.chatOpen})}><PanelRight size={18}/></button>
+        <button type="button" className="map-chat-toggle" aria-label={s.chatOpen?"收起 Chat":"打开 Chat"} title={s.chatOpen?"收起对话":"展开对话"}
+          aria-expanded={s.chatOpen} aria-controls="oneearth-chat-panel"
+          onClick={()=>patch({chatOpen:!s.chatOpen})}><PanelRight size={18}/></button>
         <button ref={layerMenuButton} data-basemap aria-label="切换底图" title="图层" aria-expanded={basemapOpen} aria-haspopup="dialog" onClick={()=>setBasemapOpen(open=>!open)}>
           <Layers size={18} />
         </button>

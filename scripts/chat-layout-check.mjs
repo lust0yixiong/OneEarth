@@ -53,17 +53,16 @@ try {
   await page.waitForFunction(
     () => Number(document.querySelector("canvas").dataset.focusWidth) > 1300,
   );
-  const toggle = await page.locator(".chat-boundary-toggle").boundingBox();
-  closeTo(toggle.x + toggle.width / 2, frame.x);
-  closeTo(toggle.y + toggle.height / 2, frame.y + frame.height / 2);
-  assert.equal(await page.getByLabel("收起 Chat", { exact: true }).count(), 1);
-  await page.getByLabel("收起 Chat", { exact: true }).click();
+  const divider = await page.getByRole("separator", { name: "调整 Chat 宽度" }).boundingBox();
+  closeTo(divider.x + divider.width / 2, frame.x);
+  closeTo(divider.y + divider.height / 2, frame.y + frame.height / 2);
+  assert.equal(await page.locator(".chat-boundary-toggle").count(), 0);
+  const globeToggle = page.locator(".map-chat-toggle");
+  assert.equal(await globeToggle.getAttribute("aria-expanded"), "true");
+  await globeToggle.click();
   assert.equal(await panel.count(), 0);
-  closeTo(
-    (await page.locator(".chat-boundary-toggle").boundingBox()).y,
-    toggle.y,
-  );
-  await page.getByLabel("打开 Chat", { exact: true }).click();
+  assert.equal(await globeToggle.getAttribute("aria-expanded"), "false");
+  await globeToggle.click();
   sameFrame(await box(), frame);
   assert.equal(await draft.inputValue(), "保留这条研究追问");
   assert.equal(new URL(page.url()).searchParams.get("data"), "ctd");
@@ -158,7 +157,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "PASS default layout, free movement, 2D edge/corner resize, toggle anchoring, draft and CTD context, camera stability, keyboard, persistence, reset, viewport bounds, narrow screens.",
+    "PASS default layout, free movement, 2D edge/corner resize, resize handle anchoring and map toggle, draft and CTD context, camera stability, keyboard, persistence, reset, viewport bounds, narrow screens.",
   );
 } finally {
   await browser.close();

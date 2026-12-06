@@ -284,13 +284,16 @@ export function ChatResizeHandles({ layout }: { layout: ChatLayout }) {
 
 export function ChatBoundary({
   open,
+  showToggle,
   onToggle,
   layout,
 }: {
   open: boolean;
+  showToggle: boolean;
   onToggle: () => void;
   layout: ChatLayout;
 }) {
+  if (!open && !showToggle) return null;
   return (
     <div className="chat-boundary" style={layout.boundaryStyle}>
       {open && (
@@ -311,20 +314,22 @@ export function ChatBoundary({
           onKeyDown={layout.keyboard("w")}
         />
       )}
-      <button
-        className="chat-boundary-toggle"
-        aria-label={open ? "收起 Chat" : "打开 Chat"}
-        aria-expanded={open}
-        aria-controls="oneearth-chat-panel"
-        title={open ? "收起 Chat" : "展开 Chat"}
-        onClick={onToggle}
-      >
-        {open ? (
-          <ChevronRight size={18} />
-        ) : (
-          <span className="collapsed-chat-name">Chat</span>
-        )}
-      </button>
+      {showToggle && (
+        <button
+          className="chat-boundary-toggle"
+          aria-label={open ? "收起 Chat" : "打开 Chat"}
+          aria-expanded={open}
+          aria-controls="oneearth-chat-panel"
+          title={open ? "收起 Chat" : "展开 Chat"}
+          onClick={onToggle}
+        >
+          {open ? (
+            <ChevronRight size={18} />
+          ) : (
+            <span className="collapsed-chat-name">Chat</span>
+          )}
+        </button>
+      )}
     </div>
   );
 }

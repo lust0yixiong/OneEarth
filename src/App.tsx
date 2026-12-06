@@ -190,6 +190,7 @@ function Workspace() {
       {!docked && <EvidenceReader />}
       <ChatBoundary
         open={s.chatOpen}
+        showToggle={s.view!=="earth"}
         onToggle={() => patch({ chatOpen: !s.chatOpen })}
         layout={chatLayout}
       />

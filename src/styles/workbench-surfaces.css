@@ -807,10 +807,6 @@
   box-shadow: none;
   backdrop-filter: none;
 }
-.app.chat-collapsed .earth-view:not(.wind-mode) .earth-side-controls {
-  /* Leave room for the edge-mounted Chat toggle. */
-  right: 50px;
-}
 .app .earth-view:not(.wind-mode) .earth-side-controls button {
   width: var(--workbench-tool-size);
   height: var(--workbench-tool-size);
@@ -824,7 +820,6 @@
 }
 .app .earth-side-controls button[data-basemap] { background: var(--workbench-selection); color: var(--workbench-action); }
 .app .earth-view:not(.wind-mode) .earth-side-controls > span { display: none; }
-.app:has(.earth-view) .chat-boundary-toggle[aria-expanded="true"]:not(:focus-visible) { opacity: 0; pointer-events: none; }
 .app .earth-view .globe-timeline:not(.forest-timeline) {
   border-radius: var(--workbench-radius);
   background: var(--workbench-control);

@@ -189,16 +189,45 @@ try{
     });
     await mapTools.getByRole("button",{name:"缩小地球"}).click({trial:true});
   };
+  const chatToggle=mapTools.getByRole("button",{name:"收起 Chat",exact:true});
+  const openChat=mapTools.getByRole("button",{name:"打开 Chat",exact:true});
+  const boundaryToggle=mapPage.locator(".chat-boundary-toggle");
+  const resize=mapPage.getByRole("separator",{name:"调整 Chat 宽度"});
   await checkMapControls();
-  await mapTools.getByRole("button",{name:"收起对话",exact:true}).click();
-  await mapTools.getByRole("button",{name:"展开对话",exact:true}).waitFor();
+  await resize.waitFor();
+  const widthBefore=Number(await resize.getAttribute("aria-valuenow"));
+  await resize.press("ArrowRight");
+  assert.ok(Number(await resize.getAttribute("aria-valuenow"))<widthBefore);
+  assert.equal(await boundaryToggle.count(),0);
+  await chatToggle.click();
+  await openChat.waitFor();
+  assert.equal(await boundaryToggle.count(),0);
   await checkMapControls();
   await mapPage.setViewportSize({width:320,height:568});
   await checkMapControls();
+  await openChat.click();
+  await chatToggle.waitFor();
+  assert.equal(await boundaryToggle.count(),0);
+  await chatToggle.click();
+  await openChat.waitFor();
+
+  await mapPage.setViewportSize({width:1024,height:660});
+  for(const view of ["discover","cases"]){
+    await mapPage.goto(origin+"/?view="+view);
+    await mapPage.locator(view==="discover"?".discover-view":".cases-view").waitFor();
+    assert.equal(await mapTools.count(),0);
+    await boundaryToggle.waitFor();
+    if(await boundaryToggle.getAttribute("aria-expanded")==="true")await boundaryToggle.click();
+    await mapPage.getByRole("button",{name:"打开 Chat",exact:true}).waitFor();
+    await boundaryToggle.click();
+    await mapPage.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).waitFor();
+    assert.equal(await boundaryToggle.getAttribute("aria-expanded"),"true");
+    await boundaryToggle.click();
+  }
   await mapPage.close();
 
   console.log(JSON.stringify({fixture:"offline",timingsMs:{fastVisible,firstStatus,firstDraft,firstVisible,terminal},
-    phases:steps,checks:["first paragraph visible", "older scroll retained", "return reaches bottom", "bottom survives resize", "manual scroll reaches bottom", "partial read", "source groups", "reload", "timeline and map tools stay clickable"]},null,2));
+    phases:steps,checks:["first paragraph visible", "older scroll retained", "return reaches bottom", "bottom survives resize", "manual scroll reaches bottom", "partial read", "source groups", "reload", "timeline and map tools stay clickable", "contextual Chat entry and keyboard width adjustment"]},null,2));
 }finally{
   await browser?.close();
   await vite.close();
