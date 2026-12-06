@@ -1,3 +1,4 @@
+import {useResearchRegionView} from "./use-research-region-view";
 import {visibleCatalogueEntityIds} from "../domain/catalogue-frame-observation";
 import {localLayerObservationRevisions,type LayerObservationRef} from "../domain/layer-observations";
 import {samePublishedRaster,type PublishedRasterPresentation,type PublishedRasterTarget} from "../domain/published-raster-observation";
@@ -86,6 +87,8 @@ import {
   List,
   Layers,
   Info,
+  PanelRight,
+  Focus,
 } from "lucide-react";
 import { createRenderer, type FrameInfo, type GlobeLayerRender, type Scene } from "../globe/renderer";
 import { createCesiumRenderer } from "../globe/cesium-renderer";
@@ -130,18 +133,19 @@ function rasterSelection(id:string,cities:ReturnType<typeof useC40Layer>,dates:R
   };
 }
 
-export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost}:{
-  haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;toolsHost?:HTMLElement|null;
+export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,toolsHost}:{
+  haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;toolsHost?:HTMLElement|null;
 }) {
   const {
     state: s,
     patch,
     setFilters,
     attachScope, adoptCurrentResearchRange,
-    openVisualization,inspectAsset,inspectCandidates,flyToGrid,focusAnswerEvidence,flyToEvidence,flyToResearchRegion,
+    openVisualization,inspectAsset,inspectCandidates,flyToGrid,focusAnswerEvidence,flyToEvidence,
     leaveDetail, registerWorkspaceSurface, noteManualNavigation, reportGlobeCamera, focusGlobeLayer, setGlobeLayerVisible, observePublishedRasters,observeCatalogueFrame,
     settleCatalogueFlight,cancelCatalogueFlight,
   } = useWorkspace();
+  const flyToResearchRegion=useResearchRegionView();
   const stackMode=s.globeLayers.length>0;
   const visibleLayers=useMemo(()=>s.globeLayers.filter(layer=>layer.visible),[s.globeLayers]);
   const focusedLayer=visibleLayers.find(layer=>layer.id===s.globeLayerFocus);
@@ -189,9 +193,22 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
   const canvas = useRef<HTMLCanvasElement>(null),
     globeRoot=useRef<HTMLElement>(null),
     controls = useRef<HTMLDivElement>(null),
+    mapFooter = useRef<HTMLDivElement>(null),
     cesiumHost = useRef<HTMLDivElement>(null),
     renderer = useRef<(ReturnType<typeof createRenderer> & {retryViirs?:()=>void;requestRasterFrame?:(observe:(targets:PublishedRasterTarget[])=>void)=>void}) | null>(null),
     cesiumFlight = useRef<ReturnType<typeof createCesiumRenderer>["flyTo"] | null>(null);
+  useLayoutEffect(()=>{
+    const root=globeRoot.current,footer=mapFooter.current;
+    if(!root||!footer||toolsHost||s.visualization)return;
+    const update=()=>root.style.setProperty("--map-footer-height",footer.getBoundingClientRect().height+"px");
+    const observer=new ResizeObserver(update);
+    observer.observe(footer,{box:"border-box"});
+    update();
+    return ()=>{
+      observer.disconnect();
+      root.style.removeProperty("--map-footer-height");
+    };
+  },[toolsHost,s.visualization]);
   const publicLayer=s.publicLayer;
   const basicCesiumScene = !s.caseId && s.overview !== "simulation" && !visibleLayers.length &&
     !s.publicLayer && !s.fieldLayer && !s.dataView && !s.visualization &&
@@ -474,7 +491,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
   const scene={...s,datasetLayers:drawLayers,datasetFocus:s.globeLayerFocus,onDatasetPick,
     researchRegion:publicLayer?null:s.researchRegion,publicPoints,publicImage,publicRaster,publicSample,publicPick,
     publicPatches:hainaCoverage?.patches,publicViirs:viirs.raster,publicViirsPublication:viirsPublication,
-    catalogStyle:distributionStyle,rightInset,windTheme,answerReferences,
+    catalogStyle:distributionStyle,rightInset,compactCanvas,windTheme,answerReferences,
     fieldTexture:fieldData.texture,fieldImage,fieldRaster:legacyRaster?legacyRaster.target:undefined,fieldRain:fieldData.field?.rain,basemap:basemapFrame,basemapId:basemapId??undefined};
   const latest=useRef(scene);
   latest.current=scene;
@@ -656,7 +673,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
       s.dataView,
       visibleLayers,resources,s.globeLayerFocus,s.visualization,layer,publicLayer,publicPoints,publicImage,publicSample,viirs.raster,viirsPublication,hainaCoverage,fieldData.texture,fieldImage,fieldData.revision,fieldData.field,
       distributionStyle,
-      rightInset,
+      rightInset,compactCanvas,
       windTheme,
     ],
   );
@@ -1041,7 +1058,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
     setGridList(batch);
   };
   const footer = <div className={toolsHost && (catalogMode||forestMode||c40Mode||publicLayer) ? "catalog-distribution" : undefined}>
-      <div className="map-footer">
+      <div className="map-footer" ref={mapFooter}>
         {forestLayer && forest.manifest ? <ForestTimeline manifest={forest.manifest} date={forest.date} playing={animate}
           choose={chooseForestDate}
           toggle={()=>setAnimate(!animate)}/> : forestLayer ? <div className="field-controls">
@@ -1244,7 +1261,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
       <GlobeLayerResources layers={visibleLayers} focus={s.globeLayerFocus} playing={animate} catalogues={s.publishedFieldCatalogues}
         viewport={cesiumProof?undefined:frame.publicViewport} report={report}/>
       <div className="earth-canvas-wrap">
-        {cesiumProof ? <div className="cesium-proof-host" ref={cesiumHost} style={{right:rightInset}}/> :
+        {cesiumProof ? <div className="cesium-proof-host" ref={cesiumHost} style={{left:-rightInset}}/> :
           <canvas ref={canvas} role="img"
             aria-label={publicLayer?"海纳公开图层的数据地球":"可旋转、缩放与点选网格的数据地球"}/> }
         {!cesiumProof && <canvas ref={windCanvas} className="wind-particles-canvas" aria-hidden="true"/>}
@@ -1562,13 +1579,17 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,toolsHost
         {s.flight?.kind==="catalogue" && <button type="button" aria-label="取消飞行查目录" title="取消飞行查目录" onClick={cancelCatalogueFlight}>
           ×
         </button>}
+        <button type="button" className="map-chat-toggle" aria-label={s.chatOpen?"收起对话":"展开对话"} title={s.chatOpen?"收起对话":"展开对话"}
+          aria-pressed={!s.chatOpen} onClick={()=>patch({chatOpen:!s.chatOpen})}><PanelRight size={18}/></button>
         <button ref={layerMenuButton} data-basemap aria-label="切换底图" title="图层" aria-expanded={basemapOpen} aria-haspopup="dialog" onClick={()=>setBasemapOpen(open=>!open)}>
           <Layers size={18} />
         </button>
         <span />
         <button data-reset aria-label="恢复全球视图" title="恢复全球视图">
-          <LocateFixed size={18} />
+          <Globe size={18} />
         </button>
+        <button type="button" className="map-locate-research" aria-label="回到研究范围" title="回到研究范围" disabled={!s.researchRegion}
+          onClick={()=>{const research=s.researchRegion;if(research)flyToResearchRegion(research.region,research.messageId);}}><Focus size={18}/></button>
         <span />
         <button data-plus aria-label="放大地球">
           <Plus size={19} />

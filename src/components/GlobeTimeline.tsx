@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCirclePlus, X } from "lucide-react";
 import type { Filters } from "../domain/types";
 import { windowFilters, windowLabel } from "../domain/time-window";
 import type { Observation } from "../domain/push-observations";
@@ -163,7 +163,9 @@ export function GlobeTimeline({
       >
         <ChevronRight size={14} />
       </button>
-      {period && <button className="ask-time" onClick={onAskTime}>用此时段提问</button>}
+      {period && <button className="ask-time" aria-label="用此时段提问" title="用此时段提问" onClick={onAskTime}>
+        <MessageCirclePlus size={14}/><span>用此时段提问</span>
+      </button>}
       {period && (
         <button
           aria-label="恢复全部时间"

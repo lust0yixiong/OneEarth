@@ -214,44 +214,46 @@ try{
             animation.pause();animation.currentTime=48;
           });
           await card.scrollIntoViewIfNeeded();
-          const scroll=await pane.evaluate(node=>node.scrollTop);
-          if(viewport.width<=600)assert.ok(scroll>0);
+          const list=drawer.locator(".source-drawer-results");
+          const scroll=await list.evaluate(node=>node.scrollTop);
+          const short=viewport.height<=640&&viewport.width<=820;
+          if(short)assert.ok(scroll>0);
           await card.click();
-          const inspector=drawer.getByLabel("数据速览",{exact:true});
-          const heading=inspector.getByRole("heading");
-          await heading.waitFor();
-          await requirePointerTarget(heading);
-          const sideFrame=await drawer.locator(".oe-source-pane").boundingBox();
-          const dock=await inspector.boundingBox();
-          assert.ok(dock.x>=sideFrame.x && dock.x+dock.width<=sideFrame.x+sideFrame.width);
-          assert.ok(Math.abs(dock.y+dock.height-(sideFrame.y+sideFrame.height-6))<=2);
-          assert.ok(dock.height<=340,"quick look stays bounded inside the source pane");
+          await drawer.waitFor({state:"hidden"});
+          const inspector=page.getByRole("region",{name:"数据速览",exact:true});
+          const dock=page.locator(".workbench-preview");
+          await inspector.waitFor();
+          if(!short)await requirePointerTarget(inspector.getByRole("heading"));
+          assert.equal(await dock.getByRole("region",{name:"数据速览",exact:true}).count(),1);
+          assert.ok(await page.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).isVisible());
           const openRecord=inspector.getByRole("button",{name:"预览原目录记录",exact:true});
           await openRecord.scrollIntoViewIfNeeded();
           await requirePointerTarget(openRecord);
           await openRecord.click();
-          const reader=drawer.getByLabel("原始证据预览",{exact:true});
+          const reader=dock.getByLabel("原始证据预览",{exact:true});
+          if(short)await reader.getByRole("button",{name:"展开完整内容",exact:true}).click();
           await reader.getByRole("heading").waitFor();
           await requirePointerTarget(reader.getByRole("heading"));
-          const readingFrame=await reader.boundingBox();
-          assert.ok(readingFrame.x>=sideFrame.x && readingFrame.x+readingFrame.width<=sideFrame.x+sideFrame.width);
-          await reader.getByRole("button",{name:"放大预览",exact:true}).click();
-          await requirePointerTarget(reader.getByRole("heading"));
+          if(!short){
+            await reader.getByRole("button",{name:"放大预览",exact:true}).click();
+            await requirePointerTarget(reader.getByRole("heading"));
+          }
           await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
           await inspector.getByRole("button",{name:"关闭数据速览",exact:true}).click();
           await focusReturns(page,card);
-          assert.equal(await pane.evaluate(node=>node.scrollTop),scroll);
+          assert.equal(await list.evaluate(node=>node.scrollTop),scroll);
           assert.equal(await drawer.isVisible(),true);
           const reads=paperDetailReads.length;
           await drawer.getByRole("button",{name:"文献依据 1",exact:true}).click();
           const literature=drawer.locator(".oe-network-dataset").filter({hasText:indexedPaper.title});
+          assert.equal(await literature.getAttribute("data-citation-number"),null);
+          assert.equal(await literature.locator(".oe-publisher-link").count(),0);
           await literature.getByRole("button",{name:"打开本轮文献索引："+indexedPaper.title}).click();
+          if(short)await reader.getByRole("button",{name:"展开完整内容",exact:true}).click();
           await reader.getByRole("heading",{name:indexedPaper.title,exact:true}).waitFor();
           await reader.getByRole("row").filter({hasText:"索引记录的变量"}).getByText("Canopy height").waitFor();
           await requirePointerTarget(reader.getByRole("heading",{name:indexedPaper.title,exact:true}));
           assert.equal(paperDetailReads.length,reads);
-          assert.equal(await literature.getAttribute("data-citation-number"),null);
-          assert.equal(await literature.locator(".oe-publisher-link").count(),0);
           await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
           await literature.locator("summary").click();
           await literature.getByRole("heading",{name:"按原条目编号展开的论文"}).waitFor();
@@ -277,12 +279,12 @@ try{
           }else assert.equal(doiReads.length,previousReads);
           if(viewport.width>600){
             await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
-            const global=page.locator(".main-workspace").getByLabel("数据速览",{exact:true});
+            const global=dock.getByLabel("数据速览",{exact:true});
             await page.locator("#message-"+runId+" .answer-citation").first().click();
             const firstTitle=receipt.items[0].title;
             await global.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
             await global.getByRole("button",{name:"预览原目录记录",exact:true}).click();
-            const originalReader=page.locator(".app > .evidence-reader");
+            const originalReader=dock.getByLabel("原始证据预览",{exact:true});
             await originalReader.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
             await opener.click();
             await page.keyboard.press("Escape");
@@ -290,9 +292,9 @@ try{
             await originalReader.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
             await originalReader.getByRole("button",{name:"关闭预览",exact:true}).click();
             await opener.click();
-            assert.equal(await drawer.locator(".source-preview-host > .overview-inspector").count(),0);
             await drawer.locator(".oe-source-card").nth(1).click();
-            await drawer.getByRole("heading",{name:receipt.items[1].title,exact:true}).waitFor();
+            await global.getByRole("heading",{name:receipt.items[1].title,exact:true}).waitFor();
+            await global.getByRole("button",{name:"返回来源列表",exact:true}).click();
             await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
             await global.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
             assert.equal(await drawer.count(),0);
@@ -549,7 +551,7 @@ try{
     verified:[
       ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
-        "drawer previews stay in the source pane on desktop and narrow scrolled layout","source drawer restores the map's original quick look","URL-less literature index and explicit current detail",
+        "workbench previews remain reachable on desktop and narrow screens","return restores the original list position and workspace preview","URL-less literature index and explicit current detail",
         "optional DOI resolution, including an unavailable DOI","zero web results show the original channel outcome"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));

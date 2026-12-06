@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, lazy, Suspense, type CSSProperties } from "react";
 import { SettingsPage } from "./components/SettingsPage";
 import { useDataAccessNavigation } from "./components/use-data-access-navigation";
 import { ArrowLeft, Globe, Rows3, BookOpen, Settings, X, Info } from "lucide-react";
@@ -54,6 +54,22 @@ function Workspace() {
     return () => { resize.disconnect(); app?.style.removeProperty("--map-tools-height"); };
   }, [mapToolsHost]);
   const chatLayout = useChatLayout(s.chatOpen);
+  const docked = s.chatOpen && Boolean(s.inspector || s.evidence);
+  const stacked = s.chatOpen && ((chatLayout.overlay && s.view==="earth") || (docked && chatLayout.frame.x < 380));
+  const {x,y,height}=chatLayout.frame;
+  const previewWidth=Math.min(400,Math.round((x-64)*.52));
+  const previewLeft=x-previewWidth-10;
+  const workspaceStyle=docked&&!stacked ? {
+    ...chatLayout.style,
+    "--preview-left": previewLeft+"px",
+    "--preview-top": y+"px",
+    "--preview-width": previewWidth+"px",
+    "--preview-height": height+"px",
+  } as CSSProperties : chatLayout.style;
+  const inspector=s.inspector && <DatasetInspector haina={haina} docked={docked}
+    key={"assetId" in s.inspector ? s.inspector.assetId :
+      "catalogueRecord" in s.inspector ? s.inspector.catalogueRecord.id :
+      "batch" in s.inspector ? s.inspector.batch.title : "comparison"}/>;
   const [settings,setSettings] = useState(location.hash === "#/settings");
   useEffect(()=>{
     const update=()=>setSettings(location.hash === "#/settings");
@@ -77,7 +93,7 @@ function Workspace() {
       </section>}
     </main>
   );
-  return (<SourcePreviewProvider frame={s.chatOpen?chatLayout.frame:null}>
+  return (<SourcePreviewProvider frame={s.chatOpen?chatLayout.frame:null} hasPreview={docked}>
     {settings && <SettingsPage onBack={closeSettings} resetLayout={chatLayout.reset}/>}
     <div inert={settings} aria-hidden={settings || undefined}
       className={[
@@ -85,11 +101,13 @@ function Workspace() {
         !s.chatOpen && "chat-collapsed",
         chatLayout.resizing && "chat-resizing",
         chatLayout.moving && "chat-moving",
-        s.evidence && (s.inspector || s.dataView) && "preview-with-data",
+        docked && "workbench-docked",
+        stacked && "workbench-stacked",
+        !docked && s.evidence && (s.inspector || s.dataView) && "preview-with-data",
       ]
         .filter(Boolean)
         .join(" ")}
-      style={chatLayout.style}
+      style={workspaceStyle}
     >
       <header className="app-header">
         <button
@@ -154,28 +172,22 @@ function Workspace() {
             ) : s.view === "cases" ? (
               <CasesView />
             ) : (
-              <GlobeView haina={legacyHaina} onLayerHaina={setLayerHaina} rightInset={chatLayout.mapInset} toolsHost={mapToolsHost} />
+              <GlobeView haina={legacyHaina} onLayerHaina={setLayerHaina}
+                compactCanvas={docked||stacked} rightInset={docked&&!stacked ? innerWidth-previewLeft+14 : stacked ? 0 : chatLayout.mapInset} toolsHost={mapToolsHost} />
             )}
           </Suspense>
         </div>
-        {s.inspector ? (
-          <DatasetInspector haina={haina}
-            key={
-              "assetId" in s.inspector
-                ? s.inspector.assetId
-                : "catalogueRecord" in s.inspector ? s.inspector.catalogueRecord.id
-                : "batch" in s.inspector
-                  ? s.inspector.batch.title
-                  : "comparison"
-            }
-          />
-        ) : (
+        {s.inspector ? !docked && inspector : (
           s.view === "earth" && <DataInspector />
         )}
-        {s.view === "earth" && (s.inspector || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
+        {s.view === "earth" && ((!docked && s.inspector) || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
       </main>
-      <ChatPanel layout={chatLayout} />
-      <EvidenceReader />
+      {docked && <div className="workbench-preview" id="workbench-preview">
+        {inspector}
+        <EvidenceReader docked/>
+      </div>}
+      <ChatPanel layout={chatLayout} stacked={stacked} />
+      {!docked && <EvidenceReader />}
       <ChatBoundary
         open={s.chatOpen}
         onToggle={() => patch({ chatOpen: !s.chatOpen })}
@@ -201,10 +213,8 @@ function Workspace() {
               src="/brand/OneEarth-lockup-light-transparent@1x.png"
               alt="OneEarth"
             />
-            <h2>地球科学国际科技公共产品</h2>
           </header>
           <div className="about-story">
-            <p>人工或传统流程难以快速发现<span><strong>行星规模</strong>、</span><strong>长时间尺度</strong>数据中的关系与模式。</p>
             <p>OneEarth 持续推动多源开放数据的时空对齐与关联，并为异构数据构建统一表征。</p>
           </div>
           <p className="about-goal"><span>目标：</span><strong>{productGoal}。</strong></p>

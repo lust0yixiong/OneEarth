@@ -1,3 +1,4 @@
+import {useResearchRegionView} from "./use-research-region-view";
 import {nativeAgUiStepLabels} from "../domain/native-agui-progress";
 import {CatalogueResultCard} from "./CatalogueResultCard";
 import {WorkspaceActionHistoryPanel} from "./WorkspaceActionHistoryPanel";
@@ -37,6 +38,7 @@ import {
   ChevronRight,
   ListChecks,
   Clock3,
+  Link2,
   Check,
   ExternalLink,
   Plus,
@@ -45,7 +47,7 @@ import {
   ListTree,
   GripHorizontal,
   History,
-  RotateCcw,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useWorkspace } from "../domain/store";
 import { caseById } from "../domain/catalog";
@@ -224,13 +226,12 @@ function ChatTaskStatus({lifecycle,remoteOnly=false,delivery}:{lifecycle?:TaskLi
   </div>;
 }
 
-export function ChatPanel({ layout }: { layout: ChatLayout }) {
+export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boolean }) {
   const home=useChatHome();
   const {
     state: s,
     historyIds,
     patch,
-    flyToResearchRegion,
     send,
     confirmQuestion,
     answerClarification,
@@ -247,6 +248,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
     sessionSummaries,
     inspectAsset,presentCatalogue,
   } = useWorkspace();
+  const flyToResearchRegion=useResearchRegionView();
   const observationCatalogue=usePublishedObservationCatalogue(s.chatOpen);
   const sourceHits=useMemo(()=>new Map(s.messages.map(m=>[m.id,m.answerNotes?.webSources])),[s.messages]);
   const previewWeb=useWebPreview(s.messages.flatMap(m=>historyIds.has(m.id)?[]:m.answerNotes?.webSources || []),undefined,[],
@@ -264,10 +266,17 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
   }),[]);
   const chatMessages=useMemo(()=>displayedChatMessages(s.messages,recoverableClarifications),[s.messages,recoverableClarifications]);
   const latest=chatMessages.at(-1);
+  const latestAnswer=latest?.role==="assistant"&&!latest.failed?latest:chatMessages.slice().reverse().find(message=>message.role==="assistant"&&!message.failed);
+  const conversationIntent=latestAnswer?.researchIntent ?? latestAnswer?.candidates?.researchRecord?.intent;
+  const conversationRegion=s.researchRange?scopeLabel(s.researchRange.scope):
+    conversationIntent?.region || latestAnswer?.researchRegion?.label;
+  const period=s.filters.period;
+  const conversationPeriod=conversationIntent?.time || (period?.length?period.join("—"):undefined);
   const latestReady=latest?.role==="assistant" && !latest.failed && !latest.clarification && !latest.questionCheck
     && (historyIds.has(latest.id) || readyAnswers.has(latest.id));
   const latestSources=useMemo(()=>latestReady?answerSourceRows(latest!,sourcesFor(latest!).refs):[],[latest,latestReady,revision]);
   const [composerSources,setComposerSources]=useState<Message|null>(null);
+  const [sourcesOpenKey,setSourcesOpenKey]=useState(0);
   useEffect(()=>setComposerSources(null),[s.sessionId]);
   const questions=useMemo(()=>{
     let last:Message|undefined;
@@ -667,7 +676,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
       id="oneearth-chat-panel"
       className="chat-panel"
       aria-label="数据探索对话"
-      style={layout.panelStyle}
+      style={stacked?undefined:layout.panelStyle}
     >
       <button
         className="chat-move-handle"
@@ -680,18 +689,30 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         <GripHorizontal size={18} />
       </button>
       <ChatResizeHandles layout={layout} />
-      <div className="chat-tools" role="toolbar" aria-label="对话操作">
+      <header className="workbench-chat-heading">
+        <div className="workbench-chat-context">
+          <button className="session-context" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(!historyOpen)}
+            title={conversationRegion || "当前会话"}>
+            <span>{conversationRegion || "当前会话"}</span><ChevronDown size={13} aria-hidden="true"/>
+          </button>
+          {(s.inspector || s.evidence) && <button className="chat-preview-link" aria-controls="workbench-preview"
+            onClick={()=>document.querySelector<HTMLElement>("#workbench-preview > :not([hidden]) button")?.focus({preventScroll:true})}>
+            <Link2 size={13} aria-hidden="true"/>{s.evidence?"预览中":"速览中"}
+          </button>}
+        </div>
+        <div className="chat-tools" role="toolbar" aria-label="对话操作">
         <div className="icon-actions">
           <button ref={historyButton} className="session-history-toggle" aria-expanded={historyOpen}
-            onClick={() => setHistoryOpen(!historyOpen)} aria-label="历史会话">
-            <History size={14} />历史会话
+            onClick={() => setHistoryOpen(!historyOpen)} aria-label="历史会话" title="历史会话">
+            <History size={17} />
           </button>
           <button
+            className="chat-restore-layout"
             aria-label="恢复 Chat 默认布局"
             title="恢复 Chat 默认位置和大小"
             onClick={layout.reset}
           >
-            <RotateCcw size={14} />
+            <SlidersHorizontal size={17} />
           </button>
           <button
             title="开始新对话"
@@ -700,8 +721,11 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
           >
             <Plus size={17} />
           </button>
+          {!following && <button className="workbench-latest" type="button" title="回到最新位置" aria-label="回到最新位置"
+            onClick={returnToLatest}><ArrowDown size={16} aria-hidden="true"/></button>}
         </div>
-      </div>
+        </div>
+      </header>
       {historyOpen && (
         <section className="session-history" aria-label="历史会话列表" onKeyDown={event => {
           if (event.key === "Escape") { setHistoryOpen(false); historyButton.current?.focus(); }
@@ -806,12 +830,6 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
           {canAdoptCurrentSelection(s) && <button type="button" className="activity-link"
             disabled={s.attachingMapScope} onClick={()=>void adoptCurrentResearchRange()}>{adoptCurrentSelectionQuestion}</button>}
         </div>}
-        {latestReady && (latestSources.length>0 || answerWebChannelReceipts(latest).length>0) && <div className="composer-sources-row">
-          <button type="button" className="composer-sources" title={questions.get(latest!.id)?.text}
-            aria-haspopup="dialog" onClick={()=>setComposerSources(latest!)}>
-            <span className="composer-sources-icon" aria-hidden="true"><ListChecks size={14}/><Clock3 className="composer-sources-recent" size={8}/></span>本轮来源与依据 · <span>{latestSources.length}</span><ChevronRight size={13} aria-hidden="true"/>
-          </button>
-        </div>}
         {clarification && activeClarification && <ClarificationCard
           key={clarification.sessionId+"/"+clarification.parentTaskId}
           id={clarificationCardId} sessionId={clarification.sessionId} parentTaskId={clarification.parentTaskId}
@@ -827,6 +845,13 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
             closeClarification(true);
             return true;
           }} close={()=>closeClarification()}/>}
+        <div className="workbench-chat-actions">
+        {latestReady && (latestSources.length>0 || answerWebChannelReceipts(latest).length>0) && <div className="composer-sources-row">
+          <button type="button" className="composer-sources" title={questions.get(latest!.id)?.text}
+            aria-haspopup="dialog" onClick={()=>{setComposerSources(latest!);setSourcesOpenKey(key=>key+1);}}>
+            <span className="composer-sources-icon" aria-hidden="true"><ListChecks size={14}/><Clock3 className="composer-sources-recent" size={8}/></span>本轮来源与依据 · <span>{latestSources.length}</span><ChevronRight size={13} aria-hidden="true"/>
+          </button>
+        </div>}
         <WorkspaceActionHistoryPanel conversationId={s.sessionId}/>
         <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId}
           runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
@@ -839,7 +864,14 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
             setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});
             input.current?.focus({preventScroll:true});
           }}/>
+        </div>
         <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
+        {(conversationRegion || conversationPeriod)&&<div className="workbench-composer-scope" aria-label="对话研究条件">
+          <MapPin size={14} aria-hidden="true"/>
+          {conversationRegion&&<strong title={conversationRegion}>{conversationRegion}</strong>}
+          {conversationRegion&&conversationPeriod&&<span aria-hidden="true">·</span>}
+          {conversationPeriod&&<span title={conversationPeriod}>{conversationPeriod}</span>}
+        </div>}
         {(s.citation || !!s.draftScope?.length || discoveryReference || runReference) && <div className="composer-references">
         {runReference&&<div className="citation-attachment">
           <Quote size={13} aria-hidden="true"/><span title={runReference.query}>本轮资料 · {runReference.query}</span>
@@ -883,7 +915,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
             ref={input}
             aria-label="向 OneEarth 提问"
             rows={2}
-            placeholder="描述研究问题，或追问数据来源与使用条件…"
+            placeholder={chatMessages.length?"继续追问数据、版本或使用条件…":"描述你的研究问题…"}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -910,7 +942,7 @@ export function ChatPanel({ layout }: { layout: ChatLayout }) {
         </form>
         </div>
       </div>
-      {composerSources && <SourceDrawer rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
+      {composerSources && <SourceDrawer key={sourcesOpenKey} rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
         title="本条回答的来源与依据" question={questions.get(composerSources.id)?.text} close={()=>setComposerSources(null)}/>}
     </aside>
   </ObservationCatalogueContext.Provider>;

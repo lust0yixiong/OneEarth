@@ -1,10 +1,10 @@
 import {literatureDisplay} from "../domain/literature-label";
-import {SourcePreviewSurface,usePreviewPosition,useSourcePreviewHost} from "./SourcePreviewHost";
+import {BackToSourceList,sourcePreviewSummary,useShortSourcePreview,useSourceReturn} from "./SourcePreviewHost";
 import type {SourceQuote} from "../domain/source-preview";
 import {WebSourceReader} from "./WebSourceReader";
 import {webUrl} from "../domain/web-preview";
 import {useWebPreview} from "./use-web-preview";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   Expand,
@@ -22,33 +22,44 @@ import {
   Minus,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ArrowLeft,
+  Search,
+  Link2,
 } from "lucide-react";
 import { useWorkspace } from "../domain/store";
 import type { EvidenceDocument } from "../domain/types";
 import { citeMaterial, materialUrl, tablePageSize } from "../domain/evidence-citation";
-export function EvidenceReader() {
+export function EvidenceReader({docked=false}:{docked?:boolean}={}) {
   const { state } = useWorkspace();
   return state.evidence ? (
-    <SourcePreviewSurface><Reader
+    <Reader
       key={state.evidence.id + state.evidence.scope}
       doc={state.evidence}
-    /></SourcePreviewSurface>
+      docked={docked}
+    />
   ) : null;
 }
-function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
+function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolean }) {
   const doc=useMemo(()=>{
     const display=literatureDisplay(storedDoc);
     return {...display,tabs:display.tabs.map((tab,i)=>storedDoc.tabs[i].savedWebExcerpt?storedDoc.tabs[i]:tab)};
   },[storedDoc]);
   const { state: s, patch, registerWorkspacePanel } = useWorkspace();
   const previewWeb=useWebPreview();
-  const positionStyle=usePreviewPosition(s.inspector?110:0);
-  const {host:sourceHost}=useSourcePreviewHost();
+  const {sourceReturn}=useSourceReturn();
   const position = s.readerPosition;
   const tab = Math.min(position?.tab ?? Math.max(0, doc.tabs.findIndex(t => t.kind === s.previewKind)), doc.tabs.length - 1);
   const setPage = (page: number) => patch({ readerPosition: { tab, page } });
   const [loadedSource,setLoadedSource]=useState<{tab:number;quote:SourceQuote|null}>();
   const [expanded, setExpanded] = useState(false);
+  const short=useShortSourcePreview(docked);
+  const [details,setDetails]=useState(false);
+  const [openedDetails,setOpenedDetails]=useState(false);
+  const [summaryOnly,setSummaryOnly]=useState(false);
+  const [fieldQuery,setFieldQuery]=useState("");
+  const contentId=useId();
+  const summarized=!expanded&&(short?!details:summaryOnly);
   useLayoutEffect(()=>registerWorkspacePanel("evidence",{evidence:expanded?"expanded":"docked"}),
     [expanded,registerWorkspacePanel]);
   const [pdfZoom, setPdfZoom] = useState(1);
@@ -56,6 +67,7 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const heading=useRef<HTMLSpanElement>(null);
   const oldFocus = useRef<Element | null>(document.activeElement);
   const part = doc.tabs[tab];
   const remoteSource=part.kind==="web" || (part.kind==="pdf"&&!part.pages?.length);
@@ -65,10 +77,15 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   const maxPage = part.kind === "pdf" ? (part.pages?.length || 1) - 1 : Math.ceil((part.rows?.length || 1) / pageSize) - 1;
   const page = Math.max(0, Math.min(position?.page || 0, maxPage));
   const rows = part.rows?.slice(page * pageSize, (page + 1) * pageSize) || [];
+  const catalogueFields=part.kind==="table"&&part.columns?.[0]==="字段"&&part.columns[1]==="记录值";
+  const fieldFilter=catalogueFields?fieldQuery.trim().toLocaleLowerCase():"";
+  const matchingFields=fieldFilter?part.rows?.flatMap((row,index)=>
+    row.some(value=>String(value??"").toLocaleLowerCase().includes(fieldFilter))?[{row,index}]:[])??[]:[];
+  const visibleRows=fieldFilter?matchingFields.map(field=>field.row):rows;
+  const singleField=matchingFields.length===1?matchingFields[0]:undefined;
+  const fieldLabel=singleField?.row.map(value=>String(value??"缺测")).join(" · ");
   useEffect(() => {
-    host.current
-      ?.querySelector<HTMLElement>("button")
-      ?.focus({ preventScroll: true });
+    heading.current?.focus({ preventScroll: true });
     return () => {
       if (oldFocus.current?.isConnected)
         (oldFocus.current as HTMLElement).focus({ preventScroll: true });
@@ -77,15 +94,16 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
   function closePreview() {
     // Closing is also a navigation boundary: an old animation must never
     // remove a source the user has just reopened.
-    patch({evidence:null});
+    if(docked&&!s.inspector&&sourceReturn)sourceReturn.resume();
+    else patch({evidence:null});
   }
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const modal=document.activeElement?.closest("dialog:modal");
       if(modal&&!modal.contains(host.current))return;
       if (e.key === "Escape") {
-        if(host.current?.closest("dialog.oe-source-dialog"))e.preventDefault();
         if (expanded) setExpanded(false);
+        else if (short && details) setDetails(false);
         else closePreview();
       }
       if (e.key === "Tab" && expanded) {
@@ -105,34 +123,48 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [expanded, patch]);
-  function cite() {
-    const citationPart=remoteSource && sourceQuote?{...part,kind:"text" as const,label:sourceQuote.label,body:sourceQuote.body,quote:sourceQuote.body,url:sourceQuote.url,sourcePage:sourceQuote.page}:part;
-    patch({ citation: citeMaterial(doc, citationPart, page), evidence: null, chatOpen: true });
+  }, [details, docked, expanded, patch, short, s.inspector, sourceReturn]);
+  function cite(field?:typeof matchingFields[number]) {
+    const citationPart=field?{...part,rows:[field.row],rowNumbers:[part.rowNumbers?.[field.index]??field.index+1]}:
+      remoteSource && sourceQuote?{...part,kind:"text" as const,label:sourceQuote.label,body:sourceQuote.body,quote:sourceQuote.body,url:sourceQuote.url,sourcePage:sourceQuote.page}:part;
+    const citation=citeMaterial(doc,citationPart,field?0:page);
+    if(field)citation.title=field.row.map(value=>String(value??"缺测")).join(" · ");
+    patch({ citation, evidence:docked&&!remoteSource?storedDoc:null, chatOpen: true });
+    requestAnimationFrame(()=>document.getElementById("chat-question-input")?.focus({preventScroll:true}));
   }
   const original = materialUrl(doc, part, page);
   const publisher = webUrl(part.savedWebExcerpt?.publisherUrl);
   return (
     <div
       ref={host} onClick={previewWeb}
-      style={expanded||sourceHost?undefined:positionStyle}
       className={"evidence-reader" + (expanded ? " expanded" : "")}
       role={expanded ? "dialog" : "region"}
       aria-modal={expanded ? true : undefined}
       aria-label="原始证据预览"
     >
       <div className="evidence-top">
-        <span className="eyebrow">
-          <FileText size={13} />
-          内容预览
-        </span>
+        <div className="preview-heading-group">
+          <span className="eyebrow" ref={heading} tabIndex={-1}><FileText size={14} />内容预览</span>
+          {docked&&!short&&doc.scope.includes("本轮")&&<span className="preview-provenance"><Link2 size={13}/>本轮资料</span>}
+        </div>
         <div className="icon-actions">
-          <button
+          {docked&&<BackToSourceList/>}
+          {docked && s.inspector && <button type="button" aria-label="返回数据速览" title="返回数据速览" onClick={closePreview}>
+            <ArrowLeft size={16}/>{!short&&<span>数据速览</span>}
+          </button>}
+          {docked&&!short&&!expanded&&<button type="button" aria-label={summaryOnly?"展开内容预览":"收起内容预览"} aria-expanded={!summaryOnly}
+            aria-controls={contentId} onClick={()=>setSummaryOnly(!summaryOnly)}>
+            <ChevronDown size={16} className={summaryOnly?"preview-chevron-closed":undefined}/>
+          </button>}
+          {short ? <button className="preview-disclosure" type="button" aria-expanded={details} aria-controls={contentId}
+            onClick={()=>{setOpenedDetails(true);setDetails(!details);}}>
+            {details?"收起详情":"展开完整内容"}<ChevronDown size={14}/>
+          </button> : <button
             aria-label={expanded ? "缩回预览" : "放大预览"}
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? <Minimize2 size={16} /> : <Expand size={16} />}
-          </button>
+          </button>}
           <button
             aria-label="关闭预览"
             onClick={closePreview}
@@ -141,6 +173,14 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
           </button>
         </div>
       </div>
+      {summarized && <div className="preview-summary">
+        <strong>{doc.title}</strong>
+        <span>{sourcePreviewSummary(doc)}</span>
+      </div>}
+      <div className="evidence-content" id={contentId} hidden={summarized}
+        role={docked?"region":undefined} aria-label={docked?"完整资料内容":undefined} tabIndex={docked?0:undefined}>
+      {(!short || openedDetails) && <>
+      {docked&&catalogueFields&&<p className="preview-content-kind">来源目录记录</p>}
       <h2>{doc.title}</h2>
       <div className="evidence-scope">
         {doc.scope} · {doc.source}
@@ -164,6 +204,7 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
               setImageError(false);
               setCopied(false);
               setCopyError(false);
+              setFieldQuery("");
             }}
           >
             {t.kind === "table" ? (
@@ -187,6 +228,19 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
                 }[t.kind]}
           </button>
         ))}
+      </div>}
+      {docked&&catalogueFields&&<div className="preview-field-filter">
+        <div className="preview-field-search">
+          <Search size={16} aria-hidden="true"/>
+          <input type="search" aria-label="查找字段或值" placeholder="查找字段或值" value={fieldQuery}
+            onChange={event=>setFieldQuery(event.target.value)}/>
+        </div>
+        <div className="preview-field-status">
+          <span role="status" className={singleField?"preview-field-value":undefined} title={fieldLabel}>
+            {fieldLabel??(fieldFilter?"匹配 "+matchingFields.length+" / "+part.rows?.length+" 项":"共 "+(part.rows?.length??0)+" 个字段")}
+          </span>
+          {singleField&&<button type="button" onClick={()=>cite(singleField)}><Link2 size={14}/>引用该字段</button>}
+        </div>
       </div>}
       <div className="evidence-body" key={tab}>
         {part.kind === "code" ? (
@@ -270,9 +324,10 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => (
+                {visibleRows.map((r, i) => (
                   <tr key={i}>
                     {r.map((v, j) => (
+                      j===0&&catalogueFields ? <th key={j} scope="row">{String(v??"缺测")}</th> :
                       <td key={j} className={v === null ? "missing-value" : ""}>
                         {typeof v === "string" && /^https?:\/\//i.test(v)
                           ? <a href={v} target="_blank" rel="noreferrer">打开原始条目</a>
@@ -283,9 +338,9 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
                 ))}
               </tbody>
             </table>
-            {!rows.length && (
+            {!visibleRows.length && (
               <div className="empty-state">
-                当前条件下没有可展示的原始表行。
+                {fieldFilter?"没有匹配的字段或值。":"当前条件下没有可展示的原始表行。"}
               </div>
             )}
           </>
@@ -393,7 +448,7 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
         {publisher && <a href={publisher.href} data-external target="_blank" rel="noreferrer">
           打开记录中的发布页 <ExternalLink size={12}/>
         </a>}
-        {part.kind === "table" && part.rows!.length > pageSize && (
+        {part.kind === "table" && !fieldFilter && part.rows!.length > pageSize && (
           <div className="table-pagination">
             <button
               aria-label="上一组"
@@ -418,12 +473,14 @@ function Reader({ doc: storedDoc }: { doc: EvidenceDocument }) {
         )}
         <button
           className="cite-button"
-          disabled={(part.kind === "table" && !rows.length) || (remoteSource && !sourceQuote)}
-          onClick={cite}
+          disabled={(part.kind === "table" && (!visibleRows.length || (!!fieldFilter && matchingFields.length!==1))) || (remoteSource && !sourceQuote)}
+          onClick={()=>cite(fieldFilter?matchingFields[0]:undefined)}
         >
           <Quote size={13} />
-          引用到 Chat
+          引用到追问
         </button>
+      </div>
+      </>}
       </div>
     </div>
   );

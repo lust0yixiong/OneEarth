@@ -107,6 +107,7 @@ export interface Scene {
   overview?: "catalog" | "simulation";
   visualization?: VisualizationState | null;
   rightInset?: number;
+  compactCanvas?: boolean;
   caseId: string | null;
   camera: Camera;
   gridSystem: GridSystem;

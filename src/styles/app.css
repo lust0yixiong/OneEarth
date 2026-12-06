@@ -637,7 +637,7 @@ select {
 .earth-side-controls {
   position: absolute;
   right: 23px;
-  bottom: 112px;
+  bottom: max(var(--map-controls-offset, 112px), calc(var(--map-footer-offset, 22px) + var(--map-footer-height, 0px) + 8px));
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -664,7 +664,7 @@ select {
 .map-footer {
   position: absolute;
   left: 30px;
-  bottom: 22px;
+  bottom: var(--map-footer-offset, 22px);
   right: 24px;
   display: flex;
   align-items: center;
@@ -1511,11 +1511,6 @@ select {
   height: auto;
   margin-left: -5px;
 }
-.about-popover h2 {
-  font-size: 12px;
-  font-weight: 450;
-  color: #5c7066;
-}
 .about-story {
   margin: 13px 0 21px;
   color: #43564d;
@@ -1665,7 +1660,6 @@ select {
   }
   .map-footer {
     left: 20px;
-    bottom: 22px;
     gap: 14px;
     justify-content: flex-start;
   }
@@ -1685,7 +1679,7 @@ select {
     display: none;
   }
   .earth-side-controls {
-    bottom: 140px;
+    --map-controls-offset: 140px;
     right: 14px;
   }
   .geographic-context {

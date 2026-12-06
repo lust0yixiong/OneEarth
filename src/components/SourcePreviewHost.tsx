@@ -1,37 +1,71 @@
 import type {ChatLayout} from "./ChatBoundary";
-import {createContext,useContext,useMemo,useState,type CSSProperties,type Dispatch,type ReactNode,type SetStateAction} from "react";
-import {createPortal} from "react-dom";
+import type {EvidenceDocument} from "../domain/types";
+import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
+import {ListChecks} from "lucide-react";
 
 type Frame=ChatLayout["frame"];
-const Context=createContext<{host:HTMLElement|null;setHost:Dispatch<SetStateAction<HTMLElement|null>>;frame:Frame|null}|null>(null);
+const FrameContext=createContext<Frame|null>(null);
+type SourceReturn={resume:()=>void;discard:()=>void};
+const SourceReturnContext=createContext<{
+  sourceReturn:SourceReturn|null;
+  remember:(next:SourceReturn)=>void;
+  forget:(owner:SourceReturn)=>void;
+}|null>(null);
 
-export function SourcePreviewProvider({children,frame}:{children:ReactNode;frame:Frame|null}) {
-  const [host,setHost]=useState<HTMLElement|null>(null);
-  const value=useMemo(()=>({host,setHost,frame}),[host,frame]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+export function SourcePreviewProvider({children,frame,hasPreview}:{children:ReactNode;frame:Frame|null;hasPreview:boolean}) {
+  const active=useRef<SourceReturn|null>(null);
+  const [sourceReturn,setSourceReturn]=useState<SourceReturn|null>(null);
+  const remember=useCallback((next:SourceReturn)=>{
+    const previous=active.current;
+    active.current=next;
+    setSourceReturn(next);
+    if(previous!==next)previous?.discard();
+  },[]);
+  const forget=useCallback((owner:SourceReturn)=>{
+    if(active.current!==owner)return;
+    active.current=null;
+    setSourceReturn(null);
+  },[]);
+  useEffect(()=>{
+    const current=active.current;
+    if(hasPreview||!current)return;
+    forget(current);
+    current.discard();
+  },[forget,hasPreview]);
+  const value=useMemo(()=>({sourceReturn,remember,forget}),[sourceReturn,remember,forget]);
+  return <FrameContext.Provider value={frame}>
+    <SourceReturnContext.Provider value={value}>{children}</SourceReturnContext.Provider>
+  </FrameContext.Provider>;
 }
 
-export function useSourcePreviewHost() {
-  const context=useContext(Context);
+export function useSourcePreviewFrame() {
+  return useContext(FrameContext);
+}
+
+export function useSourceReturn() {
+  const context=useContext(SourceReturnContext);
   if(!context)throw new Error("SourcePreviewProvider is required");
   return context;
 }
 
-export function SourcePreviewSurface({children}:{children:ReactNode}) {
-  const {host}=useSourcePreviewHost();
-  return host?createPortal(children,host):children;
+export function BackToSourceList() {
+  const {sourceReturn}=useSourceReturn();
+  return sourceReturn?<button className="preview-source-return" type="button"
+    aria-label="返回来源列表" title="返回来源列表" onClick={sourceReturn.resume}><ListChecks size={16}/><span>来源列表</span></button>:null;
 }
 
-export function usePreviewPosition(bottomInset=0):CSSProperties|undefined {
-  const {frame}=useSourcePreviewHost();
-  if(!frame)return;
-  const margin=innerWidth<=600?8:64;
-  const available=frame.x-margin-8;
-  const fitsAlongside=available>=320;
-  const width=fitsAlongside?Math.min(660,available):Math.min(660,innerWidth-margin-12);
-  return {
-    position:"fixed",left:fitsAlongside?frame.x-width-8:margin,
-    top:frame.y,width,height:Math.max(180,frame.height-bottomInset),
-    right:"auto",bottom:"auto",maxWidth:"none",maxHeight:"none",
-  };
+const shortScreen="(max-width: 820px) and (max-height: 640px)";
+function subscribe(listener:()=>void) {
+  const query=window.matchMedia(shortScreen);
+  query.addEventListener("change",listener);
+  return ()=>query.removeEventListener("change",listener);
+}
+
+export function useShortSourcePreview(docked:boolean) {
+  return useSyncExternalStore(subscribe,()=>docked&&window.matchMedia(shortScreen).matches);
+}
+
+export function sourcePreviewSummary(doc:EvidenceDocument) {
+  const recorded=doc.tabs.find(tab=>tab.kind==="table")?.rows?.find(([field])=>field==="本轮依据")?.[1];
+  return typeof recorded==="string" ? recorded : [doc.scope,doc.source].filter(Boolean).join(" · ");
 }

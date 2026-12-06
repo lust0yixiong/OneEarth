@@ -7,8 +7,8 @@ export function TimelinePickerButton({label,open,toggle,panelId,accessibleLabel,
   className?:string;buttonRef?:Ref<HTMLButtonElement>;
 }){
   return <button ref={buttonRef} type="button" className={className?"time-toggle "+className:"time-toggle"}
-    aria-expanded={open} aria-controls={open?panelId:undefined} aria-label={accessibleLabel} onClick={toggle}>
-    <CalendarRange size={14}/><span className="time-caption">时间轴</span> <b>{label}</b>
+    aria-expanded={open} aria-controls={open?panelId:undefined} aria-label={accessibleLabel??"研究时段 · "+label} onClick={toggle}>
+    <CalendarRange size={14}/><span className="time-caption">研究时段</span> <b>{label}</b>
   </button>;
 }
 

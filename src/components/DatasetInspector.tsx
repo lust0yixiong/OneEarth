@@ -1,3 +1,4 @@
+import {useResearchRegionView} from "./use-research-region-view";
 import {datasetScope} from "../domain/question-scope";
 import {paperRecords} from "../domain/paper-record";
 import {useCatalogRevision} from "./use-catalog-revision";
@@ -14,7 +15,7 @@ import { PaperResearchQuestions } from "./PaperResearchQuestions";
 import { hainaScopeReview } from "../domain/haina-space";
 import {materialDetails} from "../domain/material-summary";
 import {checkedScenes,observationUnit} from "../domain/product-distribution";
-import {SourcePreviewSurface} from "./SourcePreviewHost";
+import {BackToSourceList,sourcePreviewSummary,useShortSourcePreview,useSourceReturn} from "./SourcePreviewHost";
 import { observationById, observationURL } from "../domain/push-observations";
 import { sceneDocument, type SceneLookup } from "../domain/earth-search";
 import { DatasetLineage } from "./DatasetLineage";
@@ -22,7 +23,7 @@ import { ResearchAssessment } from "./ResearchAssessment";
 import { BatchSpatialSummary } from "./BatchSpatialSummary";
 import { BatchContext, SaveResearchList } from "./ResearchLists";
 import { SeptemberComparison } from "./SeptemberComparison";
-import { Fragment, useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, useState, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import {
   ChartNoAxesCombined,
   FileSearch,
@@ -31,6 +32,8 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  Link2,
+  MapPin,
 } from "lucide-react";
 import { useWorkspace } from "../domain/store";
 import { assetById, type Asset } from "../domain/datasets";
@@ -458,42 +461,52 @@ function HainaLayerDetails({haina,selection}:{haina:HainaPublicLayer;selection:P
   </>;
 }
 
-export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
+export function DatasetInspector({haina,docked=false}:{haina:HainaPublicLayer;docked?:boolean}) {
   const { state: s, patch, inspectCandidates, registerWorkspacePanel } = useWorkspace();
+  const {sourceReturn}=useSourceReturn();
+  const closeInspector=useCallback(()=>{
+    if(docked&&sourceReturn)sourceReturn.resume();
+    else patch({inspector:null,evidence:null});
+  },[docked,patch,sourceReturn]);
+  const flyToResearchRegion=useResearchRegionView();
   const [collapsed, setCollapsed] = useState(false);
   const previewWeb=useWebPreview();
   const item = s.inspector;
   const catalogue=item && "catalogueRecord" in item ? item.catalogueRecord : null;
   const recordButton=useRef<HTMLButtonElement>(null);
+  const summaryButton=useRef<HTMLButtonElement>(null);
+  const heading=useRef<HTMLSpanElement>(null);
+  const short=useShortSourcePreview(docked);
+  const [details,setDetails]=useState(false);
+  const contentId=useId();
   useLayoutEffect(()=>{
     if(!catalogue)return;
     const trigger=document.activeElement;
-    const dialog=recordButton.current?.closest("dialog");
-    recordButton.current?.focus({preventScroll:true});
+    (short ? summaryButton.current : recordButton.current)?.focus({preventScroll:true});
     return ()=>{
       if(!(trigger instanceof HTMLElement))return;
       const restore=()=>{
-        if(trigger.isConnected&&(!dialog||dialog.open))trigger.focus({preventScroll:true});
+        if(trigger.isConnected)trigger.focus({preventScroll:true});
       };
       restore();
-      // WebKit can focus the modal root when React removes the focused control.
       requestAnimationFrame(()=>{
-        if(document.activeElement===dialog||document.activeElement===document.body)restore();
+        if(document.activeElement===document.body)restore();
       });
     };
-  },[catalogue]);
+  },[catalogue,short]);
   useEffect(()=>{
     if(!catalogue||s.evidence)return;
     const closeOnEscape=(event:KeyboardEvent)=>{
       if(event.key!=="Escape"||event.defaultPrevented)return;
       const activeDialog=document.querySelector("dialog[open]");
-      if(activeDialog&&!activeDialog.contains(recordButton.current))return;
+      if(activeDialog&&!activeDialog.contains(heading.current))return;
       event.preventDefault();
-      patch({inspector:null});
+      if(short&&details)setDetails(false);
+      else closeInspector();
     };
     document.addEventListener("keydown",closeOnEscape);
     return ()=>document.removeEventListener("keydown",closeOnEscape);
-  },[catalogue,s.evidence,patch]);
+  },[catalogue,closeInspector,details,short,s.evidence]);
   useCatalogRevision();
   const assetId=item && "assetId" in item?item.assetId:undefined;
   const summary=!!assetId && !!paperRecords.get(assetId)?.catalogSummary;
@@ -519,19 +532,23 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
   const comparison = "comparison" in item ? item.comparison : null;
   const pilot=publicLayerForDataset(asset?.datasetId) ?? publicLayerForDataset(asset?.id);
   const activeHaina=s.view==="earth" && s.publicLayer?.id===pilot ? s.publicLayer : null;
+  const title=catalogue?.title || asset?.title || comparison?.title || batch?.title;
+  const previewCatalogue=()=>{if(catalogue)patch({evidence:catalogue,previewKind:"table"});};
   return (
-    <SourcePreviewSurface><section
+    <section
+      hidden={docked&&!!s.evidence}
       aria-label="数据速览" onClick={previewWeb}
       className={
         "data-inspector overview-inspector" + (compact ? " compact" : "")
       }
     >
       <div className="data-inspector-heading">
-        <span className="eyebrow">
-          <ChartNoAxesCombined size={14} />
-          数据速览
-        </span>
+        <div className="preview-heading-group">
+          <span className="eyebrow" ref={heading}><ChartNoAxesCombined size={14} />数据速览</span>
+          {docked&&!short&&catalogue?.scope.includes("本轮")&&<span className="preview-provenance"><Link2 size={13}/>本轮资料</span>}
+        </div>
         <div className="icon-actions">
+          {docked&&<BackToSourceList/>}
           {parent && s.view === "earth" && (
             <button onClick={() => inspectCandidates(parent)}>
               同批资料（{parent.ids.length}）
@@ -540,7 +557,8 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
           {collection && s.view === "earth" &&
             <DataGlobeButton asset={summary ? undefined : asset} scope={"assetId" in item ? item : undefined}
               published={!!activeHaina && !!haina.catalogue.manifest}/>}
-          <button
+          {short ? <button className="preview-disclosure" type="button" aria-controls={contentId} aria-expanded={details}
+            onClick={()=>setDetails(!details)}>{details?"收起详情":"展开完整内容"}<ChevronDown size={14}/></button> : <button
             aria-label={compact ? "展开数据速览" : "收起数据速览"}
             onClick={() => {
               patch({ evidence: null });
@@ -548,27 +566,41 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
             }}
           >
             {compact ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-          </button>
+          </button>}
           <button
             aria-label="关闭数据速览"
-            onClick={() => patch({ inspector: null, evidence: null })}
+            onClick={closeInspector}
           >
             <X size={16} />
           </button>
         </div>
       </div>
-      <h2>{catalogue?.title || asset?.title || comparison?.title || batch?.title}</h2>
-      <div className="overview-body" hidden={compact}>
+      {short&&!details ? <div className="preview-summary">
+        <div className="preview-summary-copy">
+          <strong>{title}</strong>
+          <span>{catalogue ? sourcePreviewSummary(catalogue) : asset?.source}</span>
+        </div>
+        {catalogue && <button ref={summaryButton} type="button" onClick={previewCatalogue}>
+          <FileSearch size={14}/>预览原目录记录
+        </button>}
+      </div> : <h2>{title}</h2>}
+      <div className="overview-body" id={contentId} hidden={short?!details:compact}
+        role={docked?"region":undefined} aria-label={docked?"完整速览内容":undefined} tabIndex={docked?0:undefined}>
         {catalogue && <>
           {catalogue.tabs.filter(tab=>tab.kind==="text"&&tab.body).map(tab=><p key={tab.label}>{tab.body}</p>)}
+          <div className="overview-record-actions">
+            <button ref={recordButton} type="button" onClick={previewCatalogue}>
+              <FileSearch size={15}/>预览原目录记录
+            </button>
+            {catalogue.url && <a href={catalogue.url} data-external target="_blank" rel="noreferrer">
+              来源入口 <ExternalLink size={13}/>
+            </a>}
+          </div>
           <dl>{catalogue.tabs.find(tab=>tab.kind==="table")?.rows?.map(([field,value])=>
             <Fragment key={String(field)+String(value)}><dt>{String(field)}</dt><dd>{String(value)}</dd></Fragment>)}</dl>
-          <button ref={recordButton} type="button" onClick={()=>patch({evidence:catalogue,previewKind:"table"})}>
-            <FileSearch size={15}/>预览原目录记录
-          </button>
-          {catalogue.url && <a href={catalogue.url} data-external target="_blank" rel="noreferrer">
-            来源入口 <ExternalLink size={13}/>
-          </a>}
+          {docked&&s.researchRegion&&<button className="overview-locate" type="button" onClick={()=>{
+            const research=s.researchRegion;if(research)flyToResearchRegion(research.region,research.messageId);
+          }}><MapPin size={15}/>定位研究范围</button>}
         </>}
         {activeHaina && <HainaLayerDetails haina={haina} selection={activeHaina}/>}
         {parent && <BatchContext batch={parent} />}
@@ -613,6 +645,6 @@ export function DatasetInspector({haina}:{haina:HainaPublicLayer}) {
           </table>
         )}
       </div>
-    </section></SourcePreviewSurface>
+    </section>
   );
 }

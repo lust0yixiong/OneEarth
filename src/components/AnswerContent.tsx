@@ -1,5 +1,5 @@
 import {Fragment,useEffect,useMemo,type ReactNode} from "react";
-import {BookOpen,ChevronDown} from "lucide-react";
+import {BookOpen,ChevronDown,ChevronRight} from "lucide-react";
 import {answerBlocks,blockText,splitCatalogueTimeEvidence,type AnswerBlock} from "../domain/answer-blocks";
 import {answerTokens,renderAnswerMath,revealAnswerText} from "../domain/answer-math";
 import {citationLabel,citationDetails,type CitationDetails} from "../domain/answer-sources";
@@ -86,13 +86,25 @@ export function AnswerContent({quote,selectedReferenceNumbers,text,references,de
     if(b.kind==="heading")return <h3>{inline(b.text)}</h3>;
     return <p>{inline(revealAnswerText(b.text,available))}</p>;
   }
-  const limitationBlock=limitation&&<aside className="oe-limitation"><h4>适用范围与限制</h4><p>{inline(materialLinkDisplay(limitation))}</p>{sourceButton(limitation)}</aside>;
+  const limitationBlock=limitation&&<details className="oe-limitation">
+    <summary><ChevronRight size={14} aria-hidden="true"/>仍需核验</summary>
+    <p>{inline(materialLinkDisplay(limitation))}</p>{sourceButton(limitation)}
+  </details>;
   const lead=Math.max(0,prose.findIndex(b=>b.kind!=="heading"));
   let offset=0;
   return <div className="answer-prose">{prose.map((b,i)=>{
     const available=limit-offset,raw=blockText(b);offset+=raw.length;
     if(available<=0)return null;
-    return <Fragment key={i}><div data-answer-start={i===lead?"":undefined} className={i===lead && b.kind==="paragraph"?"oe-answer-lead":"oe-answer-block"}>{render(b,available)}{b.kind!=="code" && available>=raw.length && sourceButton(raw)}</div>
+    const factLabel=i>lead&&b.kind==="heading"&&prose[i+1]?.kind==="paragraph"&&raw.length<=24;
+    const factValue=i>lead+1&&b.kind==="paragraph"&&prose[i-1]?.kind==="heading"&&blockText(prose[i-1]).length<=24;
+    const leadSources=i===lead&&b.kind==="paragraph"&&references.length?/(?:〔\d+〕\s*)+$/.exec(b.text):null;
+    const blockClass=i===lead&&b.kind==="paragraph"?"oe-answer-lead":
+      "oe-answer-block"+(factLabel?" answer-fact-label":factValue?" answer-fact-value":"");
+    return <Fragment key={i}><div data-answer-start={i===0?"":undefined} className={blockClass}>
+      {leadSources&&b.kind==="paragraph"?<><p>{inline(b.text.slice(0,leadSources.index))}</p>
+        <div className="answer-lead-sources">{inline(leadSources[0])}</div></>:render(b,available)}
+      {b.kind!=="code" && available>=raw.length && sourceButton(raw)}
+    </div>
       {i===lead && available>=raw.length && limitationBlock}</Fragment>;
   })}
     {evidence && <>

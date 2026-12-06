@@ -3,6 +3,7 @@ import {
   Cartesian2, Cartesian3, Cartographic, CesiumWidget, Color, ColorGeometryInstanceAttribute,
   Credit, CreditDisplay, EllipsoidalOccluder, GeometryInstance, GroundPolylineGeometry, HorizontalOrigin, VerticalOrigin,
   GroundPolylinePrimitive, Math as CesiumMath, PolygonHierarchy, PolylineColorAppearance,
+  PerspectiveFrustum,
   ScreenSpaceEventHandler, ScreenSpaceEventType,
 } from "cesium";
 import "cesium/Build/Cesium/Widgets/widgets.css";
@@ -99,6 +100,7 @@ export function createCesiumRenderer(
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "可旋转、缩放与点选网格的数据地球");
   const handler = new ScreenSpaceEventHandler(canvas);
+  const globeFov=(camera.frustum instanceof PerspectiveFrustum ? camera.frustum.fov : undefined)??Math.PI/3;
   let disposed = false, moving = false, flying = false, requestedFrame = 0, presented = "";
   let presentedFilters: Scene["filters"] | undefined, presentedBatch: Scene["mapResult"];
   let lastCatalogueFrame: string | undefined;
@@ -107,6 +109,7 @@ export function createCesiumRenderer(
   const renderedPose = readPose();
   let lastMotionAt = 0;
   let renderedWidth=0,renderedHeight=0;
+  let canvasOverhang=0,focusWidth=0;
   const observationMode=getScene().observationGlobe===true;
   const occluder=new EllipsoidalOccluder(globe.ellipsoid,camera.positionWC);
   const screenPoint=new Cartesian2(),aboveSurface=new Cartesian3();
@@ -116,7 +119,7 @@ export function createCesiumRenderer(
   const catalogue = observationMode ? undefined : {
     coverage: createCoverageClient(schedule),
     distribution: createCesiumDistribution(scene, canvas, schedule),
-    layers: createCesiumDatasetLayers(widget, schedule, projectVisible),
+    layers: createCesiumDatasetLayers(widget, schedule, projectCanvas),
   };
   let wind: ReturnType<typeof createCesiumWind> | undefined;
 
@@ -152,12 +155,19 @@ export function createCesiumRenderer(
       reason: target.reason,
     };
   }
-  function projectVisible(point: Coordinate): [number, number] | null {
+  function projectCanvas(point: Coordinate): [number, number] | null {
     const world = cartesian(point);
     if(!Cartesian3.equals(occluder.cameraPosition,camera.positionWC))occluder.cameraPosition=camera.positionWC;
     if (!occluder.isPointVisible(Cartesian3.multiplyByScalar(world, 1.00001, aboveSurface))) return null;
     const p = scene.cartesianToCanvasCoordinates(world,screenPoint);
     return p && p.x >= 0 && p.x <= canvas.clientWidth && p.y >= 0 && p.y <= canvas.clientHeight ? [p.x, p.y] : null;
+  }
+
+  function projectVisible(point: Coordinate): [number, number] | null {
+    const pixel=projectCanvas(point);
+    if(!pixel)return null;
+    const x=pixel[0]-canvasOverhang;
+    return x>=0&&x<=focusWidth ? [x,pixel[1]] : null;
   }
 
   function destination(c: Camera) {
@@ -272,7 +282,7 @@ export function createCesiumRenderer(
       widget.entities.removeAll();
       if (state.selection) addGeometry(cellShape(state.selection.id, state.selection.grid).geometry, edgeColor, true);
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
-      if (region?.status === "located" && region.geometry) addGeometry(region.geometry, Color.TEAL, false);
+      if (region?.status === "located" && region.geometry) addGeometry(region.geometry, edgeColor, true);
       canvas.dataset.researchRegion = region?.status === "located" ? region.label : "";
       canvas.dataset.researchRegionPrecision = region?.status === "located" ? region.precision : "";
       if (!state.mapResult?.answerId) return;
@@ -349,13 +359,14 @@ export function createCesiumRenderer(
       if(!entity?.isShowing||!entity.label||!entity.point||!position)continue;
       const geographic=Cartographic.fromCartesian(position);
       const projected=projectVisible([geographic.longitude*180/Math.PI,geographic.latitude*180/Math.PI]);
+      if(!projected)continue;
       const offset=entity.label.pixelOffset?.getValue(widget.clock.currentTime) as Cartesian2|undefined;
-      if(!projected||projected[0]+(offset?.x??0)<0||projected[0]+(offset?.x??0)>=canvas.clientWidth||
-        projected[1]+(offset?.y??0)<0||projected[1]+(offset?.y??0)>=canvas.clientHeight)continue;
+      const x=projected[0]+(offset?.x??0),y=projected[1]+(offset?.y??0);
+      if(x<0||x>=focusWidth||y<0||y>=canvas.clientHeight)continue;
       const installed=entity.properties?.getValue(widget.clock.currentTime) as {catalogueVersion?:string;membershipOnly?:boolean}|undefined;
       if(!installed?.catalogueVersion||installed.membershipOnly!==true)continue;
       displayed.add(datasetId);
-      directoryEntities.push({entityId:entity.id,datasetId,version:installed.catalogueVersion,x:projected[0]+(offset?.x??0)-2,y:projected[1]+(offset?.y??0),membershipOnly:true});
+      directoryEntities.push({entityId:entity.id,datasetId,version:installed.catalogueVersion,x:x+canvasOverhang-2,y,membershipOnly:true});
     }
     canvas.dataset.catalogueEntities=JSON.stringify(directoryEntities);
     const datasetIds = result.itemIds.filter(id => displayed.has(id));
@@ -382,7 +393,16 @@ export function createCesiumRenderer(
     widget.resolutionScale = renderScale();
     widget.resize();
     const state = getScene();
-    canvas.dataset.focusWidth = String(canvas.clientWidth);
+    // Extending the canvas to the left keeps its camera aimed at the exposed map
+    // while still rendering through to the right edge behind the two panels.
+    canvasOverhang=state.rightInset??0;
+    focusWidth=Math.max(1,canvas.clientWidth-2*canvasOverhang);
+    if(camera.frustum instanceof PerspectiveFrustum && canvas.clientHeight){
+      const focusAxis=state.compactCanvas?Math.min(focusWidth,canvas.clientHeight):Math.max(focusWidth,canvas.clientHeight);
+      const ratio=Math.max(canvas.clientWidth,canvas.clientHeight)/focusAxis;
+      camera.frustum.fov=2*Math.atan(Math.tan(globeFov/2)*ratio);
+    }
+    canvas.dataset.focusWidth = String(focusWidth);
     if (state.camera !== storedCamera) {
       storedCamera = state.camera;
       if (!flying && !sameCamera(currentCamera(), storedCamera)) place(storedCamera);
@@ -404,11 +424,11 @@ export function createCesiumRenderer(
           const picked = ground(pixel);
           return picked ? coordinate(picked) : undefined;
         },
-        visible: projectVisible,
+        visible: projectCanvas,
       });
     }
     wind?.update(activeWind, state.windTheme, liveCamera, moving || flying);
-    const {drawnIds, ...layerFrame} = layers.frame(state);
+    const {drawnIds, publicMarkers, ...layerFrame} = layers.frame(state);
     if (drawnIds.length) canvas.dataset.globeLayers = drawnIds.join(" ");
     else delete canvas.dataset.globeLayers;
     const countedGrid = selection?.grid ?? evidenceGrid;
@@ -418,6 +438,8 @@ export function createCesiumRenderer(
     const anchor = selection ? projectVisible(selection.point) : null;
     const result: FrameInfo = {
       ...layerFrame,
+      publicMarkers:publicMarkers?.filter(marker=>marker.x>=canvasOverhang&&marker.x<=canvasOverhang+focusWidth)
+        .map(marker=>({...marker,x:marker.x-canvasOverhang})),
       gridLabel: grid.label, level,
       visibleCells: activeWind && state.visualization && getWindData()
         ? windManifest.width*windManifest.height : distributionFrame.visibleCells || (selection ? 1 : 0),

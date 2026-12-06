@@ -1,3 +1,4 @@
+import {useResearchRegionView} from "./use-research-region-view";
 import {literatureDisplay} from "../domain/literature-label";
 import {answerLimitations} from "../domain/answer-limitations";
 import {useCatalogRevision} from "./use-catalog-revision";
@@ -130,12 +131,16 @@ function LayerObservationEvidence({value}:{value:Message["layerObservation"]}) {
 export function AnswerBody({message,question,animate,archived,children,clarificationAction,onQuote,onReady,initiallyOpenProcess,showLiveMembership=true}:{message:Message;question:string;animate:boolean;archived:boolean;children?:ReactNode;clarificationAction?:ReactNode;onQuote?:(reference:AnswerReference,number:number)=>void;onReady?:(id:string)=>void;initiallyOpenProcess?:boolean;showLiveMembership?:boolean}){
   const m=useMemo(()=>literatureDisplay(message),[message]);
   const {state:s,inspectAsset,openVisualization,patch,focusAnswerEvidence}=useWorkspace();
+  const flyToResearchRegion=useResearchRegionView();
   const revision=useCatalogRevision();
   const [ready,setReady]=useState(true);
   const finish=useCallback(()=>{setReady(true);onReady?.(m.id);},[m.id,onReady]);
   const notes=m.answerNotes;
   const limitation=answerLimitations(notes?.limitation);
-  const [drawer,setDrawer]=useState<{rows:SourceRow[];title:string}|null>(null);
+  const [drawer,setDrawer]=useState<{rows:SourceRow[];title:string;initialTab?:"web";openKey:number}|null>(null);
+  function openDrawer(value:Omit<NonNullable<typeof drawer>,"openKey">) {
+    setDrawer(previous=>({...value,openKey:(previous?.openKey??0)+1}));
+  }
   const batch=m.candidates;
   const [expanded,setExpanded]=useState(false);
   const [limit,setLimit]=useState(20);
@@ -156,11 +161,10 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
       return;
     }
     const observation=notes?.references?.find(ref=>ref.kind==="asset"&&ref.id===id&&ref.evidenceLevel==="observation-file");
-    if(observation){setDrawer({rows:sourceRows(m,[observation]),title:"本轮观测文件依据"});return;}
+    if(observation){openDrawer({rows:sourceRows(m,[observation]),title:"本轮观测文件依据"});return;}
     if(!assetById.has(id))await loadRemoteAssetIds([id]).catch(()=>undefined);
     if(!assetById.has(id)){patch({error:"当前未能载入这条资料，请重试。"});return;}
     if(active)focusAnswerEvidence(m,id,true);
-    if(matchMedia("(max-width: 600px)").matches)patch({chatOpen:false});
     inspectAsset(id,batch?.filters || emptyFilters(),batch?.selection || null,batch);
   };
   const {inline:inlineRefs,refs:references}=useMemo(()=>sourcesFor(m),[m,revision]);
@@ -204,7 +208,7 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
   return <>
     <RunDetails initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} runs={notes?.searches} stage={notes?.paperTrace || notes?.basis} failed={m.failed} openFinding={inspect}/>
     <AnswerContent text={m.text} quote={onQuote?(ref,number)=>onQuote(message.answerNotes?.references?.[number-1]??ref,number):undefined} selectedReferenceNumbers={new Set(s.draftScope?.flatMap(i=>i.kind==="reference"&&i.messageId===m.id?[i.number]:[]))} references={inlineRefs} details={referenceDetails} inspect={inspect} hover={hover} inCell={active?inCell:undefined} focused={active?s.mapFocus?.assetId:undefined}
-      limitation={m.answerDelivery?undefined:limitation} onComplete={finish} animate={animate && !m.failed} open={refs=>setDrawer({rows:sourceRows(m,refs),title:"本段来源与依据"})}
+      limitation={m.answerDelivery?undefined:limitation} onComplete={finish} animate={animate && !m.failed} open={refs=>openDrawer({rows:sourceRows(m,refs),title:"本段来源与依据"})}
       savedActions={savedActions} catalogueActions={catalogueActions}/>
     <RetainedResearch message={m} open={ref=>{
       if(ref.kind==="asset"){void inspect(ref.id);return;}
@@ -213,7 +217,7 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
       if(openCatalogue){openCatalogue();return;}
       const evidence=savedWebDocument(ref,m,index<0?undefined:index+1);
       if(evidence)patch({evidence,previewKind:"text",inspector:null});
-      else setDrawer({rows:sourceRows(m,[ref]),title:"本轮保留的依据"});
+      else openDrawer({rows:sourceRows(m,[ref]),title:"本轮保留的依据"});
     }}/>
     {m.answerDelivery && limitation && <details className="oe-retained-limitations">
       <summary>适用范围与限制</summary>
@@ -234,8 +238,11 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
     {children}
     {m.activity && <button className="activity-link" onClick={()=>patch({evidence:m.activity!,previewKind:"trace"})}>查看完整执行记录 <ArrowUpRight size={12}/></button>}
     {!m.failed && <AnswerFooter message={m} question={question} refs={references} sourceCount={allSourceRows.length}
-      open={()=>setDrawer({rows:allSourceRows,title:"本条回答的来源与依据"})}/>}
+      locate={m.researchRegion?()=>flyToResearchRegion(m.researchRegion!,m.replyTo||m.id):undefined}
+      openWeb={()=>openDrawer({rows:allSourceRows,title:"本条回答的来源与依据",initialTab:"web"})}
+      open={()=>openDrawer({rows:allSourceRows,title:"本条回答的来源与依据"})}/>}
     </>}
-    {drawer && <SourceDrawer {...drawer} message={message} archived={archived} question={question} close={()=>setDrawer(null)}/>}
+    {drawer && <SourceDrawer key={drawer.openKey} rows={drawer.rows} title={drawer.title} initialTab={drawer.initialTab}
+      message={message} archived={archived} question={question} close={()=>setDrawer(null)}/>}
   </>;
 }

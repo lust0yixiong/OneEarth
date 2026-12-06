@@ -114,7 +114,7 @@
     right: 15px;
   }
   .catalog-distribution .earth-side-controls {
-    bottom: 182px;
+    --map-controls-offset: 182px;
   }
 }
 

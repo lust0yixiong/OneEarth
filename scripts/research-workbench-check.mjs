@@ -170,8 +170,35 @@ try{
   await inspectSources();
   assert.deepEqual(errors,[]);
   assert.equal(runs.length,2);
+
+  const mapPage=await browser.newPage({viewport:{width:1024,height:660}});
+  mapPage.setDefaultTimeout(8000);
+  await mapPage.route("**/*",route=>route.request().url().startsWith(origin+"/")?route.continue():route.abort());
+  await mapPage.goto(origin+"/?view=chat");
+  const mapTools=mapPage.locator(".earth-side-controls");
+  const checkMapControls=async()=>{
+    await mapPage.locator(".earth-view .globe-timeline").waitFor();
+    await mapPage.waitForFunction(()=>{
+      const tools=document.querySelector(".earth-side-controls");
+      const footer=document.querySelector(".earth-view .map-footer");
+      if(!tools||!footer||footer.getBoundingClientRect().top-tools.getBoundingClientRect().bottom<7)return false;
+      return [...tools.querySelectorAll("button:not(:disabled)")].every(button=>{
+        const {left,top,width,height}=button.getBoundingClientRect();
+        return [.15,.5,.85].every(y=>button.contains(document.elementFromPoint(left+width/2,top+height*y)));
+      });
+    });
+    await mapTools.getByRole("button",{name:"缩小地球"}).click({trial:true});
+  };
+  await checkMapControls();
+  await mapTools.getByRole("button",{name:"收起对话",exact:true}).click();
+  await mapTools.getByRole("button",{name:"展开对话",exact:true}).waitFor();
+  await checkMapControls();
+  await mapPage.setViewportSize({width:320,height:568});
+  await checkMapControls();
+  await mapPage.close();
+
   console.log(JSON.stringify({fixture:"offline",timingsMs:{fastVisible,firstStatus,firstDraft,firstVisible,terminal},
-    phases:steps,checks:["first paragraph visible", "older scroll retained", "return reaches bottom", "bottom survives resize", "manual scroll reaches bottom", "partial read", "source groups", "reload"]},null,2));
+    phases:steps,checks:["first paragraph visible", "older scroll retained", "return reaches bottom", "bottom survives resize", "manual scroll reaches bottom", "partial read", "source groups", "reload", "timeline and map tools stay clickable"]},null,2));
 }finally{
   await browser?.close();
   await vite.close();
