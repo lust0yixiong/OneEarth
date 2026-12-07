@@ -115,7 +115,7 @@ export function createCesiumRenderer(
   const screenPoint=new Cartesian2(),aboveSurface=new Cartesian3();
   let storedCamera = getScene().camera, target = storedCamera;
   let drawing: {selection: Scene["selection"]; batch: Scene["mapResult"]; focus: Scene["mapFocus"];
-    region: Scene["researchRegion"]; revision: number} | undefined;
+    region: Scene["researchRegion"]; regionOutline: boolean; revision: number} | undefined;
   const catalogue = observationMode ? undefined : {
     coverage: createCoverageClient(schedule),
     distribution: createCesiumDistribution(scene, canvas, schedule),
@@ -243,9 +243,9 @@ export function createCesiumRenderer(
     schedule();
   }
 
-  function addGeometry(geometry: Geometry, color: Color, fill: boolean) {
+  function addGeometry(geometry: Geometry, color: Color, fill: boolean, outline = true) {
     function line(points: Position[]) {
-      if (points.length < 2) return;
+      if (!outline || points.length < 2) return;
       widget.entities.add({polyline: {positions: points.map(cartesian), material: color, width: 2.5, clampToGround: true}});
     }
     function polygon(rings: Position[][]) {
@@ -271,18 +271,18 @@ export function createCesiumRenderer(
       case "GeometryCollection": geometry.geometries.forEach(g => addGeometry(g, color, fill)); break;
     }
   }
-  function updateGeometry(state: Scene) {
+  function updateGeometry(state: Scene, regionOutline: boolean) {
     const revision = catalogRevision();
     if (drawing && drawing.selection === state.selection && drawing.batch === state.mapResult &&
-        drawing.focus === state.mapFocus && drawing.region === state.researchRegion && drawing.revision === revision) return;
+        drawing.focus === state.mapFocus && drawing.region === state.researchRegion && drawing.regionOutline === regionOutline && drawing.revision === revision) return;
     if(drawing?.batch!==state.mapResult||drawing?.revision!==revision)lastCatalogueFrame=undefined;
-    drawing = {selection: state.selection, batch: state.mapResult, focus: state.mapFocus, region: state.researchRegion, revision};
+    drawing = {selection: state.selection, batch: state.mapResult, focus: state.mapFocus, region: state.researchRegion, regionOutline, revision};
     widget.entities.suspendEvents();
     try {
       widget.entities.removeAll();
       if (state.selection) addGeometry(cellShape(state.selection.id, state.selection.grid).geometry, edgeColor, true);
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
-      if (region?.status === "located" && region.geometry) addGeometry(region.geometry, edgeColor, true);
+      if (region?.status === "located" && region.geometry) addGeometry(region.geometry, edgeColor, true, !regionOutline);
       canvas.dataset.researchRegion = region?.status === "located" ? region.label : "";
       canvas.dataset.researchRegionPrecision = region?.status === "located" ? region.precision : "";
       if (!state.mapResult?.answerId) return;
@@ -409,13 +409,13 @@ export function createCesiumRenderer(
     }
     if(!catalogue){scene.requestRender();return;}
     const {coverage,distribution,layers}=catalogue;
-    updateGeometry(state);
     const liveCamera = currentCamera();
     const level = resolution(liveCamera.zoom);
     const grid = gridSpec(state.gridSystem, level);
     const selection = state.selection;
     const evidenceGrid = catalogEvidenceGrid(grid, state.mapResult);
     const distributionFrame = distribution.update(state, grid, liveCamera, moving || flying);
+    updateGeometry(state, distributionFrame.regionOutline);
     const activeWind = visibleCesiumWind(state);
     layers.update(state,grid,liveCamera.zoom);
     if (activeWind && !wind) {

@@ -1218,6 +1218,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             className="grid-policy-button"
             aria-label="查看网格选级规则"
             aria-expanded={policy}
+            aria-controls={policy ? "grid-policy-description" : undefined}
             onClick={() => setPolicy(!policy)}
           >
             <Info size={14} />
@@ -1237,17 +1238,17 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           <div className="map-hint">{frame.loading}</div>
         )}
 
+        {!publicLayer && policy && (
+          <div className="grid-policy-popover" id="grid-policy-description">
+            <strong>为什么显示这一级？</strong>
+            <p>{s.camera.reason}</p>
+            <p>
+              H3 R2–R7 / S2 L5、L6、L8、L9、L11、L12
+              按近似面积对应六档视野。缩放更新显示层级，选中网格保留原范围。
+            </p>
+          </div>
+        )}
       </div>
-      {!publicLayer && policy && (
-        <div className="grid-policy-popover">
-          <strong>为什么显示这一级？</strong>
-          <p>{s.camera.reason}</p>
-          <p>
-            H3 R2–R7 / S2 L5、L6、L8、L9、L11、L12
-            按近似面积对应六档视野。缩放更新显示层级，选中网格保留原范围。
-          </p>
-        </div>
-      )}
   </div>;
   return (
     <section

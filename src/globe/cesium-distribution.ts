@@ -2,8 +2,8 @@ import {
   BoundingRectangle, Cartesian2, Cartesian3, Color, Ellipsoid, Material, PerspectiveFrustum, SceneTransforms, ViewportQuad,
   type Scene as CesiumScene,
 } from "cesium";
-import {geoArea, geoDistance, geoOrthographic} from "d3-geo";
-import type {Position} from "geojson";
+import {geoArea, geoDistance, geoInterpolate, geoOrthographic} from "d3-geo";
+import type {MultiPolygon, Polygon, Position} from "geojson";
 import {catalogRevision} from "../domain/datasets";
 import {heatColor, heatIntensity, smoothHeatField} from "../domain/distribution-heat";
 import {catalogCellColor, catalogEvidenceGrid} from "../domain/results";
@@ -131,6 +131,33 @@ function projectLimb(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
   return limb;
 }
 
+function projectRegionOutline(scene: CesiumScene, ellipsoid: Ellipsoid, geometry: Polygon | MultiPolygon) {
+  const sensor = ellipsoid.transformPositionToScaledSpace(scene.camera.positionWC);
+  const outline = new Path2D();
+  const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+  const world = new Cartesian3(), scaled = new Cartesian3(), windowPoint = new Cartesian2();
+  for (const rings of polygons) for (const ring of rings) {
+    let penDown = false;
+    for (let index = 1; index < ring.length; index++) {
+      const a = ring[index - 1] as Coordinate, b = ring[index] as Coordinate;
+      const arc = geoInterpolate(a, b);
+      const segments = Math.max(1, Math.ceil(geoDistance(a, b) * 360 / Math.PI));
+      for (let step = index === 1 ? 0 : 1; step <= segments; step++) {
+        const [lon, lat] = arc(step / segments);
+        Cartesian3.fromDegrees(lon, lat, 0, ellipsoid, world);
+        ellipsoid.transformPositionToScaledSpace(world, scaled);
+        const point = Cartesian3.dot(scaled, sensor) >= 1
+          ? SceneTransforms.worldToWindowCoordinates(scene, world, windowPoint) : undefined;
+        if (!point) { penDown = false; continue; }
+        if (penDown) outline.lineTo(point.x, point.y);
+        else outline.moveTo(point.x, point.y);
+        penDown = true;
+      }
+    }
+  }
+  return outline;
+}
+
 function prepareCanvas(buffer: HTMLCanvasElement, w: number, h: number, ratio: number) {
   if (buffer.width !== w || buffer.height !== h) {
     buffer.width = w;
@@ -151,6 +178,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
     layout = undefined;
     changed();
   });
+  let lastRegion: Scene["researchRegion"];
   const overlays = [document.createElement("canvas"), document.createElement("canvas")];
   const intensity = document.createElement("canvas");
   // The raster is an input texture, composited by a Cesium command on the
@@ -192,7 +220,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
 
   function paint(width: number, height: number, mode: PaintedDistribution["mode"], counts: Map<string, number>,
     catalogue: ProjectedCell[], mesh: ProjectedCell[], lowAlpha: boolean, scenes: boolean, zoom: number,
-    projectionScale: number, limb: Path2D | undefined, ratio: number) {
+    projectionScale: number, limb: Path2D | undefined, ratio: number, region?: {outline: Path2D; approximate: boolean}) {
     const w = Math.ceil(width * ratio), h = Math.ceil(height * ratio);
     bufferIndex = 1 - bufferIndex;
     const result = overlays[bufferIndex];
@@ -258,6 +286,18 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       for (const cell of mesh) lines.addPath(cell.outline);
       ctx.stroke(lines);
     }
+    if (region) {
+      ctx.save();
+      ctx.lineJoin = ctx.lineCap = "round";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "rgba(255,255,255,.92)";
+      ctx.stroke(region.outline);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "#2c715a";
+      if (region.approximate) ctx.setLineDash([7, 5]);
+      ctx.stroke(region.outline);
+      ctx.restore();
+    }
     if (limb) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-in";
@@ -290,7 +330,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const nativeMesh=!!state.dataView&&state.mesh;
       if ((!ordinaryCatalogue&&!nativeMesh) || !width || !height) {
         disable();
-        return {visibleCells: 0, loading: ""};
+        return {visibleCells: 0, loading: "", regionOutline: false};
       }
       const evidenceGrid = nativeMesh ? displayGrid : catalogEvidenceGrid(displayGrid,state.mapResult);
       const frozen = nativeMesh ? undefined : state.mapResult?.selection;
@@ -339,13 +379,18 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const longestSide = Math.max(width, height);
       const ratio = interacting ? Math.min(1, 360 / longestSide)
         : Math.min(canvas.width / width, canvas.height / height, 4096 / longestSide);
+      const region = state.researchRegion?.visible ? state.researchRegion.region : null;
+      const geometry = region?.status === "located" ? region.geometry : null;
       const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio, [...counts]]);
-      if (fingerprint !== renderKey) {
+      if (fingerprint !== renderKey || state.researchRegion !== lastRegion) {
         renderKey = fingerprint;
+        lastRegion = state.researchRegion;
         cellsVisible = catalogue.filter(cell => cell.onScreen && counts.has(cell.id)).length;
-        if (counts.size || mesh.length) {
-          paint(width, height, mode, counts, catalogue, mesh, !!state.basemap, scenes, current.zoom, scale, limb, ratio);
-          painted = {mode, grid: evidenceGrid.key, count: cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length};
+        if (counts.size || mesh.length || geometry) {
+          const outline = geometry ? {outline: projectRegionOutline(scene, ellipsoid, geometry), approximate: region?.precision === "approximate"} : undefined;
+          paint(width, height, mode, counts, catalogue, mesh, !!state.basemap, scenes, current.zoom, scale, limb, ratio, outline);
+          painted = counts.size || mesh.length
+            ? {mode, grid: evidenceGrid.key, count: cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length} : undefined;
         } else {
           quad.show = false;
           painted = undefined;
@@ -354,7 +399,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const loading = result?.pending || pending || limited
         ? result?.error || (limited ? "可见网格超出绘制上限，请放大查看。" : pending ? "正在细化可见网格…" : "正在读取网格分布…")
         : "";
-      return {visibleCells: cellsVisible, loading};
+      return {visibleCells: cellsVisible, loading, regionOutline: !!geometry};
     },
     invalidate() {
       coverage.invalidate();

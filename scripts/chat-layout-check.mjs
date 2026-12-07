@@ -36,7 +36,7 @@ try {
   });
   await page.locator("canvas[data-painted]").waitFor();
   const defaultFrame = await box();
-  closeTo(defaultFrame.width, (1440 - 52) * 0.4 - 12);
+  closeTo(defaultFrame.width, (1440 - 52) * 0.45 - 12);
   closeTo(defaultFrame.x + defaultFrame.width, 1428);
   closeTo(defaultFrame.y, 78);
   closeTo(defaultFrame.y + defaultFrame.height, 948);

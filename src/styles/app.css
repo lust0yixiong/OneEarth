@@ -751,7 +751,7 @@ select {
 .catalog-distribution .map-controls-row {
   display:flex;
   align-items:center;
-  justify-content:space-between;
+  justify-content:flex-start;
   flex-wrap:wrap;
   gap:8px 12px;
   width:100%;
@@ -773,8 +773,9 @@ select {
   color:#496458;
 }
 .catalog-distribution .map-controls-row .grid-toolbar {
+  flex-wrap:wrap;
+  min-width:0;
   gap:8px;
-  margin-left:auto;
   padding:0;
   border:0;
   background:none;
@@ -793,9 +794,13 @@ select {
 }
 .grid-policy-popover {
   position: absolute;
-  bottom: 77px;
-  right: 24px;
-  width: 320px;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(320px, 100%);
+  max-height: 40dvh;
+  overflow: auto;
+  box-sizing: border-box;
+  z-index: 5;
   background: #fffffaf7;
   border: 1px solid #d3dfc8;
   border-radius: 10px;
@@ -1685,11 +1690,6 @@ select {
   .geographic-context {
     font-size: 9px;
   }
-  .grid-policy-popover {
-    right: 15px;
-    width: min(300px, 85%);
-    bottom: 110px;
-  }
 
   .evidence-reader {
     height: 350px;
@@ -2151,9 +2151,6 @@ select {
 .app:not(.chat-collapsed) .map-footer {
   right: calc(var(--chat-width) + 24px);
 }
-.app:not(.chat-collapsed) .grid-policy-popover {
-  right: calc(var(--chat-width) + 24px);
-}
 .discover-view,
 .cases-view {
   padding-right: calc(var(--chat-width) + 30px);
@@ -2384,9 +2381,6 @@ select {
   }
   .app:not(.chat-collapsed) .map-footer {
     right: 18px;
-  }
-  .app:not(.chat-collapsed) .grid-policy-popover {
-    right: 15px;
   }
   .data-inspector,
   .data-inspector.compact {
@@ -3139,7 +3133,6 @@ html[data-panel-interaction="move"] * {
   padding-bottom: 8px;
 }
 .map-tools-dock .map-footer { position: static; }
-.app .map-tools-dock .grid-policy-popover { right: 0; bottom: 100%; }
 .app.preview-with-data .evidence-reader:not(.expanded) { bottom: calc(112px + var(--map-tools-height, 0px)); }
 @media (max-width: 900px) {
   .map-tools-dock { margin-inline: 8px; }

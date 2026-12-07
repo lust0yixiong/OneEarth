@@ -87,9 +87,9 @@ export function useChatLayout(open: boolean) {
   const defaultWidth = overlay
     ? Math.min(520, available) - 12
     : clamp(
-        oldWidth ?? available * 0.4,
+        oldWidth ?? available * 0.45,
         380,
-        Math.max(380, Math.min(760, available - 440)),
+        Math.max(380, Math.min(820, available - 440)),
       ) - 12;
   const fit = (frame: Frame): Frame => {
     const width = clamp(frame.width, minWidth, maxWidth);
