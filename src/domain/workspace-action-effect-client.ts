@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import {workspaceDiscoveryAccessHeader} from "./workspace-discovery";
 import {readWorkspaceActionEffect,readWorkspaceCatalogueApplication,readWorkspaceControlApplication,workspaceEffectReceiptPath,workspacePageHeader,
   type WorkspaceActionEffect,type WorkspaceControlApplication,type WorkspaceEffectReceipt,type WorkspaceCatalogueApplication} from "./workspace-action-effect";
@@ -27,7 +28,7 @@ export async function reportWorkspaceActionEffect(effect:WorkspaceActionEffect,t
   const body=JSON.stringify(receipt);
   // A lost HTTP response can only replay the same already observed fact.
   for(let attempt=0;attempt<2;attempt++){
-    const response=await fetch(endpoint,{method:"PUT",body,cache:"no-store",redirect:"error",keepalive:true,
+    const response=await sameOriginRequest(endpoint,{method:"PUT",body,cache:"no-store",redirect:"error",keepalive:true,
       headers:{"Content-Type":"application/json",[workspacePageHeader]:token},signal:AbortSignal.timeout(4000)})
       .catch(()=>undefined);
     if(response?.ok){
@@ -44,10 +45,11 @@ export type CatalogueActionView={conversationId:string;actionId:string;operation
 export type CatalogueActionRequest={kind:"present-catalogue";actionId:string;sourceRunId:string;sourceBatchId:string;targetRef:string;
  expectedResearchRevision:number;context:import("./types").DiscoveryContext};
 export async function catalogueWorkspaceAction(conversationId:string,actionId:string,accessKey:string,
- input?:{request:CatalogueActionRequest;pageToken:string;sourceReference:{accessRunId:string;accessKey:string}}):Promise<CatalogueActionView|undefined>{
- const response=await fetch("/api/workspaces/"+encodeURIComponent(conversationId)+"/actions"+(input?"":"/"+encodeURIComponent(actionId)),{
+ input?:{request:CatalogueActionRequest;pageToken:string;sourceReference:{accessRunId:string;accessKey:string}},signal?:AbortSignal):Promise<CatalogueActionView|undefined>{
+ const response=await sameOriginRequest("/api/workspaces/"+encodeURIComponent(conversationId)+"/actions"+(input?"":"/"+encodeURIComponent(actionId)),{
   method:input?"POST":"GET",headers:{[workspaceDiscoveryAccessHeader]:accessKey,...(input?{"Content-Type":"application/json",[workspacePageHeader]:input.pageToken}:{})},
-  ...(input?{body:JSON.stringify({...input.request,sourceReference:input.sourceReference,workspacePage:{token:input.pageToken}})}:{}),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)});
+  ...(input?{body:JSON.stringify({...input.request,sourceReference:input.sourceReference,workspacePage:{token:input.pageToken}})}:{}),cache:"no-store",redirect:"error",
+  signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
  if(response.status===404)return;
  const value=await response.json().catch(()=>undefined);
  if(!response.ok)throw Error(typeof value?.error==="string"?value.error:"无法读取原目录操作。");
@@ -72,7 +74,7 @@ export async function reportWorkspaceActionApplication(effect:WorkspaceActionEff
  const endpoint=workspaceEffectReceiptPath(effect.conversationId,effect.actionId,effect.effectId).replace(/\/receipt$/u,"/application");
  const body=JSON.stringify(fact);
  for(let attempt=0;attempt<2;attempt++){
-  const response=await fetch(endpoint,{method:"PUT",body,cache:"no-store",redirect:"error",keepalive:true,
+  const response=await sameOriginRequest(endpoint,{method:"PUT",body,cache:"no-store",redirect:"error",keepalive:true,
    headers:{"Content-Type":"application/json",[workspacePageHeader]:token},signal:AbortSignal.timeout(4000)}).catch(()=>undefined);
   if(response?.ok){
    const raw=await response.json().catch(()=>undefined);

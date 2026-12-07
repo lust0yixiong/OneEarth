@@ -1,3 +1,4 @@
+import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
 import {datasetScope} from "../domain/question-scope";
 import {paperRecords} from "../domain/paper-record";
@@ -180,10 +181,16 @@ function Overview({
             </dd>
           </>
         )}
+        {asset.profile?.publishedYears && <>
+          <dt>已核发布年份</dt>
+          <dd>{asset.profile.publishedYears.ranges.map(([first,last]) => first===last ? String(first) : first+"–"+last).join("、")}
+            <div><a href={asset.profile.publishedYears.source} target="_blank" rel="noreferrer">查看发布者文件清单 <ExternalLink size={12}/></a></div>
+          </dd>
+        </>}
         {asset.profile?.catalogYears && (
           <>
             <dt>目录登记时段</dt>
-            <dd>{asset.profile.catalogYears[0]}–{asset.profile.catalogYears[1] ?? "持续更新"}。观测覆盖时段待核。</dd>
+            <dd>{asset.profile.catalogYears[0]}–{asset.profile.catalogYears[1] ?? "持续更新"}。{!asset.profile.publishedYears && "观测覆盖时段待核。"}</dd>
           </>
         )}
         <dt>当前范围</dt>
@@ -497,8 +504,8 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
   useEffect(()=>{
     if(!visible||!catalogue||s.evidence)return;
     const closeOnEscape=(event:KeyboardEvent)=>{
-      if(event.key!=="Escape"||event.defaultPrevented)return;
-      const activeDialog=document.querySelector("dialog[open]");
+      if(event.key!=="Escape"||event.defaultPrevented||isImeKey(event))return;
+      const activeDialog=document.querySelector("dialog:modal");
       if(activeDialog&&!activeDialog.contains(heading.current))return;
       event.preventDefault();
       if(short&&details)setDetails(false);

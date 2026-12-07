@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "../domain/same-origin-request";
 import {lazy, Suspense, useEffect, useRef, useState} from "react";
 import {BookOpen, Code2, RotateCw} from "lucide-react";
 import {readSourcePreview, type SourcePreview, type SourceQuote} from "../domain/source-preview";
@@ -27,7 +28,7 @@ export function WebSourceReader({url, title, snippet, onContent}: {
     contentCallback.current?.(snippetQuote);
     const timeout = setTimeout(() => controller.abort(), 90000);
     async function read() {
-      const response = await fetch("/api/source-preview", {
+      const response = await sameOriginRequest("/api/source-preview", {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({url, refresh: attempt > 0}), signal: controller.signal,
       });

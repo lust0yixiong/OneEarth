@@ -28,7 +28,7 @@ function readFrame(): Frame | null {
   }
 }
 
-export function useChatLayout(open: boolean, maximized = false, previewOpen = false) {
+export function useChatLayout(open: boolean, maximized: boolean, previewOpen: boolean, mapVisible: boolean) {
   const [viewport, setViewport] = useState({
     width: innerWidth,
     height: innerHeight,
@@ -64,11 +64,11 @@ export function useChatLayout(open: boolean, maximized = false, previewOpen = fa
     };
   }, [interaction]);
   useEffect(() => {
-    if (!open) {
+    if (!open || maximized || viewport.width<=900) {
       drag.current = null;
       setInteraction(null);
     }
-  }, [open]);
+  }, [open,maximized,viewport.width]);
 
   const navWidth = viewport.width <= 760 ? 48 : 52;
   const headerHeight = viewport.width <= 760 ? 56 : 66;
@@ -83,6 +83,12 @@ export function useChatLayout(open: boolean, maximized = false, previewOpen = fa
   const maxWidth = Math.max(1, bounds.right - bounds.left);
   const maxHeight = Math.max(1, bounds.bottom - bounds.top);
   const minWidth = Math.min(overlay ? 280 : 360, maxWidth);
+  const minPreviewWidth = 260;
+  const previewGap = 10;
+  const mapEdge = Math.min(navWidth + 344, bounds.right - minWidth - minPreviewWidth - previewGap);
+  const previewLeftLimit = mapVisible ? mapEdge + minPreviewWidth + previewGap : 380;
+  const floatingLeft = previewOpen && !overlay ? Math.max(bounds.left, previewLeftLimit) : bounds.left;
+  const rightDocked = (frame: Frame) => bounds.right - frame.x - frame.width <= 12;
   const minHeight = Math.min(300, maxHeight);
   const defaultWidth = overlay
     ? Math.min(520, available) - 12
@@ -92,12 +98,13 @@ export function useChatLayout(open: boolean, maximized = false, previewOpen = fa
         Math.max(380, Math.min(820, available - 440)),
       ) - 12;
   const fit = (frame: Frame): Frame => {
-    const width = clamp(frame.width, minWidth, maxWidth);
+    const left = mapVisible && !overlay && !previewOpen && rightDocked(frame) ? navWidth + 344 : floatingLeft;
+    const width = clamp(frame.width, minWidth, bounds.right - left);
     const height = clamp(frame.height, minHeight, maxHeight);
     return {
       width,
       height,
-      x: clamp(frame.x, bounds.left, bounds.right - width),
+      x: clamp(frame.x, left, bounds.right - width),
       y: clamp(frame.y, bounds.top, bounds.bottom - height),
     };
   };
@@ -116,7 +123,11 @@ export function useChatLayout(open: boolean, maximized = false, previewOpen = fa
     : floatingFrame;
   // Freely positioned Chat floats over the map. Only a panel parked at the right
   // edge reserves space for map controls and the globe's visual center.
-  const docked = bounds.right - frame.x - frame.width <= 12;
+  const docked = rightDocked(frame);
+  const previewWidth = expandedPreviewWidth || (previewOpen && !overlay
+    ? clamp(Math.round((frame.x - 64) * .52), minPreviewWidth,
+      Math.min(400, frame.x - previewGap - (mapVisible ? mapEdge : bounds.left)))
+    : 0);
   const reserved =
     open && !overlay && docked
       ? Math.min(viewport.width - frame.x, available - 344)
@@ -150,7 +161,7 @@ export function useChatLayout(open: boolean, maximized = false, previewOpen = fa
       right = left + start.width,
       bottom = top + start.height;
     if (direction.includes("w"))
-      left = clamp(left + dx, bounds.left, right - minWidth);
+      left = clamp(left + dx, floatingLeft, right - minWidth);
     if (direction.includes("e"))
       right = clamp(right + dx, left + minWidth, bounds.right);
     if (direction.includes("n"))
@@ -230,7 +241,7 @@ export function useChatLayout(open: boolean, maximized = false, previewOpen = fa
   return {
     style,
     frame,
-    expandedPreviewWidth,
+    previewWidth,
     overlay,
     width: frame.width + 12,
     mapInset: reserved ? reserved + 24 : 0,

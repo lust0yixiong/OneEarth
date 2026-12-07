@@ -15,10 +15,9 @@ export default defineConfig({
       }
     }
   }, {
-    name: "cesium-proof-resources",
+    name: "cesium-resources",
     apply: "build",
     generateBundle() {
-      if (process.env.VITE_ONEEARTH_CESIUM_PROOF !== "1" && process.env.VITE_ONEEARTH_CESIUM_STRICT !== "1") return;
       const root = fileURLToPath(new URL("./node_modules/cesium/Build/Cesium/", import.meta.url));
       const emit = (directory: string) => {
         for (const item of readdirSync(join(root, directory), {withFileTypes:true})) {

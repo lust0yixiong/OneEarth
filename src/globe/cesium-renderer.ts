@@ -2,7 +2,7 @@ import type {PublishedRasterTarget} from "../domain/published-raster-observation
 import {
   Cartesian2, Cartesian3, Cartographic, CesiumWidget, Color, ColorGeometryInstanceAttribute,
   Credit, CreditDisplay, EllipsoidalOccluder, GeometryInstance, GroundPolylineGeometry, HorizontalOrigin, VerticalOrigin,
-  GroundPolylinePrimitive, Math as CesiumMath, PolygonHierarchy, PolylineColorAppearance,
+  GroundPolylinePrimitive, Material, Math as CesiumMath, PolygonHierarchy, PolylineColorAppearance, PolylineMaterialAppearance,
   PerspectiveFrustum,
   ScreenSpaceEventHandler, ScreenSpaceEventType,
 } from "cesium";
@@ -32,7 +32,12 @@ type ProofRenderer = ReturnType<typeof createRenderer>;
 const globalDistance = 8100000;
 const edgeColor = Color.fromCssColorString("#2c715a");
 const focusColor = Color.fromCssColorString("#b2681a");
-const coastColor = Color.fromCssColorString("#a9bdb6");
+const globePalette = {
+  light: {ground: Color.fromCssColorString("#f8faf9"), sky: Color.fromCssColorString("#eef3f1"),
+    coast: Color.fromCssColorString("#a9bdb6")},
+  dark: {ground: Color.fromCssColorString("#183447"), sky: Color.fromCssColorString("#122635"),
+    coast: Color.fromCssColorString("#7499a6")},
+};
 // Ignore subpixel pose changes, including rounding in Cesium's camera basis.
 const positionEpsilon = 0.01; // metres
 const orientationEpsilon = 1e-8; // unit-vector distance
@@ -47,15 +52,14 @@ function cartesian(point: Position) {
   return Cartesian3.fromDegrees(point[0], point[1]);
 }
 
-function createCoastlines() {
+function createCoastlines(material: Material) {
   const topology = atlas as unknown as Topology<{land: GeometryCollection}>;
   const {coordinates} = mesh(topology, topology.objects.land);
   return new GroundPolylinePrimitive({
     allowPicking: false,
-    appearance: new PolylineColorAppearance(),
+    appearance: new PolylineMaterialAppearance({material}),
     geometryInstances: coordinates.map(points => new GeometryInstance({
       geometry: new GroundPolylineGeometry({positions: points.map(cartesian), width: 1.15}),
-      attributes: {color: ColorGeometryInstanceAttribute.fromColor(coastColor)},
     })),
   });
 }
@@ -85,11 +89,15 @@ export function createCesiumRenderer(
   });
   const scene = widget.scene;
   const globe = scene.globe;
-  globe.baseColor = Color.fromCssColorString("#f8faf9");
+  let activePalette = globePalette.light;
+  const coastMaterial = Material.fromType("Color", {color: activePalette.coast});
+  globe.baseColor = activePalette.ground;
   globe.enableLighting = false;
   globe.showGroundAtmosphere = false;
-  scene.backgroundColor = Color.fromCssColorString("#eef3f1");
-  scene.groundPrimitives.add(createCoastlines());
+  scene.backgroundColor = activePalette.sky;
+  scene.groundPrimitives.add(createCoastlines(coastMaterial));
+  const removeRenderError = scene.renderError.addEventListener((_scene, error) =>
+    onError(error instanceof Error ? error : new Error("数据地球暂时无法绘制。")));
   if (scene.sun) scene.sun.show = false;
   if (scene.moon) scene.moon.show = false;
   scene.screenSpaceCameraController.enableTilt = false;
@@ -400,7 +408,7 @@ export function createCesiumRenderer(
     if(camera.frustum instanceof PerspectiveFrustum && canvas.clientHeight){
       const focusAxis=state.compactCanvas?Math.min(focusWidth,canvas.clientHeight):Math.max(focusWidth,canvas.clientHeight);
       const ratio=Math.max(canvas.clientWidth,canvas.clientHeight)/focusAxis;
-      camera.frustum.fov=2*Math.atan(Math.tan(globeFov/2)*ratio);
+      camera.frustum.fov=Math.min(Math.PI*.85,2*Math.atan(Math.tan(globeFov/2)*ratio));
     }
     canvas.dataset.focusWidth = String(focusWidth);
     if (state.camera !== storedCamera) {
@@ -417,6 +425,13 @@ export function createCesiumRenderer(
     const distributionFrame = distribution.update(state, grid, liveCamera, moving || flying);
     updateGeometry(state, distributionFrame.regionOutline);
     const activeWind = visibleCesiumWind(state);
+    const palette = globePalette[state.visualization ? state.windTheme : "light"];
+    if (activePalette !== palette) {
+      activePalette = palette;
+      globe.baseColor = palette.ground;
+      scene.backgroundColor = palette.sky;
+      coastMaterial.uniforms.color = palette.coast;
+    }
     layers.update(state,grid,liveCamera.zoom);
     if (activeWind && !wind) {
       wind = createCesiumWind(scene, canvas, {
@@ -446,13 +461,14 @@ export function createCesiumRenderer(
       anchor: anchor ? {x:anchor[0],y:anchor[1]} : null,
       loading: index.pending ? (index.error || "正在读取所选网格计数…") : distributionFrame.loading,
       answerPins: answerPins(state),
+      emptyCoveragePeriod: distributionFrame.emptyPeriod ? state.filters : undefined,
       ...(selection ? {
         coloredSelection: selection.grid.key + "/" + selection.id,
         coloredProducts: index.ready.has(selection.id) ? index.cells.get(selection.id) ?? 0 : undefined,
         coverageSelection: index.revision ? {selection, filters: state.filters, batch: state.mapResult, revision: index.revision} : undefined,
       } : {}),
     };
-    const stamp = JSON.stringify([level, result.coloredSelection, result.coloredProducts, result.loading,
+    const stamp = JSON.stringify([level, result.coloredSelection, result.coloredProducts, result.loading, distributionFrame.emptyPeriod,
       index.revision, result.anchor, result.answerPins, result.visibleCells,
       result.paintedRasters, result.viirs, result.publicMarkers, drawnIds]);
     if (stamp !== presented || presentedFilters !== state.filters || presentedBatch !== state.mapResult) {
@@ -559,6 +575,7 @@ export function createCesiumRenderer(
       resize.disconnect();document.removeEventListener("visibilitychange",visibleAgain);
       removePost();
       removeUpdate();
+      removeRenderError();
       canvas.removeEventListener("pointerdown", manual);
       canvas.removeEventListener("wheel", manual);
       handler.destroy();

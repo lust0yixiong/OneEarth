@@ -1,3 +1,4 @@
+import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
 import {visibleCatalogueEntityIds} from "../domain/catalogue-frame-observation";
 import {localLayerObservationRevisions,type LayerObservationRef} from "../domain/layer-observations";
@@ -133,8 +134,8 @@ function rasterSelection(id:string,cities:ReturnType<typeof useC40Layer>,dates:R
   };
 }
 
-export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,toolsHost}:{
-  haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;toolsHost?:HTMLElement|null;
+export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,compactWindControls=false,toolsHost}:{
+  haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;compactWindControls?:boolean;toolsHost?:HTMLElement|null;
 }) {
   const {
     state: s,
@@ -190,6 +191,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   });
   const [windRetry, setWindRetry] = useState(0);
   const [windTheme, changeWindTheme] = useWindTheme();
+  const [mapOptionsOpen,setMapOptionsOpen]=useState(false);
+  const mapFooter = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null),
     globeRoot=useRef<HTMLElement>(null),
     controls = useRef<HTMLDivElement>(null),
@@ -197,21 +200,27 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     renderer = useRef<(ReturnType<typeof createRenderer> & {retryViirs?:()=>void;requestRasterFrame?:(observe:(targets:PublishedRasterTarget[])=>void)=>void}) | null>(null),
     cesiumFlight = useRef<ReturnType<typeof createCesiumRenderer>["flyTo"] | null>(null);
   useLayoutEffect(()=>{
-    const root=globeRoot.current,toolbar=controls.current;
-    if(!root||!toolbar)return;
+    const root=globeRoot.current,toolbar=controls.current,footer=mapFooter.current;
+    if(!root||!toolbar||!footer)return;
     const update=()=>{
       root.style.setProperty("--map-toolbar-height",toolbar.offsetHeight+"px");
       root.style.setProperty("--map-toolbar-width",toolbar.offsetWidth+"px");
+      const bounds=root.getBoundingClientRect(), bottom=footer.getBoundingClientRect();
+      const footerTop=root.contains(footer) ? bottom.top-bounds.top : bounds.height;
+      root.style.setProperty("--map-popover-bottom",Math.max(0,Math.min(footerTop,bounds.height)-8)+"px");
     };
     const observer=new ResizeObserver(update);
     observer.observe(toolbar,{box:"border-box"});
+    observer.observe(footer,{box:"border-box"});
+    observer.observe(root,{box:"border-box"});
     update();
     return ()=>{
       observer.disconnect();
       root.style.removeProperty("--map-toolbar-height");
       root.style.removeProperty("--map-toolbar-width");
+      root.style.removeProperty("--map-popover-bottom");
     };
-  },[]);
+  },[toolsHost,mapOptionsOpen]);
   const publicLayer=s.publicLayer;
   const basicCesiumScene = !s.caseId && s.overview !== "simulation" && !visibleLayers.length &&
     !s.publicLayer && !s.fieldLayer && !s.dataView && !s.visualization &&
@@ -515,26 +524,39 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const listButton = useRef<HTMLButtonElement>(null);
   const closeGridList = () => {
     setGridList(null);
-    listButton.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => listButton.current?.focus({preventScroll:true}));
   };
+  useLayoutEffect(()=>{
+    if(!gridList || s.evidence || !globeRoot.current?.closest(".workbench-stacked"))return;
+    const stack = globeRoot.current.querySelector<HTMLElement>(".grid-popover-stack");
+    if (!stack) return;
+    stack.scrollTop = 0;
+    stack.querySelector<HTMLButtonElement>('#grid-data-popover .popover-heading button')?.focus({preventScroll:true});
+  },[gridList,s.evidence]);
   useEffect(() => {
     setGridList(null);
   }, [s.sessionId, s.selection, s.filters, s.layer, s.mapResult, s.visualization, s.dataView, s.overview, s.caseId, s.source]);
   useEffect(() => {
     if (!gridList || s.evidence) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeGridList();
+      if(event.key!=="Escape" || event.defaultPrevented || isImeKey(event) ||
+        document.querySelector("dialog:modal"))return;
+      event.preventDefault();
+      closeGridList();
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [gridList, s.evidence]);
   const [policy, setPolicy] = useState(false);
+  const [globeRenderFailed, setGlobeRenderFailed] = useState(false);
+  const [globeRetry, setGlobeRetry] = useState(0);
   useEffect(() => {
     const element = canvas.current, root = controls.current, host = cesiumHost.current;
     if (!root || (cesiumProof ? !host : !element)) return;
     const readScene = () => latest.current as Scene;
     const updateCamera = reportGlobeCamera;
     const select = (selection: NonNullable<Scene["selection"]>) => {
+      setMapOptionsOpen(false);
       const {dataView,filters}=latest.current;
       const samples=dataView ? dataSelection(dataView,filters,selection) : [];
       patch(dataView?.kind==="ctd" && samples.length===1
@@ -547,7 +569,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     };
     const reportError = (error: Error | null) => {
       if(error)paintedRasters.current={targets:[],at:0};
-      patch({error:error?.message || null});
+      if (cesiumProof) setGlobeRenderFailed(!!error);
+      else patch({error:error?.message || null});
     };
     const observePaint=(observation:CatalogueFrameObservation)=>{
       const renderedCanvas=canvas.current,section=globeRoot.current,batch=latest.current.mapResult?.resultBatch;
@@ -574,7 +597,10 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       const candidate = cesiumProof && host
         ? createCesiumRenderer(host,readScene,updateCamera,select,frameRendered,reportError,noteManualNavigation,observePaint)
         : null;
-      if(candidate)canvas.current=candidate.canvas;
+      if (candidate) {
+        canvas.current = candidate.canvas;
+        setGlobeRenderFailed(false);
+      }
       const engine = candidate ?? createRenderer(element!,root,readScene,updateCamera,select,frameRendered,
         windCanvas.current || undefined,reportError,setHover,noteManualNavigation);
       renderer.current = engine;
@@ -595,11 +621,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
         cesiumFlight.current=null;
       };
     } catch (e) {
-      patch({
-        error: e instanceof Error ? e.message : "数据地球暂时无法绘制。",
-      });
+      reportError(e instanceof Error ? e : new Error("数据地球暂时无法绘制。"));
     }
-  }, [cesiumProof,patch,noteManualNavigation,reportGlobeCamera,observePublishedRasters,observeCatalogueFrame]);
+  }, [cesiumProof,globeRetry,patch,noteManualNavigation,reportGlobeCamera,observePublishedRasters,observeCatalogueFrame]);
   useEffect(()=>{
     const flight=s.flight;
     if(!flight){renderer.current?.stopFlight();return;}
@@ -1061,7 +1085,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     setGridList(batch);
   };
   const footer = <div className={toolsHost && (catalogMode||forestMode||c40Mode||publicLayer) ? "catalog-distribution" : undefined}>
-      <div className="map-footer">
+      <div className="map-footer" ref={mapFooter}>
         {forestLayer && forest.manifest ? <ForestTimeline manifest={forest.manifest} date={forest.date} playing={animate}
           choose={chooseForestDate}
           toggle={()=>setAnimate(!animate)}/> : forestLayer ? <div className="field-controls">
@@ -1091,7 +1115,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             <a href={"?view=cases&atlas="+layer.id+"&detail=1"}>区域细节 ↗</a>
           </> : fieldData.error?<button onClick={fieldData.retry}>载入失败 · 重试</button>:<small>正在载入数据…</small>}
         </div>}
-        <div className="map-controls-row">
+        <button className="workbench-map-options" type="button" aria-expanded={mapOptionsOpen}
+          aria-controls="globe-map-options" onClick={()=>setMapOptionsOpen(!mapOptionsOpen)}>地图选项</button>
+        <div className="map-controls-row" id="globe-map-options" data-compact-open={mapOptionsOpen}>
         {publicLayer ? <HainaPublicLayerLegend selection={publicLayer} layer={haina}
           sample={publicSample??null}
           chooseView={view=>{setHainaSample(null);patch({publicLayer:{id:publicLayer.id,view},globeLayerFit:"haina:"+publicLayer.id});}}
@@ -1198,10 +1224,14 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               <option value="">全部来源</option>
               {s.filters.source==="expert" && <option value="expert" hidden>科学家推荐</option>}
               <option value="public">开放触达</option><option value="haina">海纳专区</option>
-              <option value="constellation">三体星座</option><option value="paper">论文研究数据</option>
+              <option value="constellation" disabled={strictCesiumMode}>
+                {strictCesiumMode ? "三体星座（当前地图暂不支持）" : "三体星座"}
+              </option><option value="paper">论文研究数据</option>
             </select>
           </label> : <button className="distribution-source-picker" onClick={()=>openVisualization("catalog",null)}><Layers size={14}/>返回数据分布</button>}
-          {catalogMode && (!cesiumProof || strictCesiumMode) && <DistributionModePicker value={requestedDistribution} context={distributionContext} onChange={setDistributionStyle}/>}
+          {catalogMode && (!cesiumProof || strictCesiumMode) && <DistributionModePicker
+            value={strictCesiumMode && requestedDistribution==="contours" ? "grid" : requestedDistribution}
+            context={distributionContext} allowContours={!strictCesiumMode} onChange={setDistributionStyle}/>}
           <select
             aria-label="网格体系"
             value={s.gridSystem}
@@ -1312,6 +1342,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       {s.visualization && (
         <>
           <WindControls
+            key={compactWindControls ? "dialog" : "inline"}
+            compact={compactWindControls}
             theme={windTheme}
             onThemeChange={changeWindTheme}
             chooseLevel={chooseWindLevel}
@@ -1320,9 +1352,21 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             error={windLoad.error}
             retry={() => setWindRetry((value) => value + 1)}
           />
-          <WindLegend theme={windTheme} />
+          {!compactWindControls && <WindLegend theme={windTheme} />}
         </>
       )}
+      {frame.emptyCoveragePeriod === s.filters && !s.selection && <div className="map-coverage-empty" role="status">
+        <span>当前视野与所选时段暂无可定位数据</span>
+        <button type="button" onClick={() => setFilters({period:null,utcWindow:null})}>恢复全部时间</button>
+      </div>}
+      {cesiumProof && globeRenderFailed && <div className="globe-render-error" role="alert"
+        style={{left:`calc(50% - ${rightInset / 2}px)`}}>
+        <span>数据地球暂时无法绘制。</span>
+        <button type="button" onClick={() => {
+          setGlobeRenderFailed(false);
+          setGlobeRetry(attempt => attempt + 1);
+        }}>重试绘制</button>
+      </div>}
       <div ref={locationBar} className="earth-location" aria-label="当前视野位置"
         style={{maxWidth:`calc(100% - ${rightInset}px - var(--map-toolbar-width, 40px) - var(--map-location-gap, 60px))`}}>
         <div className="geographic-context">

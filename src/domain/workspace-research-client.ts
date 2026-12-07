@@ -1,10 +1,11 @@
+import {sameOriginRequest} from "./same-origin-request";
 import {readWorkspaceResearchOperationView,readWorkspaceResearchState,workspaceIdPattern,workspaceResearchPath,
  type WorkspaceResearchAction,type WorkspaceResearchOperationView} from "./workspace-research-state";
 import {validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader} from "./workspace-discovery";
 
 function request(conversationId:string,actionId:string,accessKey:string,signal:AbortSignal|undefined,submit?:WorkspaceResearchAction){
  if(!workspaceIdPattern.test(conversationId)||!workspaceIdPattern.test(actionId)||!validWorkspaceDiscoveryKey(accessKey))throw Error("研究范围操作身份无效。");
- return fetch(workspaceResearchPath(conversationId)+"/actions"+(submit?"":"/"+encodeURIComponent(actionId)),{
+ return sameOriginRequest(workspaceResearchPath(conversationId)+"/actions"+(submit?"":"/"+encodeURIComponent(actionId)),{
   method:submit?"POST":"GET",headers:{[workspaceDiscoveryAccessHeader]:accessKey,...(submit?{"Content-Type":"application/json"}:{})},
   ...(submit?{body:JSON.stringify(submit)}:{}),cache:"no-store",redirect:"error",
   signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000),
@@ -41,7 +42,7 @@ export async function readWorkspaceResearchOperation(conversationId:string,actio
 
 export async function cancelWorkspaceResearchOperation(conversationId:string,actionId:string,accessKey:string,signal?:AbortSignal):Promise<WorkspaceResearchOperationView>{
  if(!workspaceIdPattern.test(conversationId)||!workspaceIdPattern.test(actionId)||!validWorkspaceDiscoveryKey(accessKey))throw Error("原研究范围操作身份无效。");
- const response=await fetch(workspaceResearchPath(conversationId)+"/actions/"+encodeURIComponent(actionId),{method:"DELETE",headers:{[workspaceDiscoveryAccessHeader]:accessKey},
+ const response=await sameOriginRequest(workspaceResearchPath(conversationId)+"/actions/"+encodeURIComponent(actionId),{method:"DELETE",headers:{[workspaceDiscoveryAccessHeader]:accessKey},
   cache:"no-store",redirect:"error",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
  const value=await response.json().catch(()=>undefined),view=readWorkspaceResearchOperationView(value,conversationId,actionId);
  if(response.ok&&view)return view;

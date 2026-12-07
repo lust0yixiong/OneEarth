@@ -57,7 +57,7 @@ export function CasesView() {
     window.addEventListener("popstate",read);
     return ()=>window.removeEventListener("popstate",read);
   },[]);
-  useEffect(()=>{if(explorer && explorer!=="live-lightning" && explorer!=="earthquakes" && (!detail || explorer==="rain"))openVisualization(explorer,null);},[explorer,detail,openVisualization]);
+  useEffect(()=>{if(explorer && explorer!=="live-lightning" && explorer!=="earthquakes" && (!detail || explorer==="rain"))openVisualization(explorer,null,{exclusive:true});},[explorer,detail,openVisualization]);
   useLayoutEffect(()=>{
     if(explorer==="earthquakes" || explorer==="live-lightning")return;
     return registerWorkspaceSurface(()=>({surface:"cases",
@@ -72,7 +72,7 @@ export function CasesView() {
   }
   if(explorer==="earthquakes")return <EarthquakeCase back={()=>navigateLive(null)}/>;
   if(explorer==="live-lightning")return <LiveLightning back={()=>navigateLive(null)}/>;
-  if(explorer && detail && explorer!=="rain")return <div className="cases-view"><RegionalExplorer key={explorer} id={explorer} onBack={()=>openVisualization(explorer,null)}/></div>;
+  if(explorer && detail && explorer!=="rain")return <div className="cases-view"><RegionalExplorer key={explorer} id={explorer} onBack={()=>openVisualization(explorer,null,{exclusive:true})}/></div>;
   return (
     <section className="cases-view">
       <header className="page-heading">
@@ -88,12 +88,12 @@ export function CasesView() {
           <span className="visual-case-preview" aria-hidden="true"><EarthquakePreview/></span>
           <span><strong>全球地震</strong><small>USGS 近 24 小时地震 · 全球地震台站</small></span><ArrowUpRight size={18}/>
         </button>
-        {visualizationCatalog.map(v=><button key={v.id} className="visual-case" onClick={()=>openVisualization(v.id,null)}>
+        {visualizationCatalog.map(v=><button key={v.id} className="visual-case" onClick={()=>openVisualization(v.id,null,{exclusive:true})}>
           <img className="visual-case-preview" src={v.preview} width="100" height="100" alt="" />
           <span><strong>{v.title}</strong><small>{v.dataset} · {v.level}</small><small>起报 {v.referenceTime}</small><small>预报时效 {v.forecastHours}</small></span>
           <ArrowUpRight size={18}/>
         </button>)}
-        <button className="visual-case" onClick={()=>openVisualization("rain",null)}>
+        <button className="visual-case" onClick={()=>openVisualization("rain",null,{exclusive:true})}>
           <img className="visual-case-preview" src="/visualizations/regional/rain-globe.webp" width="100" height="100" alt=""/>
           <span><strong>{globeCases.rain.title}</strong><small>{globeCases.rain.dataset}</small><small>{rainCoverageLabel(publication)}</small></span>
           <ArrowUpRight size={18}/>

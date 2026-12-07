@@ -59,13 +59,11 @@ a:hover {
 }
 button:focus-visible,
 a:focus-visible,
-select:focus-visible {
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
   outline: 2px solid #239b56;
   outline-offset: 3px;
-}
-input:focus,
-textarea:focus {
-  outline: none;
 }
 h1,
 h2,
@@ -635,6 +633,7 @@ select {
   border-color: #d4dfca;
 }
 .earth-side-controls {
+  z-index: 14;
   position: absolute;
   right: 23px;
   top: var(--map-toolbar-top, 24px);
@@ -737,6 +736,29 @@ select {
 }
 .grid-policy-button {
   display: flex;
+}
+.map-coverage-empty {
+  display: flex;
+  position: absolute;
+  z-index: 5;
+  top: 60px;
+  left: 30px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: max-content;
+  max-width: calc(100% - var(--map-toolbar-width, 40px) - 52px);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #cad9d2;
+  border-radius: 8px;
+  background: #fbfdfc;
+  color: #33564a;
+  font-size: 12px;
+}
+.map-coverage-empty button {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .map-hint {
   position: absolute;
@@ -906,21 +928,25 @@ select {
   border-radius: 5px;
 }
 .grid-popover-stack {
-  --stack-width: min(290px, calc(100% - var(--map-inset) - 16px));
+  --stack-right: calc(var(--map-inset) + var(--map-toolbar-width, 40px) + 16px);
+  --stack-width: min(290px, calc(100% - var(--stack-right) - 8px));
+  --stack-bottom: var(--map-popover-bottom, calc(100cqh - 8px));
+  --stack-top: 8px;
   position: absolute;
   top: 0;
-  left: clamp(8px, var(--anchor-x), calc(100% - var(--map-inset) - var(--stack-width) - 8px));
+  left: clamp(8px, var(--anchor-x), calc(100% - var(--stack-right) - var(--stack-width)));
   width: var(--stack-width);
-  max-height: calc(100cqh - 16px);
-  transform: translateY(clamp(8px, var(--anchor-y), calc(100cqh - 100% - 8px)));
+  max-height: calc(var(--stack-bottom) - var(--stack-top));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform: translateY(clamp(var(--stack-top), var(--anchor-y), calc(var(--stack-bottom) - 100%)));
   z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  pointer-events: none;
 }
-.grid-popover-stack > * { pointer-events: auto; }
+.grid-popover-stack > * { flex: none; }
 .map-popover, .grid-data-popover {
   max-width: 100%;
   max-height: calc(100cqh - 16px);
@@ -2618,6 +2644,64 @@ html[data-panel-interaction="move"] * {
 .wind-mode .geographic-context small {
   color: var(--wind-secondary);
 }
+.wind-control-trigger, .wind-dialog, .globe-render-error {
+  box-sizing: border-box;
+  border: 1px solid var(--wind-line, #cadbd1);
+  border-radius: 9px;
+  background: var(--wind-panel, #fbfefc);
+  color: var(--wind-ink, #254b3b);
+}
+.wind-control-trigger {
+  position: absolute;
+  z-index: 5;
+  top: 62px;
+  left: 28px;
+  display: flex;
+  min-height: 38px;
+  max-width: calc(100% - 125px);
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.wind-control-trigger small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--wind-secondary);
+}
+.wind-control-trigger svg { flex: none; }
+.workbench-stacked .wind-control-trigger { top: 34px; left: 8px; }
+.wind-dialog {
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 15px;
+  box-shadow: 0 12px 36px #192a2640;
+  font-size: 13px;
+}
+.wind-dialog::backdrop { background: rgb(13 24 22 / 45%); }
+.wind-dialog .wind-legend {
+  position: static;
+  width: auto;
+  margin-top: 12px;
+}
+.globe-render-error {
+  position: absolute;
+  z-index: 7;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 24px);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.globe-render-error button { text-decoration: underline; }
 .wind-controls {
   position: absolute;
   left: 28px;
@@ -3044,7 +3128,7 @@ html[data-panel-interaction="move"] * {
 .grid-row-scope.local { background:#e2f0e7; color:#2f6d4b; }
 .grid-row-scope.global { background:#e8f0f5; color:#476c85; }
 @media(max-width:760px) {
-  .app.chat-collapsed .grid-popover-stack:has(.grouped-list) { left:8px; --stack-width:min(290px,calc(100% - 52px)); }
+  .app.chat-collapsed .grid-popover-stack:has(.grouped-list) { left:8px; }
 }
 .simulated-list .grid-data-rows { flex:1; }
 .grid-data-tabs { display:flex; gap:3px; overflow-x:auto; flex:none; padding-bottom:6px; }

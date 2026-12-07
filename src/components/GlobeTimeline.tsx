@@ -41,6 +41,10 @@ export function GlobeTimeline({
         ? period[0] + " 年"
         : period.join("–") + " 年"
       : "全部时间";
+  const monthRange = mode === "month" && w
+    ? [w[0], w[1] - 1].map(time => new Date(time).toISOString().slice(0, 7))
+    : null;
+  const displayLabel = monthRange ? [...new Set(monthRange)].join(" — ") : label;
   const lo = mode === "scene" ? 0 : mode === "year" ? years[0] : years[0] * 12;
   const hi =
     mode === "scene"
@@ -121,7 +125,8 @@ export function GlobeTimeline({
   const [first, last] = range.map(decode);
   return (
     <div className="globe-timeline" role="group" aria-label="观测时间轴">
-      <TimelinePickerButton label={label} open={open} toggle={toggle} panelId={panelId}/>
+      <TimelinePickerButton label={displayLabel} accessibleLabel={"研究时段 · "+label}
+        title={label} open={open} toggle={toggle} panelId={panelId}/>
       <button
         aria-label="上一时段"
         disabled={!hasInterval || (focused && start <= lo)}

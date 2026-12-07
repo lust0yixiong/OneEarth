@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "../domain/same-origin-request";
 import {useEffect,useState} from "react";
 import {catalogRevision} from "../domain/datasets";
 import type {CandidateSet,Filters,Selection} from "../domain/types";
@@ -16,7 +17,7 @@ export function useGridMembership(enabled:boolean,selection:Selection,filters:Fi
     let timer:ReturnType<typeof setTimeout>|undefined,scope:string|undefined,revision:string|undefined;
     setResult({key,membership:null,error:""});
     async function post(path:string,body:unknown) {
-      const response=await fetch("/api/coverage/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:controller.signal});
+      const response=await sameOriginRequest("/api/coverage/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:controller.signal});
       if(!response.ok){if(response.status===404 || response.status===410)scope=undefined;throw Error("格内定位关系暂时无法读取，请重试。");}
       return response.json();
     }

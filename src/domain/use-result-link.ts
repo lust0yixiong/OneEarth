@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { randomId } from "./id";
 import { makeCandidates } from "./results";
@@ -221,7 +222,7 @@ export function useResultLink(
     let current = true;
     setNotice("正在保存结果链接…");
     // Complete the immutable write even after navigation. The address may already have been copied.
-    void fetch("/api/results/" + id, {
+    void sameOriginRequest("/api/results/" + id, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: raw,

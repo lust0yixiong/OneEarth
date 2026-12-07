@@ -121,6 +121,17 @@
   flex: 1;
   font: inherit;
 }
+.time-range-panel label:has(input[type="month"]) {
+  white-space: nowrap;
+}
+.time-range-panel input[type="month"] {
+  box-sizing: border-box;
+  min-inline-size: 8.5rem;
+  min-block-size: 28px;
+  padding: 3px 6px;
+  border: 1px solid #bfd2c9;
+  border-radius: 5px;
+}
 .time-range-panel button {
   border: 1px solid #bdcfc5;
   border-radius: 5px;

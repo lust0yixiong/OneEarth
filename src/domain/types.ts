@@ -61,6 +61,8 @@ export interface SourceProfile {
   areaBasis?: "bounding-box" | "geometry";
   years?: readonly [number, number | null];
   catalogYears?: readonly [number, number | null];
+  /** Product years evidenced by the publisher's files, at annual granularity. */
+  publishedYears?: {ranges: readonly (readonly [number, number])[]; source: string};
   role: "data" | "index" | "method" | "request" | "derived";
   spatial: "coverage" | "nonspatial" | "restricted";
   coverage: string;

@@ -146,6 +146,7 @@ export interface State {
   draftScope: ScopeItem[] | null;
   clarificationReply?: ClarificationReply | null;
   attachingMapScope?: boolean;
+  mapRevealId?:string;
   flight?: {id:string;camera:Camera;kind?:"research-region"|"place"|"grid"|"layer-control"|"catalogue";label?:string}|null;
   mapFocus?: {answerId:string;assetId:string;locked:boolean}|null;
   pendingMapPresentation:Message|null;
@@ -1453,7 +1454,7 @@ function useWorkspaceValue(initialState: State) {
       result.camera=observationBatchCamera(observations);
       result.filters={...result.filters,source:"constellation"};
     }
-    patch({view:"earth",caseId:null,overview:"catalog",mapResult:result,inspector:null,
+    patch({view:"earth",mapRevealId:randomId(),caseId:null,overview:"catalog",mapResult:result,inspector:null,
       filters:result.filters,camera:result.camera,selection:result.selection,gridSystem:result.gridSystem,layer:result.layer,
       search:{...s.search,result,compare:s.search.compare.filter(id=>result.ids.includes(id))},
       origin:remember(s),evidence:null,error:null});
@@ -1477,6 +1478,7 @@ function useWorkspaceValue(initialState: State) {
       filters:batch.filters,selection:batch.selection,gridSystem:batch.gridSystem,layer:batch.layer,
       dataView:null,visualization:null,fieldLayer:null,mapFocus:null,
       pendingMapPresentation:mapEffectOwner ? message : null,
+      ...(reveal?{mapRevealId:randomId()}:{}),
       ...(reveal && matchMedia("(max-width: 600px)").matches?{chatOpen:false}:{}),
       camera:s.camera,flight:target?{id:randomId(),camera:target}:region && s.researchRegion?.messageId===message.replyTo?s.flight:null,
       ...(region!==undefined?{researchRegion:region?{messageId:message.replyTo || message.id,region,
@@ -1485,7 +1487,7 @@ function useWorkspaceValue(initialState: State) {
   },[patch]);
   const flyToResearchRegion=useCallback((region:ResearchRegion,messageId:string)=>{
     const target=researchRegionCamera(region);
-    patch({view:"earth",researchRegion:{messageId,region,visible:true},
+    patch({view:"earth",mapRevealId:randomId(),researchRegion:{messageId,region,visible:true},
       ...(target?{flight:{id:randomId(),camera:target,kind:"research-region"}}:{}),
       ...(target && matchMedia("(max-width: 600px)").matches?{chatOpen:false}:{})});
   },[patch]);
@@ -1505,7 +1507,7 @@ function useWorkspaceValue(initialState: State) {
     const target=evidenceCamera(batch,assetId,s.gridSystem);
     if(s.mapResult?.answerId!==message.id)activateAnswer(message,false);
     const selection=evidenceSelection(batch,assetId,s.gridSystem);
-    patch({...(s.view!=="earth"?{view:"earth",origin:s.origin || remember(s)}:{}),mapFocus:{answerId:message.id,assetId,locked:true},
+    patch({...(s.view!=="earth"?{view:"earth",origin:s.origin || remember(s)}:{}),mapFocus:{answerId:message.id,assetId,locked:true},mapRevealId:randomId(),
       flight:target?{id:randomId(),camera:target}:null,
       ...(selection?{selection,gridSystem:selection.grid.system}:{}),
       ...(target && matchMedia("(max-width: 600px)").matches?{chatOpen:false}:{})});
@@ -1745,11 +1747,11 @@ function useWorkspaceValue(initialState: State) {
   );
   const openFieldLayer=useCallback((field:FieldLayerSelection,verified?:{
     catalogues:PublishedFieldCatalogues;flight?:NonNullable<State["flight"]>
-  })=>{
+  }, exclusive = false)=>{
     const current=latest.current,info=globeCases[field.id];
     const layer=globeDatasetLayer({kind:"field",selection:field});
     const alreadyFocused=current.view==="earth" && current.globeLayerFocus===layer.id;
-    patch({...focusProjection(layer),view:"earth",globeLayers:setDatasetLayer(current.globeLayers,layer),
+    patch({...focusProjection(layer),view:"earth",globeLayers:setDatasetLayer(current.globeLayers,layer,exclusive),
       globeLayerFocus:layer.id,globeLayerFit:verified?null:layer.id,overview:"catalog",layer:"all",mesh:false,
       origin:current.inspector ? remember(current) : current.origin || remember(current),
       ...(verified?.flight ? {flight:verified.flight}
@@ -3587,32 +3589,34 @@ function useWorkspaceValue(initialState: State) {
     const current=latest.current;
     const existing=current.globeLayers.find(layer=>layer.kind==="public"&&layer.selection.id===id);
     if(current.view==="earth" && current.globeLayerFocus===existing?.id){
-      patch({inspector:null,evidence:null});
+      patch({mapRevealId:randomId(),inspector:null,evidence:null});
       return;
     }
     const layer=globeDatasetLayer({kind:"public",selection:existing?.kind==="public" ? existing.selection : {id}});
-    patch({...focusProjection(layer),view:"earth",globeLayers:setDatasetLayer(current.globeLayers,layer),globeLayerFocus:layer.id,
+    patch({...focusProjection(layer),view:"earth",mapRevealId:randomId(),globeLayers:setDatasetLayer(current.globeLayers,layer),globeLayerFocus:layer.id,
       globeLayerFit:id===1835833&&current.globeLayers.some(item=>item.visible) ? null : layer.id,
       overview:"catalog",mapResult:null,mesh:false,layer:"all",
       origin:current.inspector ? remember(current) : current.origin || remember(current),
       inspector:null,evidence:null,error:null});
   },[patch]);
   const openVisualization = useCallback(
-    (id: "gfs-wind" | RegionalId | "catalog", selection?: Selection | null) => {
+    (id: "gfs-wind" | RegionalId | "catalog", selection?: Selection | null, options?: {exclusive: boolean}) => {
       const current=latest.current;
       if(id==="catalog"){
         const globeLayers=current.globeLayers.map(layer=>layer.visible ? {...layer,visible:false} : layer);
-        patch({...focusProjection(null),view:"earth",globeLayers,globeLayerFocus:null,globeLayerFit:null,overview:"catalog",
+        patch({...focusProjection(null),view:"earth",mapRevealId:randomId(),globeLayers,globeLayerFocus:null,globeLayerFit:null,overview:"catalog",
           mesh:true,layer:"all",origin:current.origin || remember(current),camera:defaultCamera,inspector:null,evidence:null,error:null});
         return;
       }
       const existing=current.globeLayers.find(layer=>layer.kind==="field" ? layer.selection.id===id : layer.kind==="wind" && id==="gfs-wind");
-      if(current.view==="earth" && current.globeLayerFocus===existing?.id){
-        patch({inspector:null,evidence:null,...(selection && id==="gfs-wind" ? {selection,camera:{...current.camera,center:selection.point}} : {})});
+      if(current.view==="earth" && existing && current.globeLayerFocus===existing.id){
+        patch({mapRevealId:randomId(),inspector:null,evidence:null,
+          ...(options?.exclusive ? {globeLayers:setDatasetLayer(current.globeLayers,existing,true)} : {}),
+          ...(selection && id==="gfs-wind" ? {selection,camera:{...current.camera,center:selection.point}} : {})});
         return;
       }
       if(id!=="gfs-wind"){
-        openFieldLayer(existing?.kind==="field" ? existing.selection : {id,frame:globeCases[id].month});
+        openFieldLayer(existing?.kind==="field" ? existing.selection : {id,frame:globeCases[id].month}, undefined, options?.exclusive);
         return;
       }
       if(!visualizationCatalog.some(recipe=>recipe.id===id))return;
@@ -3621,7 +3625,7 @@ function useWorkspaceValue(initialState: State) {
       const visualization=existing?.kind==="wind" ? existing.selection : defaultWindState();
       const layer=globeDatasetLayer({kind:"wind",selection:matchMedia("(prefers-reduced-motion: reduce)").matches
         ? {...visualization,playing:false} : visualization});
-      patch({...focusProjection(layer),view:"earth",globeLayers:setDatasetLayer(current.globeLayers,layer),
+      patch({...focusProjection(layer),view:"earth",globeLayers:setDatasetLayer(current.globeLayers,layer,options?.exclusive),
         globeLayerFocus:layer.id,globeLayerFit:null,origin:current.inspector ? remember(current) : current.origin || remember(current),
         selection:selected,evidence:null,citation:null,mesh:false,layer:"all",error:null,
         camera:selected ? {...current.camera,center:selected.point} : {center:[105,20],zoom:1,reason:"全球 GFS 风场"},

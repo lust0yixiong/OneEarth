@@ -129,6 +129,7 @@ export interface FrameInfo {
   coloredProducts?: number;
   coloredSelection?: string;
   coverageSelection?: {selection: Selection; filters: Filters; batch: Scene["mapResult"]; revision: string};
+  emptyCoveragePeriod?: Filters;
   productCell?: { level: string; count: number; anchor: { x: number; y: number } | null };
   gridLabel: string;
   level: number;

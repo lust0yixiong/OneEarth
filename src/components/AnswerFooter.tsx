@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "../domain/same-origin-request";
 import {readResearchPdf,saveResearchPdf} from "../domain/session-storage";
 import {useState} from "react";
 import {ListChecks,Download,ArrowRight,MapPin,ChevronRight,CircleAlert,CircleCheck} from "lucide-react";
@@ -25,7 +26,7 @@ export function AnswerFooter({message:m,question,refs,sourceCount,open,openWeb,l
     try {
       let pdf=await readResearchPdf(pdfCacheId).catch(()=>undefined);
       if(!pdf){
-        const response=await fetch("/api/research-record",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(record)});
+        const response=await sameOriginRequest("/api/research-record",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(record)});
         if(!response.ok || !response.headers.get("content-type")?.includes("application/pdf"))throw Error();
         pdf=await response.blob();
         await saveResearchPdf(pdfCacheId,pdf).catch(()=>{});

@@ -1,11 +1,16 @@
+import {sameOriginRequest} from "../domain/same-origin-request";
 import {workspaceDiscoveryAccessHeader} from "../domain/workspace-discovery";
 import {useEffect,useState} from "react";
 import {saveWorkspaceActionHandle,savedWorkspaceActionHandles,workspaceActionsChanged,type WorkspaceActionHandle} from "../domain/session-storage";
 import {catalogueWorkspaceAction,type CatalogueActionView} from "../domain/workspace-action-effect-client";
 import {readWorkspaceResearchOperation,cancelWorkspaceResearchOperation} from "../domain/workspace-research-client";
 
+type ActionRow={handle:WorkspaceActionHandle;status:string;effects?:CatalogueActionView["effects"]};
+const runningStatuses=new Set(["submitted","planning","accepted","queued","running","waiting"]);
+const isPending=(row:ActionRow)=>runningStatuses.has(row.status) || !!row.effects?.some(effect=>effect.status==="waiting");
+
 export function WorkspaceActionHistoryPanel({conversationId}:{conversationId:string}){
- const [rows,setRows]=useState<{handle:WorkspaceActionHandle;status:string;effects?:CatalogueActionView["effects"]}[]>([]);
+ const [rows,setRows]=useState<ActionRow[]>([]);
  const [cancelling,setCancelling]=useState<string>(),[notice,setNotice]=useState("");
  const [expanded,setExpanded]=useState(false),[revision,refresh]=useState(0);
  useEffect(()=>{
@@ -13,22 +18,47 @@ export function WorkspaceActionHistoryPanel({conversationId}:{conversationId:str
   window.addEventListener(workspaceActionsChanged,changed);return()=>window.removeEventListener(workspaceActionsChanged,changed);
  },[conversationId]);
  useEffect(()=>{
-  let disposed=false;
-  const read=async()=>{
-   const handles=await savedWorkspaceActionHandles(conversationId).catch(()=>[]);
-   const next=await Promise.all(handles.map(async handle=>{
-    if(handle.capability==="present_catalogue"){
-     const saved=await catalogueWorkspaceAction(conversationId,handle.actionId,handle.accessKey).catch(()=>undefined);
-     return {handle,status:saved?.status==="unconfirmed"?"unconfirmed":saved?.operationStatus??handle.status,effects:saved?.effects};
-    }
-    const saved=await readWorkspaceResearchOperation(conversationId,handle.actionId,handle.accessKey).catch(()=>undefined);
-    return {handle,status:saved?.status==="rejected"&&saved.code==="WORKSPACE_OPERATION_CANCELLED"?"cancelled":saved?.status??handle.status};
-   }));
-   if(!disposed)setRows(next);
+  let controller:AbortController|undefined;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  let cache=new Map<string,ActionRow>();
+  const stop=()=>{
+   clearTimeout(timer);
+   controller?.abort();
+   controller=undefined;
   };
-  void read();const timer=setInterval(()=>void read(),1500);
-  return()=>{disposed=true;clearInterval(timer);};
- },[conversationId,revision]);
+  const read=async(refreshAll=false)=>{
+   if(document.visibilityState!=="visible" || controller)return;
+   const request=new AbortController();
+   controller=request;
+   try{
+    const handles=await savedWorkspaceActionHandles(conversationId).catch(()=>[]);
+    if(request.signal.aborted)return;
+    const next=await Promise.all(handles.map(async (handle):Promise<ActionRow>=>{
+     const prior=cache.get(handle.actionId);
+     if(!refreshAll && prior && !isPending(prior))return prior;
+     if(handle.capability==="present_catalogue"){
+      const saved=await catalogueWorkspaceAction(conversationId,handle.actionId,handle.accessKey,undefined,request.signal).catch(()=>undefined);
+      return saved ? {handle,status:saved.status==="unconfirmed"?"unconfirmed":saved.operationStatus,effects:saved.effects}
+       : prior ?? {handle,status:handle.status};
+     }
+     const saved=await readWorkspaceResearchOperation(conversationId,handle.actionId,handle.accessKey,request.signal).catch(()=>undefined);
+     return saved ? {handle,status:saved.status==="rejected"&&saved.code==="WORKSPACE_OPERATION_CANCELLED"?"cancelled":saved.status}
+      : prior ?? {handle,status:handle.status};
+    }));
+    if(request.signal.aborted)return;
+    cache=new Map(next.map(row=>[row.handle.actionId,row]));
+    setRows(previous=>!previous.length && !next.length ? previous : next);
+    if(next.some(isPending))timer=setTimeout(()=>void read(),1500);
+   }finally{if(controller===request)controller=undefined;}
+  };
+  const onVisibility=()=>{
+   if(document.visibilityState==="visible")void read(true);
+   else stop();
+  };
+  document.addEventListener("visibilitychange",onVisibility);
+  void read(true);
+  return()=>{document.removeEventListener("visibilitychange",onVisibility);stop();};
+ },[conversationId,revision,expanded]);
  if(!rows.length)return null;
  const label=(status:string)=>({unconfirmed:"操作已结束，应用事实尚未确认",submitted:"受理结果待核对",accepted:"已受理，等待执行",queued:"已受理，等待原页面",running:"正在处理",complete:"操作已完成",applied:"业务已生效",rejected:"未能生效",failed:"操作失败",cancelled:"已取消"}[status]??status);
  return <section className="workspace-discovery" aria-label="本会话工作台操作">
@@ -45,7 +75,7 @@ export function WorkspaceActionHistoryPanel({conversationId}:{conversationId:str
     setCancelling(handle.actionId);setNotice("");
     try{
       if(handle.capability==="present_catalogue"){
-        const response=await fetch("/api/workspaces/"+encodeURIComponent(conversationId)+"/actions/"+encodeURIComponent(handle.actionId),{method:"DELETE",headers:{[workspaceDiscoveryAccessHeader]:handle.accessKey},cache:"no-store",redirect:"error"});
+        const response=await sameOriginRequest("/api/workspaces/"+encodeURIComponent(conversationId)+"/actions/"+encodeURIComponent(handle.actionId),{method:"DELETE",headers:{[workspaceDiscoveryAccessHeader]:handle.accessKey},cache:"no-store",redirect:"error"});
         if(!response.ok)throw Error("原目录操作取消结果待核对。");
       }else{
         const saved=await cancelWorkspaceResearchOperation(conversationId,handle.actionId,handle.accessKey);

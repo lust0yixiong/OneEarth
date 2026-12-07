@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import {attachCoverageScope,isBoundCoverageSummary,type CoverageAttachment} from "./coverage-attachment";
 import {coverageBatchKey} from "./coverage";
 import type {ScopeItem} from "./question-scope";
@@ -65,7 +66,7 @@ export async function prepareResearchRange({scope,batch}:ResearchRange,signal:Ab
   }
   // Historical filtered results keep the old server handle. Rebuilding without the
   // candidate batch would broaden the scope, so validate that exact handle instead.
-  const response=await fetch("/api/coverage/cells",{
+  const response=await sameOriginRequest("/api/coverage/cells",{
     method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({id,revision,grid:scope.selection.grid,cells:[scope.selection.id],requireSelection:true}),signal,
   });

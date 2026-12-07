@@ -1,3 +1,4 @@
+import {isImeKey} from "../domain/ime-key";
 import {literatureDisplay} from "../domain/literature-label";
 import {BackToSourceList,sourcePreviewSummary,useShortSourcePreview,useSourceReturn} from "./SourcePreviewHost";
 import type {SourceQuote} from "../domain/source-preview";
@@ -67,7 +68,22 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
   const [imageError, setImageError] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
-  const host = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDialogElement>(null);
+  const expandButton=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{
+    const dialog=host.current;
+    if(!dialog)return;
+    if(expanded && visible){
+      if(dialog.open)dialog.close();
+      dialog.showModal();
+      heading.current?.focus({preventScroll:true});
+    }else{
+      const wasModal=dialog.matches("dialog:modal");
+      if(wasModal)dialog.close();
+      dialog.open=visible;
+      if(wasModal && visible)expandButton.current?.focus({preventScroll:true});
+    }
+  },[expanded,visible]);
   const heading=useRef<HTMLSpanElement>(null);
   const oldFocus = useRef<Element | null>(document.activeElement);
   const part = doc.tabs[tab];
@@ -100,29 +116,13 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
   }
   useEffect(() => {
     if(!visible)return;
-    const handler = (e: KeyboardEvent) => {
-      const modal=document.activeElement?.closest("dialog:modal");
-      if(modal&&!modal.contains(host.current))return;
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        if(modal)e.preventDefault();
-        if (expanded) setExpanded(false);
-        else if (short && details) setDetails(false);
-        else closePreview();
-      }
-      if (e.key === "Tab" && expanded) {
-        const items = Array.from(
-          host.current?.querySelectorAll<HTMLElement>(
-            "button:not(:disabled),a[href],select",
-          ) || [],
-        );
-        if (e.shiftKey && document.activeElement === items[0]) {
-          e.preventDefault();
-          items.at(-1)?.focus();
-        } else if (!e.shiftKey && document.activeElement === items.at(-1)) {
-          e.preventDefault();
-          items[0]?.focus();
-        }
-      }
+    const handler=(event:KeyboardEvent)=>{
+      if(expanded || event.key!=="Escape" || event.defaultPrevented || isImeKey(event))return;
+      const modal=document.querySelector("dialog:modal");
+      if(modal && !modal.contains(host.current))return;
+      event.preventDefault();
+      if(short && details)setDetails(false);
+      else closePreview();
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
@@ -139,8 +139,15 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
   const original = materialUrl(doc, part, page);
   const publisher = webUrl(part.savedWebExcerpt?.publisherUrl);
   return (
-    <div
+    <dialog
       ref={host} onClick={previewWeb}
+      onKeyDown={event=>{
+        if(expanded && event.key==="Escape" && isImeKey(event.nativeEvent))event.preventDefault();
+      }}
+      onCancel={event=>{
+        event.preventDefault();
+        setExpanded(false);
+      }}
       className={"evidence-reader" + (expanded ? " expanded" : "")}
       role={expanded ? "dialog" : "region"}
       aria-modal={expanded ? true : undefined}
@@ -164,6 +171,7 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
             onClick={()=>{setOpenedDetails(true);setDetails(!details);}}>
             {details?"收起详情":"展开完整内容"}<ChevronDown size={14}/>
           </button> : <button
+            ref={expandButton}
             aria-label={expanded ? "缩回预览" : "放大预览"}
             onClick={() => setExpanded(!expanded)}
           >
@@ -486,6 +494,6 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
       </div>
       </>}
       </div>
-    </div>
+    </dialog>
   );
 }

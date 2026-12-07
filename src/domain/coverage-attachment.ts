@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import type {GridCoverageScope} from "./grid-coverage";
 import type {CoverageScopeSummary} from "./coverage";
 import type {CandidateSet, Filters, Selection} from "./types";
@@ -33,7 +34,7 @@ export function isBoundCoverageSummary(
 export async function attachCoverageScope(
   filters: Filters, batch: CandidateSet | null, selection: CoverageSelection, revision: string, signal: AbortSignal,
 ): Promise<{coverageScope: CoverageAttachment; selection: CoverageSelection}> {
-  const response = await fetch("/api/coverage/scopes", {
+  const response = await sameOriginRequest("/api/coverage/scopes", {
     method: "POST",
     headers: {"Content-Type":"application/json"},
     body: JSON.stringify({filters, batch, selection, revision}),
@@ -70,7 +71,7 @@ export async function waitForBoundCoverage(scope:CoverageAttachment,selection:Co
     cells:[selection.id],requireSelection:true});
   for(;;){
     signal.throwIfAborted();
-    const response=await fetch("/api/coverage/cells",{method:"POST",headers:{"Content-Type":"application/json"},signal,body});
+    const response=await sameOriginRequest("/api/coverage/cells",{method:"POST",headers:{"Content-Type":"application/json"},signal,body});
     if(!response.ok)throw Error("原地面范围的覆盖修订已不可查。");
     const result=await response.json();
     if(result.revision!==scope.revision || !isBoundCoverageSummary(result.scope,selection.id,selection.grid.key) ||

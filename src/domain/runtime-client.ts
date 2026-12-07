@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
 import {matchesTaskIdentity,readTaskLifecycle,type TaskLifecycle} from "./task-lifecycle-client";
 import type {DiscoveryAttempt,DiscoveryResponse,Message,RunTrace} from "./types";
@@ -28,7 +29,7 @@ export class WorkspaceResearchActionError extends Error {
 }
 
 export async function submitWorkspaceResearchAction(conversationId:string,action:WorkspaceResearchAction) {
-  const response=await fetch(workspaceResearchPath(conversationId)+"/actions",{
+  const response=await sameOriginRequest(workspaceResearchPath(conversationId)+"/actions",{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action),
     cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000),
   });
@@ -49,7 +50,7 @@ export async function submitWorkspaceResearchAction(conversationId:string,action
 
 export async function cancelChatRequest(id:string,signal:AbortSignal) {
   const accessKey=await readChatArchiveAccessKey(id);
-  const response=await fetch("/api/tasks/"+encodeURIComponent(id),{method:"DELETE",signal,redirect:"error",
+  const response=await sameOriginRequest("/api/tasks/"+encodeURIComponent(id),{method:"DELETE",signal,redirect:"error",
     ...(accessKey?{headers:{[workspaceDiscoveryAccessHeader]:accessKey}}:{})});
   if (response.status!==204 && response.status!==409) throw Error("暂时无法取消本轮，请重试。");
   return response.status===204;
@@ -150,7 +151,7 @@ export function readRecordWorkspaceReceipt(record:ResearchRecord) {
 }
 
 export async function reportWorkspaceReceipt(id:string,receipt:BrowserWorkspaceReceipt) {
-  const res=await fetch(workspaceToolReceiptPath(id,workspaceToolCallId(id)),{
+  const res=await sameOriginRequest(workspaceToolReceiptPath(id,workspaceToolCallId(id)),{
     method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(receipt),
     cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000),
   });

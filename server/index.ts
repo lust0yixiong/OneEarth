@@ -8,7 +8,7 @@ import {administrativeOrientation} from "./admin-orientation";
 import { deepSeekKey } from "./model-service";
 import { mkdirSync } from "node:fs";
 import { accessGuard, ipv4LoopbackOnly, workbenchLan } from "./access";
-import { staticAssets } from "./static-assets";
+import { workbenchStatic } from "./static-assets";
 import {chatHomeSettings} from "./chat-home";
 import {sourcePreview} from "./source-preview";
 import { simulationGrid } from "./simulation-grid";
@@ -110,11 +110,7 @@ app.use("/api", (_req, res) =>
   res.status(404).json({ error: "未找到对应接口。" }),
 );
 if (!vite) {
-  app.use("/assets", staticAssets(path.join(distDir, "assets")));
-  app.use(express.static(distDir));
-  app.get("/{*path}", (_req, res) =>
-    res.sendFile(path.join(distDir, "index.html")),
-  );
+  app.use(workbenchStatic(distDir));
 } else {
   app.use(vite.middlewares);
 }

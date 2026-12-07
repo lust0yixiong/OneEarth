@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import {randomId} from "./id";
 import {workspaceIdPattern,workspaceResearchPath} from "./workspace-research-state";
 import {readWorkspaceDiscoveryAccepted,readWorkspaceDiscoveryView,readWorkspaceDiscoveryRunInventory,validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader,
@@ -6,6 +7,7 @@ import {readWorkspaceDiscoveryAccepted,readWorkspaceDiscoveryView,readWorkspaceD
 export type WorkspaceDiscoveryAdmission={actionId:string;expectedRevision:number;accessKey:string};
 export type WorkspaceDiscoveryHandle=Pick<WorkspaceDiscoveryAdmission,"actionId"|"accessKey"> & {operationId?:string};
 
+export const workspaceDiscoveriesChanged="oneearth:workspace-discoveries-changed";
 const storageKey=(conversationId:string)=>`oneearth.workspace-discovery.v1.${conversationId}`;
 const maxSavedOperations=8;
 
@@ -41,11 +43,13 @@ export function saveWorkspaceDiscovery(conversationId:string,handle:WorkspaceDis
   if(index===-1)saved.unshift(handle);
   else saved[index]=handle;
   localStorage.setItem(storageKey(conversationId),JSON.stringify(saved.slice(0,maxSavedOperations)));
+  window.dispatchEvent(new CustomEvent(workspaceDiscoveriesChanged,{detail:conversationId}));
 }
 
 export function removeWorkspaceDiscovery(conversationId:string,actionId:string) {
   const saved=savedWorkspaceDiscoveries(conversationId).filter(item=>item.actionId!==actionId);
   localStorage.setItem(storageKey(conversationId),JSON.stringify(saved));
+  window.dispatchEvent(new CustomEvent(workspaceDiscoveriesChanged,{detail:conversationId}));
 }
 
 function operationUrl(conversationId:string,id:string){
@@ -54,7 +58,7 @@ function operationUrl(conversationId:string,id:string){
 
 function fetchOperation(path:string,accessKey:string,options:RequestInit={}) {
   const timeout=AbortSignal.timeout(10000);
-  return fetch(path,{...options,cache:"no-store",redirect:"error",
+  return sameOriginRequest(path,{...options,cache:"no-store",redirect:"error",
     signal:options.signal ? AbortSignal.any([timeout,options.signal]) : timeout,
     headers:{...options.headers,[workspaceDiscoveryAccessHeader]:accessKey},
   });

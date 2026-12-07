@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { IncomingMessage, ServerResponse } from "node:http";
@@ -8,10 +8,10 @@ import { Duplex } from "node:stream";
 import { Socket } from "node:net";
 import { brotliCompressSync, gzipSync, brotliDecompressSync, gunzipSync } from "node:zlib";
 import express from "express";
-import { staticAssets } from "../../server/static-assets";
+import { staticAssets, workbenchStatic } from "../../server/static-assets";
 
 // Exercise the real Express/static file path without opening a network listener.
-async function request(directory: string, url: string, encoding?: string, method = "GET") {
+async function request(directory: string, url: string, encoding?: string, method = "GET", fullBuild = false) {
   const chunks: Buffer[] = [];
   const wire = new Duplex({read() {}, write(chunk, _encoding, callback) { chunks.push(Buffer.from(chunk)); callback(); }});
   const req = new IncomingMessage(wire as Socket);
@@ -21,7 +21,8 @@ async function request(directory: string, url: string, encoding?: string, method
   const res = new ServerResponse(req);
   res.assignSocket(wire as Socket);
   const app = express();
-  app.use("/assets", staticAssets(directory));
+  if (fullBuild) app.use(workbenchStatic(directory));
+  else app.use("/assets", staticAssets(directory));
   app.use((_req, reply) => { reply.sendStatus(404); });
   await new Promise<void>((resolve, reject) => {
     res.once("finish", resolve);
@@ -72,6 +73,37 @@ test("production assets negotiate compression, preserve MIME/cache headers, and 
     assert.equal(missing.status, 404);
     assert.equal(missing.headers["content-encoding"], undefined);
     assert.equal((await request(dir, "/assets/%2e%2e/package.json", "br")).status, 404);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test("production Cesium resources are served with their MIME types and missing files stay 404", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "oneearth-dist-"));
+  try {
+    const index = "<!doctype html><title>OneEarth</title>";
+    writeFileSync(path.join(dir, "index.html"), index);
+    const files = [
+      ["cesium/Workers/candidate.js", "export default 42;", /javascript/],
+      ["cesium/Assets/terrain.json", '{"height":42}', /application\/json/],
+    ] as const;
+    for (const [name, bytes, mime] of files) {
+      mkdirSync(path.dirname(path.join(dir, name)), {recursive: true});
+      writeFileSync(path.join(dir, name), bytes);
+      const found = await request(dir, "/" + name, undefined, "GET", true);
+      assert.equal(found.status, 200);
+      assert.match(String(found.headers["content-type"]), mime);
+      assert.equal(found.body.toString(), bytes);
+    }
+    for (const name of ["/cesium/Workers/missing.js", "/cesium/Assets/missing.json",
+      "/assets/missing.css", "/pdf-resources/missing", "/visualizations/missing.webp"]) {
+      const missing = await request(dir, name, undefined, "GET", true);
+      assert.equal(missing.status, 404, name);
+      assert.doesNotMatch(String(missing.headers["content-type"]), /text\/html/);
+    }
+    const detail = await request(dir, "/workbench/saved", undefined, "GET", true);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.toString(), index);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

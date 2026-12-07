@@ -37,3 +37,12 @@ test("a combination link rejects duplicate datasets, unsupported recipes and inv
   assert.equal(decodeGlobeLayers(JSON.stringify([1,null,[["public",true,{id:9999999}]],[0,0,1]])),null);
   assert.equal(decodeGlobeLayers(JSON.stringify([1,null,[entry],[999,0,1]]))?.camera,null);
 });
+
+test("opening a case hides other layers while retaining their settings for explicit overlays",()=>{
+  const wind=globeDatasetLayer({kind:"wind",selection:{id:"gfs-wind",level:"250hPa",forecastHour:6,playing:true,color:true}});
+  const rain=globeDatasetLayer({kind:"field",selection:{id:"rain",frame:6}});
+  const layers=setDatasetLayer([wind],rain,true);
+  assert.deepEqual(layers,[{...wind,visible:false},rain]);
+  assert.equal(layers[0].selection,wind.selection);
+  assert.deepEqual(setDatasetLayer(layers,wind),[wind,rain]);
+});

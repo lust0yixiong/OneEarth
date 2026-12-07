@@ -330,14 +330,16 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const nativeMesh=!!state.dataView&&state.mesh;
       if ((!ordinaryCatalogue&&!nativeMesh) || !width || !height) {
         disable();
-        return {visibleCells: 0, loading: "", regionOutline: false};
+        return {visibleCells: 0, loading: "", regionOutline: false, emptyPeriod: false};
       }
       const evidenceGrid = nativeMesh ? displayGrid : catalogEvidenceGrid(displayGrid,state.mapResult);
       const frozen = nativeMesh ? undefined : state.mapResult?.selection;
       const scenes = state.mapResult?.metric === "scenes";
       const mode = !nativeMesh && !frozen && !scenes && state.catalogStyle === "heatmap" ? "heatmap" : "grid";
       const {heading, pitch, roll} = scene.camera;
-      const key = JSON.stringify([width, height, current.center, current.zoom, heading, pitch, roll, displayGrid.key,
+      const frustum = scene.camera.frustum;
+      const key = JSON.stringify([width, height, current.center, current.zoom, heading, pitch, roll,
+        frustum instanceof PerspectiveFrustum ? frustum.fov : null, displayGrid.key,
         evidenceGrid.key, frozen?.id, state.mesh, nativeMesh]);
       if (layout?.key !== key) {
         const {projection, searchWidth, searchHeight} = windowProjection(scene, ellipsoid, current, width, height);
@@ -399,7 +401,10 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const loading = result?.pending || pending || limited
         ? result?.error || (limited ? "可见网格超出绘制上限，请放大查看。" : pending ? "正在细化可见网格…" : "正在读取网格分布…")
         : "";
-      return {visibleCells: cellsVisible, loading, regionOutline: !!geometry};
+      const emptyPeriod = !!(state.filters.period || state.filters.utcWindow) && !!result &&
+        !result.pending && !result.error && !pending && !limited &&
+        ids.length > 0 && cellsVisible === 0;
+      return {visibleCells: cellsVisible, loading, regionOutline: !!geometry, emptyPeriod};
     },
     invalidate() {
       coverage.invalidate();

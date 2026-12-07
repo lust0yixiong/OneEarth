@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 export interface SourceOpening {
   url:string;
   disposition:"preview"|"external";
@@ -22,7 +23,7 @@ export function prepareSourceOpening(raw:string):Promise<SourceOpening> {
     if(active>=3)await new Promise<void>(resolve=>queue.push(resolve));
     active++;
     try{
-      const response=await fetch("/api/source-preview/check",{method:"POST",headers:{"Content-Type":"application/json"},
+      const response=await sameOriginRequest("/api/source-preview/check",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({url}),signal:AbortSignal.timeout(8000)});
       const value=await response.json();
       if(!response.ok || !value || !["preview","external"].includes(value.disposition))throw Error("检查尚未完成");

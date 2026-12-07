@@ -1,7 +1,7 @@
 import {WorkspaceDiscoveryMaterials} from "./WorkspaceDiscoveryMaterials";
 import {useEffect,useState} from "react";
 import {cancelWorkspaceDiscovery,loadWorkspaceDiscovery,readWorkspaceDiscoveryAdmission,
-  saveWorkspaceDiscovery,savedWorkspaceDiscoveries} from "../domain/workspace-discovery-client";
+  saveWorkspaceDiscovery,savedWorkspaceDiscoveries,workspaceDiscoveriesChanged} from "../domain/workspace-discovery-client";
 import type {WorkspaceDiscoveryReference,WorkspaceDiscoveryView} from "../domain/workspace-discovery";
 import {describeRemoteStops,mergeTaskLifecycle} from "../domain/task-lifecycle-client";
 
@@ -16,7 +16,14 @@ type Props={
 };
 
 export function WorkspaceDiscoveryPanel({conversationId,onReference}:Props){
-  const [handles]=useState(()=>savedWorkspaceDiscoveries(conversationId));
+  const [handles,setHandles]=useState(()=>savedWorkspaceDiscoveries(conversationId));
+  useEffect(()=>{
+    const refresh=(event:Event)=>{
+      if((event as CustomEvent<string>).detail===conversationId)setHandles(savedWorkspaceDiscoveries(conversationId));
+    };
+    window.addEventListener(workspaceDiscoveriesChanged,refresh);
+    return ()=>window.removeEventListener(workspaceDiscoveriesChanged,refresh);
+  },[conversationId]);
   const [selected,setSelected]=useState<string>();
   const [view,setView]=useState<WorkspaceDiscoveryView>();
   const [expanded,setExpanded]=useState(true);

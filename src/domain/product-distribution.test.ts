@@ -5,6 +5,7 @@ import { assetById, type Asset } from "./datasets";
 import {
   products,
   globalProduct,
+  regionRecords,
   type RegionRecord,
   checkedScenes,
 } from "./product-distribution";
@@ -96,4 +97,18 @@ test("latitude-band products remain available without painting remote ocean cell
   const cell = cellShape(id, grid);
   const regions: RegionRecord[] = [{asset:band, area:band.profile!.area!}];
   assert.equal(addCoverage(new Map(), [cell], regions, false).has(id), false);
+});
+
+test("exact published CLCD years match annual products without treating catalogue dates as evidence", () => {
+  const source = "haina:1825346";
+  const matching = (filters: CandidateSet["filters"]) =>
+    new Set(regionRecords({...filters, source:"haina"}).map(row => row.asset.id));
+
+  assert.ok(matching({...emptyFilters(), period:[2020,2023]}).has(source));
+  assert.ok(matching({...emptyFilters(), ...windowFilters([Date.UTC(2020,0),Date.UTC(2024,0)])}).has(source));
+  assert.ok(matching({...emptyFilters(), period:[1985,1985]}).has(source));
+  assert.ok(!matching({...emptyFilters(), period:[1986,1989]}).has(source));
+  assert.ok(!matching({...emptyFilters(), ...windowFilters([Date.UTC(2020,0),Date.UTC(2024,0)]), period:[1990,1995]}).has(source));
+  assert.ok(!matching({...emptyFilters(), period:[2024,2024]}).has(source));
+  assert.ok(!matching({...emptyFilters(), period:[2024,2024]}).has("haina:1845571"));
 });

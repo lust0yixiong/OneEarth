@@ -108,6 +108,20 @@ function displayArea(g:Area){
   normalizedByShape.set(key,area);
   return area;
 }
+function regionTimeFits(a: Asset, f: Filters) {
+  const profile=a.profile;
+  if (!f.period && !f.utcWindow) return true;
+  if (profile?.publishedYears) {
+    return profile.publishedYears.ranges.some(([first,last]) => {
+      const from=Math.max(first,f.period?.[0]??first), until=Math.min(last,f.period?.[1]??last);
+      return from<=until &&
+        (!f.utcWindow || Date.UTC(from,0,1)<f.utcWindow[1] && f.utcWindow[0]<Date.UTC(until+1,0,1));
+    });
+  }
+  const years=profile?.years, window=profile?.utcWindow;
+  return (!f.utcWindow || !!window && window[0]<f.utcWindow[1] && f.utcWindow[0]<window[1]) &&
+    (!f.period || !!years && years[0]<=f.period[1] && (years[1]??new Date().getUTCFullYear())>=f.period[0]);
+}
 export function regionRecords(
   f: Filters,
   batch?: CandidateSet | null,
@@ -164,11 +178,7 @@ export function regionRecords(
     if (
       area &&
       (area.type === "Polygon" || area.type === "MultiPolygon") &&
-      (!f.utcWindow || (!!a.profile?.utcWindow && a.profile.utcWindow[0]<f.utcWindow[1] && f.utcWindow[0]<a.profile.utcWindow[1])) &&
-      (!f.period ||
-        (!!a.profile?.years &&
-          a.profile.years[0] <= f.period[1] &&
-          (a.profile.years[1] ?? new Date().getUTCFullYear()) >= f.period[0]))
+      regionTimeFits(a, f)
     )
       records.push({ asset: a, area: displayArea(area) });
   }

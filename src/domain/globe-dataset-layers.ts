@@ -43,10 +43,13 @@ export function globeDatasetLayer(layer: DrawLayer, visible = true): GlobeDatase
   }
 }
 
-export function setDatasetLayer(layers: GlobeDatasetLayer[], layer: GlobeDatasetLayer) {
-  return layers.some(item=>item.id===layer.id)
-    ? layers.map(item=>item.id===layer.id ? layer : item)
-    : [...layers,layer];
+export function setDatasetLayer(layers: GlobeDatasetLayer[], layer: GlobeDatasetLayer, exclusive = false) {
+  const next = layers.some(item => item.id === layer.id)
+    ? layers.map(item => item.id === layer.id ? layer : item)
+    : [...layers, layer];
+  return exclusive
+    ? next.map(item => item.id !== layer.id && item.visible ? {...item, visible: false} : item)
+    : next;
 }
 
 type LayerProjection = {

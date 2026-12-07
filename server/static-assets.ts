@@ -1,3 +1,4 @@
+import path from "node:path";
 import express, { type RequestHandler } from "express";
 
 /** Serve precompressed, content-hashed Vite assets without delaying API streams. */
@@ -35,4 +36,22 @@ export function staticAssets(directory: string): RequestHandler {
       else plain(req, res, next);
     });
   };
+}
+
+/** Serve the build and reserve the HTML fallback for page navigations. */
+export function workbenchStatic(directory: string) {
+  const app = express.Router();
+  app.use("/assets", staticAssets(path.join(directory, "assets")));
+  app.use(express.static(directory));
+  app.use(["/assets", "/cesium", "/pdf-resources"], (_req, res) =>
+    res.status(404).type("text").send("Static resource not found"));
+  app.get("/{*path}", (req, res) => {
+    const extension = path.posix.extname(req.path);
+    if (extension || !req.accepts("html")) {
+      res.status(404).type("text").send("Not found");
+      return;
+    }
+    res.sendFile("index.html", {root: directory});
+  });
+  return app;
 }

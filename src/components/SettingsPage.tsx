@@ -35,7 +35,7 @@ export function SettingsPage({onBack,resetLayout}:{onBack:()=>void;resetLayout:(
         <label>当前网格体系<select value={state.gridSystem} onChange={e=>patch({gridSystem:e.target.value as "h3"|"s2",selection:null})}>
           <option value="h3">H3</option><option value="s2">S2</option></select></label>
         <label>显示网格线<input type="checkbox" checked={state.mesh} onChange={e=>patch({mesh:e.target.checked})}/></label>
-        <label>风场底图<select value={windTheme} onChange={e=>setWindTheme(e.target.value==="dark"?"dark":"light")}><option value="light">浅色</option><option value="dark">深色</option></select></label>
+        <label>全球风场底图<select value={windTheme} onChange={e=>setWindTheme(e.target.value==="dark"?"dark":"light")}><option value="light">浅色</option><option value="dark">深色</option></select></label>
         <div className="settings-row"><span>对话窗口布局</span><button onClick={()=>{resetLayout();setNotice("已恢复对话窗口的默认大小和位置。");}}>恢复默认布局</button></div>
       </section>
       <section aria-labelledby="catalog-settings-heading"><h2 id="catalog-settings-heading"><Database size={19}/>数据目录与分布</h2>

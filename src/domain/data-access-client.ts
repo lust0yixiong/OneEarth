@@ -1,6 +1,7 @@
+import {sameOriginRequest} from "./same-origin-request";
 import type {AccessPage,AccessQuery} from "./data-access";
 export async function readAccessPage(query:AccessQuery,signal:AbortSignal,fetcher:typeof fetch=fetch):Promise<AccessPage>{
-  const response=await fetcher("/api/data-access/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(query),signal});
+  const response=await sameOriginRequest("/api/data-access/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(query),signal},fetcher);
   const result=await response.json();
   if(!response.ok)throw Error(result.error||"数据索引暂时无法读取。");
   if(!Array.isArray(result.rows)||result.rows.length>query.limit||!Number.isSafeInteger(result.total)||result.total<0||

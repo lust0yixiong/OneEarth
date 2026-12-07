@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   Wind,
   Pause,
@@ -10,12 +10,14 @@ import {
   ChevronUp,
   Sun,
   Moon,
+  X,
 } from "lucide-react";
 import { useWorkspace } from "../domain/store";
 import type {VisualizationState} from "../domain/types";
 import { windForecastHours, windFrame, windManifest, windReferenceLabel, windTimeLabel } from "../domain/wind";
 import { windLegendGradient, type WindTheme } from "../globe/wind-layer";
 export function WindControls({
+  compact,
   ready,
   error,
   retry,
@@ -24,6 +26,7 @@ export function WindControls({
   chooseLevel,
   chooseForecast,
 }: {
+  compact: boolean;
   ready: boolean;
   error: string;
   retry: () => void;
@@ -32,44 +35,17 @@ export function WindControls({
   chooseLevel: (level: VisualizationState["level"]) => void;
   chooseForecast: (hour: VisualizationState["forecastHour"]) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(() => innerWidth <= 760);
-  useEffect(() => {
-    const media = matchMedia("(max-width: 760px)");
-    const update = () => setCollapsed(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+  const [collapsed, setCollapsed] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const dialogTitle = useId();
   const { state: s, patch, inspectAsset, leaveDetail } = useWorkspace(),
     view = s.visualization;
   if (!view) return null;
   const frame = windFrame(view);
-  return (
-    <section
-      className={"wind-controls" + (collapsed ? " collapsed" : "")}
-      aria-label="风场可视化控制"
-    >
-      <div className="wind-heading">
-        <span>
-          <Wind size={17} />
-          GFS · 全球风场
-        </span>
-        <small>数据快照</small>
-        <button
-          className="wind-collapse"
-          aria-label={collapsed ? "展开风场控件" : "收起风场控件"}
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-        </button>
-      </div>
-      {collapsed && (
-        <p className="wind-compact-status">
-          {view.level === "10m" ? "近地面 10 m" : "250 hPa"} ·{" "}
-          {windTimeLabel(frame)}
-        </p>
-      )}
-      <div className="wind-controls-body" hidden={collapsed}>
+  const summary = view.level === "10m" ? "近地面 10 m" : "250 hPa";
+  const controls = (
+    <>
         <div className="wind-appearance" role="group" aria-label="风场背景">
           <span>背景</span>
           <div className="wind-theme-switch">
@@ -152,7 +128,10 @@ export function WindControls({
         )}
         <div className="wind-dataset-actions">
           <button
-            onClick={() => inspectAsset("wind-0")}
+            onClick={() => {
+              dialog.current?.close();
+              inspectAsset("wind-0");
+            }}
             aria-label="风场数据速览"
           >
             <Table2 size={13} />
@@ -162,11 +141,55 @@ export function WindControls({
         <small className="wind-motion-note">
           流线表示所选时刻的流动方向 · 时效单独切换
         </small>
-        <button className="wind-exit" onClick={leaveDetail}>
+        <button className="wind-exit" onClick={() => {
+          dialog.current?.close();
+          leaveDetail();
+        }}>
           <ArrowLeft size={13} />
           {s.origin ? "返回进入前的结果" : "返回数据分布"}
         </button>
+    </>
+  );
+  if (compact) return (
+    <>
+      <button type="button" className="wind-control-trigger" aria-haspopup="dialog"
+        onClick={() => {
+          dialog.current?.showModal();
+          setDialogOpen(true);
+        }}
+        aria-expanded={dialogOpen}>
+        <Wind size={15} aria-hidden="true" />
+        <span>风场控制</span>
+        <small>{summary} · F{String(view.forecastHour).padStart(3, "0")}</small>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      <dialog className="wind-dialog" ref={dialog} aria-labelledby={dialogTitle}
+        onClose={() => setDialogOpen(false)}>
+        <div className="wind-heading">
+          <span id={dialogTitle}><Wind size={17} aria-hidden="true" />GFS · 全球风场</span>
+          <button type="button" className="wind-collapse" aria-label="关闭风场控件"
+            onClick={() => dialog.current?.close()}><X size={17} /></button>
+        </div>
+        <div className="wind-controls-body">{controls}</div>
+        <WindLegend theme={theme} />
+      </dialog>
+    </>
+  );
+
+  return (
+    <section className={"wind-controls" + (collapsed ? " collapsed" : "")} aria-label="风场可视化控制">
+      <div className="wind-heading">
+        <span><Wind size={17} aria-hidden="true" />GFS · 全球风场</span>
+        <small>数据快照</small>
+        <button type="button" className="wind-collapse"
+          aria-label={collapsed ? "展开风场控件" : "收起风场控件"}
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}>
+          {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+        </button>
       </div>
+      {collapsed && <p className="wind-compact-status">{summary} · {windTimeLabel(frame)}</p>}
+      <div className="wind-controls-body" hidden={collapsed}>{controls}</div>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "./same-origin-request";
 import {
   readCataloguePresentation,type CatalogueFrameObservation,type CataloguePresentation,
   type CataloguePresentationItem,type CataloguePresentationState,type CataloguePresentationTarget,
@@ -10,7 +11,7 @@ async function save(target:CataloguePresentationTarget,items:CataloguePresentati
   const body=JSON.stringify({...owner,items});
   for(let attempt=0;attempt<3;attempt++){
     try{
-      const response=await fetch(receiptPath(runId),{method:"PUT",cache:"no-store",redirect:"error",
+      const response=await sameOriginRequest(receiptPath(runId),{method:"PUT",cache:"no-store",redirect:"error",
         headers:{"Content-Type":"application/json"},body,signal:AbortSignal.timeout(4000),keepalive:true});
       if(response.ok)return readCataloguePresentation(await response.json(),target);
       if(response.status<500)return;

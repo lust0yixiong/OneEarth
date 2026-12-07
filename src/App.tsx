@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback, lazy, Suspense, type CSSProperties } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, lazy, Suspense, type CSSProperties } from "react";
 import { SettingsPage } from "./components/SettingsPage";
 import { useDataAccessNavigation } from "./components/use-data-access-navigation";
-import { ArrowLeft, Globe, Rows3, BookOpen, Settings, X, Info } from "lucide-react";
+import { ArrowLeft, Globe, Rows3, BookOpen, Settings, X, Info, Menu } from "lucide-react";
 import { useWorkspace, WorkspaceProvider } from "./domain/store";
 const GlobeView = lazy(() =>
   import("./components/GlobeView").then((m) => ({ default: m.GlobeView })),
@@ -57,7 +57,12 @@ function Workspace() {
     sessionId:typeof s.sessionId; inspector:typeof s.inspector; evidence:typeof s.evidence; visible:boolean;
   }>();
   const [maximizeChat, setMaximizeChat] = useState(false);
+  const [compactNavigation,setCompactNavigation]=useState(false);
   const chatMaximized = s.chatOpen && maximizeChat;
+  useLayoutEffect(()=>{setMaximizeChat(false);},[s.view]);
+  useLayoutEffect(()=>{
+    if(s.flight?.id || s.globeLayerFocus || s.globeLayerFit || s.mapRevealId)setMaximizeChat(false);
+  },[s.flight?.id,s.globeLayerFocus,s.globeLayerFit,s.mapRevealId]);
   useEffect(()=>{
     if (!s.chatOpen) setMaximizeChat(false);
   },[s.chatOpen]);
@@ -67,11 +72,15 @@ function Workspace() {
     ? previewOverride.visible : hasPreviewContent;
   const openSourcePreview=useCallback(()=>setPreviewOverride(undefined),[]);
   const docked = s.chatOpen && previewOpen;
-  const chatLayout = useChatLayout(s.chatOpen,chatMaximized,docked);
-  const stacked = s.chatOpen && ((chatLayout.overlay && (s.view==="earth" || chatMaximized)) ||
-    (!chatMaximized && docked && chatLayout.frame.x < 380));
+  const chatLayout = useChatLayout(s.chatOpen,chatMaximized,docked,s.view==="earth");
+  const stacked = s.chatOpen && chatLayout.overlay && (s.view==="earth" || chatMaximized);
+  useEffect(()=>{if(!stacked)setCompactNavigation(false);},[stacked]);
+  const showWorkspace=()=>{
+    setMaximizeChat(false);
+    setCompactNavigation(false);
+  };
   const {x,y,height}=chatLayout.frame;
-  const previewWidth=chatLayout.expandedPreviewWidth || Math.min(400,Math.round((x-64)*.52));
+  const {previewWidth}=chatLayout;
   const previewLeft=x-previewWidth-10;
   const workspaceStyle=docked&&!stacked ? {
     ...chatLayout.style,
@@ -119,7 +128,7 @@ function Workspace() {
         chatLayout.moving && "chat-moving",
         docked && "workbench-docked",
         stacked && "workbench-stacked",
-        !s.chatOpen && s.evidence && (s.inspector || s.dataView) && "preview-with-data",
+        !s.chatOpen && previewOpen && s.evidence && (s.inspector || s.dataView) && "preview-with-data",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -128,7 +137,7 @@ function Workspace() {
       <header className="app-header">
         <button
           className="wordmark"
-          onClick={openEarth}
+          onClick={()=>{showWorkspace();openEarth();}}
           aria-label="OneEarth 首页"
         >
           <img
@@ -140,6 +149,10 @@ function Workspace() {
         </button>
         <span className="workspace-name">{productGoal}</span>
         <div className="header-actions">
+          {stacked && <button className="workbench-menu-toggle" type="button" aria-label="工作台菜单"
+            aria-expanded={compactNavigation} aria-controls="workspace-navigation"
+            onKeyDown={event=>{if(event.key==="Escape")setCompactNavigation(false);}}
+            onClick={()=>setCompactNavigation(!compactNavigation)}><Menu size={18}/></button>}
           {resultLink.notice && <small role="status">{resultLink.notice}
             {!resultLink.notice.startsWith("正在") && <button onClick={resultLink.retry}>重试保存链接</button>}
           </small>}
@@ -154,7 +167,13 @@ function Workspace() {
           </button>
         </div>
       </header>
-      <nav className="app-nav" aria-label="主导航">
+      <nav id="workspace-navigation" className="app-nav" aria-label="主导航" data-compact-open={compactNavigation}
+        onKeyDown={event=>{
+          if(!stacked || event.key!=="Escape" || event.defaultPrevented)return;
+          event.preventDefault();
+          setCompactNavigation(false);
+          document.querySelector<HTMLElement>(".workbench-menu-toggle")?.focus();
+        }}>
         {nav.filter(({ id }) => id !== "discover" || dataAccessNavigation).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -162,20 +181,20 @@ function Workspace() {
             title={label}
             className={s.view === id ? "active" : ""}
             aria-current={s.view === id ? "page" : undefined}
-            onClick={() =>
-              id === "discover"
-                ? openMappedCatalog()
-                : id === "earth"
-                  ? openEarth()
-                  : patch({ view: id, evidence: null })
-            }
+            onClick={()=>{
+              showWorkspace();
+              if(id==="discover")openMappedCatalog();
+              else if(id==="earth")openEarth();
+              else patch({view:id,evidence:null});
+              if (id!=="earth" && chatLayout.overlay) patch({chatOpen:false});
+            }}
           >
             <Icon size={21} strokeWidth={1.6} />
             <span>{label}</span>
           </button>
         ))}
         <div className="nav-bottom">
-          <button className="model-settings-trigger" title="设置" aria-label="设置" onClick={openSettings}><Settings size={19}/></button>
+          <button className="model-settings-trigger" title="设置" aria-label="设置" onClick={()=>{setCompactNavigation(false);openSettings();}}><Settings size={19}/>{stacked && <span>设置</span>}</button>
         </div>
       </nav>
       <main className="main-workspace">
@@ -189,11 +208,13 @@ function Workspace() {
               <CasesView />
             ) : (
               <GlobeView haina={legacyHaina} onLayerHaina={setLayerHaina}
-                compactCanvas={docked||stacked} rightInset={docked&&!stacked ? innerWidth-previewLeft+14 : stacked ? 0 : chatLayout.mapInset} toolsHost={mapToolsHost} />
+                compactCanvas={!chatMaximized && (docked||stacked)}
+                compactWindControls={chatLayout.overlay || docked}
+                rightInset={chatMaximized || stacked ? 0 : docked ? innerWidth-previewLeft+14 : chatLayout.mapInset} toolsHost={mapToolsHost} />
             )}
           </Suspense>
         </div>
-        {s.inspector ? !s.chatOpen && inspector : (
+        {s.inspector ? !s.chatOpen && previewOpen && inspector : (
           s.view === "earth" && <DataInspector />
         )}
         {s.view === "earth" && ((!s.chatOpen && s.inspector) || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
@@ -203,13 +224,15 @@ function Workspace() {
         <EvidenceReader docked visible={docked}/>
         {!hasPreviewContent && <section className="workbench-preview-empty" aria-label="资料预览">
           <h2>资料预览</h2>
+          <button className="workbench-preview-dismiss" type="button" aria-label="关闭资料预览"
+            onClick={()=>setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:false})}><X size={16}/></button>
           <p>从回答或「来源与依据」打开资料。</p>
         </section>}
       </div></SourcePreviewOutlet>}
       <ChatPanel layout={chatLayout} stacked={stacked} previewOpen={docked}
         onTogglePreview={()=>setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:!previewOpen})}
         maximized={chatMaximized} onToggleMaximized={()=>setMaximizeChat(value=>!value)}/>
-      {!s.chatOpen && <EvidenceReader />}
+      {!s.chatOpen && previewOpen && <EvidenceReader />}
       {!chatMaximized && <ChatBoundary
         open={s.chatOpen}
         showToggle={s.view!=="earth"}

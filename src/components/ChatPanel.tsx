@@ -1,3 +1,4 @@
+import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
 import {nativeAgUiStepLabels} from "../domain/native-agui-progress";
 import {CatalogueResultCard} from "./CatalogueResultCard";
@@ -75,7 +76,8 @@ function chatScrollPosition(viewport:HTMLDivElement) {
 
 function chatReadingPosition(viewport:HTMLDivElement, conversation:HTMLDivElement|null) {
   const latest=conversation?.lastElementChild;
-  const target=latest?.querySelector("[data-answer-start]") ?? latest?.querySelector("[data-chat-progress-status]");
+  if (!latest) return 0;
+  const target=latest.querySelector("[data-answer-start]") ?? latest.querySelector("[data-chat-progress-status]");
   const bottom=Math.max(0,viewport.scrollHeight-viewport.clientHeight);
   if(!target)return bottom;
   const top=target.getBoundingClientRect().top-viewport.getBoundingClientRect().top+
@@ -363,6 +365,8 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
   const activeClarification=clarification?.sessionId===s.sessionId
     ? replyTargets.get(clarification.parentTaskId) : undefined;
   const [historyOpen, setHistoryOpen] = useState(false);
+  const historyCloseButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{if(historyOpen)historyCloseButton.current?.focus();},[historyOpen]);
   const [historyRows, setHistoryRows] = useState<SessionSummary[]>([]);
   const [historyStatus, setHistoryStatus] = useState("");
   const historyButton = useRef<HTMLButtonElement>(null);
@@ -685,13 +689,20 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
       aria-label="数据探索对话"
       style={stacked?undefined:layout.panelStyle}
       onKeyDown={event=>{
-        if(!maximized||event.key!=="Escape"||event.defaultPrevented||historyOpen||
-          (event.target instanceof Element&&event.target.closest("dialog[open]")))return;
+        if(event.key!=="Escape" || event.defaultPrevented || isImeKey(event.nativeEvent) ||
+          (event.target instanceof Element && event.target.closest("dialog:modal")))return;
+        if(historyOpen){
+          event.preventDefault();
+          setHistoryOpen(false);
+          historyButton.current?.focus();
+          return;
+        }
+        if(!maximized)return;
         event.preventDefault();
         onToggleMaximized();
       }}
     >
-      {!maximized&&<><button
+      {!maximized&&!stacked&&<><button
         className="chat-move-handle"
         aria-label="移动 Chat 窗口"
         title="拖动移动 Chat，双击恢复默认布局"
@@ -742,11 +753,9 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
         </div>
       </header>
       {historyOpen && (
-        <section className="session-history" aria-label="历史会话列表" onKeyDown={event => {
-          if (event.key === "Escape") { setHistoryOpen(false); historyButton.current?.focus(); }
-        }}>
+        <section className="session-history" aria-label="历史会话列表">
           <div className="session-history-head"><strong>历史会话</strong>
-            <button aria-label="关闭历史会话" onClick={() => { setHistoryOpen(false); historyButton.current?.focus(); }}><X size={15} /></button>
+            <button ref={historyCloseButton} aria-label="关闭历史会话" onClick={() => { setHistoryOpen(false); historyButton.current?.focus(); }}><X size={15} /></button>
           </div>
           {historyStatus && <p role="status">{historyStatus}</p>}
           {historyRows.map(row => (
@@ -861,7 +870,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
             return true;
           }} close={()=>closeClarification()}/>}
         <div className="workbench-chat-actions">
-        <WorkspaceActionHistoryPanel conversationId={s.sessionId}/>
+        <WorkspaceActionHistoryPanel key={"actions-"+s.sessionId} conversationId={s.sessionId}/>
         <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId} inlineOnly
           runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
           activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}
@@ -942,7 +951,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
               if (
                 e.key === "Enter" &&
                 !e.shiftKey &&
-                !e.nativeEvent.isComposing
+                !isImeKey(e.nativeEvent)
               ) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();

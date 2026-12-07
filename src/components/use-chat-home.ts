@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "../domain/same-origin-request";
 import {useEffect,useSyncExternalStore} from "react";
 import {parseChatHomeConfig,parseHomeQuestions,type ChatHomeConfig} from "../domain/chat-home";
 
@@ -26,7 +27,7 @@ export function reloadChatHome(){
   return pending;
 }
 export async function saveChatHome(questions:string[],revision:string){
-  const response=await fetch("/api/settings/chat-home",{method:"PUT",headers:{"Content-Type":"application/json"},
+  const response=await sameOriginRequest("/api/settings/chat-home",{method:"PUT",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({questions:parseHomeQuestions(questions),revision}),signal:AbortSignal.timeout(10000)});
   if(response.status===409)void reloadChatHome();
   const config=await readResponse(response);

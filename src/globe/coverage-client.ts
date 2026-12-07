@@ -1,3 +1,4 @@
+import {sameOriginRequest} from "../domain/same-origin-request";
 import type { CoverageResponse } from "../domain/coverage";
 import {coverageBatchKey} from "../domain/coverage";
 import type { CandidateSet, Filters, GridSpec } from "../domain/types";
@@ -17,8 +18,8 @@ export function createCoverageClient(changed:()=>void,fetcher:typeof fetch=fetch
     timer=setTimeout(()=>{timer=undefined;void work();},delay);
   }
   async function post(path:string,body:unknown) {
-    const response=await fetcher("/api/coverage/"+path,{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(body),signal:controller.signal});
+    const response=await sameOriginRequest("/api/coverage/"+path,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body),signal:controller.signal},fetcher);
     if (!response.ok) {
       if (path === "cells" && [404, 410].includes(response.status)) throw new ExpiredCoverageScope();
       throw Error("覆盖未知，暂时无法读取网格分布。");
