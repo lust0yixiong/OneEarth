@@ -101,7 +101,8 @@ function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolea
     const handler = (e: KeyboardEvent) => {
       const modal=document.activeElement?.closest("dialog:modal");
       if(modal&&!modal.contains(host.current))return;
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if(modal)e.preventDefault();
         if (expanded) setExpanded(false);
         else if (short && details) setDetails(false);
         else closePreview();
@@ -130,6 +131,7 @@ function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolea
     const citation=citeMaterial(doc,citationPart,field?0:page);
     if(field)citation.title=field.row.map(value=>String(value??"缺测")).join(" · ");
     patch({ citation, evidence:docked&&!remoteSource?storedDoc:null, chatOpen: true });
+    sourceReturn?.discard();
     requestAnimationFrame(()=>document.getElementById("chat-question-input")?.focus({preventScroll:true}));
   }
   const original = materialUrl(doc, part, page);

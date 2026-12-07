@@ -10,14 +10,14 @@ import {WorkspaceDiscoveryMaterials} from "./WorkspaceDiscoveryMaterials";
 
 const active=(view:WorkspaceDiscoveryView)=>["queued","running","waiting-input"].includes(view.status);
 const labels:Record<WorkspaceDiscoveryView["status"],string>={queued:"等待查找",running:"正在查找","waiting-input":"等待补充条件",complete:"查找完成",failed:"查找失败",cancelled:"查找已取消"};
-type Props={conversationId:string;runIds:string[];activeRunIds:string[];liveDiscoverySlots:ReadonlyMap<string,HTMLDivElement>;onReference:(reference:WorkspaceDiscoveryReference,query:string)=>void;onPresent?:(sourceRunId:string,batchId:string,accessRunId:string)=>void;onOpenInterrupt?:(interruptId:string)=>void};
+type Props={conversationId:string;runIds:string[];activeRunIds:string[];liveDiscoverySlots:ReadonlyMap<string,HTMLDivElement>;inlineOnly?:boolean;onReference:(reference:WorkspaceDiscoveryReference,query:string)=>void;onPresent?:(sourceRunId:string,batchId:string,accessRunId:string)=>void;onOpenInterrupt?:(interruptId:string)=>void};
 
 export function LiveDiscoverySlot({runId,onTarget}:{runId:string;onTarget:(runId:string,target:HTMLDivElement|null)=>void}){
   const bind=useCallback((target:HTMLDivElement|null)=>onTarget(runId,target),[runId,onTarget]);
   return <div ref={bind} className="live-discovery-slot"/>;
 }
 
-function RunOperations({handle,running,liveSlot,onReference,onPresent,onOpenInterrupt}:{handle:ChatOperationRunHandle;running:boolean;liveSlot?:HTMLDivElement;onReference:Props["onReference"];onPresent:Props["onPresent"];onOpenInterrupt:Props["onOpenInterrupt"]}){
+function RunOperations({handle,running,liveSlot,inlineOnly,onReference,onPresent,onOpenInterrupt}:{handle:ChatOperationRunHandle;running:boolean;liveSlot?:HTMLDivElement;inlineOnly:boolean;onReference:Props["onReference"];onPresent:Props["onPresent"];onOpenInterrupt:Props["onOpenInterrupt"]}){
   const [inventory,setInventory]=useState<RuntimeRunOperationInventory>(),[verifiedKey,setVerifiedKey]=useState<string>();
   const [notice,setNotice]=useState("");
   const [version,refresh]=useState(0),[cancelling,setCancelling]=useState<string>();
@@ -42,21 +42,23 @@ function RunOperations({handle,running,liveSlot,onReference,onPresent,onOpenInte
     };
     void poll();return()=>{controller.abort();if(timer)clearTimeout(timer);};
   },[handle.runId,handle.conversationId,handle.accessKey,running,version]);
-  const views=inventory?.operations??[];
-  const runtimeViews=inventory?.runtimeOperations.filter(op=>op.capability!=="find_materials")??[];
-  const sourceRuns=new Map(inventory?.runtimeOperations.map(op=>[op.operationId,op.accessRunId]));
   const previews=running&&liveSlot&&inventory&&verifiedKey===handle.accessKey?currentDiscoveryPreviews(inventory,handle):[];
-  const inlineOperations=new Set(previews.map(result=>result.operationId));
-  if(!views.length&&!runtimeViews.length&&!notice)return <p data-run-id={handle.runId}>{running?"正在读取本轮操作记录…":"本轮没有可读的已受理操作记录。"}</p>;
-  return <>
-  {liveSlot&&previews.length>0&&createPortal(<section className="workspace-discovery" aria-label="本轮已返回的候选资料">
+  const inlinePreview=liveSlot&&previews.length>0?createPortal(<section className="workspace-discovery" aria-label="本轮已返回的候选资料">
     {previews.map(result=><details className="workspace-discovery-record" key={result.operationId} data-live-discovery={result.operationId} data-batch-id={result.batchId}>
       <summary>{result.complete?"候选资料已返回":"部分候选资料已返回"} · {result.items.length} 项</summary>
       <p className="workspace-discovery-query">{result.query}</p>
       <p>可先打开目录入口查看。原件适用性仍待核对。</p>
       <WorkspaceDiscoveryMaterials result={result} liveCandidates/>
     </details>)}
-  </section>,liveSlot)}
+  </section>,liveSlot):null;
+  if(inlineOnly)return inlinePreview;
+  const views=inventory?.operations??[];
+  const runtimeViews=inventory?.runtimeOperations.filter(op=>op.capability!=="find_materials")??[];
+  const sourceRuns=new Map(inventory?.runtimeOperations.map(op=>[op.operationId,op.accessRunId]));
+  const inlineOperations=new Set(previews.map(result=>result.operationId));
+  if(!views.length&&!runtimeViews.length&&!notice)return <p data-run-id={handle.runId}>{running?"正在读取本轮操作记录…":"本轮没有可读的已受理操作记录。"}</p>;
+  return <>
+  {inlinePreview}
   <details data-run-id={handle.runId}>
     <summary>{handle.query||"本轮资料"} · {views.length+runtimeViews.length} 项操作</summary>
     <button className="activity-link" onClick={()=>refresh(x=>x+1)}>刷新原操作状态</button>
@@ -91,7 +93,7 @@ function RunOperations({handle,running,liveSlot,onReference,onPresent,onOpenInte
   </details></>;
 }
 
-export function ChatRunOperationsPanel({conversationId,runIds,activeRunIds,liveDiscoverySlots,onReference,onPresent,onOpenInterrupt}:Props){
+export function ChatRunOperationsPanel({conversationId,runIds,activeRunIds,liveDiscoverySlots,inlineOnly=false,onReference,onPresent,onOpenInterrupt}:Props){
   const [runs,setRuns]=useState<ChatOperationRunHandle[]>([]),[revision,refresh]=useState(0),[expanded,setExpanded]=useState(false);
   const identities=JSON.stringify(runIds);
   useEffect(()=>{
@@ -103,12 +105,15 @@ export function ChatRunOperationsPanel({conversationId,runIds,activeRunIds,liveD
     void savedChatOperationRuns(conversationId,JSON.parse(identities)).then(rows=>{if(!disposed)setRuns(rows);},()=>{if(!disposed)setRuns([]);});
     return()=>{disposed=true;};
   },[conversationId,identities,revision]);
-  if(!runs.length)return null;
+  const operations=(inlineOnly?runs.filter(handle=>activeRunIds.includes(handle.runId)&&liveDiscoverySlots.has(handle.runId)):runs)
+    .map(handle=><RunOperations key={handle.runId} handle={handle} running={activeRunIds.includes(handle.runId)} inlineOnly={inlineOnly}
+      liveSlot={liveDiscoverySlots.get(handle.runId)} onReference={onReference} onPresent={onPresent} onOpenInterrupt={onOpenInterrupt}/>);
+  if(inlineOnly)return <>{operations}</>;
+  if(!operations.length)return null;
   return <section className="workspace-discovery" aria-label="本会话操作与资料记录">
     <button className="activity-link" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?"收起本会话操作记录":"查看本会话操作记录"}</button>
     <div className="workspace-discovery-record" hidden={!expanded}>
-      {runs.map(handle=><RunOperations key={handle.runId} handle={handle} running={activeRunIds.includes(handle.runId)}
-        liveSlot={liveDiscoverySlots.get(handle.runId)} onReference={onReference} onPresent={onPresent} onOpenInterrupt={onOpenInterrupt}/>)}
+      {operations}
     </div>
   </section>;
 }

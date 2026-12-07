@@ -1,6 +1,5 @@
 import {useWebPreview} from "./use-web-preview";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from "react";
-import {createPortal} from "react-dom";
 import {X,ArrowLeft,ArrowUpRight,Search} from "lucide-react";
 import type {AnswerReference,CitationType,Message} from "../domain/types";
 import {assetById,loadRemoteAssetIds} from "../domain/datasets";
@@ -53,12 +52,12 @@ function SavedPaperEvidence({assetId,entries}:{assetId:string;entries:Message["c
 
 export function SourceDrawer({rows,title,message,archived,question,initialTab,close}:{rows:SourceRow[];title:string;message:Message;archived:boolean;question?:string;initialTab?:CitationType;close:()=>void}) {
   const frame=useSourcePreviewFrame();
-  const {remember,forget}=useSourceReturn();
+  const {sourceReturn,remember,forget}=useSourceReturn();
   const targetUrls=archived?[]:rows.flatMap(({reference:r})=>r.kind==="web"?[r.url]:assetById.get(r.id)?.url?[assetById.get(r.id)!.url!]:[]);
   const webSources=message.answerNotes?.webSources;
   const webReceipts=useMemo(()=>answerWebChannelReceipts(message),[message]);
   const previewWeb=useWebPreview(archived?undefined:webSources,()=>{
-    suspendForPreview();patch({inspector:null});
+    beginPreview();patch({inspector:null});
   },targetUrls,()=>webSources);
   const revision=useCatalogRevision();
   const locations=useMemo(()=>{
@@ -77,8 +76,11 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
     });
   },[rows,message,revision,webReceipts]);
   const dialog=useRef<HTMLDialogElement>(null);
+  const previewHost=useRef<HTMLDivElement>(null);
   const results=useRef<HTMLDivElement>(null);
   const ownedReturn=useRef<Parameters<typeof remember>[0]|null>(null);
+  const previewOrigin=useRef<{control:Element|null;scrollTop:number}|null>(null);
+  const restoreOrigin=useRef(false);
   const searchInput=useRef<HTMLInputElement>(null);
   const assetOpen=useRef(0);
   const {state:s,patch,inspectAsset,openVisualization,flyToEvidence,attachScope}=useWorkspace();
@@ -87,6 +89,7 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
   const {byReferenceUrl}=useObservationCatalogue();
   const [tab,setTab]=useState<CitationType>(()=>initialTab||groups.find(g=>g.sources.length)?.type||groups.find(g=>g.available)?.type||"data");
   const group=groups.find(group=>group.type===tab);
+  const previewOpen=sourceReturn!==null && sourceReturn===ownedReturn.current;
   const terms=sourceQuery.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const shown=group?.sources.filter(({reference,details,catalogue,number})=>{
     if(!terms.length)return true;
@@ -120,28 +123,43 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
       }
     };
   },[forget]);
-  function suspendForPreview() {
-    const d=dialog.current,scroll=results.current;
-    if(!d||!scroll)return;
+  useLayoutEffect(()=>{
+    if(previewOpen||!restoreOrigin.current)return;
+    restoreOrigin.current=false;
+    const origin=previewOrigin.current;
+    previewOrigin.current=null;
+    if(origin?.control instanceof HTMLElement && origin.control.isConnected)origin.control.focus({preventScroll:true});
+    if(origin&&results.current)results.current.scrollTop=origin.scrollTop;
+  },[previewOpen]);
+  function beginPreview() {
+    const d=dialog.current,scroll=results.current,host=previewHost.current;
+    if(!d||!scroll||!host)return;
     assetOpen.current++;
-    const top=scroll.scrollTop;
-    const focused=d.contains(document.activeElement)?document.activeElement:searchInput.current;
+    previewOrigin.current={control:d.contains(document.activeElement)?document.activeElement:searchInput.current,
+      scrollTop:scroll.scrollTop};
+    if(ownedReturn.current)return;
     const {inspector,evidence,previewKind,readerPosition}=s;
     const link={
+      host,
       resume:()=>{
-        if(!d.isConnected)return;
+        if(!d.isConnected||ownedReturn.current!==link)return;
         forget(link);
         ownedReturn.current=null;
+        restoreOrigin.current=true;
         patch({inspector,evidence,previewKind,readerPosition});
-        if(!d.open)d.showModal();
-        scroll.scrollTop=top;
-        if(focused instanceof HTMLElement&&focused.isConnected)focused.focus({preventScroll:true});
       },
       discard:close,
     };
     ownedReturn.current=link;
     remember(link);
-    d.close();
+  }
+  function dismiss() {
+    if(ownedReturn.current)ownedReturn.current.resume();
+    else close();
+  }
+  function continueChat() {
+    ownedReturn.current?.resume();
+    close();
   }
   async function inspect(ref:AssetReference) {
     const request=++assetOpen.current;
@@ -152,7 +170,7 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
     if(request!==assetOpen.current||!dialog.current?.open)return;
     if(!assetById.has(ref.id)){setAssetStatus("当前未能载入这条资料，请重试。");return;}
     setAssetStatus("");
-    suspendForPreview();
+    beginPreview();
     inspectAsset(ref.id,message.candidates?.filters||emptyFilters(),message.candidates?.selection||null,message.candidates);
   }
   const position=frame?{
@@ -164,9 +182,9 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
     return action?<button className="chat-layer-link" onClick={()=>{close();flyToEvidence(message,ref.id);}}>{action}</button>
       :<small className="oe-location-unavailable">暂无可定位范围</small>;
   }
-  return createPortal(<dialog className="oe-source-dialog" ref={dialog} aria-label={title}
-    onCancel={e=>{if(e.target===e.currentTarget){e.preventDefault();close();}}}
-    onClick={e=>{if(e.target===e.currentTarget)close();}}>
+  return <dialog className="oe-source-dialog" ref={dialog} aria-label={title} data-preview-open={previewOpen||undefined}
+    onCancel={e=>{if(e.target===e.currentTarget){e.preventDefault();dismiss();}}}
+    onClick={e=>{if(e.target===e.currentTarget)dismiss();}}>
     <div className="oe-source-pane" style={position}>
     <div className="oe-source-drawer" onClick={previewWeb} onClickCapture={e=>{
       const control=e.target instanceof Element?e.target.closest<HTMLElement>("button, a[href], summary"):null;
@@ -177,8 +195,8 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
       }
     }}>
     <header><h2>{title}</h2><div className="source-page-actions">
-      <button className="source-continue" onClick={close}><ArrowLeft size={14}/>继续对话</button>
-      <button onClick={close} aria-label="关闭来源与依据"><X size={18}/></button>
+      <button className="source-continue" onClick={continueChat}><ArrowLeft size={14}/>继续对话</button>
+      <button onClick={continueChat} aria-label="关闭来源与依据"><X size={18}/></button>
     </div></header>
     {question && <p className="source-question" title={question}>对应问题：{question}</p>}
     {assetStatus&&<p className="source-question" role="status">{assetStatus}</p>}
@@ -210,7 +228,7 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
         const source=literatureDisplay(catalogue.item.source);
         const channel=details.channel===source?source:details.channel+" · "+source;
         const openCatalogue=()=>{
-          suspendForPreview();
+          beginPreview();
           if(details.type==="data")patch({inspector:{catalogueRecord:catalogueDocument,itemId:catalogue.item.id},evidence:null});
           else patch({inspector:null,evidence:catalogueDocument,previewKind:"table"});
         };
@@ -234,7 +252,7 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
         const evidence=catalogueDocument??savedWebDocument(r,message,number);
         const openEvidence=()=>{
           if(!evidence)return;
-          suspendForPreview();
+          beginPreview();
           patch({inspector:null,evidence,previewKind:catalogueDocument?"table":"text"});
         };
         return url && <section className="oe-web-source" data-reference-type={details.type} data-evidence-level={details.level}
@@ -283,7 +301,7 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
         return <section className="oe-network-dataset" data-reference-type={details.type}
           data-evidence-level={details.level} data-dataset-id={dataset.id} data-published-version={dataset.publishedVersion??undefined} key={number??dataset.id}>
           <button type="button" className="oe-source-card" aria-label={"打开本轮目录条目："+[dataset.title,publication,details.evidence].join(" ")} onClick={()=>{
-            suspendForPreview();
+            beginPreview();
             patch({inspector:{catalogueRecord,itemId:dataset.id},evidence:null});
           }}>
             <b><CitationIcon type={details.type}/><span>{dataset.title} <ArrowUpRight size={13}/></span></b>
@@ -320,5 +338,6 @@ export function SourceDrawer({rows,title,message,archived,question,initialTab,cl
     </div>
     </div>
     </div>
-  </dialog>,document.body);
+    <div className="source-preview-outlet" ref={previewHost}/>
+  </dialog>;
 }

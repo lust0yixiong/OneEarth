@@ -9,10 +9,14 @@ import {nativeChatFixture} from "./native-chat-fixture.mjs";
 import {nativeChatSubmission} from "./read-native-chat.mjs";
 
 const settingsOnly=process.argv.includes("--settings-only");
-const catalogueOnly=process.argv.includes("--catalogue-only");
+const composerOnly=process.argv.includes("--composer-only");
+const catalogueOnly=process.argv.includes("--catalogue-only")||composerOnly;
 const engine=process.env.ONEEARTH_BROWSER??"chromium";
+const deployedOrigin=process.env.ONEEARTH_BROWSER_TEST_ORIGIN
+  ? new URL(process.env.ONEEARTH_BROWSER_TEST_ORIGIN).origin : undefined;
 assert.ok(!settingsOnly||!catalogueOnly);
 assert.ok(engine==="chromium"||engine==="webkit"&&catalogueOnly);
+assert.ok(!deployedOrigin||catalogueOnly,"Deployed-origin tests must use the local catalogue and Chat fixtures");
 const id="haina:99100327",version="release-2026-04-original";
 const haina={
   kind:"web",title:"归档登记中的模拟河道测量清册",referenceType:"data",
@@ -64,8 +68,8 @@ const modelCatalog={
 };
 const personalProfile={id:"user-"+"a".repeat(32),label:"样例个人连接",modelId:"browser-test",baseUrl:"https://model-fixture.invalid/v1",
   protocol:"responses",hasKey:true};
-const cacheDir=await mkdtemp(join(tmpdir(),"oneearth-inspector-lan-vite-"));
-const vite=await createServer({cacheDir,server:{host:"127.0.0.1",port:0,allowedHosts:[lanHost],hmr:false}});
+const cacheDir=deployedOrigin?undefined:await mkdtemp(join(tmpdir(),"oneearth-inspector-lan-vite-"));
+const vite=cacheDir?await createServer({cacheDir,server:{host:"127.0.0.1",port:0,allowedHosts:[lanHost],hmr:false}}):undefined;
 let browser;
 const errors=[],records=new Map(),archiveReads=[],fixtureReplies=new Map();
 const modelWrites=[],publisherNavigations=[];
@@ -76,8 +80,8 @@ const doiNavigation=new Map([["https://doi.org/10.1000/dataset",[200,"已打开�
 const doiReads=[],doiPreviewChecks=[];
 let submissions=0,popups=0,external=0,materialReads=[],permitPublisher=false;
 try{
-  await vite.listen();
-  const origin=new URL(vite.resolvedUrls.local[0]).origin;
+  await vite?.listen();
+  const origin=deployedOrigin??new URL(vite.resolvedUrls.local[0]).origin;
   const port=new URL(origin).port;
   const lanOrigin="http://"+lanHost+":"+port;
   browser=engine==="webkit"?await webkit.launch({headless:true}):await chromium.launch({
@@ -153,7 +157,7 @@ try{
         if(url.pathname.startsWith("/api/source-preview")||url.pathname.includes("/haina"))materialReads.push(url.pathname);
         return json({},404);
       }
-      return route.continue();
+      return ["GET","HEAD"].includes(req.method()) ? route.continue() : route.abort();
     });
     return page;
   }
@@ -190,7 +194,7 @@ try{
     records.set(runId,{id:runId,conversationId:randomUUID(),turnId:randomUUID(),question:questions[0],
       created:time,updated:time,result});
     try{
-      for(const viewport of [{width:1420,height:640},{width:390,height:600}]){
+      for(const viewport of [{width:1420,height:640},{width:390,height:844},{width:390,height:600}]){
         const page=await open(origin,viewport);
         try{
           await page.goto(origin+"/?research="+runId);
@@ -204,6 +208,19 @@ try{
           }));
           await opener.click();
           const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据"});
+          await drawer.evaluate(node=>{
+            node.dataset.openChanges="0";
+            const observer=new MutationObserver(records=>{
+              node.dataset.openChanges=String(Number(node.dataset.openChanges)+records.length);
+            });
+            observer.observe(node,{attributes:true,attributeFilter:["open"]});
+          });
+          const keepSourceView=async()=>{
+            assert.equal(await drawer.evaluate(node=>node.matches(":modal")),true);
+            assert.equal(await drawer.getAttribute("data-open-changes"),"0","opening and closing preview keeps the same sources dialog open");
+          };
+          const filter=drawer.getByRole("searchbox",{name:"查找来源",exact:true});
+          await filter.fill(receipt.items[0].title.replace(/ 1$/u,""));
           const cards=drawer.locator(".oe-source-card");
           assert.equal(await cards.count(),13);
           const card=viewport.width>600?cards.first():cards.last();
@@ -219,13 +236,17 @@ try{
           const short=viewport.height<=640&&viewport.width<=820;
           if(short)assert.ok(scroll>0);
           await card.click();
-          await drawer.waitFor({state:"hidden"});
-          const inspector=page.getByRole("region",{name:"数据速览",exact:true});
-          const dock=page.locator(".workbench-preview");
+          await keepSourceView();
+          assert.equal(await pane.isVisible(),viewport.width>900);
+          const dock=drawer.locator(".workbench-preview");
+          const inspector=dock.getByRole("region",{name:"数据速览",exact:true});
           await inspector.waitFor();
           if(!short)await requirePointerTarget(inspector.getByRole("heading"));
           assert.equal(await dock.getByRole("region",{name:"数据速览",exact:true}).count(),1);
-          assert.ok(await page.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).isVisible());
+          assert.equal(await page.locator("#chat-question-input").evaluate(input=>{
+            input.focus();
+            return document.activeElement===input;
+          }),false,"the background Chat cannot take focus while sources are open");
           const openRecord=inspector.getByRole("button",{name:"预览原目录记录",exact:true});
           await openRecord.scrollIntoViewIfNeeded();
           await requirePointerTarget(openRecord);
@@ -239,12 +260,18 @@ try{
             await requirePointerTarget(reader.getByRole("heading"));
           }
           await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
+          await keepSourceView();
+          await inspector.waitFor();
           await inspector.getByRole("button",{name:"关闭数据速览",exact:true}).click();
           await focusReturns(page,card);
+          await keepSourceView();
+          assert.equal(await filter.inputValue(),receipt.items[0].title.replace(/ 1$/u,""));
           assert.equal(await list.evaluate(node=>node.scrollTop),scroll);
           assert.equal(await drawer.isVisible(),true);
           const reads=paperDetailReads.length;
+          await filter.fill("");
           await drawer.getByRole("button",{name:"文献依据 1",exact:true}).click();
+          await filter.fill(indexedPaper.title);
           const literature=drawer.locator(".oe-network-dataset").filter({hasText:indexedPaper.title});
           assert.equal(await literature.getAttribute("data-citation-number"),null);
           assert.equal(await literature.locator(".oe-publisher-link").count(),0);
@@ -253,8 +280,12 @@ try{
           await reader.getByRole("heading",{name:indexedPaper.title,exact:true}).waitFor();
           await reader.getByRole("row").filter({hasText:"索引记录的变量"}).getByText("Canopy height").waitFor();
           await requirePointerTarget(reader.getByRole("heading",{name:indexedPaper.title,exact:true}));
+          await keepSourceView();
           assert.equal(paperDetailReads.length,reads);
           await reader.getByRole("button",{name:"关闭预览",exact:true}).click();
+          await keepSourceView();
+          assert.equal(await filter.inputValue(),indexedPaper.title);
+          assert.equal(await drawer.getByRole("button",{name:"文献依据 1",exact:true}).getAttribute("aria-pressed"),"true");
           await literature.locator("summary").click();
           await literature.getByRole("heading",{name:"按原条目编号展开的论文"}).waitFor();
           assert.equal(paperDetailReads.length,reads+1);
@@ -278,13 +309,18 @@ try{
             assert.equal(await drawer.isVisible(),true);
           }else assert.equal(doiReads.length,previousReads);
           if(viewport.width>600){
+            await literature.getByRole("button",{name:"打开本轮文献索引："+indexedPaper.title}).click();
+            await reader.getByRole("heading",{name:indexedPaper.title,exact:true}).waitFor();
+            await page.keyboard.press("Escape");
+            await reader.waitFor({state:"detached"});
+            await keepSourceView();
             await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
-            const global=dock.getByLabel("数据速览",{exact:true});
+            const global=page.locator(".workbench-preview").getByLabel("数据速览",{exact:true});
             await page.locator("#message-"+runId+" .answer-citation").first().click();
             const firstTitle=receipt.items[0].title;
             await global.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
             await global.getByRole("button",{name:"预览原目录记录",exact:true}).click();
-            const originalReader=dock.getByLabel("原始证据预览",{exact:true});
+            const originalReader=page.locator(".workbench-preview").getByLabel("原始证据预览",{exact:true});
             await originalReader.getByRole("heading",{name:firstTitle,exact:true}).waitFor();
             await opener.click();
             await page.keyboard.press("Escape");
@@ -337,6 +373,50 @@ try{
           if(includeWebCard)await drawer.getByText(readWeb.title,{exact:true}).waitFor();
           await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
         }
+      }finally{await page.close();fixtureReplies.delete(question);}
+    }
+  }
+
+  async function checkComposerContext(){
+    for(const [width,height,hasScope] of [[1440,900,true],[390,844,true],[360,600,true],[390,844,false]]){
+      const question=hasScope?"为大兴安岭2020—2023年的研究核对资料。":"说明资料版本的记录方式。";
+      const result=fixedReply(0);
+      if(hasScope)result.researchIntent={purpose:"核对资料",task:"地表观测",region:"大兴安岭",time:"2020—2023年",months:[]};
+      fixtureReplies.set(question,result);
+      const page=await open(origin,{width,height});
+      try{
+        await page.goto(origin+"/?view=chat");
+        await page.getByRole("textbox",{name:"向 OneEarth 提问",exact:true}).fill(question);
+        await page.getByRole("button",{name:"发送消息",exact:true}).click();
+        const composer=page.locator(".chat-composer-frame");
+        const entry=composer.getByRole("button",{name:/本轮来源与依据/u}),scope=composer.getByRole("group",{name:"对话研究条件",exact:true});
+        await entry.waitFor().catch(async error=>{
+          const present=await page.locator(".chat-panel").count();
+          throw new Error(`Composer sources unavailable at ${width}×${height}, scope=${hasScope}, Chat panels=${present}`,{cause:error});
+        });
+        assert.equal(await scope.count(),Number(hasScope));
+        assert.equal(await page.getByRole("button",{name:"查看本会话操作记录",exact:true}).count(),0);
+        if(hasScope)assert.match(await scope.innerText(),/大兴安岭\s*·\s*2020—2023年/u);
+        const geometry=await composer.evaluate(node=>{
+          const rect=selector=>node.querySelector(selector)?.getBoundingClientRect().toJSON();
+          return {frame:node.getBoundingClientRect().toJSON(),bar:rect(".composer-context-bar"),input:rect(".chat-composer-input"),
+            scope:rect(".workbench-composer-scope"),entry:rect(".composer-sources")};
+        });
+        assert.ok(Math.abs(geometry.bar.bottom-geometry.input.top)<1,"the top bar and the input share an edge");
+        assert.equal(geometry.bar.left,geometry.input.left);
+        assert.equal(geometry.bar.right,geometry.input.right);
+        assert.ok(geometry.entry.right<=geometry.frame.right && geometry.frame.right-geometry.entry.right<16);
+        assert.ok(geometry.input.bottom<=height);
+        if(geometry.scope){
+          assert.ok(geometry.scope.right<geometry.entry.left);
+          assert.ok(Math.abs((geometry.scope.top+geometry.scope.bottom)-(geometry.entry.top+geometry.entry.bottom))<2);
+        }
+        const output=process.env.ONEEARTH_COMPOSER_SCREENSHOTS;
+        if(output&&engine==="chromium")await composer.screenshot({path:join(output,`composer-${width}x${height}-${hasScope?"scope":"empty"}.png`)});
+        await entry.click();
+        const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据",exact:true});
+        await drawer.getByRole("button",{name:"继续对话",exact:true}).click();
+        await focusReturns(page,entry);
       }finally{await page.close();fixtureReplies.delete(question);}
     }
   }
@@ -414,7 +494,14 @@ try{
     assert.match(await doiCard.innerText(),/目录线索|DOI 元数据/u);
     assert.equal(await doiCard.getAttribute("href"),dataCite.url);
     const verifiedRead=drawer.locator(".oe-web-source").filter({hasText:readWeb.title});
-    assert.equal(await verifiedRead.getByRole("button",{name:"查看已保存依据",exact:true}).count(),1);
+    const openWebEvidence=verifiedRead.getByRole("button",{name:"查看已保存依据",exact:true});
+    assert.equal(await openWebEvidence.count(),1);
+    await openWebEvidence.click();
+    const webPreview=drawer.getByLabel("原始证据预览",{exact:true});
+    await webPreview.getByRole("heading",{name:readWeb.title,exact:true}).waitFor();
+    await webPreview.getByRole("button",{name:"关闭预览",exact:true}).click();
+    await webPreview.waitFor({state:"detached"});
+    assert.equal(await tabs.filter({hasText:"网页来源"}).getAttribute("aria-pressed"),"true");
     const sameUrl=drawer.locator(".oe-source-card").filter({hasText:haina.title});
     assert.equal(await sameUrl.count(),trusted?0:1);
     if(!trusted){
@@ -435,7 +522,7 @@ try{
   }
 
   let cleanArchives=0;
-  if(!settingsOnly){
+  if(!settingsOnly&&!composerOnly){
     const live=await open();
     await live.goto(origin+"/?view=chat");
     for(const [index,query] of questions.entries()){
@@ -493,6 +580,7 @@ try{
     await checkEmptyWebStatuses();
     assert.deepEqual(doiPreviewChecks,[],"DOI navigation never enters the server preview path");
   }
+  if(!settingsOnly)await checkComposerContext();
   if(!catalogueOnly)for(const [address,secure] of [[lanOrigin,false],[origin,true]]){
     const settingsPage=await open(address);
     await settingsPage.addInitScript(profile=>{
@@ -549,14 +637,15 @@ try{
   assert.equal(external,0);
   console.log(JSON.stringify({browser:engine,submissions,archives:cleanArchives,externalRequestsBlocked:external,
     verified:[
-      ...(!settingsOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
+      ...(!settingsOnly&&!composerOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
         "workbench previews remain reachable on desktop and narrow screens","return restores the original list position and workspace preview","URL-less literature index and explicit current detail",
         "optional DOI resolution, including an unavailable DOI","zero web results show the original channel outcome"]:[]),
+      ...(!settingsOnly?["source entry and scope share the composer top bar on desktop and mobile"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));
 }finally{
   await browser?.close();
-  await vite.close();
-  await rm(cacheDir,{recursive:true,force:true});
+  await vite?.close();
+  if(cacheDir)await rm(cacheDir,{recursive:true,force:true});
 }

@@ -1,11 +1,12 @@
 import type {ChatLayout} from "./ChatBoundary";
 import type {EvidenceDocument} from "../domain/types";
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
+import {createPortal} from "react-dom";
 import {ListChecks} from "lucide-react";
 
 type Frame=ChatLayout["frame"];
 const FrameContext=createContext<Frame|null>(null);
-type SourceReturn={resume:()=>void;discard:()=>void};
+type SourceReturn={host:HTMLDivElement;resume:()=>void;discard:()=>void};
 const SourceReturnContext=createContext<{
   sourceReturn:SourceReturn|null;
   remember:(next:SourceReturn)=>void;
@@ -46,6 +47,11 @@ export function useSourceReturn() {
   const context=useContext(SourceReturnContext);
   if(!context)throw new Error("SourcePreviewProvider is required");
   return context;
+}
+
+export function SourcePreviewOutlet({children}:{children:ReactNode}) {
+  const {sourceReturn}=useSourceReturn();
+  return sourceReturn ? createPortal(children,sourceReturn.host) : children;
 }
 
 export function BackToSourceList() {

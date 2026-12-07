@@ -21,7 +21,7 @@ import {useHainaPublicLayer,type HainaPublicLayer} from "./components/use-haina-
 import { DatasetInspector } from "./components/DatasetInspector";
 import { DataInspector } from "./components/DataInspector";
 import { EvidenceReader } from "./components/EvidenceReader";
-import { SourcePreviewProvider } from "./components/SourcePreviewHost";
+import { SourcePreviewOutlet,SourcePreviewProvider } from "./components/SourcePreviewHost";
 
 import type { View } from "./domain/types";
 import { version } from "../package.json";
@@ -182,10 +182,10 @@ function Workspace() {
         )}
         {s.view === "earth" && ((!docked && s.inspector) || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
       </main>
-      {docked && <div className="workbench-preview" id="workbench-preview">
+      {docked && <SourcePreviewOutlet><div className="workbench-preview" id="workbench-preview">
         {inspector}
         <EvidenceReader docked/>
-      </div>}
+      </div></SourcePreviewOutlet>}
       <ChatPanel layout={chatLayout} stacked={stacked} />
       {!docked && <EvidenceReader />}
       <ChatBoundary

@@ -525,18 +525,37 @@
 }
 .app .chat-composer-input:focus-within { outline: 2px solid var(--workbench-focus); outline-offset: 1px; }
 .app .chat-panel .chat-composer-input textarea:focus-visible { outline: none; }
+.workbench-chat-actions:empty { display: none; }
+.chat-composer-frame:has(> .composer-context-bar) {
+  border-radius: calc(var(--workbench-radius) + 3px);
+  background: var(--workbench-page);
+}
+.composer-context-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+}
+.composer-context-bar > .composer-sources {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
 .workbench-composer-scope {
   display: flex;
+  grid-column: 1;
+  grid-row: 1;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   min-height: 24px;
-  padding: 3px 6px;
-  border-radius: var(--workbench-radius);
-  background: var(--workbench-page);
+  padding-inline: 2px;
   color: var(--workbench-secondary);
   font-size: 11px;
   white-space: nowrap;
 }
+.workbench-composer-scope > svg { flex: none; }
 .workbench-composer-scope :is(svg,strong) { color: var(--workbench-action); }
 .workbench-composer-scope :is(strong,span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .app .chat-composer-input > form {
@@ -707,6 +726,18 @@
 }
 .workbench-preview .evidence-body caption { color: var(--workbench-secondary); }
 .workbench-preview :is(.evidence-top,.data-inspector-heading):has(.preview-source-return) .preview-provenance { display: none; }
+.app.workbench-stacked .oe-source-dialog[data-preview-open] .oe-source-pane {
+  visibility: hidden;
+}
+.app.workbench-stacked .source-preview-outlet > .workbench-preview {
+  position: fixed;
+  inset: 8px;
+  width: auto;
+  height: auto;
+}
+.app.workbench-stacked .source-preview-outlet > .workbench-preview > :is(.data-inspector, .evidence-reader:not(.expanded)) {
+  height: 100%;
+}
 @media (max-width: 360px) {
   .preview-source-return span { display: none; }
 }
@@ -975,7 +1006,6 @@
   .workbench-stacked .workbench-chat-heading { padding-block: 3px; }
   .workbench-stacked .workbench-chat-context button { min-height: 20px; font-size: 11px; }
   .workbench-stacked .chat-panel .chat-restore-layout { display: none; }
-  .workbench-stacked .chat-composer-input:has(.citation-attachment) .workbench-composer-scope { display: none; }
   .app.workbench-stacked .chat-composer-input { padding: 2px 5px; }
   .app.workbench-stacked .chat-composer-input > form { padding: 2px 0 0; }
   .app.workbench-stacked .earth-view .earth-side-controls { grid-template-columns: repeat(6,auto); }
@@ -996,14 +1026,15 @@
   }
   .workbench-stacked .chat-tools .session-history-toggle { font-size: 0; }
   .workbench-stacked .composer-references { max-height: min(65px, 12dvh); padding: 2px 6px; }
-  .workbench-stacked :is(.composer-sources-row, .research-range-row) { margin: 0; padding-block: 1px; }
+  .workbench-stacked .composer-context-bar { padding-block: 1px; }
+  .workbench-stacked .research-range-row { margin: 0; padding-block: 1px; }
   .workbench-stacked .research-range-row { flex-wrap: nowrap; white-space: nowrap; }
   .workbench-stacked .research-range-row > span {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .workbench-stacked .workbench-chat-actions :is(.composer-sources,.activity-link) {
+  .workbench-stacked .workbench-chat-actions .activity-link {
     padding: 2px 4px;
     margin: 0;
     font-size: 10px;

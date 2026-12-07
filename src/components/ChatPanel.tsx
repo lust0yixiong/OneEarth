@@ -32,6 +32,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpRight,
+  CalendarDays,
   MapPin,
 
   ChevronDown,
@@ -269,12 +270,13 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
   const latestAnswer=latest?.role==="assistant"&&!latest.failed?latest:chatMessages.slice().reverse().find(message=>message.role==="assistant"&&!message.failed);
   const conversationIntent=latestAnswer?.researchIntent ?? latestAnswer?.candidates?.researchRecord?.intent;
   const conversationRegion=s.researchRange?scopeLabel(s.researchRange.scope):
-    conversationIntent?.region || latestAnswer?.researchRegion?.label;
+    conversationIntent?.region?.trim() || latestAnswer?.researchRegion?.label;
   const period=s.filters.period;
-  const conversationPeriod=conversationIntent?.time || (period?.length?period.join("—"):undefined);
+  const conversationPeriod=conversationIntent?.time?.trim() || (period?.length?period.join("—"):undefined);
   const latestReady=latest?.role==="assistant" && !latest.failed && !latest.clarification && !latest.questionCheck
     && (historyIds.has(latest.id) || readyAnswers.has(latest.id));
   const latestSources=useMemo(()=>latestReady?answerSourceRows(latest!,sourcesFor(latest!).refs):[],[latest,latestReady,revision]);
+  const hasComposerSources=latestReady && (latestSources.length>0 || answerWebChannelReceipts(latest).length>0);
   const [composerSources,setComposerSources]=useState<Message|null>(null);
   const [sourcesOpenKey,setSourcesOpenKey]=useState(0);
   useEffect(()=>setComposerSources(null),[s.sessionId]);
@@ -846,14 +848,8 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
             return true;
           }} close={()=>closeClarification()}/>}
         <div className="workbench-chat-actions">
-        {latestReady && (latestSources.length>0 || answerWebChannelReceipts(latest).length>0) && <div className="composer-sources-row">
-          <button type="button" className="composer-sources" title={questions.get(latest!.id)?.text}
-            aria-haspopup="dialog" onClick={()=>{setComposerSources(latest!);setSourcesOpenKey(key=>key+1);}}>
-            <span className="composer-sources-icon" aria-hidden="true"><ListChecks size={14}/><Clock3 className="composer-sources-recent" size={8}/></span>本轮来源与依据 · <span>{latestSources.length}</span><ChevronRight size={13} aria-hidden="true"/>
-          </button>
-        </div>}
         <WorkspaceActionHistoryPanel conversationId={s.sessionId}/>
-        <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId}
+        <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId} inlineOnly
           runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
           activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}
           onPresent={(runId,batchId,accessRunId)=>void presentCatalogue(runId,batchId,accessRunId)}
@@ -865,13 +861,24 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
             input.current?.focus({preventScroll:true});
           }}/>
         </div>
-        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
-        {(conversationRegion || conversationPeriod)&&<div className="workbench-composer-scope" aria-label="对话研究条件">
-          <MapPin size={14} aria-hidden="true"/>
-          {conversationRegion&&<strong title={conversationRegion}>{conversationRegion}</strong>}
-          {conversationRegion&&conversationPeriod&&<span aria-hidden="true">·</span>}
-          {conversationPeriod&&<span title={conversationPeriod}>{conversationPeriod}</span>}
+        <div className="chat-composer-frame">
+        {(conversationRegion || conversationPeriod || hasComposerSources) && <div className="composer-context-bar">
+          {(conversationRegion || conversationPeriod) && <div className="workbench-composer-scope" role="group" aria-label="对话研究条件">
+            {conversationRegion ? <MapPin size={14} aria-hidden="true"/> : <CalendarDays size={14} aria-hidden="true"/>}
+            {conversationRegion&&<strong title={conversationRegion}>{conversationRegion}</strong>}
+            {conversationRegion&&conversationPeriod&&<span aria-hidden="true">·</span>}
+            {conversationPeriod&&<span title={conversationPeriod}>{conversationPeriod}</span>}
+          </div>}
+          {hasComposerSources && <button type="button" className="composer-sources" title={questions.get(latest.id)?.text}
+            aria-haspopup="dialog" onClick={event=>{
+              event.currentTarget.focus({preventScroll:true});
+              setComposerSources(latest);
+              setSourcesOpenKey(key=>key+1);
+            }}>
+            <span className="composer-sources-icon" aria-hidden="true"><ListChecks size={14}/><Clock3 className="composer-sources-recent" size={8}/></span>本轮来源与依据 · <span>{latestSources.length}</span><ChevronRight size={13} aria-hidden="true"/>
+          </button>}
         </div>}
+        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
         {(s.citation || !!s.draftScope?.length || discoveryReference || runReference) && <div className="composer-references">
         {runReference&&<div className="citation-attachment">
           <Quote size={13} aria-hidden="true"/><span title={runReference.query}>本轮资料 · {runReference.query}</span>
@@ -940,6 +947,7 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
             </button>
           </div>
         </form>
+        </div>
         </div>
       </div>
       {composerSources && <SourceDrawer key={sourcesOpenKey} rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
