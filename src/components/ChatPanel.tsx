@@ -41,7 +41,7 @@ import {
   Clock3,
   Maximize2,
   Minimize2,
-  PanelLeft,
+  Files,
   Check,
   ExternalLink,
   Plus,
@@ -703,11 +703,13 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
       </button>
       <ChatResizeHandles layout={layout} /></>}
       <header className="workbench-chat-heading">
-        <button type="button" className="chat-preview-toggle" aria-label="资料预览"
-          title={previewOpen?"隐藏预览区":"显示预览区"} aria-pressed={previewOpen}
-          aria-controls={previewOpen?"workbench-preview":undefined} onClick={onTogglePreview}>
-          <PanelLeft size={17} aria-hidden="true"/>
-        </button>
+        <div className="icon-actions">
+          <button type="button" aria-label="资料预览"
+            title={previewOpen?"隐藏预览区":"显示预览区"} aria-pressed={previewOpen}
+            aria-controls={previewOpen?"workbench-preview":undefined} onClick={onTogglePreview}>
+            <Files size={17} aria-hidden="true"/>
+          </button>
+        </div>
         <div className="chat-tools" role="toolbar" aria-label="对话操作">
         <div className="icon-actions">
           <button ref={historyButton} className="session-history-toggle" aria-expanded={historyOpen}

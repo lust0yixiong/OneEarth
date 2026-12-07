@@ -38,7 +38,7 @@
   font-weight: 650;
 }
 
-.app :is(.app-nav, .chat-tools, .earth-side-controls) button:hover {
+.app :is(.app-nav, .workbench-chat-heading, .earth-side-controls) button:hover {
   background: var(--workbench-selection);
 }
 
@@ -485,33 +485,21 @@
   padding: 6px var(--chat-inset);
   border-bottom: 1px solid var(--workbench-divider);
 }
-.workbench-chat-heading .chat-preview-toggle {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--workbench-tool-size);
-  height: var(--workbench-tool-size);
-  padding: 0;
-  border: 1px solid var(--workbench-divider);
-  border-radius: var(--workbench-radius);
-  color: var(--workbench-secondary);
-}
-.workbench-chat-heading .chat-preview-toggle:is(:hover,[aria-pressed="true"]),
-.app .chat-tools .icon-actions .chat-maximize-toggle[aria-pressed="true"] {
-  background: var(--workbench-selection);
-  color: var(--workbench-action);
-}
 .app.chat-maximized .main-workspace { visibility: hidden; }
 .app .workbench-latest { display: none; }
 .app .chat-panel .chat-move-handle { top: 0; left: calc(50% - 17px); right: auto; width: 34px; height: 12px; }
 .app .workbench-chat-heading .chat-tools { position: static; padding: 0; border: 0; }
-.app .chat-tools .icon-actions { flex: none; gap: 3px; }
-.app .chat-tools .icon-actions > button {
+.app .workbench-chat-heading .icon-actions { flex: none; gap: 3px; }
+.app .workbench-chat-heading .icon-actions > button {
   align-items: center;
+  justify-content: center;
   width: var(--workbench-tool-size);
   height: var(--workbench-tool-size);
   color: var(--workbench-secondary);
+}
+.app .workbench-chat-heading .icon-actions > button[aria-pressed="true"] {
+  background: var(--workbench-selection);
+  color: var(--workbench-action);
 }
 .app .chat-panel .chat-scroll { margin-top: 0; padding: 9px var(--chat-inset) 6px; }
 .app .chat-panel .session-history { top: calc(var(--chat-heading-height) + 2px); }
@@ -524,7 +512,6 @@
 .app .chat-panel .answer-prose > .oe-answer-block:first-child > h3 { font-size: 16px; line-height: 1.4; }
 .app .chat-panel .answer-prose .answer-citation { font-size: inherit; }
 .app .chat-compose { padding-inline: var(--chat-inset); }
-.app .chat-tools .icon-actions > button { min-height: 32px; min-width: 32px; justify-content: center; }
 .app .chat-compose .compose-bottom > button { width: 36px; height: 36px; background: var(--workbench-action); }
 .workbench-preview :is(.cite-button, .overview-body > button) { min-height: 36px; }
 .app .chat-compose .chat-composer-input {
@@ -991,7 +978,6 @@
 @media (max-width: 820px) {
   :root { --workbench-action-size: 44px; --workbench-tool-size: 36px; }
   .app .chat-panel .answer-prose > .oe-answer-block:first-child > h3 { font-size: 15px; }
-  .app .chat-tools .icon-actions > button { min-height: 36px; min-width: 36px; }
   .app .chat-compose .compose-bottom > button { width: 44px; height: 44px; }
 }
 @media (max-width: 820px) and (max-height: 640px) {
