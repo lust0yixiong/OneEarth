@@ -3443,7 +3443,9 @@ function useWorkspaceValue(initialState: State) {
           entry.progress.taskLifecycle,{runtimePhase:{phase:"failed"}});
         if(clarificationAttempt && keepDelivery)rememberClarificationDelivery(delivery.id,delivery);
         const mayRetry=!rangeSubmissionError && (!clarificationAttempt || keepDelivery) && (!discoveryInput || keepDelivery);
-        const message=workspaceSubmissionError ? error.message : discoveryInput && !keepDelivery
+        const showSubmissionError=error instanceof ChatResponseError &&
+          (error.code==="submission_rejected" || error.code==="MODEL_SETTINGS_SECURE_ACCESS" || error.code==="local_storage_unavailable");
+        const message=workspaceSubmissionError || showSubmissionError ? error.message : discoveryInput && !keepDelivery
           ? error instanceof ChatResponseError && (error.code?.startsWith("DISCOVERY_") || error.code==="RUN_ID_CONFLICT")
             ? error.message : "这次资料请求没有完成。可以核对资料和研究状态后再提交。"
           : clarificationAttempt

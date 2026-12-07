@@ -45,7 +45,7 @@ export async function submitModelProfile(action:"test"|"save",profile:ModelProfi
  if(!owner)throw Error("当前浏览器无法保存模型服务授权。");
  const response=await fetch("/api/runtime/model-profiles/"+action,{
   method:"POST",headers:{"content-type":"application/json",[modelProfileAccessHeader]:owner},
-  body:JSON.stringify({profile,executor}),mode:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
+  body:JSON.stringify({profile,executor}),mode:"same-origin",referrerPolicy:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
  });
  const result=await response.json().catch(()=>undefined);
  if(!response.ok)throw Error(result?.error??"无法配置模型服务。");

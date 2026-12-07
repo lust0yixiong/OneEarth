@@ -64,7 +64,7 @@ type ChatProgress = {
   onLifecycle: (lifecycle: TaskLifecycle) => void;
 };
 
-const refusedStatuses = new Set([400, 401, 403, 404, 413, 415, 422, 429]);
+const refusedStatuses = new Set([400, 401, 403, 404, 406, 413, 415, 422, 429]);
 const taskStates = new Set(["queued", "running", "complete", "failed", "cancelled"]);
 const sourceRefusals:Readonly<Record<string,string>>={
   EXECUTOR_OBSERVATION_REATTACH_REQUIRED:"当前浏览器不能核验原观测读据的读取权限。原档仍可查看。请重新附加原观测文件和版本后提问。",
@@ -134,7 +134,7 @@ export async function submitNativeChat<T extends object>(
             if(!workspacePageToken)throw new ChatResponseError("原资料集合缺少原页面身份，尚未执行。","workspace_collection_page_missing");
             const response=await fetch(workspaceCollectionSnapshotPath(threadId,runId),{
               method:"POST",headers:{"Content-Type":"application/json",[workspaceDiscoveryAccessHeader]:accessKey,[workspacePageHeader]:workspacePageToken},
-              body:JSON.stringify({turnId,snapshot:largeCollection}),mode:"same-origin",redirect:"error",cache:"no-store",
+              body:JSON.stringify({turnId,snapshot:largeCollection}),mode:"same-origin",referrerPolicy:"same-origin",redirect:"error",cache:"no-store",
               signal:AbortSignal.any([abortController.signal,AbortSignal.timeout(10000)]),
             });
             const bound=response.ok&&await response.json().catch(()=>undefined);
@@ -144,7 +144,8 @@ export async function submitNativeChat<T extends object>(
         }
         catch(error){if(error instanceof ChatResponseError)sourceRefusal=error;throw error;}
       }
-      const response = await fetch(target, {...options,body, headers, mode: "same-origin", redirect: "error", cache: "no-store"});
+      // WebKit uses the referrer policy to determine Origin for same-origin POSTs.
+      const response = await fetch(target, {...options,body, headers, mode: "same-origin", referrerPolicy:"same-origin", redirect: "error", cache: "no-store"});
       httpStatus = response.status;
       if(httpStatus===409 || httpStatus===503 || httpStatus===422 || httpStatus===404){
         const detail=await response.clone().json().catch(()=>undefined);
@@ -316,8 +317,12 @@ export async function submitNativeChat<T extends object>(
   if (researchConflict) throw researchConflict;
   if (sourceRefusal) throw sourceRefusal;
   if (resume && httpStatus===409) return {conflict:true,locationId:conflictLocation};
-  if (httpStatus !== undefined && refusedStatuses.has(httpStatus))
-    throw new ChatResponseError("运行时未受理本轮请求。", "submission_rejected");
+  if (httpStatus !== undefined && refusedStatuses.has(httpStatus)) {
+    const message = httpStatus === 403
+      ? "工作台入口拒绝了本轮请求（HTTP 403）。"
+      : `运行时未受理本轮请求（HTTP ${httpStatus}）。`;
+    throw new ChatResponseError(message, "submission_rejected");
+  }
 }
 
 function waitForTaskRead(delay: number, signal: AbortSignal) {
