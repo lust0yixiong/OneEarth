@@ -30,17 +30,18 @@ import {
 import { useWorkspace } from "../domain/store";
 import type { EvidenceDocument } from "../domain/types";
 import { citeMaterial, materialUrl, tablePageSize } from "../domain/evidence-citation";
-export function EvidenceReader({docked=false}:{docked?:boolean}={}) {
+export function EvidenceReader({docked=false,visible=true}:{docked?:boolean;visible?:boolean}={}) {
   const { state } = useWorkspace();
   return state.evidence ? (
     <Reader
       key={state.evidence.id + state.evidence.scope}
       doc={state.evidence}
       docked={docked}
+      visible={visible}
     />
   ) : null;
 }
-function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolean }) {
+function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docked:boolean;visible:boolean }) {
   const doc=useMemo(()=>{
     const display=literatureDisplay(storedDoc);
     return {...display,tabs:display.tabs.map((tab,i)=>storedDoc.tabs[i].savedWebExcerpt?storedDoc.tabs[i]:tab)};
@@ -60,8 +61,8 @@ function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolea
   const [fieldQuery,setFieldQuery]=useState("");
   const contentId=useId();
   const summarized=!expanded&&(short?!details:summaryOnly);
-  useLayoutEffect(()=>registerWorkspacePanel("evidence",{evidence:expanded?"expanded":"docked"}),
-    [expanded,registerWorkspacePanel]);
+  useLayoutEffect(()=>visible?registerWorkspacePanel("evidence",{evidence:expanded?"expanded":"docked"}):undefined,
+    [expanded,registerWorkspacePanel,visible]);
   const [pdfZoom, setPdfZoom] = useState(1);
   const [imageError, setImageError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -98,6 +99,7 @@ function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolea
     else patch({evidence:null});
   }
   useEffect(() => {
+    if(!visible)return;
     const handler = (e: KeyboardEvent) => {
       const modal=document.activeElement?.closest("dialog:modal");
       if(modal&&!modal.contains(host.current))return;
@@ -124,7 +126,7 @@ function Reader({ doc: storedDoc,docked }: { doc: EvidenceDocument;docked:boolea
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [details, docked, expanded, patch, short, s.inspector, sourceReturn]);
+  }, [details, docked, expanded, patch, short, s.inspector, sourceReturn, visible]);
   function cite(field?:typeof matchingFields[number]) {
     const citationPart=field?{...part,rows:[field.row],rowNumbers:[part.rowNumbers?.[field.index]??field.index+1]}:
       remoteSource && sourceQuote?{...part,kind:"text" as const,label:sourceQuote.label,body:sourceQuote.body,quote:sourceQuote.body,url:sourceQuote.url,sourcePage:sourceQuote.page}:part;

@@ -461,7 +461,7 @@ function HainaLayerDetails({haina,selection}:{haina:HainaPublicLayer;selection:P
   </>;
 }
 
-export function DatasetInspector({haina,docked=false}:{haina:HainaPublicLayer;docked?:boolean}) {
+export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaPublicLayer;docked?:boolean;visible?:boolean}) {
   const { state: s, patch, inspectCandidates, registerWorkspacePanel } = useWorkspace();
   const {sourceReturn}=useSourceReturn();
   const closeInspector=useCallback(()=>{
@@ -495,7 +495,7 @@ export function DatasetInspector({haina,docked=false}:{haina:HainaPublicLayer;do
     };
   },[catalogue,short]);
   useEffect(()=>{
-    if(!catalogue||s.evidence)return;
+    if(!visible||!catalogue||s.evidence)return;
     const closeOnEscape=(event:KeyboardEvent)=>{
       if(event.key!=="Escape"||event.defaultPrevented)return;
       const activeDialog=document.querySelector("dialog[open]");
@@ -506,7 +506,7 @@ export function DatasetInspector({haina,docked=false}:{haina:HainaPublicLayer;do
     };
     document.addEventListener("keydown",closeOnEscape);
     return ()=>document.removeEventListener("keydown",closeOnEscape);
-  },[catalogue,closeInspector,details,short,s.evidence]);
+  },[catalogue,closeInspector,details,short,s.evidence,visible]);
   useCatalogRevision();
   const assetId=item && "assetId" in item?item.assetId:undefined;
   const summary=!!assetId && !!paperRecords.get(assetId)?.catalogSummary;
@@ -522,8 +522,8 @@ export function DatasetInspector({haina,docked=false}:{haina:HainaPublicLayer;do
   },[assetId,summary,readAttempt]);
   useEffect(()=>setCollapsed(false),[item]);
   const compact = collapsed || !!s.evidence;
-  useLayoutEffect(()=>item?registerWorkspacePanel("inspector",{inspector:compact?"collapsed":"expanded"}):undefined,
-    [item,compact,registerWorkspacePanel]);
+  useLayoutEffect(()=>visible&&item?registerWorkspacePanel("inspector",{inspector:compact?"collapsed":"expanded"}):undefined,
+    [item,compact,registerWorkspacePanel,visible]);
   if (!item) return null;
   const asset = "assetId" in item ? assetById.get(item.assetId) : undefined;
   const batch = "batch" in item ? item.batch : null;

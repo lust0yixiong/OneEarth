@@ -28,7 +28,7 @@ function readFrame(): Frame | null {
   }
 }
 
-export function useChatLayout(open: boolean) {
+export function useChatLayout(open: boolean, maximized = false, previewOpen = false) {
   const [viewport, setViewport] = useState({
     width: innerWidth,
     height: innerHeight,
@@ -107,7 +107,13 @@ export function useChatLayout(open: boolean) {
     width: defaultWidth,
     height: maxHeight,
   });
-  const frame = fit(custom ?? defaultFrame);
+  const floatingFrame = fit(custom ?? defaultFrame);
+  const expandedPreviewWidth = maximized && previewOpen && !overlay
+    ? Math.min(420, Math.round(maxWidth * .34)) : 0;
+  const expandedInset = expandedPreviewWidth ? expandedPreviewWidth + 10 : 0;
+  const frame = maximized
+    ? {x: bounds.left + expandedInset, y: bounds.top, width: maxWidth - expandedInset, height: maxHeight}
+    : floatingFrame;
   // Freely positioned Chat floats over the map. Only a panel parked at the right
   // edge reserves space for map controls and the globe's visual center.
   const docked = bounds.right - frame.x - frame.width <= 12;
@@ -224,6 +230,7 @@ export function useChatLayout(open: boolean) {
   return {
     style,
     frame,
+    expandedPreviewWidth,
     overlay,
     width: frame.width + 12,
     mapInset: reserved ? reserved + 24 : 0,

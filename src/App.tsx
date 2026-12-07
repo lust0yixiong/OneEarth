@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense, type CSSProperties } from "react";
+import { useState, useEffect, useCallback, lazy, Suspense, type CSSProperties } from "react";
 import { SettingsPage } from "./components/SettingsPage";
 import { useDataAccessNavigation } from "./components/use-data-access-navigation";
 import { ArrowLeft, Globe, Rows3, BookOpen, Settings, X, Info } from "lucide-react";
@@ -53,11 +53,25 @@ function Workspace() {
     resize.observe(mapToolsHost);
     return () => { resize.disconnect(); app?.style.removeProperty("--map-tools-height"); };
   }, [mapToolsHost]);
-  const chatLayout = useChatLayout(s.chatOpen);
-  const docked = s.chatOpen && Boolean(s.inspector || s.evidence);
-  const stacked = s.chatOpen && ((chatLayout.overlay && s.view==="earth") || (docked && chatLayout.frame.x < 380));
+  const [previewOverride, setPreviewOverride] = useState<{
+    sessionId:typeof s.sessionId; inspector:typeof s.inspector; evidence:typeof s.evidence; visible:boolean;
+  }>();
+  const [maximizeChat, setMaximizeChat] = useState(false);
+  const chatMaximized = s.chatOpen && maximizeChat;
+  useEffect(()=>{
+    if (!s.chatOpen) setMaximizeChat(false);
+  },[s.chatOpen]);
+  const hasPreviewContent = Boolean(s.inspector || s.evidence);
+  const previewOpen = previewOverride?.sessionId===s.sessionId &&
+    previewOverride.inspector===s.inspector && previewOverride.evidence===s.evidence
+    ? previewOverride.visible : hasPreviewContent;
+  const openSourcePreview=useCallback(()=>setPreviewOverride(undefined),[]);
+  const docked = s.chatOpen && previewOpen;
+  const chatLayout = useChatLayout(s.chatOpen,chatMaximized,docked);
+  const stacked = s.chatOpen && ((chatLayout.overlay && (s.view==="earth" || chatMaximized)) ||
+    (!chatMaximized && docked && chatLayout.frame.x < 380));
   const {x,y,height}=chatLayout.frame;
-  const previewWidth=Math.min(400,Math.round((x-64)*.52));
+  const previewWidth=chatLayout.expandedPreviewWidth || Math.min(400,Math.round((x-64)*.52));
   const previewLeft=x-previewWidth-10;
   const workspaceStyle=docked&&!stacked ? {
     ...chatLayout.style,
@@ -66,7 +80,7 @@ function Workspace() {
     "--preview-width": previewWidth+"px",
     "--preview-height": height+"px",
   } as CSSProperties : chatLayout.style;
-  const inspector=s.inspector && <DatasetInspector haina={haina} docked={docked}
+  const inspector=s.inspector && <DatasetInspector haina={haina} docked={s.chatOpen} visible={!s.chatOpen||docked}
     key={"assetId" in s.inspector ? s.inspector.assetId :
       "catalogueRecord" in s.inspector ? s.inspector.catalogueRecord.id :
       "batch" in s.inspector ? s.inspector.batch.title : "comparison"}/>;
@@ -93,17 +107,19 @@ function Workspace() {
       </section>}
     </main>
   );
-  return (<SourcePreviewProvider frame={s.chatOpen?chatLayout.frame:null} hasPreview={docked}>
+  return (<SourcePreviewProvider frame={s.chatOpen?chatLayout.frame:null} hasPreview={docked&&hasPreviewContent}
+    onOpenPreview={openSourcePreview}>
     {settings && <SettingsPage onBack={closeSettings} resetLayout={chatLayout.reset}/>}
     <div inert={settings} aria-hidden={settings || undefined}
       className={[
         "app",
         !s.chatOpen && "chat-collapsed",
+        chatMaximized && "chat-maximized",
         chatLayout.resizing && "chat-resizing",
         chatLayout.moving && "chat-moving",
         docked && "workbench-docked",
         stacked && "workbench-stacked",
-        !docked && s.evidence && (s.inspector || s.dataView) && "preview-with-data",
+        !s.chatOpen && s.evidence && (s.inspector || s.dataView) && "preview-with-data",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -177,23 +193,29 @@ function Workspace() {
             )}
           </Suspense>
         </div>
-        {s.inspector ? !docked && inspector : (
+        {s.inspector ? !s.chatOpen && inspector : (
           s.view === "earth" && <DataInspector />
         )}
-        {s.view === "earth" && ((!docked && s.inspector) || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
+        {s.view === "earth" && ((!s.chatOpen && s.inspector) || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
       </main>
-      {docked && <SourcePreviewOutlet><div className="workbench-preview" id="workbench-preview">
+      {s.chatOpen && (docked || hasPreviewContent) && <SourcePreviewOutlet><div className="workbench-preview" id="workbench-preview" hidden={!docked}>
         {inspector}
-        <EvidenceReader docked/>
+        <EvidenceReader docked visible={docked}/>
+        {!hasPreviewContent && <section className="workbench-preview-empty" aria-label="资料预览">
+          <h2>资料预览</h2>
+          <p>从回答或「来源与依据」打开资料。</p>
+        </section>}
       </div></SourcePreviewOutlet>}
-      <ChatPanel layout={chatLayout} stacked={stacked} />
-      {!docked && <EvidenceReader />}
-      <ChatBoundary
+      <ChatPanel layout={chatLayout} stacked={stacked} previewOpen={docked}
+        onTogglePreview={()=>setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:!previewOpen})}
+        maximized={chatMaximized} onToggleMaximized={()=>setMaximizeChat(value=>!value)}/>
+      {!s.chatOpen && <EvidenceReader />}
+      {!chatMaximized && <ChatBoundary
         open={s.chatOpen}
         showToggle={s.view!=="earth"}
         onToggle={() => patch({ chatOpen: !s.chatOpen })}
         layout={chatLayout}
-      />
+      />}
       {s.error && (
         <div className="error-notice" role="alert">
           <Info size={16} />

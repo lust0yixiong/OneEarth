@@ -13,15 +13,18 @@ const SourceReturnContext=createContext<{
   forget:(owner:SourceReturn)=>void;
 }|null>(null);
 
-export function SourcePreviewProvider({children,frame,hasPreview}:{children:ReactNode;frame:Frame|null;hasPreview:boolean}) {
+export function SourcePreviewProvider({children,frame,hasPreview,onOpenPreview}:{
+  children:ReactNode;frame:Frame|null;hasPreview:boolean;onOpenPreview:()=>void;
+}) {
   const active=useRef<SourceReturn|null>(null);
   const [sourceReturn,setSourceReturn]=useState<SourceReturn|null>(null);
   const remember=useCallback((next:SourceReturn)=>{
+    onOpenPreview();
     const previous=active.current;
     active.current=next;
     setSourceReturn(next);
     if(previous!==next)previous?.discard();
-  },[]);
+  },[onOpenPreview]);
   const forget=useCallback((owner:SourceReturn)=>{
     if(active.current!==owner)return;
     active.current=null;

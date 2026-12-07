@@ -39,7 +39,9 @@ import {
   ChevronRight,
   ListChecks,
   Clock3,
-  Link2,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
   Check,
   ExternalLink,
   Plus,
@@ -227,7 +229,10 @@ function ChatTaskStatus({lifecycle,remoteOnly=false,delivery}:{lifecycle?:TaskLi
   </div>;
 }
 
-export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boolean }) {
+export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,onToggleMaximized}:{
+  layout:ChatLayout;stacked:boolean;previewOpen:boolean;onTogglePreview:()=>void;
+  maximized:boolean;onToggleMaximized:()=>void;
+}) {
   const home=useChatHome();
   const {
     state: s,
@@ -679,8 +684,14 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
       className="chat-panel"
       aria-label="数据探索对话"
       style={stacked?undefined:layout.panelStyle}
+      onKeyDown={event=>{
+        if(!maximized||event.key!=="Escape"||event.defaultPrevented||historyOpen||
+          (event.target instanceof Element&&event.target.closest("dialog[open]")))return;
+        event.preventDefault();
+        onToggleMaximized();
+      }}
     >
-      <button
+      {!maximized&&<><button
         className="chat-move-handle"
         aria-label="移动 Chat 窗口"
         title="拖动移动 Chat，双击恢复默认布局"
@@ -690,32 +701,27 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
       >
         <GripHorizontal size={18} />
       </button>
-      <ChatResizeHandles layout={layout} />
+      <ChatResizeHandles layout={layout} /></>}
       <header className="workbench-chat-heading">
-        <div className="workbench-chat-context">
-          <button className="session-context" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(!historyOpen)}
-            title={conversationRegion || "当前会话"}>
-            <span>{conversationRegion || "当前会话"}</span><ChevronDown size={13} aria-hidden="true"/>
-          </button>
-          {(s.inspector || s.evidence) && <button className="chat-preview-link" aria-controls="workbench-preview"
-            onClick={()=>document.querySelector<HTMLElement>("#workbench-preview > :not([hidden]) button")?.focus({preventScroll:true})}>
-            <Link2 size={13} aria-hidden="true"/>{s.evidence?"预览中":"速览中"}
-          </button>}
-        </div>
+        <button type="button" className="chat-preview-toggle" aria-label="资料预览"
+          title={previewOpen?"隐藏预览区":"显示预览区"} aria-pressed={previewOpen}
+          aria-controls={previewOpen?"workbench-preview":undefined} onClick={onTogglePreview}>
+          <PanelLeft size={17} aria-hidden="true"/>
+        </button>
         <div className="chat-tools" role="toolbar" aria-label="对话操作">
         <div className="icon-actions">
           <button ref={historyButton} className="session-history-toggle" aria-expanded={historyOpen}
             onClick={() => setHistoryOpen(!historyOpen)} aria-label="历史会话" title="历史会话">
             <History size={17} />
           </button>
-          <button
+          {!maximized&&<button
             className="chat-restore-layout"
             aria-label="恢复 Chat 默认布局"
             title="恢复 Chat 默认位置和大小"
             onClick={layout.reset}
           >
             <SlidersHorizontal size={17} />
-          </button>
+          </button>}
           <button
             title="开始新对话"
             aria-label="开始新对话"
@@ -725,6 +731,11 @@ export function ChatPanel({ layout,stacked }: { layout: ChatLayout;stacked:boole
           </button>
           {!following && <button className="workbench-latest" type="button" title="回到最新位置" aria-label="回到最新位置"
             onClick={returnToLatest}><ArrowDown size={16} aria-hidden="true"/></button>}
+          <button type="button" className="chat-maximize-toggle" aria-pressed={maximized}
+            aria-label={maximized?"退出 Chat 全屏":"全屏 Chat"} title={maximized?"退出 Chat 全屏":"全屏 Chat"}
+            onClick={onToggleMaximized}>
+            {maximized ? <Minimize2 size={17} aria-hidden="true"/> : <Maximize2 size={17} aria-hidden="true"/>}
+          </button>
         </div>
         </div>
       </header>
