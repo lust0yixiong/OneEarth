@@ -193,22 +193,25 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const canvas = useRef<HTMLCanvasElement>(null),
     globeRoot=useRef<HTMLElement>(null),
     controls = useRef<HTMLDivElement>(null),
-    mapFooter = useRef<HTMLDivElement>(null),
     cesiumHost = useRef<HTMLDivElement>(null),
     renderer = useRef<(ReturnType<typeof createRenderer> & {retryViirs?:()=>void;requestRasterFrame?:(observe:(targets:PublishedRasterTarget[])=>void)=>void}) | null>(null),
     cesiumFlight = useRef<ReturnType<typeof createCesiumRenderer>["flyTo"] | null>(null);
   useLayoutEffect(()=>{
-    const root=globeRoot.current,footer=mapFooter.current;
-    if(!root||!footer||toolsHost||s.visualization)return;
-    const update=()=>root.style.setProperty("--map-footer-height",footer.getBoundingClientRect().height+"px");
+    const root=globeRoot.current,toolbar=controls.current;
+    if(!root||!toolbar)return;
+    const update=()=>{
+      root.style.setProperty("--map-toolbar-height",toolbar.offsetHeight+"px");
+      root.style.setProperty("--map-toolbar-width",toolbar.offsetWidth+"px");
+    };
     const observer=new ResizeObserver(update);
-    observer.observe(footer,{box:"border-box"});
+    observer.observe(toolbar,{box:"border-box"});
     update();
     return ()=>{
       observer.disconnect();
-      root.style.removeProperty("--map-footer-height");
+      root.style.removeProperty("--map-toolbar-height");
+      root.style.removeProperty("--map-toolbar-width");
     };
-  },[toolsHost,s.visualization]);
+  },[]);
   const publicLayer=s.publicLayer;
   const basicCesiumScene = !s.caseId && s.overview !== "simulation" && !visibleLayers.length &&
     !s.publicLayer && !s.fieldLayer && !s.dataView && !s.visualization &&
@@ -1058,7 +1061,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     setGridList(batch);
   };
   const footer = <div className={toolsHost && (catalogMode||forestMode||c40Mode||publicLayer) ? "catalog-distribution" : undefined}>
-      <div className="map-footer" ref={mapFooter}>
+      <div className="map-footer">
         {forestLayer && forest.manifest ? <ForestTimeline manifest={forest.manifest} date={forest.date} playing={animate}
           choose={chooseForestDate}
           toggle={()=>setAnimate(!animate)}/> : forestLayer ? <div className="field-controls">
@@ -1320,7 +1323,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           <WindLegend theme={windTheme} />
         </>
       )}
-      <div ref={locationBar} className="earth-location" aria-label="当前视野位置" style={{maxWidth:`calc(100% - ${rightInset}px - 52px)`}}>
+      <div ref={locationBar} className="earth-location" aria-label="当前视野位置"
+        style={{maxWidth:`calc(100% - ${rightInset}px - var(--map-toolbar-width, 40px) - var(--map-location-gap, 60px))`}}>
         <div className="geographic-context">
           <MapPin size={13} />
           <span className="location-path" title={orientation.label}>视野中心 · {orientation.label}</span>

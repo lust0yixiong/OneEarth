@@ -438,8 +438,12 @@
   justify-content: center;
   align-items: center;
 }
-.app.workbench-docked:not(.workbench-stacked) :is(.earth-side-controls, .map-footer, .basemap-menu) {
+.app.workbench-docked:not(.workbench-stacked) :is(.earth-side-controls, .map-footer) {
   right: calc(100vw - var(--preview-left) + 10px);
+}
+.app.workbench-docked:not(.workbench-stacked) .globe-layer-menu {
+  right: calc(100vw - var(--preview-left) + var(--map-toolbar-width, 40px) + 18px);
+  width: min(310px, calc(var(--preview-left) - var(--map-toolbar-width, 40px) - 78px));
 }
 .app .chat-panel {
   --chat-inset: clamp(16px,4.5cqi,26px);
@@ -840,18 +844,28 @@
 .app.workbench-stacked .globe-timeline:not(.forest-timeline) .time-toggle b,
 .app.workbench-stacked .globe-timeline .ask-time span { display: none; }
 .app .earth-view .time-track span { background: var(--workbench-action); }
-.workbench-stacked .earth-view { --map-footer-offset: 4px; }
+.workbench-stacked .earth-view {
+  --map-footer-offset: 4px;
+  --map-toolbar-top: 6px;
+  --map-location-gap: 24px;
+}
 .workbench-stacked .earth-view .map-footer { inset-inline: 8px; }
-.app.workbench-stacked .earth-view:not(.wind-mode) .earth-side-controls {
+.app.workbench-stacked .earth-view .earth-side-controls {
   display: grid;
   grid-template-columns: repeat(3,auto);
-  --map-controls-offset: 37px;
   right: 8px;
   padding: 1px;
 }
 .workbench-stacked .earth-view:not(.wind-mode) .map-controls-row { display: none; }
 .workbench-stacked .earth-view:has(.time-range-panel) .map-footer { z-index: 9; }
-.app.workbench-stacked .earth-view:not(.wind-mode) .earth-side-controls button { width: 31px; height: 30px; }
+.app.workbench-stacked .earth-view .earth-side-controls button {
+  width: 31px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.app.workbench-stacked .earth-side-controls > span { display: none; }
 .workbench-stacked .earth-view .globe-timeline { flex-wrap: nowrap; padding-block: 2px; }
 .workbench-stacked .earth-view .globe-timeline .time-scale { flex-basis: 0; order: 0; }
 .workbench-stacked .earth-view .globe-timeline .time-toggle b { max-width: 9ch; }
@@ -860,9 +874,11 @@
   --map-band: 218px;
   --reader-limit: clamp(120px, 23dvh, 190px);
 }
-.workbench-stacked .globe-layer-menu {
-  inset: auto 8px 72px auto;
-  max-height: calc(100% - 88px);
+.app.workbench-stacked .globe-layer-menu {
+  --map-layer-menu-top: calc(var(--map-toolbar-top) + var(--map-toolbar-height, 64px) + 6px);
+  inset: var(--map-layer-menu-top) 8px auto auto;
+  width: min(310px, calc(100% - 16px));
+  max-height: calc(100% - var(--map-layer-menu-top) - 8px);
 }
 .workbench-stacked .globe-timeline .time-range-panel {
   max-height: calc(var(--map-band) - 36px);
@@ -962,8 +978,8 @@
   .workbench-stacked .chat-composer-input:has(.citation-attachment) .workbench-composer-scope { display: none; }
   .app.workbench-stacked .chat-composer-input { padding: 2px 5px; }
   .app.workbench-stacked .chat-composer-input > form { padding: 2px 0 0; }
-  .app.workbench-stacked .earth-view:not(.wind-mode) .earth-side-controls { grid-template-columns: repeat(6,auto); }
-  .app.workbench-stacked .earth-view:not(.wind-mode) .earth-side-controls button { width: 26px; height: 27px; }
+  .app.workbench-stacked .earth-view .earth-side-controls { grid-template-columns: repeat(6,auto); }
+  .app.workbench-stacked .earth-view .earth-side-controls button { width: 26px; height: 27px; }
   .workbench-stacked .earth-view .globe-timeline .time-toggle b { display:none; }
   .workbench-stacked .earth-location .research-region-layer { gap: 4px; margin-top: 3px; padding: 3px 4px; }
   .workbench-stacked .earth-location .research-region-layer > :is(svg,span) { display: none; }

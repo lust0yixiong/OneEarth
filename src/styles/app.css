@@ -637,7 +637,7 @@ select {
 .earth-side-controls {
   position: absolute;
   right: 23px;
-  bottom: max(var(--map-controls-offset, 112px), calc(var(--map-footer-offset, 22px) + var(--map-footer-height, 0px) + 8px));
+  top: var(--map-toolbar-top, 24px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1684,7 +1684,6 @@ select {
     display: none;
   }
   .earth-side-controls {
-    --map-controls-offset: 140px;
     right: 14px;
   }
   .geographic-context {
@@ -3219,12 +3218,12 @@ html[data-panel-interaction="move"] * {
 .c40-city-switch select {appearance:none;border:0;background:transparent;color:#216c55;font:inherit;font-weight:550;padding:0 14px 0 0;margin:0;max-width:155px;text-overflow:ellipsis;cursor:pointer}
 .c40-city-switch .c40-caret {position:absolute;right:5px;pointer-events:none;color:#4c7b69}
 
-/* Basemap switcher floats beside the zoom controls. */
+/* Keep the layer menu beside the map toolbar. */
 .basemap-backdrop { position: absolute; inset: 0; z-index: 16; background: transparent; }
 .basemap-menu {
   position: absolute;
   right: 72px;
-  bottom: 112px;
+  top: var(--map-toolbar-top, 24px);
   z-index: 17;
   width: 268px;
   padding: 10px;
@@ -3270,10 +3269,11 @@ html[data-panel-interaction="move"] * {
   text-overflow: ellipsis;
 }
 @media (max-width: 900px) {
-  .app:not(.chat-collapsed) .basemap-menu { right: 14px; }
+  .earth-view { --map-toolbar-top: 14px; }
+  .app:not(.chat-collapsed) .basemap-menu { right: 68px; }
 }
 @media (max-width: 700px) {
-  .basemap-menu { right: 14px; bottom: 150px; width: min(268px, calc(100vw - 28px)); }
+  .basemap-menu { right: 68px; }
   .basemap-attribution { left: 14px; bottom: 70px; max-width: 60%; }
 }
 
@@ -3298,17 +3298,13 @@ html[data-panel-interaction="move"] * {
   cursor: not-allowed;
 }
 .haina-public-mode :is(.map-footer, .earth-side-controls, .earth-location) { z-index: 4; }
-.haina-public-mode.haina-docked .basemap-menu {
-  bottom: 12px;
-  width: min(268px, calc(100% - 28px));
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
-}
-@media (max-width: 760px) {
-  .haina-public-mode.haina-docked .earth-side-controls { bottom: 12px; }
-}
 @media (max-width: 760px) and (max-height: 780px) {
+  .haina-public-mode:not(.haina-docked) { --map-location-gap: 78px; }
   .haina-public-mode:not(.haina-docked) .earth-side-controls { right: 54px; }
+  .haina-public-mode:not(.haina-docked) .globe-layer-menu {
+    right: 106px;
+    width: min(310px, calc(100% - 114px));
+  }
 }
 .haina-public-legend { min-width: 0; }
 .haina-point-switch select { max-width: min(194px, 50vw); }
@@ -3343,15 +3339,10 @@ html[data-panel-interaction="move"] * {
 
 .globe-layer-menu {
   box-sizing: border-box;
-  width: min(310px, calc(100% - 28px));
-  max-height: calc(100% - 124px);
+  width: min(310px, calc(100% - 92px));
+  max-height: calc(100% - var(--map-toolbar-top, 24px) - 8px);
   overflow: auto;
   overscroll-behavior: contain;
-}
-.globe-docked .globe-layer-menu {
-  bottom: 12px;
-  width: min(310px, calc(100% - 28px));
-  max-height: calc(100% - 24px);
 }
 .globe-layer-menu fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 .globe-layer-menu legend { padding: 0 0 4px; font-size: 11px; font-weight: 600; color: #315847; }
@@ -3392,7 +3383,3 @@ html[data-panel-interaction="move"] * {
 .globe-dataset-focus[aria-pressed="true"] { color: #205b48; background: #e2efe5; }
 .globe-dataset-focus:disabled { opacity: 0.58; }
 .globe-dataset-list p { color: #5c7263; }
-@media (max-width: 700px) {
-  .globe-layer-menu { max-height: calc(100% - 162px); }
-  .globe-docked .globe-layer-menu { max-height: calc(100% - 24px); }
-}

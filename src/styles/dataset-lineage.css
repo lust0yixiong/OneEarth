@@ -113,9 +113,6 @@
     left: 15px;
     right: 15px;
   }
-  .catalog-distribution .earth-side-controls {
-    --map-controls-offset: 182px;
-  }
 }
 
 .product-cell-label {
