@@ -1,10 +1,28 @@
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
-import {currentDiscoveryPreviews,readRuntimeRunOperationInventory,readRuntimeOperationView} from "./runtime-operation-client";
+import {cancelRuntimeRunOperation,currentDiscoveryPreviews,loadRuntimeRunOperationInventory,readRuntimeRunOperationInventory,readRuntimeOperationView} from "./runtime-operation-client";
+import {workspaceDiscoveryAccessHeader} from "./workspace-discovery";
 const conversationId=randomUUID(),runId=randomUUID(),operationId=randomUUID(),stepId=randomUUID();
 const item={operationId,conversationId,runId,turnId:randomUUID(),accessRunId:runId,kind:"query-catalogue",capability:"query_catalogue",status:"cancelled",phase:2,callOrder:1,
  steps:[{stepId,kind:"service",state:"cancelled",ordinal:1,receipt:{late:true,receivedAt:100,payload:{catalogue:{message:"原查询保留结果"}}}}],result:{catalogue:{message:"取消前已保存目录"}}};
+
+test("inventory and cancellation keep the original capability on same-origin requests",async t=>{
+ const accessKey="a".repeat(64);
+ const fetcher=t.mock.method(globalThis,"fetch",async (_url:RequestInfo|URL,options?:RequestInit)=>
+  options?.method==="DELETE"?new Response(null,{status:409}):
+   Response.json({version:1,runId,conversationId,operations:[]}));
+ await loadRuntimeRunOperationInventory(conversationId,runId,accessKey,new AbortController().signal);
+ await cancelRuntimeRunOperation(runId,operationId,accessKey);
+ const endpoint="/api/tasks/"+runId+"/operations";
+ assert.deepEqual(fetcher.mock.calls.map(({arguments:[url,options]})=>({
+  url,method:options?.method,mode:options?.mode,referrerPolicy:options?.referrerPolicy,redirect:options?.redirect,
+  accessKey:new Headers(options?.headers).get(workspaceDiscoveryAccessHeader),
+ })),[
+  {url:endpoint,method:"GET",mode:"same-origin",referrerPolicy:"same-origin",redirect:"error",accessKey},
+  {url:endpoint+"/"+operationId,method:"DELETE",mode:"same-origin",referrerPolicy:"same-origin",redirect:"error",accessKey},
+ ]);
+});
 test("the original-run inventory keeps cancelled operations and late step facts without requiring a final Chat record",()=>{
  const read=readRuntimeRunOperationInventory({version:1,runId,conversationId,operations:[],runtimeOperations:[item]});
  assert.equal(read?.runtimeOperations[0].operationId,operationId);assert.equal(read?.runtimeOperations[0].status,"cancelled");

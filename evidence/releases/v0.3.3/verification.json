@@ -1,0 +1,178 @@
+{
+  "version": "0.3.3",
+  "environment": "ECS workbench 5474",
+  "deployedAt": "2026-12-07T11:53:24.591Z",
+  "commit": "c5b4b781607132ba1ec6eafde930b77b8a5018a1",
+  "tree": "0393c6ce3d63633603bdcfc8013092e4aa465ce1",
+  "homeSha256": "1a52423ed4efe0eb33e9079009e86018a969e0132527bc7f6d81dd059e085ae0",
+  "rollbackHomeSha256": "c5d09352cc895b6023b853d97cad61ea57f96b457e9c83c32f795b88e125bd99",
+  "health": {
+    "status": "ok",
+    "mode": "oneearth-next",
+    "version": "0.3.3",
+    "sources": {
+      "constellationPush": 0,
+      "earthSearch": "collection-snapshot-and-live-item-search"
+    },
+    "cases": 24,
+    "verifiedCases": 9,
+    "spatialDataReady": true
+  },
+  "dependentRolesUninterrupted": [
+    "worker",
+    "discovery",
+    "spatial"
+  ],
+  "staticResources": [
+    {
+      "url": "/",
+      "status": 200,
+      "type": "text/html; charset=utf-8",
+      "sha256": "1a52423ed4efe0eb33e9079009e86018a969e0132527bc7f6d81dd059e085ae0"
+    },
+    {
+      "url": "/cesium/Workers/createVerticesFromHeightmap.js",
+      "status": 200,
+      "type": "text/javascript; charset=utf-8",
+      "sha256": "ee8cb51607feb124746ddca9696a88d6cb485e08559b6b43ef2f9ca3fcc0762d"
+    },
+    {
+      "url": "/cesium/Workers/transferTypedArrayTest.js",
+      "status": 200,
+      "type": "text/javascript; charset=utf-8",
+      "sha256": "a8c062ab31bf6f6a160670121cfc07f94b790230a9f31ca826c382d13773a7c9"
+    },
+    {
+      "url": "/cesium/Assets/approximateTerrainHeights.json",
+      "status": 200,
+      "type": "application/json; charset=utf-8",
+      "sha256": "36466e2dc84f6c173b609ffc704bc021cd9fdb33c287570bf57e4f566b58e6a6"
+    },
+    {
+      "url": "/cesium/Workers/absent-build-probe.js",
+      "status": 404,
+      "type": "text/plain; charset=utf-8"
+    },
+    {
+      "url": "/assets/absent-build-probe.css",
+      "status": 404,
+      "type": "text/plain; charset=utf-8"
+    },
+    {
+      "url": "/pdf-resources/absent-build-probe.cmap",
+      "status": 404,
+      "type": "text/plain; charset=utf-8"
+    },
+    {
+      "url": "/workbench/saved",
+      "status": 200,
+      "type": "text/html; charset=utf-8",
+      "sha256": "1a52423ed4efe0eb33e9079009e86018a969e0132527bc7f6d81dd059e085ae0"
+    },
+    {
+      "url": "/assets/index-D5z4pMz5.js",
+      "status": 200,
+      "type": "text/javascript; charset=utf-8",
+      "sha256": "facc5322ddfd22009a17ad5e111b56dbd7e661f62837cd84305f43dda70240bc"
+    },
+    {
+      "url": "/assets/jsx-runtime-BMsyJmCf.js",
+      "status": 200,
+      "type": "text/javascript; charset=utf-8",
+      "sha256": "67fa203c13d467a5019888d7290ac0bfc079089e37ecafb8dbda38f4223efad3"
+    },
+    {
+      "url": "/assets/countries-110m-2sk2SKfM.js",
+      "status": 200,
+      "type": "text/javascript; charset=utf-8",
+      "sha256": "f5326cf4be81ebeefb9af3615fe1109ef2c2e4e2a20519bb23d8cd0349a1ada5"
+    },
+    {
+      "url": "/assets/use-rain-catalog-DFvOdIde.js",
+      "status": 200,
+      "type": "text/javascript; charset=utf-8",
+      "sha256": "3c43f7efb1c835520a04e8915247dd078c36178889a9a5b0a21de9c1997f8c9c"
+    },
+    {
+      "url": "/assets/index-Dwf9eDrI.css",
+      "status": 200,
+      "type": "text/css; charset=utf-8",
+      "sha256": "fbd794ec4c3e6cca0ac5948806ce84ea37b7f6859f0dbe1142e8b9272cf10a92"
+    }
+  ],
+  "browser": {
+    "engine": "Chrome",
+    "aboutVersion": "0.3.3",
+    "timeline": [
+      {
+        "viewport": [
+          320,
+          640
+        ],
+        "selectedRailWidthPx": 119.984375,
+        "independentHandleGesturesChecked": true,
+        "monthInputWidthsPx": [
+          136,
+          136
+        ],
+        "askAndReset": true
+      },
+      {
+        "viewport": [
+          390,
+          844
+        ],
+        "selectedRailWidthPx": 87.984375,
+        "independentHandleGesturesChecked": false,
+        "monthInputWidthsPx": [
+          136,
+          136
+        ],
+        "askAndReset": true
+      },
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "selectedRailWidthPx": 239.515625,
+        "independentHandleGesturesChecked": false,
+        "monthInputWidthsPx": [
+          136,
+          136
+        ],
+        "askAndReset": true
+      }
+    ]
+  },
+  "coverage": [
+    {
+      "name": "全部时间",
+      "ready": 32,
+      "pending": 0,
+      "positive": 32,
+      "sum": 114
+    },
+    {
+      "name": "2020–2023 年",
+      "ready": 32,
+      "pending": 0,
+      "positive": 9,
+      "sum": 9
+    },
+    {
+      "name": "2020–2023 UTC",
+      "ready": 32,
+      "pending": 0,
+      "positive": 9,
+      "sum": 9
+    },
+    {
+      "name": "1986–1989 年",
+      "ready": 32,
+      "pending": 0,
+      "positive": 0,
+      "sum": 0
+    }
+  ]
+}

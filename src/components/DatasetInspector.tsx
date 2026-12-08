@@ -606,7 +606,10 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
           <dl>{catalogue.tabs.find(tab=>tab.kind==="table")?.rows?.map(([field,value])=>
             <Fragment key={String(field)+String(value)}><dt>{String(field)}</dt><dd>{String(value)}</dd></Fragment>)}</dl>
           {docked&&s.researchRegion&&<button className="overview-locate" type="button" onClick={()=>{
-            const research=s.researchRegion;if(research)flyToResearchRegion(research.region,research.messageId);
+            const research=s.researchRegion;
+            if(!research)return;
+            sourceReturn?.discard();
+            flyToResearchRegion(research.region,research.messageId);
           }}><MapPin size={15}/>定位研究范围</button>}
         </>}
         {activeHaina && <HainaLayerDetails haina={haina} selection={activeHaina}/>}

@@ -69,7 +69,8 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const host = useRef<HTMLDialogElement>(null);
-  const expandButton=useRef<HTMLButtonElement>(null);
+  const previewToggle=useRef<HTMLButtonElement>(null);
+  const restorePreviewFocus=useRef(true);
   useLayoutEffect(()=>{
     const dialog=host.current;
     if(!dialog)return;
@@ -81,7 +82,8 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
       const wasModal=dialog.matches("dialog:modal");
       if(wasModal)dialog.close();
       dialog.open=visible;
-      if(wasModal && visible)expandButton.current?.focus({preventScroll:true});
+      if(wasModal && visible && restorePreviewFocus.current)previewToggle.current?.focus({preventScroll:true});
+      restorePreviewFocus.current=true;
     }
   },[expanded,visible]);
   const heading=useRef<HTMLSpanElement>(null);
@@ -132,6 +134,10 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
       remoteSource && sourceQuote?{...part,kind:"text" as const,label:sourceQuote.label,body:sourceQuote.body,quote:sourceQuote.body,url:sourceQuote.url,sourcePage:sourceQuote.page}:part;
     const citation=citeMaterial(doc,citationPart,field?0:page);
     if(field)citation.title=field.row.map(value=>String(value??"缺测")).join(" · ");
+    if(expanded){
+      restorePreviewFocus.current=false;
+      setExpanded(false);
+    }
     patch({ citation, evidence:docked&&!remoteSource?storedDoc:null, chatOpen: true });
     sourceReturn?.discard();
     requestAnimationFrame(()=>document.getElementById("chat-question-input")?.focus({preventScroll:true}));
@@ -167,11 +173,11 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
             aria-controls={contentId} onClick={()=>setSummaryOnly(!summaryOnly)}>
             <ChevronDown size={16} className={summaryOnly?"preview-chevron-closed":undefined}/>
           </button>}
-          {short ? <button className="preview-disclosure" type="button" aria-expanded={details} aria-controls={contentId}
+          {short && !expanded ? <button className="preview-disclosure" ref={previewToggle} type="button" aria-expanded={details} aria-controls={contentId}
             onClick={()=>{setOpenedDetails(true);setDetails(!details);}}>
             {details?"收起详情":"展开完整内容"}<ChevronDown size={14}/>
           </button> : <button
-            ref={expandButton}
+            ref={previewToggle}
             aria-label={expanded ? "缩回预览" : "放大预览"}
             onClick={() => setExpanded(!expanded)}
           >
@@ -191,7 +197,7 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
       </div>}
       <div className="evidence-content" id={contentId} hidden={summarized}
         role={docked?"region":undefined} aria-label={docked?"完整资料内容":undefined} tabIndex={docked?0:undefined}>
-      {(!short || openedDetails) && <>
+      {(expanded || !short || openedDetails) && <>
       {docked&&catalogueFields&&<p className="preview-content-kind">来源目录记录</p>}
       <h2>{doc.title}</h2>
       <div className="evidence-scope">

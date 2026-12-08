@@ -4,6 +4,7 @@ import type {RuntimeActionCapability,RuntimeActionReceipt} from "./runtime-actio
 import type {WorkspaceDiscoveryBatch,WorkspaceDiscoveryRunInventory} from "./workspace-discovery";
 import {readWorkspaceDiscoveryResult,readWorkspaceDiscoveryRunInventory,workspaceDiscoveryAccessHeader,validWorkspaceDiscoveryKey} from "./workspace-discovery";
 import {workspaceIdPattern} from "./workspace-research-state";
+import {sameOriginRequest} from "./same-origin-request";
 
 export type {RuntimeOperationInventoryItem as RuntimeOperationView,RuntimeOperationInventoryStep as RuntimeOperationStepView} from "./runtime-action-inventory";
 import type {RuntimeOperationInventoryItem as RuntimeOperationView,RuntimeOperationInventoryStep as RuntimeOperationStepView} from "./runtime-action-inventory";
@@ -83,8 +84,8 @@ export function currentDiscoveryPreviews(inventory:RuntimeRunOperationInventory,
 }
 async function fetchRun(runId:string,accessKey:string,suffix:string,method="GET",signal?:AbortSignal){
  if(!id(runId)||!validWorkspaceDiscoveryKey(accessKey))throw Error("原轮操作访问能力无效。");
- return fetch("/api/tasks/"+encodeURIComponent(runId)+"/operations"+suffix,{method,headers:{[workspaceDiscoveryAccessHeader]:accessKey},
-  cache:"no-store",redirect:"error",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
+ return sameOriginRequest("/api/tasks/"+encodeURIComponent(runId)+"/operations"+suffix,{method,headers:{[workspaceDiscoveryAccessHeader]:accessKey},
+  cache:"no-store",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000)});
 }
 export async function loadRuntimeRunOperationInventory(conversationId:string,runId:string,accessKey:string,signal:AbortSignal):Promise<RuntimeRunOperationInventory|undefined>{
  const response=await fetchRun(runId,accessKey,"","GET",signal);if(response.status===404)return;

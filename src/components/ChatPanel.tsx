@@ -871,13 +871,9 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
           }} close={()=>closeClarification()}/>}
         <div className="workbench-chat-actions">
         <WorkspaceActionHistoryPanel key={"actions-"+s.sessionId} conversationId={s.sessionId}/>
-        <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId} inlineOnly
+        <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId}
           runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
-          activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}
-          onPresent={(runId,batchId,accessRunId)=>void presentCatalogue(runId,batchId,accessRunId)}
-          onOpenInterrupt={interruptId=>openClarification(interruptId)} onReference={(reference,query)=>{
-            setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});input.current?.focus({preventScroll:true});
-          }}/>
+          activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}/>
         <WorkspaceDiscoveryPanel key={s.sessionId} conversationId={s.sessionId} onReference={(reference,query)=>{
             setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});
             input.current?.focus({preventScroll:true});

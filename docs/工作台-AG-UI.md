@@ -322,7 +322,7 @@ API 在首项操作尚未受理时重启，先按原持久决策及授权恢复�
 
 `GET /api/tasks/:runId/operations` 保留 `version:1` 及旧资料查找 `operations` 字段，另返回 `runtimeOperations`。新数组按原执行器阶段、调用顺序列出该原会话的资料发现、研究范围、目录查询和目录呈现操作，包含 `operationId/accessRunId`、能力、状态、原步骤和已保存的领域回执。步骤含独立应用事实及迟到标识，但不返回原 page owner、传输请求、模型配置或访问能力。该索引不依赖 Chat 已成文；`/record` 尚不可用、整轮取消及冷刷后仍可按浏览器保存的原 run 身份读取原操作和资料。
 
-`GET` 或 `DELETE /api/tasks/:runId/operations/:operationId` 返回 `{version:1,runId,conversationId,operation}`。当前 run 的访问能力只授权经过持久原 session、真实人工领取关系核验的成员操作。已终态的取消请求返回原状态，不覆盖已生效结果。工作台“查看本会话操作记录”消费此索引，可查看原查询批次、步骤、迟到事实，单项取消仍活动的操作，以及打开确实已发出的原确认卡。刷新及重开只 GET，不重新提交模型、动作或呈现。
+`GET` 或 `DELETE /api/tasks/:runId/operations/:operationId` 返回 `{version:1,runId,conversationId,operation}`。当前 run 的访问能力只授权经过持久原 session、真实人工领取关系核验的成员操作。已终态的取消请求返回原状态，不覆盖已生效结果。工作台在活跃轮次内联展示已返回的候选资料，并在浏览器应用目录或范围效果前核验原操作和步骤。历史批次重现、确认卡续答、独立资料发现及「查看工作台操作」继续由各自的入口承接。单项运行时操作的取消仍可通过获准的 HTTP 接口调用，工作台输入框上方已移除「查看本会话操作记录」独立列表。刷新及重开只读取原记录，不重新提交模型、动作或呈现。
 
 人工 child 可以按自己的 run 能力看原 session 索引，原资料来源直读仍使用其真实 `accessRunId` 对应的旧来源能力。目录卡显式呈现时，浏览器按该身份读取已保存的原能力，另生成独立的新 action 能力；缺少原能力时明确提示，不以 child 新能力或随机值替代。原来源能力经 `sourceReference` 只消费核验，未混入新操作、模型、事件或持久请求。
 

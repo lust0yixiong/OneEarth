@@ -574,6 +574,75 @@ try{
     }
   }
 
+  async function checkPreviewActions(){
+    const runId=randomUUID(),time=Date.now(),result=fixedReply(0);
+    result.researchRegion={label:"测试研究范围",status:"located",
+      geometry:{type:"Polygon",coordinates:[[[117,28],[119,28],[119,30],[117,30],[117,28]]]},
+      precision:"boundary",source:"固定夹具",note:"用于验证资料速览中的定位"};
+    records.set(runId,{id:runId,conversationId:randomUUID(),turnId:randomUUID(),question:questions[0],
+      created:time,updated:time+1,result});
+    const address=origin+"/?research="+runId+"&view=chat";
+    const answer="#message-"+runId;
+    for(const action of ["引用到追问","引用该字段","缩回预览"]){
+      const page=await open(origin,{width:1440,height:900});
+      try{
+        await page.goto(address);
+        await page.locator(answer+" .answer-citation").first().click();
+        await page.getByLabel("数据速览",{exact:true}).getByRole("button",{name:"预览原目录记录",exact:true}).click();
+        const reader=page.getByLabel("原始证据预览",{exact:true});
+        await reader.getByRole("button",{name:"放大预览",exact:true}).click();
+        assert.ok(await reader.evaluate(node=>node.matches(":modal")));
+        if(action==="缩回预览"){
+          await page.setViewportSize({width:820,height:640});
+          await reader.getByRole("heading",{name:haina.title,exact:true}).waitFor();
+          await reader.getByRole("button",{name:action,exact:true}).click();
+          await focusReturns(page,reader.getByRole("button",{name:"展开完整内容",exact:true}));
+        }else{
+          if(action==="引用该字段")await reader.getByRole("searchbox",{name:"查找字段或值"}).fill("条目编号");
+          await reader.getByRole("button",{name:action,exact:true}).click();
+          const attachment=page.getByRole("group",{name:"本次提问引用的材料"});
+          await attachment.getByText(action==="引用该字段"?/条目编号/:haina.title).waitFor();
+          await focusReturns(page,page.locator("#chat-question-input"));
+        }
+        assert.equal(await reader.evaluate(node=>node.matches(":modal")),false);
+        assert.equal(await reader.isVisible(),true);
+      }finally{await page.context().close();}
+    }
+    for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+      const page=await open(origin,viewport);
+      try{
+        await page.goto(address);
+        await page.getByRole("button",{name:"定位研究区域：测试研究范围",exact:true}).click();
+        await page.locator(answer+" .oe-sources-all").click();
+        const drawer=page.getByRole("dialog",{name:"本条回答的来源与依据"});
+        await drawer.getByRole("button",{name:"专区数据 1",exact:true}).click();
+        await drawer.locator(".oe-source-card").filter({hasText:haina.title}).click();
+        const inspector=drawer.getByLabel("数据速览",{exact:true});
+        await page.waitForFunction(()=>document.querySelector("canvas[data-flying=false]"));
+        await page.locator("canvas[data-flying=false]").first().evaluate(canvas=>{
+          new MutationObserver(records=>{
+            if(canvas.dataset.flying==="true"||records.some(record=>record.oldValue==="true")){
+              canvas.dataset.testLocationFlight="true";
+            }
+          }).observe(canvas,{attributes:true,attributeOldValue:true,attributeFilter:["data-flying"]});
+        });
+        await inspector.getByRole("button",{name:"定位研究范围",exact:true}).click();
+        await drawer.waitFor({state:"detached"});
+        const map=page.locator('canvas[data-test-location-flight="true"][data-flying="false"][data-research-region="测试研究范围"]');
+        await map.first().waitFor();
+        await page.waitForFunction(()=>{
+          const view=document.querySelector(".earth-view");
+          if(!view)return false;
+          const box=view.getBoundingClientRect();
+          return [0.2,0.4,0.6].some(ratio=>{
+            const hit=document.elementFromPoint(box.left+box.width*ratio,box.top+box.height*0.5);
+            return hit&&view.contains(hit)&&!hit.closest(".workbench-preview, .data-inspector");
+          });
+        });
+      }finally{await page.context().close();}
+    }
+  }
+
   let cleanArchives=0;
   if(!settingsOnly&&!composerOnly){
     const live=await open();
@@ -630,6 +699,7 @@ try{
     assert.equal(popups,engine==="chromium"?1:0,"only an explicit publisher link may open a new tab");
     assert.deepEqual(materialReads.filter(path=>path!=="/api/haina/catalog"),[],"opening the saved registration never fetched live material");
     await checkPointerDrawer();
+    await checkPreviewActions();
     await checkEmptyWebStatuses();
     assert.deepEqual(doiPreviewChecks,[],"DOI navigation never enters the server preview path");
   }
@@ -693,6 +763,7 @@ try{
       ...(!settingsOnly&&!composerOnly?["three source groups","Haina registry provenance and version","three two-stage opening paths","preview and inspector focus return",
         ...(engine==="chromium"?["publisher link navigation"]:[]),"missing access and version remain unknown","same-link web isolation","same-turn archive/cache","DataCite and saved-read web cards",
         "workbench previews remain reachable on desktop and narrow screens","return restores the original list position and workspace preview","URL-less literature index and explicit current detail",
+        "expanded citations return focus to the composer","expanded evidence can shrink after resizing","locating from source preview closes the drawer and reveals the map",
         "optional DOI resolution, including an unavailable DOI","zero web results show the original channel outcome"]:[]),
       ...(!settingsOnly?["source entry and scope share the composer top bar on desktop and mobile",
         "preview toggle retains the content tab and maximizing Chat restores the original layout and draft"]:[]),
