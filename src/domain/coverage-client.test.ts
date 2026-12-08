@@ -77,6 +77,86 @@ test("large view requests are split into bounded cell batches",async()=>{
   } finally {client.dispose();}
 });
 
+test("local catalogue hints during a refresh reuse the same scope and completed batches",async()=>{
+  const grid=gridSpec("h3",2),filters=emptyFilters();
+  const cells=Array.from({length:1025},(_,index)=>"cell-"+index);
+  const revision="a".repeat(64),reads:string[][]=[];
+  let scopeRequests=0,revisionChecks=0,updates=0;
+  let release!:()=>void;
+  const firstBatch=new Promise<void>(resolve=>{release=resolve;});
+  const client=createCoverageClient(()=>updates++,(async(url,options)=>{
+    if(String(url).endsWith("/revision")){
+      revisionChecks++;
+      return Response.json({revision});
+    }
+    if(String(url).endsWith("/scopes")){
+      scopeRequests++;
+      return Response.json({id:"scope",revision});
+    }
+    const query=JSON.parse(String(options?.body));
+    assert.equal(query.revision,revision);
+    reads.push(query.cells);
+    if(reads.length===1)await firstBatch;
+    return Response.json({revision,cells:[[query.cells[0],4]],ready:query.cells,pending:0});
+  }) as typeof fetch);
+  try{
+    client.read(grid,cells,filters,null,"initial");
+    await until(()=>reads.length===1);
+    client.read(grid,cells,{...filters,utcWindow:null},null,"catalogue-loaded");
+    client.read(grid,cells,{...filters},null,"paper-status-loaded");
+    release();
+    await until(()=>updates===3);
+    assert.equal(scopeRequests,1);
+    assert.equal(revisionChecks,0);
+    assert.deepEqual(reads.flat(),cells);
+    const result=client.read(grid,cells,filters,null,"paper-status-loaded");
+    assert.equal(result.pending,false);
+    assert.equal(result.cells.size,3);
+    assert.equal(result.cells.get("cell-0"),4);
+  }finally{
+    release();
+    client.dispose();
+  }
+});
+
+test("a notification after the viewport is ready only rereads cells if the server revision changed",async()=>{
+  const grid=gridSpec("h3",2),filters=emptyFilters();
+  const stable="a".repeat(64),next="b".repeat(64);
+  let revision=stable,checks=0,scopes=0,batches=0,updates=0;
+  const client=createCoverageClient(()=>updates++,(async url=>{
+    if(String(url).endsWith("/revision")){
+      checks++;
+      return Response.json({revision});
+    }
+    if(String(url).endsWith("/scopes")){
+      scopes++;
+      return Response.json({id:"scope-"+scopes,revision});
+    }
+    batches++;
+    return Response.json({revision,cells:[["a",revision===stable?3:7]],ready:["a","b"],pending:0});
+  }) as typeof fetch);
+  try{
+    client.read(grid,["a","b"],filters,null,"initial");
+    await until(()=>updates===1);
+    client.read(grid,["a","b"],filters,null,"local-change");
+    await until(()=>updates===2);
+    assert.deepEqual([checks,scopes,batches],[1,1,1]);
+    assert.equal(client.read(grid,["a","b"],filters,null,"local-change").cells.get("a"),3);
+    revision=next;
+    client.read(grid,["a","b"],filters,null,"different-publication");
+    await until(()=>updates===3);
+    const invalidated=client.read(grid,["a","b"],filters,null,"different-publication");
+    assert.equal(invalidated.pending,true);
+    assert.equal(invalidated.cells.size,0);
+    await until(()=>updates===4);
+    const result=client.read(grid,["a","b"],filters,null,"different-publication");
+    assert.deepEqual([checks,scopes,batches],[2,2,2]);
+    assert.equal(result.revision,next);
+    assert.equal(result.cells.get("a"),7);
+    assert.equal(result.pending,false);
+  }finally{client.dispose();}
+});
+
 test("an expired scope drops old counts and reads the new revision without changing the viewport",async()=>{
   const grid=gridSpec("h3",2),filters=emptyFilters();
   let issued=0,updates=0;

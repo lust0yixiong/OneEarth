@@ -22,6 +22,7 @@ type ViewportLayout = {
   key: string;
   catalogue: ProjectedCell[];
   mesh: ProjectedCell[];
+  meshOutline?: Path2D;
   scale: number;
   limb?: Path2D;
   pending: boolean;
@@ -81,13 +82,14 @@ function projectCell(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
     if (aFront !== bFront) clipped.push(aFront ? horizonPoint(a, b) : horizonPoint(b, a));
   }
   if (clipped.length < 3) return;
-  const points: Cartesian2[] = [];
+  const outline = new Path2D();
+  const world = new Cartesian3(), screen = new Cartesian2();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const point of clipped) {
-    const world = ellipsoid.transformPositionFromScaledSpace(point, new Cartesian3());
-    const screen = SceneTransforms.worldToWindowCoordinates(scene, world);
-    if (!screen) return;
-    points.push(screen);
+  for (let i = 0; i < clipped.length; i++) {
+    ellipsoid.transformPositionFromScaledSpace(clipped[i], world);
+    if (!SceneTransforms.worldToWindowCoordinates(scene, world, screen)) return;
+    if (i === 0) outline.moveTo(screen.x, screen.y);
+    else outline.lineTo(screen.x, screen.y);
     minX = Math.min(minX, screen.x);
     minY = Math.min(minY, screen.y);
     maxX = Math.max(maxX, screen.x);
@@ -96,9 +98,6 @@ function projectCell(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
   // Keep a narrow screen margin so the smoothing kernel remains continuous
   // across canvas edges when a neighboring coloured cell is just outside.
   if (maxX < -12 || maxY < -12 || minX > width + 12 || minY > height + 12) return;
-  const outline = new Path2D();
-  outline.moveTo(points[0].x, points[0].y);
-  for (const point of points.slice(1)) outline.lineTo(point.x, point.y);
   outline.closePath();
   return {id: cell.id, outline, area, onScreen: maxX >= 0 && maxY >= 0 && minX <= width && minY <= height};
 }
@@ -158,12 +157,12 @@ function projectRegionOutline(scene: CesiumScene, ellipsoid: Ellipsoid, geometry
   return outline;
 }
 
-function prepareCanvas(buffer: HTMLCanvasElement, w: number, h: number, ratio: number) {
+function prepareCanvas(buffer: HTMLCanvasElement, w: number, h: number, ratio: number, readPixels = false) {
   if (buffer.width !== w || buffer.height !== h) {
     buffer.width = w;
     buffer.height = h;
   }
-  const ctx = buffer.getContext("2d", {willReadFrequently: true})!;
+  const ctx = buffer.getContext("2d", {willReadFrequently: readPixels})!;
   ctx.resetTransform();
   ctx.clearRect(0, 0, w, h);
   ctx.scale(ratio, ratio);
@@ -186,20 +185,22 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
   const material = Material.fromType(Material.ImageType, {image: overlays[0], color: Color.TRANSPARENT});
   const quad = scene.primitives.add(new ViewportQuad(new BoundingRectangle(), material));
   quad.show = false;
-  let painted: PaintedDistribution | undefined, framesBeforePainted = 0;
+  let staged: PaintedDistribution | undefined, painted: PaintedDistribution | undefined;
+  let framesBeforePainted = 0;
   let cellsVisible = 0;
   let strength = new Float32Array(), heatScratch = {middle: new Float32Array(), output: new Float32Array()};
   const stamp = () => {
     if (quad.show && framesBeforePainted > 0) {
       framesBeforePainted--;
       if (framesBeforePainted > 0) {
-        // Cesium queues canvas textures during the material's first update
-        // and draws them on the next frame. Avoid flashing its white default.
+        // The texture queued in this frame is ready for the next update.
+        // Only the initial upload is transparent. On replacement Cesium
+        // keeps the previous texture visible until the new one is installed.
         material.uniforms.color = Color.WHITE;
         scene.requestRender();
-      }
+      } else painted = staged;
     }
-    if (!quad.show || !painted || framesBeforePainted > 0) {
+    if (!quad.show || !painted) {
       delete canvas.dataset.globeDistribution;
       delete canvas.dataset.globeDistributionCount;
       delete canvas.dataset.globeDistributionMesh;
@@ -219,7 +220,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
   const stopResize = scene.preRender.addEventListener(sizeQuad);
 
   function paint(width: number, height: number, mode: PaintedDistribution["mode"], counts: Map<string, number>,
-    catalogue: ProjectedCell[], mesh: ProjectedCell[], lowAlpha: boolean, scenes: boolean, zoom: number,
+    catalogue: ProjectedCell[], meshOutline: Path2D | undefined, lowAlpha: boolean, scenes: boolean, zoom: number,
     projectionScale: number, limb: Path2D | undefined, ratio: number, region?: {outline: Path2D; approximate: boolean}) {
     const w = Math.ceil(width * ratio), h = Math.ceil(height * ratio);
     bufferIndex = 1 - bufferIndex;
@@ -233,7 +234,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         ctx.fillStyle = color;
         ctx.fill(cell.outline);
         ctx.lineWidth = .65;
-        ctx.strokeStyle = scenes && mesh.length ? "#256781" : color;
+        ctx.strokeStyle = scenes && meshOutline ? "#256781" : color;
         ctx.stroke(cell.outline);
       }
       ctx.globalAlpha = 1;
@@ -241,7 +242,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       // Keep the cost of smoothing bounded while painting paths at the output resolution.
       const heatRatio = Math.min(ratio, 640 / Math.max(width, height));
       const heatWidth = Math.ceil(width * heatRatio), heatHeight = Math.ceil(height * heatRatio);
-      const raster = prepareCanvas(intensity, heatWidth, heatHeight, heatRatio);
+      const raster = prepareCanvas(intensity, heatWidth, heatHeight, heatRatio, true);
       for (const cell of catalogue) {
         const shade = Math.round(255 * heatIntensity(counts.get(cell.id) ?? 0));
         if (!shade) continue;
@@ -278,13 +279,10 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         ctx.drawImage(intensity, 0, 0, width, height);
       }
     }
-    if (mesh.length) {
+    if (meshOutline) {
       ctx.strokeStyle = zoom < 2 ? "rgba(59,98,88,.11)" : "rgba(54,99,97,.20)";
       ctx.lineWidth = zoom < 2 ? .48 : .6;
-      // One composite stroke prevents shared edges from accumulating opacity.
-      const lines = new Path2D();
-      for (const cell of mesh) lines.addPath(cell.outline);
-      ctx.stroke(lines);
+      ctx.stroke(meshOutline);
     }
     if (region) {
       ctx.save();
@@ -306,14 +304,16 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       ctx.restore();
     }
     material.uniforms.image = result;
-    material.uniforms.color = Color.TRANSPARENT;
+    if (!quad.show) material.uniforms.color = Color.TRANSPARENT;
     framesBeforePainted = 2;
     quad.show = true;
   }
 
   function disable() {
     quad.show = false;
+    staged = undefined;
     painted = undefined;
+    framesBeforePainted = 0;
     layout = undefined;
     renderKey = "";
     cellsVisible = 0;
@@ -363,10 +363,14 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         const catalogue = nativeMesh ? [] : project(frozen ? [cellShape(frozen.id, frozen.grid)] : viewport(evidenceGrid));
         const mesh = !state.mesh ? [] : !nativeMesh && !frozen && evidenceGrid.key === displayGrid.key
           ? catalogue : project(viewport(displayGrid));
-        layout = {key, catalogue, mesh, scale: projection.scale(), limb: projectLimb(scene, ellipsoid, sensor), pending, limited};
+        // Build the mesh once per projection. Coverage can arrive in
+        // several batches without changing where the grid lines are drawn.
+        const meshOutline = mesh.length ? new Path2D() : undefined;
+        if (meshOutline) for (const cell of mesh) meshOutline.addPath(cell.outline);
+        layout = {key, catalogue, mesh, meshOutline, scale: projection.scale(), limb: projectLimb(scene, ellipsoid, sensor), pending, limited};
         layoutRevision++;
       }
-      const {catalogue, mesh, scale, limb, pending, limited} = layout;
+      const {catalogue, mesh, meshOutline, scale, limb, pending, limited} = layout;
       const ids = catalogue.map(cell => cell.id);
       const publicationKey = catalogRevision() + "/" + (state.paperFeed?.revision ?? "");
       const result = nativeMesh ? undefined : coverage.read(evidenceGrid, ids, state.filters, state.mapResult, publicationKey, interacting);
@@ -379,8 +383,9 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       }
       const counts = new Map([...(result?.cells??[])].filter(([id,count])=>count>0&&result?.ready.has(id)));
       const longestSide = Math.max(width, height);
+      const nativeRatio = Math.min(canvas.width / width, canvas.height / height, 4096 / longestSide);
       const ratio = interacting ? Math.min(1, 360 / longestSide)
-        : Math.min(canvas.width / width, canvas.height / height, 4096 / longestSide);
+        : pending || result?.pending ? Math.min(1, nativeRatio) : nativeRatio;
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
       const geometry = region?.status === "located" ? region.geometry : null;
       const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio, [...counts]]);
@@ -390,12 +395,14 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         cellsVisible = catalogue.filter(cell => cell.onScreen && counts.has(cell.id)).length;
         if (counts.size || mesh.length || geometry) {
           const outline = geometry ? {outline: projectRegionOutline(scene, ellipsoid, geometry), approximate: region?.precision === "approximate"} : undefined;
-          paint(width, height, mode, counts, catalogue, mesh, !!state.basemap, scenes, current.zoom, scale, limb, ratio, outline);
-          painted = counts.size || mesh.length
+          paint(width, height, mode, counts, catalogue, meshOutline, !!state.basemap, scenes, current.zoom, scale, limb, ratio, outline);
+          staged = counts.size || mesh.length
             ? {mode, grid: evidenceGrid.key, count: cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length} : undefined;
         } else {
           quad.show = false;
+          staged = undefined;
           painted = undefined;
+          framesBeforePainted = 0;
         }
       }
       const loading = result?.pending || pending || limited

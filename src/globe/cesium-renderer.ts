@@ -391,7 +391,8 @@ export function createCesiumRenderer(
   }
 
   function renderScale() {
-    return Math.min(window.devicePixelRatio, moving || flying ? 1 : 2);
+    // Present the base globe before spending GPU time on a high-DPI buffer.
+    return Math.min(window.devicePixelRatio, canvas.dataset.painted !== "true" || moving || flying ? 1 : 2);
   }
 
   function draw() {
@@ -484,6 +485,9 @@ export function createCesiumRenderer(
   }
 
   place(target);
+  // The initial placement is already settled. Only subsequent camera
+  // movement should defer coverage and reduce the render resolution.
+  savePose(motionPose);
   // Scene updates still run between renders in request-render mode. Use them
   // to settle at a quiet pose without keeping rendered frames alive.
   const removeUpdate = scene.postUpdate.addEventListener(() => {
