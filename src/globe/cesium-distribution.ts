@@ -1,5 +1,5 @@
 import {
-  BoundingRectangle, Cartesian2, Cartesian3, Color, Ellipsoid, Material, PerspectiveFrustum, SceneTransforms, ViewportQuad,
+  BoundingRectangle, Cartesian2, Cartesian3, Cartesian4, Color, Ellipsoid, Material, Matrix4, PerspectiveFrustum, ViewportQuad,
   type Scene as CesiumScene,
 } from "cesium";
 import {geoArea, geoDistance, geoInterpolate, geoOrthographic} from "d3-geo";
@@ -15,11 +15,16 @@ import type {Scene} from "./renderer";
 import type {ViewportCell} from "./viewport-pool";
 
 const maxVisibleCells = 8192;
+const movingOverlayMaxSide = 1600;
+const movingHeatMaxSide = 480;
+const restingHeatMaxSide = 640;
 const heatPalette = Array.from({length: 256}, (_, i) => heatColor(i / 255));
 
 type ProjectedCell = { id: string; outline: Path2D; area: number; onScreen: boolean };
+type ScreenProjection = (scaledPoint: Cartesian3, result: Cartesian2) => boolean;
 type ViewportLayout = {
   key: string;
+  toScreen: ScreenProjection;
   catalogue: ProjectedCell[];
   mesh: ProjectedCell[];
   meshOutline?: Path2D;
@@ -56,7 +61,25 @@ function windowProjection(scene: CesiumScene, ellipsoid: Ellipsoid, current: Cam
   return {projection, searchWidth, searchHeight};
 }
 
-function projectCell(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian3, cell: ViewportCell, width: number, height: number): ProjectedCell | undefined {
+// The catalogue uses a 3D perspective-only scene. Compose its transform once
+// per layout, including the conversion from the unit ellipsoid to world space.
+function screenProjection(scene: CesiumScene, ellipsoid: Ellipsoid, width: number, height: number): ScreenProjection {
+  const {camera} = scene;
+  const scaledView = Matrix4.multiplyByScale(camera.viewMatrix, ellipsoid.radii, new Matrix4());
+  const viewProjection = Matrix4.multiply(camera.frustum.projectionMatrix, scaledView, new Matrix4());
+  const clip = new Cartesian4();
+  const halfWidth = width / 2, halfHeight = height / 2;
+  return (point, result) => {
+    Cartesian4.fromElements(point.x, point.y, point.z, 1, clip);
+    Matrix4.multiplyByVector(viewProjection, clip, clip);
+    if(clip.z < 0 || clip.w <= 0) return false;
+    result.x = halfWidth + halfWidth * (clip.x / clip.w);
+    result.y = halfHeight - halfHeight * (clip.y / clip.w);
+    return true;
+  };
+}
+
+function projectCell(toScreen: ScreenProjection, ellipsoid: Ellipsoid, sensor: Cartesian3, cell: ViewportCell, width: number, height: number): ProjectedCell | undefined {
   let shape = worldShapes.get(cell.geometry);
   if (!shape) {
     const ring = cell.geometry.coordinates[0].map((point: Position) => ellipsoid.transformPositionToScaledSpace(
@@ -83,11 +106,10 @@ function projectCell(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
   }
   if (clipped.length < 3) return;
   const outline = new Path2D();
-  const world = new Cartesian3(), screen = new Cartesian2();
+  const screen = new Cartesian2();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (let i = 0; i < clipped.length; i++) {
-    ellipsoid.transformPositionFromScaledSpace(clipped[i], world);
-    if (!SceneTransforms.worldToWindowCoordinates(scene, world, screen)) return;
+    if (!toScreen(clipped[i], screen)) return;
     if (i === 0) outline.moveTo(screen.x, screen.y);
     else outline.lineTo(screen.x, screen.y);
     minX = Math.min(minX, screen.x);
@@ -103,7 +125,7 @@ function projectCell(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
 }
 
 /** A scaled ellipsoid is the unit sphere; its visible limb satisfies p·sensor=1. */
-function projectLimb(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian3) {
+function projectLimb(toScreen: ScreenProjection, sensor: Cartesian3) {
   const length = Cartesian3.magnitude(sensor);
   if (length <= 1) return;
   const direction = Cartesian3.divideByScalar(sensor, length, new Cartesian3());
@@ -113,16 +135,14 @@ function projectLimb(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
   const center = Cartesian3.divideByScalar(direction, length, new Cartesian3());
   const radius = Math.sqrt(1 - 1 / length ** 2);
   const limb = new Path2D();
-  const world = new Cartesian3(), horizontal = new Cartesian3(), vertical = new Cartesian3();
+  const scaled = new Cartesian3(), horizontal = new Cartesian3(), vertical = new Cartesian3(), point = new Cartesian2();
   for (let i = 0; i < 256; i++) {
     const angle = i * 2 * Math.PI / 256;
     Cartesian3.multiplyByScalar(u, radius * Math.cos(angle), horizontal);
     Cartesian3.multiplyByScalar(v, radius * Math.sin(angle), vertical);
-    Cartesian3.add(horizontal, vertical, world);
-    Cartesian3.add(center, world, world);
-    ellipsoid.transformPositionFromScaledSpace(world, world);
-    const point = SceneTransforms.worldToWindowCoordinates(scene, world);
-    if (!point) return;
+    Cartesian3.add(horizontal, vertical, scaled);
+    Cartesian3.add(center, scaled, scaled);
+    if (!toScreen(scaled, point)) return;
     if (i) limb.lineTo(point.x, point.y);
     else limb.moveTo(point.x, point.y);
   }
@@ -130,7 +150,7 @@ function projectLimb(scene: CesiumScene, ellipsoid: Ellipsoid, sensor: Cartesian
   return limb;
 }
 
-function projectRegionOutline(scene: CesiumScene, ellipsoid: Ellipsoid, geometry: Polygon | MultiPolygon) {
+function projectRegionOutline(toScreen: ScreenProjection, scene: CesiumScene, ellipsoid: Ellipsoid, geometry: Polygon | MultiPolygon) {
   const sensor = ellipsoid.transformPositionToScaledSpace(scene.camera.positionWC);
   const outline = new Path2D();
   const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
@@ -145,11 +165,9 @@ function projectRegionOutline(scene: CesiumScene, ellipsoid: Ellipsoid, geometry
         const [lon, lat] = arc(step / segments);
         Cartesian3.fromDegrees(lon, lat, 0, ellipsoid, world);
         ellipsoid.transformPositionToScaledSpace(world, scaled);
-        const point = Cartesian3.dot(scaled, sensor) >= 1
-          ? SceneTransforms.worldToWindowCoordinates(scene, world, windowPoint) : undefined;
-        if (!point) { penDown = false; continue; }
-        if (penDown) outline.lineTo(point.x, point.y);
-        else outline.moveTo(point.x, point.y);
+        if (Cartesian3.dot(scaled, sensor) < 1 || !toScreen(scaled, windowPoint)) { penDown = false; continue; }
+        if (penDown) outline.lineTo(windowPoint.x, windowPoint.y);
+        else outline.moveTo(windowPoint.x, windowPoint.y);
         penDown = true;
       }
     }
@@ -221,7 +239,8 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
 
   function paint(width: number, height: number, mode: PaintedDistribution["mode"], counts: Map<string, number>,
     catalogue: ProjectedCell[], meshOutline: Path2D | undefined, lowAlpha: boolean, scenes: boolean, zoom: number,
-    projectionScale: number, limb: Path2D | undefined, ratio: number, region?: {outline: Path2D; approximate: boolean}) {
+    projectionScale: number, limb: Path2D | undefined, ratio: number, heatLimit: number,
+    region?: {outline: Path2D; approximate: boolean}) {
     const w = Math.ceil(width * ratio), h = Math.ceil(height * ratio);
     bufferIndex = 1 - bufferIndex;
     const result = overlays[bufferIndex];
@@ -240,7 +259,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       ctx.globalAlpha = 1;
     } else if (counts.size) {
       // Keep the cost of smoothing bounded while painting paths at the output resolution.
-      const heatRatio = Math.min(ratio, 640 / Math.max(width, height));
+      const heatRatio = Math.min(ratio, heatLimit / Math.max(width, height));
       const heatWidth = Math.ceil(width * heatRatio), heatHeight = Math.ceil(height * heatRatio);
       const raster = prepareCanvas(intensity, heatWidth, heatHeight, heatRatio, true);
       for (const cell of catalogue) {
@@ -343,12 +362,13 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         evidenceGrid.key, frozen?.id, state.mesh, nativeMesh]);
       if (layout?.key !== key) {
         const {projection, searchWidth, searchHeight} = windowProjection(scene, ellipsoid, current, width, height);
+        const toScreen = screenProjection(scene, ellipsoid, width, height);
         const sensor = ellipsoid.transformPositionToScaledSpace(scene.camera.positionWC, new Cartesian3());
         let pending = false, limited = false;
         function project(cells: ViewportCell[]) {
           const visible: ProjectedCell[] = [];
           for (const cell of cells) {
-            const projected = projectCell(scene, ellipsoid, sensor, cell, width, height);
+            const projected = projectCell(toScreen, ellipsoid, sensor, cell, width, height);
             if (!projected) continue;
             if (visible.length >= maxVisibleCells) { limited = true; break; }
             visible.push(projected);
@@ -367,10 +387,10 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         // several batches without changing where the grid lines are drawn.
         const meshOutline = mesh.length ? new Path2D() : undefined;
         if (meshOutline) for (const cell of mesh) meshOutline.addPath(cell.outline);
-        layout = {key, catalogue, mesh, meshOutline, scale: projection.scale(), limb: projectLimb(scene, ellipsoid, sensor), pending, limited};
+        layout = {key, toScreen, catalogue, mesh, meshOutline, scale: projection.scale(), limb: projectLimb(toScreen, sensor), pending, limited};
         layoutRevision++;
       }
-      const {catalogue, mesh, meshOutline, scale, limb, pending, limited} = layout;
+      const {toScreen, catalogue, mesh, meshOutline, scale, limb, pending, limited} = layout;
       const ids = catalogue.map(cell => cell.id);
       const publicationKey = catalogRevision() + "/" + (state.paperFeed?.revision ?? "");
       const result = nativeMesh ? undefined : coverage.read(evidenceGrid, ids, state.filters, state.mapResult, publicationKey, interacting);
@@ -384,18 +404,22 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const counts = new Map([...(result?.cells??[])].filter(([id,count])=>count>0&&result?.ready.has(id)));
       const longestSide = Math.max(width, height);
       const nativeRatio = Math.min(canvas.width / width, canvas.height / height, 4096 / longestSide);
-      const ratio = interacting ? Math.min(1, 360 / longestSide)
+      // Keep grid boundaries readable during motion. Only the smoothed heat
+      // field uses a small intermediate raster.
+      const ratio = interacting ? Math.min(nativeRatio, movingOverlayMaxSide / longestSide)
         : pending || result?.pending ? Math.min(1, nativeRatio) : nativeRatio;
+      const heatLimit = interacting ? movingHeatMaxSide : restingHeatMaxSide;
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
       const geometry = region?.status === "located" ? region.geometry : null;
-      const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio, [...counts]]);
+      const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio,
+        mode === "heatmap" ? heatLimit : null, [...counts]]);
       if (fingerprint !== renderKey || state.researchRegion !== lastRegion) {
         renderKey = fingerprint;
         lastRegion = state.researchRegion;
         cellsVisible = catalogue.filter(cell => cell.onScreen && counts.has(cell.id)).length;
         if (counts.size || mesh.length || geometry) {
-          const outline = geometry ? {outline: projectRegionOutline(scene, ellipsoid, geometry), approximate: region?.precision === "approximate"} : undefined;
-          paint(width, height, mode, counts, catalogue, meshOutline, !!state.basemap, scenes, current.zoom, scale, limb, ratio, outline);
+          const outline = geometry ? {outline: projectRegionOutline(toScreen, scene, ellipsoid, geometry), approximate: region?.precision === "approximate"} : undefined;
+          paint(width, height, mode, counts, catalogue, meshOutline, !!state.basemap, scenes, current.zoom, scale, limb, ratio, heatLimit, outline);
           staged = counts.size || mesh.length
             ? {mode, grid: evidenceGrid.key, count: cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length} : undefined;
         } else {

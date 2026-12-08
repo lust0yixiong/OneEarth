@@ -89,6 +89,9 @@ export function createCesiumRenderer(
   });
   const scene = widget.scene;
   const globe = scene.globe;
+  // Camera gestures target the ellipsoid surface. Cesium's globe-ray pick
+  // can find that surface without synchronously reading the depth buffer.
+  scene.useDepthPicking = false;
   let activePalette = globePalette.light;
   const coastMaterial = Material.fromType("Color", {color: activePalette.coast});
   globe.baseColor = activePalette.ground;
@@ -392,7 +395,8 @@ export function createCesiumRenderer(
 
   function renderScale() {
     // Present the base globe before spending GPU time on a high-DPI buffer.
-    return Math.min(window.devicePixelRatio, canvas.dataset.painted !== "true" || moving || flying ? 1 : 2);
+    if(canvas.dataset.painted!=="true")return 1;
+    return Math.min(window.devicePixelRatio, moving || flying ? 1.5 : 2);
   }
 
   function draw() {
