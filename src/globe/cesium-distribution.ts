@@ -1,7 +1,9 @@
 import {
-  BoundingRectangle, Cartesian2, Cartesian3, Cartesian4, Color, Ellipsoid, Material, Matrix4, PerspectiveFrustum, ViewportQuad,
+  BoundingRectangle, Cartesian2, Cartesian3, Ellipsoid, Material, Matrix4, PerspectiveFrustum, ViewportQuad,
   type Scene as CesiumScene,
 } from "cesium";
+// @ts-expect-error Cesium 1.147 exports its renderer Texture without a public declaration.
+import {Texture as CesiumTexture} from "cesium";
 import {geoArea, geoDistance, geoInterpolate, geoOrthographic} from "d3-geo";
 import type {MultiPolygon, Polygon, Position} from "geojson";
 import {catalogRevision} from "../domain/datasets";
@@ -34,6 +36,12 @@ type ViewportLayout = {
   limited: boolean;
 };
 type PaintedDistribution = {mode: "grid" | "heatmap"; grid: string; count: number; mesh: number};
+type RasterTexture = {
+  readonly width: number;
+  readonly height: number;
+  copyFrom(options: {source: HTMLCanvasElement}): void;
+};
+const Texture = CesiumTexture as new (options: {context: unknown; source: HTMLCanvasElement}) => RasterTexture;
 const worldShapes = new WeakMap<ViewportCell["geometry"], {ring: Cartesian3[]; area: number}>();
 
 function windowProjection(scene: CesiumScene, ellipsoid: Ellipsoid, current: Camera, width: number, height: number) {
@@ -67,61 +75,78 @@ function screenProjection(scene: CesiumScene, ellipsoid: Ellipsoid, width: numbe
   const {camera} = scene;
   const scaledView = Matrix4.multiplyByScale(camera.viewMatrix, ellipsoid.radii, new Matrix4());
   const viewProjection = Matrix4.multiply(camera.frustum.projectionMatrix, scaledView, new Matrix4());
-  const clip = new Cartesian4();
   const halfWidth = width / 2, halfHeight = height / 2;
-  return (point, result) => {
-    Cartesian4.fromElements(point.x, point.y, point.z, 1, clip);
-    Matrix4.multiplyByVector(viewProjection, clip, clip);
-    if(clip.z < 0 || clip.w <= 0) return false;
-    result.x = halfWidth + halfWidth * (clip.x / clip.w);
-    result.y = halfHeight - halfHeight * (clip.y / clip.w);
+  return ({x, y, z}, result) => {
+    const w = viewProjection[3] * x + viewProjection[7] * y + viewProjection[11] * z + viewProjection[15];
+    const depth = viewProjection[2] * x + viewProjection[6] * y + viewProjection[10] * z + viewProjection[14];
+    if (depth < 0 || w <= 0) return false;
+    const screenX = viewProjection[0] * x + viewProjection[4] * y + viewProjection[8] * z + viewProjection[12];
+    const screenY = viewProjection[1] * x + viewProjection[5] * y + viewProjection[9] * z + viewProjection[13];
+    result.x = halfWidth + halfWidth * (screenX / w);
+    result.y = halfHeight - halfHeight * (screenY / w);
     return true;
   };
 }
 
-function projectCell(toScreen: ScreenProjection, ellipsoid: Ellipsoid, sensor: Cartesian3, cell: ViewportCell, width: number, height: number): ProjectedCell | undefined {
-  let shape = worldShapes.get(cell.geometry);
-  if (!shape) {
-    const ring = cell.geometry.coordinates[0].map((point: Position) => ellipsoid.transformPositionToScaledSpace(
-      Cartesian3.fromDegrees(point[0], point[1], 0, ellipsoid), new Cartesian3()));
-    shape = {ring, area: geoArea(cell.geometry)};
-    worldShapes.set(cell.geometry, shape);
-  }
-  const front = (position: Cartesian3) => Cartesian3.dot(position, sensor) >= 1;
-  const {ring, area} = shape;
-  const clipped: Cartesian3[] = [];
-  const horizonPoint = (inside: Cartesian3, outside: Cartesian3) => {
+function cellProjector(toScreen: ScreenProjection, ellipsoid: Ellipsoid, sensor: Cartesian3, width: number, height: number) {
+  const vertices: Cartesian2[] = [];
+  const inside = new Cartesian3(), outside = new Cartesian3(), midpoint = new Cartesian3();
+  const front = (point: Cartesian3) => Cartesian3.dot(point, sensor) >= 1;
+
+  function horizonPoint(a: Cartesian3, b: Cartesian3) {
+    Cartesian3.clone(a, inside);
+    Cartesian3.clone(b, outside);
     for (let step = 0; step < 9; step++) {
-      const midpoint = Cartesian3.normalize(Cartesian3.midpoint(inside, outside, new Cartesian3()), new Cartesian3());
-      if (front(midpoint)) inside = midpoint;
-      else outside = midpoint;
+      Cartesian3.normalize(Cartesian3.midpoint(inside, outside, midpoint), midpoint);
+      Cartesian3.clone(midpoint, front(midpoint) ? inside : outside);
     }
     return inside;
+  }
+
+  return (cell: ViewportCell): ProjectedCell | undefined => {
+    let shape = worldShapes.get(cell.geometry);
+    if (!shape) {
+      const ring = cell.geometry.coordinates[0].map((point: Position) => ellipsoid.transformPositionToScaledSpace(
+        Cartesian3.fromDegrees(point[0], point[1], 0, ellipsoid), new Cartesian3()));
+      shape = {ring, area: geoArea(cell.geometry)};
+      worldShapes.set(cell.geometry, shape);
+    }
+    const {ring, area} = shape;
+    if (ring.length < 3) return;
+
+    let length = 0;
+    let a = ring[0], aFront = front(a);
+    for (let i = 1; i <= ring.length; i++) {
+      const b = ring[i % ring.length], bFront = front(b);
+      if (aFront) {
+        if (!toScreen(a, vertices[length] ??= new Cartesian2())) return;
+        length++;
+      }
+      if (aFront !== bFront) {
+        const edge = aFront ? horizonPoint(a, b) : horizonPoint(b, a);
+        if (!toScreen(edge, vertices[length] ??= new Cartesian2())) return;
+        length++;
+      }
+      a = b;
+      aFront = bFront;
+    }
+    if (length < 3) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < length; i++) {
+      const {x, y} = vertices[i];
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+    // Keep a narrow margin for the smoothing kernel across canvas edges.
+    if (maxX < -12 || maxY < -12 || minX > width + 12 || minY > height + 12) return;
+    const outline = new Path2D();
+    outline.moveTo(vertices[0].x, vertices[0].y);
+    for (let i = 1; i < length; i++) outline.lineTo(vertices[i].x, vertices[i].y);
+    outline.closePath();
+    return {id: cell.id, outline, area, onScreen: maxX >= 0 && maxY >= 0 && minX <= width && minY <= height};
   };
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i], b = ring[(i + 1) % ring.length];
-    const aFront = front(a), bFront = front(b);
-    if (aFront) clipped.push(a);
-    if (aFront !== bFront) clipped.push(aFront ? horizonPoint(a, b) : horizonPoint(b, a));
-  }
-  if (clipped.length < 3) return;
-  const outline = new Path2D();
-  const screen = new Cartesian2();
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (let i = 0; i < clipped.length; i++) {
-    if (!toScreen(clipped[i], screen)) return;
-    if (i === 0) outline.moveTo(screen.x, screen.y);
-    else outline.lineTo(screen.x, screen.y);
-    minX = Math.min(minX, screen.x);
-    minY = Math.min(minY, screen.y);
-    maxX = Math.max(maxX, screen.x);
-    maxY = Math.max(maxY, screen.y);
-  }
-  // Keep a narrow screen margin so the smoothing kernel remains continuous
-  // across canvas edges when a neighboring coloured cell is just outside.
-  if (maxX < -12 || maxY < -12 || minX > width + 12 || minY > height + 12) return;
-  outline.closePath();
-  return {id: cell.id, outline, area, onScreen: maxX >= 0 && maxY >= 0 && minX <= width && minY <= height};
 }
 
 /** A scaled ellipsoid is the unit sphere; its visible limb satisfies p·sensor=1. */
@@ -190,34 +215,24 @@ function prepareCanvas(buffer: HTMLCanvasElement, w: number, h: number, ratio: n
 export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasElement, changed: () => void) {
   const ellipsoid = scene.globe.ellipsoid;
   const coverage = createCoverageClient(changed);
-  let layout: ViewportLayout | undefined, layoutRevision = 0, renderKey = "", bufferIndex = 0;
+  let layout: ViewportLayout | undefined, layoutRevision = 0, renderKey = "";
   const topology = createAsyncCoverageViewport(() => {
     layout = undefined;
     changed();
   });
   let lastRegion: Scene["researchRegion"];
-  const overlays = [document.createElement("canvas"), document.createElement("canvas")];
+  const overlay = document.createElement("canvas");
   const intensity = document.createElement("canvas");
-  // The raster is an input texture, composited by a Cesium command on the
-  // same canvas as the ellipsoid and imagery.
-  const material = Material.fromType(Material.ImageType, {image: overlays[0], color: Color.TRANSPARENT});
+  const {context} = scene as CesiumScene & {context: unknown};
+  const material = Material.fromType(Material.ImageType);
   const quad = scene.primitives.add(new ViewportQuad(new BoundingRectangle(), material));
   quad.show = false;
+  let texture: RasterTexture | undefined;
   let staged: PaintedDistribution | undefined, painted: PaintedDistribution | undefined;
-  let framesBeforePainted = 0;
+  let needsUpload = false;
   let cellsVisible = 0;
   let strength = new Float32Array(), heatScratch = {middle: new Float32Array(), output: new Float32Array()};
   const stamp = () => {
-    if (quad.show && framesBeforePainted > 0) {
-      framesBeforePainted--;
-      if (framesBeforePainted > 0) {
-        // The texture queued in this frame is ready for the next update.
-        // Only the initial upload is transparent. On replacement Cesium
-        // keeps the previous texture visible until the new one is installed.
-        material.uniforms.color = Color.WHITE;
-        scene.requestRender();
-      } else painted = staged;
-    }
     if (!quad.show || !painted) {
       delete canvas.dataset.globeDistribution;
       delete canvas.dataset.globeDistributionCount;
@@ -233,6 +248,17 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
   const sizeQuad = () => {
     quad.rectangle.width = canvas.width;
     quad.rectangle.height = canvas.height;
+    if (!quad.show || !needsUpload) return;
+    // The Image material would replace the whole texture on each canvas update.
+    if (texture?.width === overlay.width && texture.height === overlay.height) {
+      texture.copyFrom({source: overlay});
+    } else {
+      texture = new Texture({context, source: overlay});
+      // The material owns the assigned texture and releases it on swap or disposal.
+      material.uniforms.image = texture;
+    }
+    painted = staged;
+    needsUpload = false;
   };
   const stopStamp = scene.postRender.addEventListener(stamp);
   const stopResize = scene.preRender.addEventListener(sizeQuad);
@@ -242,9 +268,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
     projectionScale: number, limb: Path2D | undefined, ratio: number, heatLimit: number,
     region?: {outline: Path2D; approximate: boolean}) {
     const w = Math.ceil(width * ratio), h = Math.ceil(height * ratio);
-    bufferIndex = 1 - bufferIndex;
-    const result = overlays[bufferIndex];
-    const ctx = prepareCanvas(result, w, h, ratio);
+    const ctx = prepareCanvas(overlay, w, h, ratio);
     if (mode === "grid") {
       ctx.globalAlpha = lowAlpha ? .62 : 1;
       for (const cell of catalogue) {
@@ -322,9 +346,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       ctx.fill(limb);
       ctx.restore();
     }
-    material.uniforms.image = result;
-    if (!quad.show) material.uniforms.color = Color.TRANSPARENT;
-    framesBeforePainted = 2;
+    needsUpload = true;
     quad.show = true;
   }
 
@@ -332,7 +354,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
     quad.show = false;
     staged = undefined;
     painted = undefined;
-    framesBeforePainted = 0;
+    needsUpload = false;
     layout = undefined;
     renderKey = "";
     cellsVisible = 0;
@@ -365,10 +387,11 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
         const toScreen = screenProjection(scene, ellipsoid, width, height);
         const sensor = ellipsoid.transformPositionToScaledSpace(scene.camera.positionWC, new Cartesian3());
         let pending = false, limited = false;
+        const projectCell = cellProjector(toScreen, ellipsoid, sensor, width, height);
         function project(cells: ViewportCell[]) {
           const visible: ProjectedCell[] = [];
           for (const cell of cells) {
-            const projected = projectCell(toScreen, ellipsoid, sensor, cell, width, height);
+            const projected = projectCell(cell);
             if (!projected) continue;
             if (visible.length >= maxVisibleCells) { limited = true; break; }
             visible.push(projected);
@@ -426,7 +449,7 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
           quad.show = false;
           staged = undefined;
           painted = undefined;
-          framesBeforePainted = 0;
+          needsUpload = false;
         }
       }
       const loading = result?.pending || pending || limited
