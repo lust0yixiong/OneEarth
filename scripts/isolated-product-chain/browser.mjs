@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import {mkdir,writeFile} from "node:fs/promises";
 import {chromium} from "playwright-core";
 
+if (process.argv.includes("--disconnect")) {
+  const {runBrowserDisconnect} = await import("./browser-disconnect.mjs");
+  await runBrowserDisconnect();
+} else {
+  await runLegacyBrowserCheck();
+}
+
+async function runLegacyBrowserCheck() {
 // Development product-flow check. The independent acceptance runner owns its own assertions.
 const base=new URL(process.env.ONEEARTH_PRODUCT_URL??"http://127.0.0.1:11904");
 assert.equal(base.origin,"http://127.0.0.1:11904");
@@ -34,7 +42,7 @@ try{
   const message=page.locator("#message-"+first.input.runId);
   for(const detail of await message.locator("details[data-batch-id]").all())await detail.locator("summary").click();
   const identities=record.result.workspaceDiscoveries.map(row=>({operationId:row.operationId,batchId:row.batchId,item:row.items[0].id,url:row.items[0].url}));
-  for(const row of identities)assert.equal(await message.locator('a[href="'+row.url+'"]').count(),1);
+  for(const row of identities)assert.equal(await message.locator('details[data-batch-id="'+row.batchId+'"]').locator('a[href="'+row.url+'"]').count(),1);
   await message.scrollIntoViewIfNeeded();await page.screenshot({path:output+"/multiple-batches.png"});
   const afterFirst=brief(await counters());assert.equal(afterFirst.discovery-before.discovery,2);
   await page.reload();await page.locator("#message-"+first.input.runId+"[data-runtime-phase=complete]").waitFor({timeout:30000});
@@ -57,3 +65,4 @@ try{
   assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,output,runs:[first.input.runId,follow.input.runId]}));
 }catch(error){await page.screenshot({path:output+"/failure.png"}).catch(()=>{});await writeFile(output+"/failure.json",JSON.stringify({error:error.stack,errors,blocked,submissions:submissions.map(x=>({runId:x.input.runId,submission:x.input.forwardedProps.oneearth.submission?Object.keys(x.input.forwardedProps.oneearth.submission):[]}))},null,2)+"\n");throw error;}
 finally{await browser.close();}
+}
