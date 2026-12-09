@@ -4,6 +4,7 @@ import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium, webkit} from "playwright-core";
 import {startDisconnectRelay} from "./browser-disconnect-relay.mjs";
+import {compareRawRequests, rawRequestSnapshot} from "./browser-request-snapshots.mjs";
 
 const normal = {name: "normal", query: "开发浏览器：为地表温度研究整理两批数据资料，解释各自原出处。", count: 2};
 const disconnected = {name: "disconnect", query: "开发浏览器断流：为地表温度研究找一批资料，解释原出处。", count: 1};
@@ -105,7 +106,7 @@ async function checkVisibleBatches(message, batches) {
 
 async function checkBrowser(engine, target, output, {name, query, count}) {
   const disconnect = name === "disconnect";
-  const report = {engine: engine.name(), scenario: name, upstream: target.origin, query, browserReads: []};
+  const report = {engine: engine.name(), scenario: name, upstream: target.origin, query, browserReads: [], rawSnapshots: {}};
   const relay = await startDisconnectRelay(target);
   report.relay = relay.origin;
   const submissions = [];
@@ -151,6 +152,7 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
     await page.goto(relay.origin);
     const composer = page.getByLabel("向 OneEarth 提问", {exact: true});
     await composer.fill(query);
+    report.rawSnapshots.beforeSubmit = rawRequestSnapshot(await fixture("state"));
     await page.getByLabel("发送消息", {exact: true}).click();
     const original = await waitFor(() => submissions[0], "the original browser POST");
     const {identity, key} = original;
@@ -219,6 +221,7 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
 
     stage = "cold refresh in the original browser context";
     const beforeReload = await fixture("state");
+    report.rawSnapshots.beforeReload = rawRequestSnapshot(beforeReload);
     report.reloadedAt = Date.now();
     await page.reload();
     await message.waitFor({timeout: 30000});
@@ -233,8 +236,14 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
       batches.map(row => row.operationId).sort());
     await delay(1600);
     const after = await fixture("state");
+    report.rawSnapshots.afterReload = rawRequestSnapshot(after);
     const discoveries = discoveryFacts(after, identity.runId);
     const model = modelFacts(after, identity.runId);
+    Object.assign(report, {discoveries, model});
+    report.rawVerification = compareRawRequests(report.rawSnapshots, discoveryFacts(beforeReload, identity.runId), identity.runId, count);
+    await page.screenshot({path: join(output, engine.name() + "-" + name + "-restored.png")});
+    stage = "verify raw request snapshots and accepted identities";
+    assert.deepEqual(report.rawVerification.issues, []);
     assert.equal(submissions.length, 1);
     assert.equal(relay.submissions(), 1);
     assert.deepEqual(discoveryFacts(beforeReload, identity.runId), discoveries);
@@ -251,8 +260,7 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
       assert.deepEqual(batch.items, [{id: found.item, url: found.url}]);
     }
     assert.deepEqual(pageErrors, []);
-    await page.screenshot({path: join(output, engine.name() + "-" + name + "-restored.png")});
-    Object.assign(report, {passed: true, postCount: relay.submissions(), discoveries, model});
+    report.passed = true;
     return identity.runId;
   } finally {
     report.stage = stage;

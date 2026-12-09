@@ -23,7 +23,7 @@ await mkdir(evidence,{recursive:true});
 const deny=createServer();await assert.rejects(new Promise((yes,no)=>{deny.once("error",no);deny.listen(11906,"127.0.0.1",()=>deny.close(yes));}),e=>e.code==="EPERM"||e.code==="EACCES");
 const db=new Pool({connectionString:process.env.ONEEARTH_RUNTIME_DATABASE_URL});
 const apiUrl="http://127.0.0.1:11904",fixtureUrl="http://127.0.0.1:11905";
-const roles=[],modelCalls=[],modelAttempts=[],legacyCalls=[],submissions=[],spatialCalls=[],remoteTasks=new Map(),scopes=new Map();
+const roles=[],modelCalls=[],modelAttempts=[],legacyCalls=[],discoveryAttempts=[],submissions=[],spatialCalls=[],remoteTasks=new Map(),scopes=new Map();
 const revision="d".repeat(64);let enabled=true,stopping=false,generation=0;
 const gates={model:{enabled:false,query:"",released:false,heldRunIds:[]},discovery:{enabled:false,query:"",released:false,heldRemoteIds:[]}},heldArtifacts=new Map();
 const log=(file,value)=>appendFile(join(evidence,file),JSON.stringify({at:Date.now(),...value})+"\n");
@@ -102,7 +102,12 @@ app.post("/message:send",async(req,res)=>{
   if(kind==="oneearth.paper.query.v1")return direct(res,"oneearth.paper.result.v1",{records:[],nextCursor:null,total:0,cached:true,catalog:{complete:true,revision:"fixed-paper"}},{operation:"list"});
   if(kind==="oneearth.haina.catalog.query.v1")return direct(res,"oneearth.haina.catalog.result.v1",{records:[],nextCursor:null,total:0,complete:true,synced:"2026-11-29T00:00:00.000Z",endpoint:fixtureUrl,areaId:"fixture",warning:"",refreshing:false});
   assert.equal(kind,"oneearth.discovery.request.v1");
+  const attempt={ordinal:discoveryAttempts.length+1,requestId:messageId};
+  discoveryAttempts.push(attempt);
   const op=(await db.query(`SELECT s.operation_id AS "operationId",o.body->>'runId' AS "runId",r.checkpoint FROM runtime_operation_steps s JOIN runtime_operations o ON o.operation_id=s.operation_id JOIN runtime_steps r ON r.id=s.operation_id WHERE s.request_id=$1`,[messageId])).rows[0];
+  assert.ok(op,"A discovery request must belong to a persisted operation");
+  attempt.operationId=op.operationId;
+  attempt.runId=op.runId;
   assert.equal(op.checkpoint.delegation.messageId,messageId);assert.equal(op.checkpoint.delegation.submitted,true);
   assert.ok(!submissions.some(x=>x.operationId===op.operationId),"An operation may not submit a duplicate A2A request");
   const remoteId=randomUUID(),nonce=randomBytes(12).toString("hex"),partial=/部分|取消|独立后续/u.test(input.query);
@@ -158,7 +163,7 @@ async function saveManifest(){await writeFile(join(evidence,"manifest.json"),JSO
   controllerPid:process.pid,frontendIndexSha256:process.env.ONEEARTH_PRODUCT_DIST_SHA,registryEnabled:enabled,generation,roles:roles.map(({role,pid,ready,exit,startedAt,generation})=>({role,pid,ready,exit,startedAt,generation})),
   startup:"normal index.ts plus two runtime-worker.ts spawned together before any readiness wait; no product table precreation",wireLog:join(evidence,"model-wire.ndjson"),discoveryLog:join(evidence,"discovery.ndjson"),
   scopeSamplesEndpoint:fixtureUrl+"/control/scope",countersEndpoint:fixtureUrl+"/control/state",stopCommand:"curl -X POST "+fixtureUrl+"/control/stop",sourceUrlsAreSynthetic:true,staticSqliteCache:"fixture prewarmed; no cold-cache concurrency claim"},null,2)+"\n");}
-app.get("/control/state",(_req,res)=>res.json({modelCount:modelAttempts.length,validProductModelCount:modelCalls.length,legacyModelCount:legacyCalls.length,discoveryCount:submissions.length,spatialCount:spatialCalls.length,registryEnabled:enabled,generation,gates,
+app.get("/control/state",(_req,res)=>res.json({modelCount:modelAttempts.length,validProductModelCount:modelCalls.length,legacyModelCount:legacyCalls.length,discoveryAttemptCount:discoveryAttempts.length,discoveryAttempts,discoveryCount:submissions.length,spatialCount:spatialCalls.length,registryEnabled:enabled,generation,gates,
   modelCalls:modelCalls.map(({ordinal,runId,role,decision})=>({ordinal,runId,role,decision})),submissions,roles:roles.map(({role,pid,ready,exit,startedAt,generation})=>({role,pid,ready,exit,startedAt,generation}))}));
 app.get("/control/scope",(req,res)=>{const grid=gridSpec("h3",2),point=req.query.which==="B"?[120,30]:[105,25],selection={id:cellAt(point,grid),point,grid};const scope=registerScope(emptyFilters(),selection);res.json({revision,range:{scope:{kind:"grid",place:"隔离研究网格",selection,coverageScope:scope}}});});
 app.post("/control/gates",(req,res)=>{
