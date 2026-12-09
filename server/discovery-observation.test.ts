@@ -2,23 +2,26 @@ import assert from "node:assert/strict";
 import {execFileSync, spawn} from "node:child_process";
 import {randomBytes, randomUUID} from "node:crypto";
 import {once} from "node:events";
-import {mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync, rmSync} from "node:fs";
 import {createServer} from "node:net";
 import path from "node:path";
 import test from "node:test";
 import {setTimeout as delay} from "node:timers/promises";
+import {fileURLToPath} from "node:url";
 import {Pool} from "pg";
 import {
   observationCheckSkill, skillRequestKind, skillResultKind, type ObservationCheckResult, type SkillDemand,
 } from "./observation-check-contract";
 import {modelObservationEvidence, observationResearchKind, type ObservationResearchResult} from "./observation-research-contract";
+import {observationResponsesFixture} from "./fixtures/discovery-observation-responses";
 
 const pgBin = process.env.ONEEARTH_A2A_TEST_PG_BIN;
 const headers = {"A2A-Version":"1.0","Content-Type":"application/a2a+json"};
 const check = {skill:observationCheckSkill,artifactId:"fixture-observations",version:"v1",variable:"temperature",
   unit:"K",start:"2025-01-01",end:"2025-01-31"};
 const result:ObservationCheckResult = {status:"verified",matches:true,evidence:{artifactId:check.artifactId,version:check.version,
-  sha256:"a".repeat(64),variable:check.variable,unit:check.unit,count:2,first:check.start,last:check.end}};
+  sha256:"a".repeat(64),variable:check.variable,unit:check.unit,count:2,first:check.start,last:check.end,
+  artifactSource:{dataUrl:"https://example.invalid/observations.nc",catalogUrl:"https://example.invalid/catalog",versionLabel:"fixture-v1"}}};
 type Event = {seq:number; taskId:string; skillDemand?:SkillDemand;
   result?:{observationCheckResult?:ObservationCheckResult;observationResearchResult?:ObservationResearchResult};
   observationResearchModel?:{phase:string;action?:string;model?:{model:string;provider:string};input?:unknown;executorFailure?:string};
@@ -32,14 +35,20 @@ test("actual discovery worker persists and resumes a private operation in the sa
   const dir = mkdtempSync("/tmp/oe-obs-");
   const data = path.join(dir,"data");
   const pg = (name:string,args:string[]) => execFileSync(path.join(pgBin,name),args,{encoding:"utf8",stdio:"pipe"});
-  let stopService: (()=>Promise<void>)|undefined, pool:Pool|undefined, postgresStarted = false;
+  let stopService: (()=>Promise<void>)|undefined, stopFixture: (()=>Promise<void>)|undefined;
+  let pool:Pool|undefined, postgresStarted = false;
   t.after(async () => {
     try {
-      await stopService?.();
-      await pool?.end();
+      try { await stopService?.(); }
+      finally {
+        await stopFixture?.();
+        await pool?.end();
+      }
     } finally {
       if (postgresStarted) pg("pg_ctl",["-D",data,"-m","fast","-w","stop"]);
       rmSync(dir,{recursive:true,force:true});
+      assert.equal(existsSync(dir),false);
+      t.diagnostic("observation-cleanup " + JSON.stringify({postgresStopped:postgresStarted,temporaryDirectoryRemoved:true}));
     }
   });
   pg("initdb",["-D",data,"-U","oneearth_fixture","-A","trust","--no-locale","--encoding=UTF8"]);
@@ -48,55 +57,29 @@ test("actual discovery worker persists and resumes a private operation in the sa
   const database = "postgresql://oneearth_fixture@localhost/postgres?host="+encodeURIComponent(dir);
   pool = new Pool({connectionString:database});
   const db = pool;
-  const token = randomBytes(32).toString("hex");
+  let token = randomBytes(32).toString("hex");
+  const servicePorts: number[] = [];
   let origin = "";
 
-  // The real service calls its normal model adapter, but this executable never contacts a provider.
-  writeFileSync(path.join(dir,"claude"),"#!"+process.execPath+"\n"+`
-const assert = require("node:assert/strict");
-const {readFileSync} = require("node:fs");
-assert.equal(process.env.ANTHROPIC_BASE_URL,"https://api.deepseek.com/anthropic");
-assert.equal(process.env.ANTHROPIC_MODEL,"deepseek-flash");
-assert.equal(process.env.ONEEARTH_SKILL_SERVICE_TOKEN,undefined);
-const prompt = readFileSync(0,"utf8").trim().split("\\n");
-const input = JSON.parse(prompt.at(-1));
-assert.deepEqual(Object.keys(input),["question","materials","evidence"]);
-assert.ok(!JSON.stringify(input.materials).includes("expectedSha256"));
-assert.ok(!JSON.stringify(input.evidence).includes("sha256"));
-const blank = {action:"general",artifactId:null,version:null,variable:null,purpose:null,unit:null,start:null,end:null,missing:null};
-const schemaPrefix = "Output JSON Schema: ";
-const schema = JSON.parse(prompt.find(line=>line.startsWith(schemaPrefix)).slice(schemaPrefix.length));
-assert.deepEqual(schema.required,Object.keys(blank));
-assert.equal(schema.additionalProperties,false);
-assert.match(prompt[0],/JSON null for every inapplicable field/);
-const target = {artifactId:input.materials[0].artifactId,version:input.materials[0].version,variable:"temperature",purpose:"describe"};
-let plan = {...blank};
-if (input.question === "这个文件用哪个变量记录水温，单位和有值的首末？") {
-  assert.match(prompt.join("\\n"),/primary direct measurement of that quantity/);
-  assert.deepEqual(input.materials[0].variables,["temperature_qc","time","temperature"]);
-  assert.deepEqual(input.evidence,[]);
-  plan = {...blank,...target,action:"read"};
-}
-if (input.question === "刚才有多少条？" && input.evidence.length) {
-  const [archived] = input.evidence;
-  assert.equal(archived.unit,"K");
-  assert.ok(archived.count===0 || archived.count===2);
-  assert.equal(archived.first,archived.count ? "2025-01-01" : null);
-  assert.equal(archived.last,archived.count ? "2025-01-31" : null);
-  plan = {...blank,...target,action:"reuse"};
-}
-if (input.question === "归档记录是否符合摄氏度要求？") plan = {...blank,...target,action:"reuse",purpose:"check",
-  unit:"C",start:"2025-01-01",end:"2025-01-31"};
-if (input.question === "这个文件的数据怎么样？") plan = {...blank,action:"clarify",missing:"variable"};
-if (input.question === "这个文件的温度变量是哪个？") {
-  assert.deepEqual(input.materials[0].variables,["temperature_air","temperature_water"]);
-  plan = {...blank,action:"clarify",missing:"variable"};
-}
-if (input.question === "Fixture returns an unregistered variable") plan = {...blank,...target,action:"read",variable:"unregistered"};
-if (input.question === "Fixture returns a malformed response") {process.stdout.write("not JSON");process.exit(0);}
-if (input.question === "Fixture returns a provider failure") {process.stderr.write("Error: 401 Unauthorized fixture-private-text");process.exit(1);}
-process.stdout.write(JSON.stringify(plan));
-`,{mode:0o700});
+  assert.equal(result.status,"verified");
+  const fixture = await observationResponsesFixture(dir,result.evidence,()=>token);
+  stopFixture = fixture.close;
+  const preload = fileURLToPath(new URL("./fixtures/discovery-observation-https-preload.mjs",import.meta.url));
+  const env = {PATH:"/usr/bin:/bin",HOME:dir,TMPDIR:dir,...fixture.env};
+  execFileSync(process.execPath,["--import",preload,"--input-type=module","--eval",`
+    import assert from "node:assert/strict";
+    import http from "node:http";
+    import https from "node:https";
+    const allowed = {protocol:"https:",hostname:"api.deepseek.com",port:443,path:"/responses",method:"POST",
+      headers:{authorization:"Bearer "+process.env.DEEPSEEK_API_KEY}};
+    for (const invalid of [{method:"GET"},{hostname:"example.invalid"},{path:"/wrong"},{port:444},
+      {protocol:"http:"},{headers:{authorization:"Bearer wrong"}}])
+      assert.throws(()=>https.request({...allowed,...invalid}),/fixture blocked outbound https.request/);
+    assert.throws(()=>https.get("https://example.invalid"),/fixture blocked outbound https.get/);
+    assert.throws(()=>http.request("http://example.invalid"),/fixture blocked outbound http.request/);
+    assert.throws(()=>http.get("http://example.invalid"),/fixture blocked outbound http.get/);
+    await assert.rejects(fetch("https://example.invalid"),/fixture blocked outbound fetch/);
+  `],{env,stdio:"pipe"});
 
   async function startService() {
     const reservation = createServer().listen(0,"127.0.0.1");
@@ -107,12 +90,10 @@ process.stdout.write(JSON.stringify(plan));
     reservation.close();
     await closed;
     origin = "http://127.0.0.1:"+address.port;
-    // Product startup keeps its Haina publish schedule. Prevent even that independent process activity from reaching an upstream.
-    const preload = "data:text/javascript,"+encodeURIComponent("globalThis.fetch=async()=>{ throw Error('Fixture blocks upstream HTTP'); };");
-    const worker = spawn(process.execPath,["--import","tsx","--import",preload,"server/discovery-service.ts"],{
-      env:{PATH:dir+":/usr/bin:/bin",ONEEARTH_DISCOVERY_PORT:String(address.port),ONEEARTH_STATE_DIR:dir,
+    servicePorts.push(address.port);
+    const worker = spawn(process.execPath,["--import",preload,"--import","tsx","server/discovery-service.ts"],{
+      env:{...env,ONEEARTH_DISCOVERY_PORT:String(address.port),ONEEARTH_STATE_DIR:dir,
         ONEEARTH_DISCOVERY_CHAT_MODEL:'{"executor":"claude","provider":"deepseek","model":"deepseek-flash"}',
-        DEEPSEEK_API_KEY:"fixture-only",
         ONEEARTH_DISCOVERY_DATABASE_URL:database,ONEEARTH_SKILL_SERVICE_TOKEN:token},
       stdio:["ignore","pipe","pipe"],
     });
@@ -168,6 +149,14 @@ process.stdout.write(JSON.stringify(plan));
     const {rows} = await db.query<{job_id:string;status:string}>(`SELECT d.job_id,t.status FROM discovery_a2a_delegations d
       JOIN discovery_tasks t ON t.id=d.job_id WHERE d.task_id=$1 ORDER BY t.created,t.id`,[id]);
     return rows;
+  }
+  async function persisted(id:string) {
+    const {rows:[counts]} = await db.query<{demand:number;consumption:number;result:number}>(`
+      SELECT count(*) FILTER (WHERE e.payload ? 'skillDemand')::int AS demand,
+        count(*) FILTER (WHERE e.payload ? 'observationResearchConsumption')::int AS consumption,
+        count(*) FILTER (WHERE e.payload->'result' ? 'observationResearchResult')::int AS result
+      FROM discovery_a2a_delegations d JOIN discovery_events e ON e.id=d.job_id WHERE d.task_id=$1`,[id]);
+    return counts;
   }
 
   await startService();
@@ -273,6 +262,12 @@ process.stdout.write(JSON.stringify(plan));
   assert.deepEqual(requirement(raceFinal).event,raceDemand.event);
   assert.equal((await jobs(racing.id)).length,accepted.status===200 ? 2 : 1);
   await status(await accept(raceInput,racing.id),409);
+  assert.equal(fixture.attempts.length,0,"deterministic checks do not call the planning model");
+  t.diagnostic("observation-deterministic " + JSON.stringify({
+    originalTaskId:original.id, demandSeq:event.seq, receiptStatuses:responses.map(response=>response.status),
+    receiptJobs:(await jobs(original.id)).length, cancelledJobs:(await jobs(second.id)).length,
+    lostReceiptJobs:(await jobs(uncertain.id)).length, cancelRaceState:raceFinal.status.state,
+  }));
 
   await t.test("natural research selects reads, consumes receipts, and answers from archive", async () => {
     assert.equal(result.status,"verified");
@@ -286,11 +281,14 @@ process.stdout.write(JSON.stringify(plan));
     await status(await sendResearch({...request,materials:[{...material,path:"/denied"}]}),400);
     await status(await sendResearch({...request,evidence:[result.evidence]}),400);
 
-    const requestId = randomUUID();
-    const natural = (await status(await sendResearch(request,requestId),200)).task as Document;
+    const messageId = randomUUID();
+    const natural = (await status(await sendResearch(request,messageId),200)).task as Document;
+    assert.deepEqual(fixture.errors,[]);
     const pending = requirement(natural);
     assert.equal(natural.status.state,"TASK_STATE_WORKING");
     assert.notEqual(natural.id,request.researchTaskId);
+    assert.equal(pending.event.taskId,natural.id);
+    assert.equal(pending.demand.researchTaskId,request.researchTaskId);
     assert.deepEqual(pending.demand.check,{skill:observationCheckSkill,
       artifactId:check.artifactId,version:check.version,variable:check.variable,purpose:"describe"});
     const modelInput = events(natural).find(event=>event.observationResearchModel?.phase==="input")?.observationResearchModel;
@@ -300,45 +298,76 @@ process.stdout.write(JSON.stringify(plan));
     assert.equal(events(natural).find(event=>event.observationResearchModel?.phase==="decision")?.observationResearchModel?.action,"read");
     assert.doesNotMatch(JSON.stringify(natural),/expectedSha256|fixture-only|这个文件用哪个变量记录水温/);
     assert.equal((await jobs(natural.id)).length,1);
+    assert.equal(fixture.attempts.length,1);
+    assert.deepEqual(await persisted(natural.id),{demand:1,consumption:0,result:0});
 
+    const oldToken = token;
     await stopService?.();
+    token = randomBytes(32).toString("hex");
     await startService();
-    assert.deepEqual((await status(await sendResearch(request,requestId),200)).task,natural);
+    const oldRead = await call(taskRoute(natural.id),"GET",undefined,"Bearer "+oldToken);
+    await status(oldRead,404);
+    assert.deepEqual(await task(natural.id),natural);
+    assert.deepEqual((await status(await sendResearch(request,messageId),200)).task,natural);
     const observed = {status:"verified",evidence:result.evidence};
     const input = {requestId:pending.demand.requestId,afterSeq:pending.event.seq,result:observed};
-    await status(await accept({...input,result},natural.id),409);
-    const receiptMessage = randomUUID();
-    await status(await accept(input,natural.id,receiptMessage),200);
+    const receiptRejections = [
+      {case:"rotated-token", response:await accept(input,natural.id,randomUUID(),"Bearer "+oldToken), expected:401},
+      {case:"wrong-request", response:await accept({...input,requestId:randomUUID()},natural.id), expected:409},
+      {case:"wrong-sequence", response:await accept({...input,afterSeq:pending.event.seq-1},natural.id), expected:409},
+      {case:"wrong-version", response:await accept({...input,result:{...observed,evidence:{...result.evidence,version:"v2"}}},natural.id), expected:409},
+      {case:"unexpected-matches", response:await accept({...input,result},natural.id), expected:409},
+    ];
+    for (const rejection of receiptRejections) await status(rejection.response,rejection.expected);
+    assert.equal((await jobs(natural.id)).length,1);
+    assert.deepEqual(await persisted(natural.id),{demand:1,consumption:0,result:0});
+    const receiptMessages = [randomUUID(),randomUUID()];
+    const concurrent = await Promise.all(receiptMessages.map(message=>accept(input,natural.id,message)));
+    assert.deepEqual(concurrent.map(response=>response.status).sort(),[200,409]);
+    const successfulMessage = receiptMessages[concurrent.findIndex(response=>response.status===200)];
+    await Promise.all(concurrent.map(response=>response.json()));
     const terminal = await after(natural.id,task=>task.status.state==="TASK_STATE_COMPLETED");
-    assert.deepEqual(events(terminal).at(-1)?.result?.observationResearchResult,{action:"answer",basedOn:"read",evidence:publicEvidence});
+    const originalAnswer = events(terminal).at(-1)?.result?.observationResearchResult;
+    assert.equal(originalAnswer?.action,"answer");
+    assert.deepEqual(originalAnswer,{action:"answer",basedOn:"read",evidence:publicEvidence});
+    const savedEvidence = originalAnswer.evidence;
     assert.equal(events(terminal).at(-1)?.result?.observationCheckResult,undefined);
     assert.deepEqual(events(terminal).flatMap(event=>event.observationResearchConsumption??[]),
       [{requestId:input.requestId,afterSeq:input.afterSeq,status:"verified"}]);
-    assert.doesNotMatch(JSON.stringify(terminal),/sha256|fixture-only/);
-    assert.deepEqual((await status(await accept(input,natural.id,receiptMessage),200)).task,terminal);
+    assert.doesNotMatch(JSON.stringify(terminal),/sha256|artifactSource|fixture-only/);
+    assert.deepEqual((await status(await accept(input,natural.id,successfulMessage),200)).task,terminal);
     assert.equal((await jobs(natural.id)).length,2);
+    assert.deepEqual(await persisted(natural.id),{demand:1,consumption:1,result:1});
+    assert.equal(fixture.attempts.length,1,"restart, rejected receipts and replay keep the original model decision");
 
     const uncertain = (await status(await sendResearch({...request,researchTaskId:randomUUID()}),200)).task as Document;
     const waiting = requirement(uncertain);
+    const wrongTask = await accept(input,uncertain.id);
+    await status(wrongTask,409);
     await status(await accept({requestId:waiting.demand.requestId,afterSeq:waiting.event.seq,
       result:{status:"unknown",reason:"receipt_lost"}},uncertain.id),200);
     const uncertainResult = await after(uncertain.id,task=>task.status.state==="TASK_STATE_COMPLETED");
     assert.deepEqual(events(uncertainResult).at(-1)?.result?.observationResearchResult,{action:"unavailable",reason:"receipt_lost"});
     assert.deepEqual(events(uncertainResult).flatMap(event=>event.observationResearchConsumption?.status??[]),["unknown"]);
+    assert.deepEqual(await persisted(uncertain.id),{demand:1,consumption:1,result:1});
 
+    const archiveReads: {taskId:string;jobs:number;demand:number;consumption:number;result:number}[] = [];
     async function withoutRead(question:string,evidence=request.evidence as typeof publicEvidence[]) {
       const task = (await status(await sendResearch({...request,researchTaskId:randomUUID(),question,evidence}),200)).task as Document;
       assert.equal(task.status.state,"TASK_STATE_COMPLETED");
       assert.equal(events(task).some(event=>event.skillDemand),false);
       assert.equal((await jobs(task.id)).length,1);
+      const counts = await persisted(task.id);
+      assert.deepEqual(counts,{demand:0,consumption:0,result:1});
+      if (evidence.length) archiveReads.push({taskId:task.id,jobs:1,...counts});
       return events(task).at(-1)?.result?.observationResearchResult;
     }
-    assert.deepEqual(await withoutRead("刚才有多少条？",[publicEvidence]),{action:"answer",basedOn:"archive",evidence:publicEvidence});
-    const emptyEvidence = {...publicEvidence,count:0,first:null,last:null};
+    assert.deepEqual(await withoutRead("刚才有多少条？",[savedEvidence]),{action:"answer",basedOn:"archive",evidence:savedEvidence});
+    const emptyEvidence = {...savedEvidence,count:0,first:null,last:null};
     assert.deepEqual(await withoutRead("刚才有多少条？",[emptyEvidence]),
       {action:"answer",basedOn:"archive",evidence:emptyEvidence});
-    assert.deepEqual(await withoutRead("归档记录是否符合摄氏度要求？",[publicEvidence]),
-      {action:"answer",basedOn:"archive",evidence:publicEvidence,matches:false});
+    assert.deepEqual(await withoutRead("归档记录是否符合摄氏度要求？",[savedEvidence]),
+      {action:"answer",basedOn:"archive",evidence:savedEvidence,matches:false});
     assert.equal((await withoutRead("这个文件的数据怎么样？"))?.action,"clarify");
     const ambiguous = (await status(await sendResearch({...request,researchTaskId:randomUUID(),
       question:"这个文件的温度变量是哪个？",materials:[{...material,variables:["temperature_air","temperature_water"]}]}),200)).task as Document;
@@ -348,11 +377,29 @@ process.stdout.write(JSON.stringify(plan));
     assert.equal((await jobs(ambiguous.id)).length,1);
     assert.deepEqual(await withoutRead("海水为什么是咸的？"),{action:"general"});
     assert.equal((await withoutRead("Fixture returns an unregistered variable"))?.action,"clarify");
+    assert.equal((await withoutRead("Fixture returns another version"))?.action,"clarify");
     assert.deepEqual(await withoutRead("Fixture returns a malformed response"),{action:"unavailable",reason:"invalid_plan"});
     const failed = (await status(await sendResearch({...request,question:"Fixture returns a provider failure"}),200)).task as Document;
     assert.equal(events(failed).find(event=>event.observationResearchModel?.phase==="error")?.observationResearchModel?.executorFailure,
       "authentication");
     assert.deepEqual(events(failed).at(-1)?.result?.observationResearchResult,{action:"unavailable",reason:"planning_failed"});
     assert.doesNotMatch(JSON.stringify(failed),/fixture-private-text/);
+    assert.deepEqual(fixture.errors,[]);
+    assert.deepEqual(fixture.attempts.map(attempt=>attempt.case),[
+      "read","read","reuse","reuse-empty","reuse-comparison","clarify","clarify-ambiguous","general",
+      "unregistered-variable","unauthorized-version","invalid-plan","provider-authentication-failure",
+    ]);
+    const transport = readFileSync(fixture.transportLog,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+    assert.equal(transport.filter(row=>row.outcome==="matched").length,fixture.attempts.length);
+    assert.deepEqual(transport.filter(row=>row.outcome==="denied"&&row.transport==="https.request").map(row=>row.mismatch),
+      [["method"],["hostname"],["path"],["port"],["protocol"],["authorization"]]);
+    t.diagnostic("observation-responses " + JSON.stringify({
+      servicePorts, fixturePort:Number(fixture.env.ONEEARTH_OBSERVATION_FIXTURE_PORT), transport, attempts:fixture.attempts,
+      taskId:natural.id, messageId, researchTaskId:request.researchTaskId, requestId:input.requestId, afterSeq:input.afterSeq,
+      material:pending.demand.check, receiptStatuses:concurrent.map(response=>response.status),
+      receiptRejections:receiptRejections.map(({case:name,response})=>({case:name,http:response.status})),
+      oldTokenRead:oldRead.status, wrongTask:wrongTask.status, jobs:(await jobs(natural.id)).length,
+      persisted:await persisted(natural.id), archiveReads,
+    }));
   });
 });
