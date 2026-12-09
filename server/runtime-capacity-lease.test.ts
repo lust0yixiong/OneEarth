@@ -58,8 +58,11 @@ test("independent runtime processes share model reservations and task claims are
  assert.equal((await a.runtimeStatus!(id)).remoteStop?.discoveryTaskId,"remote-two");
  assert.equal(await a.recordRemoteStop!(id,{discoveryTaskId:"remote-two",state:"unconfirmed"}),true);assert.equal((await a.runtimeStatus!(id)).remoteStop?.state,"unconfirmed");assert.equal(JSON.stringify(await a.terminal(id)),terminal);
  const ids=[randomUUID(),randomUUID(),randomUUID()];for(const id of ids)await a.submit(id,{query:id},{kind:"controlled-step"});
+ await audit.query("UPDATE runtime_tasks SET created=$1, updated=$1 WHERE id=ANY($2::uuid[])",[Date.now(),ids]);
  const x=await a.claim(),y=await b.claim();assert.ok(x?.lease&&y?.lease);assert.equal(await a.claim(),undefined);
- await runtimeTaskLease.run(x.lease,()=>a.park!(x.id,{kind:"controlled-step"},Date.now()+10000,{runtimePhase:{phase:"waiting-discovery"}}));assert.equal((await a.claim())?.id,ids[2]);
+ assert.notEqual(x.id,y.id);
+ const waiting=ids.filter(id=>id!==x.id&&id!==y.id);assert.equal(waiting.length,1);
+ await runtimeTaskLease.run(x.lease,()=>a.park!(x.id,{kind:"controlled-step"},Date.now()+10000,{runtimePhase:{phase:"waiting-discovery"}}));assert.equal((await a.claim())?.id,waiting[0]);
  for(const pending of ids)await a.finish(pending,"cancelled",{error:"fixture cleanup",code:"cancelled"});
  // Both real PG clients observe the same pending stop, but only one owns HTTP reconciliation.
  const stopId=randomUUID(),remote=randomUUID(),oldDiscovery=process.env.ONEEARTH_DISCOVERY_URL;
