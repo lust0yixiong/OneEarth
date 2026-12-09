@@ -13,7 +13,7 @@ const gatePattern = /process\.env\.(ONEEARTH_(?:[A-Z0-9_]+_TEST_DATABASE_URL|A2A
 const binaryGate = "ONEEARTH_A2A_TEST_PG_BIN";
 const forwardedEnv = { PATH: process.env.PATH, LANG: "C", LC_ALL: "C" };
 let interrupted;
-let activeGroup;
+let activeTest;
 function signalGroup(pid, signal) {
   if (!pid) return false;
   try {
@@ -25,11 +25,25 @@ function signalGroup(pid, signal) {
   }
 }
 
-async function settleGroup(pid) {
-  if (!signalGroup(pid, "SIGTERM")) return;
-  const limit = Date.now() + 1000;
-  while (Date.now() < limit && signalGroup(pid, 0)) await delay(40);
-  if (signalGroup(pid, "SIGKILL")) await delay(100);
+function signalTest(test, signal) {
+  if (!test || test.killSent) return false;
+  try {
+    const sent = signalGroup(test.pid, signal);
+    if (signal === "SIGKILL" && sent) test.killSent = true;
+    return sent;
+  } catch (error) {
+    test.signalErrors.push(`${signal}: ${error.message}`);
+    return false;
+  }
+}
+
+async function settleGroup(test) {
+  if (signalTest(test, "SIGTERM")) {
+    // macOS Seatbelt can deny signal 0 even when termination is permitted.
+    await delay(1000);
+    signalTest(test, "SIGKILL");
+  }
+  if (test.killSent) await delay(100);
 }
 
 function checkRegistry() {
@@ -64,11 +78,12 @@ async function runFile(file, env, logPath) {
   });
   const output = [];
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => output.push(chunk));
-  activeGroup = child.pid;
+  const test = { pid: child.pid, killSent: false, signalErrors: [] };
+  activeTest = test;
   let timedOut = false;
   const timeLimit = setTimeout(() => {
     timedOut = true;
-    signalGroup(child.pid, "SIGKILL");
+    signalTest(test, "SIGKILL");
   }, 90_000);
   let exit;
   let signal;
@@ -79,8 +94,8 @@ async function runFile(file, env, logPath) {
     spawnError = error.message;
   } finally {
     clearTimeout(timeLimit);
-    await settleGroup(child.pid);
-    activeGroup = undefined;
+    await settleGroup(test);
+    activeTest = undefined;
   }
   const tap = Buffer.concat(output).toString("utf8");
   writeFileSync(logPath, tap);
@@ -90,9 +105,10 @@ async function runFile(file, env, logPath) {
   }));
   const error = spawnError || (timedOut ? "File exceeded its 90-second limit." : signal ? `File stopped by ${signal}.` : undefined);
   const unexpectedSkips = skips.filter(({ test, reason }) => optionalPgTestCases[file]?.[test] !== reason);
-  const passed = !error && exit === 0 && counts?.tests > 0 && !counts.fail && !counts.cancelled && !counts.todo &&
+  const cleanupError = test.signalErrors.length ? test.signalErrors.join("; ") : undefined;
+  const passed = !error && !cleanupError && exit === 0 && counts?.tests > 0 && !counts.fail && !counts.cancelled && !counts.todo &&
     counts.skipped === skips.length && !unexpectedSkips.length;
-  return { file, result: passed ? "passed" : "failed", exit, signal, error, counts, skips, unexpectedSkips, log: logPath };
+  return { file, result: passed ? "passed" : "failed", exit, signal, error, cleanupError, counts, skips, unexpectedSkips, log: logPath };
 }
 
 function isolatedEnv(root) {
@@ -143,10 +159,11 @@ async function main() {
   const report = { resourceRoot: root, files: [], pending: pendingPgTestCases, optional: optionalPgTestCases, errors: [], cleanup: false, aborted: null };
   const interrupt = signal => {
     interrupted = signal;
-    const pid = activeGroup;
-    if (signalGroup(pid, "SIGTERM")) {
+    const test = activeTest;
+    if (test) {
+      signalTest(test, "SIGTERM");
       setTimeout(() => {
-        if (activeGroup === pid) signalGroup(pid, "SIGKILL");
+        if (activeTest === test) signalTest(test, "SIGKILL");
       }, 1000).unref();
     }
   };
@@ -167,6 +184,7 @@ async function main() {
       for (const gate of gates) caseEnv[gate] = gate === binaryGate ? pgBin : database.url;
       const result = await runFile(file, caseEnv, join(output, basename(file, ".test.ts") + ".tap"));
       report.files.push({ ...result, database: database?.name, gates });
+      if (result.cleanupError) report.errors.push(`Could not stop test processes for ${file}: ${result.cleanupError}`);
       stopOwnedPgClusters(pgBin, env, caseRoot);
       rmSync(caseRoot, { recursive: true, force: true });
       const counts = result.counts ? `${result.counts.pass} passed, ${result.counts.fail} failed, ${result.counts.skipped} skipped` : "no TAP summary";
@@ -180,7 +198,7 @@ async function main() {
     try {
       stopOwnedPgClusters(pgBin, env, root);
       rmSync(root, { recursive: true, force: true });
-      report.cleanup = true;
+      report.cleanup = !report.files.some(file => file.cleanupError);
     } catch (error) {
       report.errors.push(`Could not clean test resources in ${root}: ${error.message}`);
     }
