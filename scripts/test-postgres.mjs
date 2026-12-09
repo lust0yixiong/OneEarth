@@ -79,23 +79,50 @@ async function runFile(file, env, logPath) {
   const output = [];
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => output.push(chunk));
   const test = { pid: child.pid, killSent: false, signalErrors: [] };
+  let closeDeadline;
+  let escalation;
+  let stopWaiting;
+  const closeExpired = new Promise(resolve => { stopWaiting = resolve; });
+
+  function hardStop() {
+    if (closeDeadline !== undefined) return;
+    signalTest(test, "SIGKILL");
+    closeDeadline = setTimeout(() => stopWaiting(null), 1000);
+  }
+
+  test.requestStop = () => {
+    if (escalation !== undefined || closeDeadline !== undefined) return;
+    signalTest(test, "SIGTERM");
+    escalation = setTimeout(hardStop, 1000);
+  };
   activeTest = test;
+
   let timedOut = false;
   const timeLimit = setTimeout(() => {
     timedOut = true;
-    signalTest(test, "SIGKILL");
+    hardStop();
   }, 90_000);
   let exit;
   let signal;
   let spawnError;
+  let closeMissing = false;
   try {
-    [exit, signal] = await once(child, "close");
+    const closed = await Promise.race([once(child, "close"), closeExpired]);
+    if (closed) [exit, signal] = closed;
+    else closeMissing = true;
   } catch (error) {
     spawnError = error.message;
   } finally {
     clearTimeout(timeLimit);
-    await settleGroup(test);
+    clearTimeout(escalation);
+    clearTimeout(closeDeadline);
     activeTest = undefined;
+    if (closeMissing) {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+    }
+    await settleGroup(test);
   }
   const tap = Buffer.concat(output).toString("utf8");
   writeFileSync(logPath, tap);
@@ -105,10 +132,12 @@ async function runFile(file, env, logPath) {
   }));
   const error = spawnError || (timedOut ? "File exceeded its 90-second limit." : signal ? `File stopped by ${signal}.` : undefined);
   const unexpectedSkips = skips.filter(({ test, reason }) => optionalPgTestCases[file]?.[test] !== reason);
-  const cleanupError = test.signalErrors.length ? test.signalErrors.join("; ") : undefined;
+  const cleanupErrors = [...test.signalErrors];
+  if (closeMissing) cleanupErrors.push("Did not observe the test process close after SIGKILL.");
+  const cleanupError = cleanupErrors.length ? cleanupErrors.join("; ") : undefined;
   const passed = !error && !cleanupError && exit === 0 && counts?.tests > 0 && !counts.fail && !counts.cancelled && !counts.todo &&
     counts.skipped === skips.length && !unexpectedSkips.length;
-  return { file, result: passed ? "passed" : "failed", exit, signal, error, cleanupError, counts, skips, unexpectedSkips, log: logPath };
+  return { file, result: passed ? "passed" : "failed", exit, signal, error, cleanupError, signalErrors: test.signalErrors, counts, skips, unexpectedSkips, log: logPath };
 }
 
 function isolatedEnv(root) {
@@ -159,13 +188,7 @@ async function main() {
   const report = { resourceRoot: root, files: [], pending: pendingPgTestCases, optional: optionalPgTestCases, errors: [], cleanup: false, aborted: null };
   const interrupt = signal => {
     interrupted = signal;
-    const test = activeTest;
-    if (test) {
-      signalTest(test, "SIGTERM");
-      setTimeout(() => {
-        if (activeTest === test) signalTest(test, "SIGKILL");
-      }, 1000).unref();
-    }
+    activeTest?.requestStop();
   };
   const onInt = () => interrupt("SIGINT");
   const onTerm = () => interrupt("SIGTERM");
