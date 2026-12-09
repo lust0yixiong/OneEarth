@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { readActiveWorkspace } from "./read-active-workspace.mjs";
+import { isNativeChatSubmission, nativeChatSubmission } from "./read-native-chat.mjs";
 const baseUrl = process.env.ONEEARTH_URL || "http://127.0.0.1:5274";
 const browser = await chromium.launch({
   executablePath:
@@ -145,20 +147,48 @@ try {
   await details.getByRole("tab", {name:/大气/}).click();
   await details.getByRole("button",{name:/NCEP GFS/}).click();
   await p.getByRole("button",{name:"预览原始网格",exact:true}).click();
-  assert.match(await p.locator(".evidence-body caption").innerText(), /4 行/);
-  await p.getByRole("button", { name: "引用到 Chat" }).click();
+  const rawEvidence = p.getByRole("region", { name: "原始证据预览", exact: true });
+  assert.match(await rawEvidence.locator("caption").innerText(), /4 行/);
+  const scope = await rawEvidence.locator(".evidence-scope").innerText();
+  const rows = await rawEvidence.locator("tbody tr").evaluateAll(trs =>
+    trs.map(tr => [...tr.cells].map(cell => cell.textContent.trim())),
+  );
+  assert.equal(rows.length, 4);
+  const selectedFrame = await frame();
+  const selectedGrid = (await p.evaluate(readActiveWorkspace)).selection;
+  assert.ok(selectedGrid?.id && selectedGrid.point?.length === 2);
+  const manifest = JSON.parse(await readFile(new URL("../public/visualizations/gfs/manifest.json", import.meta.url), "utf8"));
+  await rawEvidence.getByRole("button", { name: "引用到追问", exact: true }).click();
   const input = p.getByRole("textbox", { name: "向 OneEarth 提问" });
   await input.fill("这里的风速是多少？");
-  await p.getByLabel("发送消息").click();
-  await p.waitForFunction(() =>
-    [...document.querySelectorAll(".message.assistant p")]
-      .at(-1)
-      ?.textContent.includes("6.98 m/s"),
-  );
-  await p
-    .getByRole("button", { name: "查看执行记录", exact: true })
-    .last()
-    .click();
+  const [posted] = await Promise.all([
+    p.waitForRequest(isNativeChatSubmission),
+    p.getByLabel("发送消息").click(),
+  ]);
+  const run = nativeChatSubmission(posted);
+  const { citation, selection, visualization } = run.forwardedProps.oneearth.submission.context;
+  assert.equal(run.messages.at(-1).content, "这里的风速是多少？");
+  assert.equal(selection?.id, selectedGrid.id);
+  assert.deepEqual(selection.grid, selectedGrid.grid);
+  assert.deepEqual(selection.point, selectedGrid.point);
+  assert.equal(visualization?.id, "gfs-wind");
+  assert.equal(visualization.level + "-f" + String(visualization.forecastHour).padStart(3, "0"), selectedFrame);
+  assert.equal(citation.url, manifest.sourceUrl);
+  assert.equal(scope, citation.scope + " · " + manifest.source);
+  assert.equal(citation.locator.source, manifest.source);
+  assert.equal(citation.locator.version, manifest.referenceTime + " · " + selectedFrame);
+  assert.equal(citation.locator.documentId, "gfs-" + selectedFrame + "-" + selection.point.join(","));
+  assert.deepEqual(citation.locator.rows, [1, 2, 3, 4]);
+  const columns = ["经度 °", "纬度 °", "u 东向 m/s", "v 北向 m/s", "风速 m/s"];
+  assert.equal(citation.body, rows.map(row => columns.map((column, index) =>
+    column + " " + row[index]).join("，")).join("。"));
+  assert.equal((await posted.response())?.status(), 200);
+  const answer = p.locator("#message-" + run.runId);
+  await answer.locator("p").filter({ hasText: "6.98 m/s" }).first().waitFor();
+  console.log(JSON.stringify({ runId: run.runId, turnId: run.messages.at(-1).id, frame: selectedFrame,
+    cell: selection.id, grid: selection.grid, point: selection.point, source: citation.locator.source,
+    url: citation.url, version: citation.locator.version, documentId: citation.locator.documentId, scope, rows }));
+  await answer.getByRole("button", { name: "查看完整执行记录", exact: true }).click();
   assert.match(
     await p.locator(".execution-trace").innerText(),
     /可视化探索.*gfs-wind/,
@@ -216,12 +246,11 @@ try {
   assert.equal(await p.locator(".wind-controls").count(), 0);
   assert.equal(new URL(p.url()).searchParams.get("viz"), null);
   await p.locator(".overview-body .visualize-button").waitFor();
-  await p.goto(catalogQueryUrl(baseUrl, "GFS"));
-  const card = p.locator(".catalog-card");
-  await card.first().waitFor();
-  assert.equal(await card.count(), 1);
-  assert(await card.getByRole("button", { name: /数据速览/ }).isEnabled());
-  await card.getByRole("button", { name: /数据速览/ }).click();
+  await p.goto(catalogQueryUrl(new URL("/?section=clues", baseUrl), "GFS"));
+  const clue = p.getByLabel("数据线索索引", { exact: true }).getByRole("article");
+  await clue.first().waitFor();
+  assert.equal(await clue.count(), 1);
+  await clue.getByRole("button", { name: /^数据速览：/ }).click();
   await p.locator(".overview-body .visualize-button").click();
   await ready();
   await openDataAccessNavigation(p);
@@ -250,16 +279,18 @@ try {
     await mobile.locator(".wind-particles-canvas").getAttribute("data-paused"),
     "true",
   );
-  assert(await mobile.getByLabel("展开风场控件", { exact: true }).isVisible());
-  await mobile.getByLabel("展开风场控件", { exact: true }).click();
-  assert(await mobile.getByRole("group", { name: "风场垂直层次" }).isVisible());
-  assert.equal(await backgroundButton(mobile, "浅色").getAttribute("aria-pressed"), "true");
-  await backgroundButton(mobile, "深色").click();
+  const windTrigger = mobile.getByRole("button", { name: /^风场控制/ });
+  const windDialog = mobile.getByRole("dialog", { name: "GFS · 全球风场", exact: true });
+  await windTrigger.click();
+  await windDialog.getByRole("group", { name: "风场垂直层次" }).waitFor();
+  assert.equal(await backgroundButton(windDialog, "浅色").getAttribute("aria-pressed"), "true");
+  await backgroundButton(windDialog, "深色").click();
   await mobile.reload();
-  await mobile.getByLabel("展开风场控件", { exact: true }).click();
-  assert.equal(await backgroundButton(mobile, "深色").getAttribute("aria-pressed"), "true");
-  await backgroundButton(mobile, "浅色").click();
-  await mobile.getByLabel("收起风场控件", { exact: true }).click();
+  await windTrigger.click();
+  assert.equal(await backgroundButton(windDialog, "深色").getAttribute("aria-pressed"), "true");
+  await backgroundButton(windDialog, "浅色").click();
+  await windDialog.getByRole("button", { name: "关闭风场控件", exact: true }).click();
+  await windDialog.waitFor({ state: "hidden" });
   assert(
     await mobile.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
