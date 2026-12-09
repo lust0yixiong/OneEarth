@@ -23,39 +23,45 @@ await mkdir(evidence,{recursive:true});
 const deny=createServer();await assert.rejects(new Promise((yes,no)=>{deny.once("error",no);deny.listen(11906,"127.0.0.1",()=>deny.close(yes));}),e=>e.code==="EPERM"||e.code==="EACCES");
 const db=new Pool({connectionString:process.env.ONEEARTH_RUNTIME_DATABASE_URL});
 const apiUrl="http://127.0.0.1:11904",fixtureUrl="http://127.0.0.1:11905";
-const roles=[],modelCalls=[],modelAttempts=[],legacyCalls=[],submissions=[],spatialCalls=[],remoteTasks=new Map(),scopes=new Map();
+const roles=[],modelCalls=[],modelAttempts=[],legacyCalls=[],discoveryAttempts=[],submissions=[],spatialCalls=[],remoteTasks=new Map(),scopes=new Map();
 const revision="d".repeat(64);let enabled=true,stopping=false,generation=0;
 const gates={model:{enabled:false,query:"",released:false,heldRunIds:[]},discovery:{enabled:false,query:"",released:false,heldRemoteIds:[]}},heldArtifacts=new Map();
 const log=(file,value)=>appendFile(join(evidence,file),JSON.stringify({at:Date.now(),...value})+"\n");
 const clean=value=>String(value).replace(/postgres(?:ql)?:\/\/[^\s'"]+/gu,"[disposable database]");
 async function waitFor(fn,label,ms=25000){const end=Date.now()+ms;for(;;){const v=await fn();if(v)return v;if(Date.now()>=end)throw Error("Timed out waiting for "+label);await pause(50);}}
-function materialSets(input){
-  const actual=[...(input.session.authorized?.materials??[]),...input.prior.flatMap(row=>row.receipt?(row.receipt.receipts??[row.receipt]).flatMap(r=>r.result?[r.result]:[]):[]),
-    ...(input.receipt?(input.receipt.receipts??[input.receipt]).flatMap(r=>r.result?[r.result]:[]):[])];
-  return [...new Map(actual.map(row=>[row.batchId,row])).values()];
+function discoveryMaterials(receipts){
+  return receipts.flatMap(receipt=>receipt.capability==="find_materials"&&receipt.result?[receipt.result]:[]);
+}
+function findMaterials(query,completion="await-result",cancelScope="run"){
+  return {action:{capability:"find_materials",query},completion,cancelScope};
 }
 function choose(input){
-  assert.ok(input.session.runId&&input.session.conversationId);const q=input.session.query,materials=materialSets(input);
+  const {query:q,authorized,receipts,requestedReceipts=[]}=input;
+  assert.equal(q,input.session.query);
+  assert.equal(typeof q,"string");
+  const current=discoveryMaterials(receipts);
+  const actual=[...(authorized?.materials??[]),...discoveryMaterials(requestedReceipts),...current];
+  const materials=[...new Map(actual.map(row=>[row.batchId,row])).values()];
+  const hasReceipts=receipts.length>0;
   if(q.includes("开发续接受理恢复")){
-    if(!input.receipt)return {kind:"operations",operations:[{query:"开发续接首项",completion:"await-result",cancelScope:"run"}]};
-    if(materials.length===1)return {kind:"operations",operations:[{query:"开发续接第一项",completion:"await-result",cancelScope:"run"},{query:"开发恢复第二项",completion:"await-result",cancelScope:"run"}]};
+    if(!hasReceipts)return {kind:"operations",operations:[findMaterials("开发续接首项")]};
+    if(current.length===1&&input.phase===1)return {kind:"operations",operations:[findMaterials("开发续接第一项"),findMaterials("开发恢复第二项")]};
   }
-  if(!input.receipt&&q.includes("开发仅独立"))return {kind:"operations",operations:[{query:"开发独立后续资料",completion:"independent",cancelScope:"independent"}]};
-  if(!input.receipt&&q.includes("开发部分受理恢复"))return {kind:"operations",operations:[
-    {query:"开发恢复第一项",completion:"await-result",cancelScope:"run"},
-    {query:"开发恢复第二项",completion:"await-result",cancelScope:"run"}]};
+  if(!hasReceipts&&q.includes("开发仅独立"))return {kind:"operations",operations:[findMaterials("开发独立后续资料","independent","independent")]};
+  if(!hasReceipts&&q.includes("开发部分受理恢复"))return {kind:"operations",operations:[findMaterials("开发恢复第一项"),findMaterials("开发恢复第二项")]};
   const find=/再查|继续查找|再发现|新资料|更多资料/u.test(q);
-  if(!input.receipt&&(!materials.length||find)){
+  if(!hasReceipts&&(!materials.length||find)){
     if(/比例尺|你好|解释概念/u.test(q))return {kind:"answer",message:"比例尺表示图上距离与实际距离的比例。"};
     const count=/顺序/u.test(q)?1:/两批|两项|多个/u.test(q)?2:1;
-    const operations=Array.from({length:count},(_,index)=>({query:q+" · "+(index===0?"第一批":"第二批"),completion:"await-result",cancelScope:"run"}));
-    if(/独立/u.test(q))operations.push({query:q+" · 独立后续资料",completion:"independent",cancelScope:"independent"});
+    const operations=Array.from({length:count},(_,index)=>findMaterials(q+" · "+(index===0?"第一批":"第二批")));
+    if(/独立/u.test(q))operations.push(findMaterials(q+" · 独立后续资料","independent","independent"));
     return {kind:"operations",operations};
   }
-  const fresh=materialSets({...input,session:{...input.session,authorized:{materials:[]}}});
-  if(input.receipt&&/顺序/u.test(q)&&fresh.length===1)return {kind:"operations",operations:[{query:q+" · 第二批（读取 "+fresh[0].items[0].id+" 后继续）",completion:"await-result",cancelScope:"run"}]};
+  if(input.phase===1&&/顺序/u.test(q)&&current.length===1){
+    return {kind:"operations",operations:[findMaterials(q+" · 第二批（读取 "+current[0].items[0].id+" 后继续）")]};
+  }
   assert.ok(materials.length,"An answer about source data must read actual material from its received model wire");
-  const selected=/第二批/u.test(q)&&!input.receipt?[materials[1]??materials.at(-1)]:materials;
+  const selected=/第二批/u.test(q)&&!hasReceipts?[materials[1]??materials.at(-1)]:materials;
   const details=selected.map(row=>"资料批次 "+(materials.indexOf(row)+1)+"（"+row.batchId+"）"+row.items.map(item=>item.title+" · "+item.id+" · "+(item.url??item.source)).join("；")+(row.complete?"":"；资料尚不完整："+row.limitation)).join("\n\n");
   return {kind:"answer",message:"依据本轮获准的原资料：\n\n"+details};
 }
@@ -79,9 +85,12 @@ app.post("/model",async(req,res)=>{
     stream(res,plain?decision:JSON.stringify(decision));return;
   }
   const input=JSON.parse(prompt.split(marker).at(-1));
-  const entry={ordinal:modelCalls.length+1,role:req.headers["x-oneearth-fixture-role"],runId:input.session.runId,input,decision:null,wire};modelCalls.push(entry);await log("model-wire.ndjson",{phase:"request",...entry});
-  if(gates.model.enabled&&!gates.model.released&&!input.receipt&&input.session.query.includes(gates.model.query)){
-    gates.model.heldRunIds.push(input.session.runId);
+  const {originRunId:runId,conversationId}=input.session;
+  assert.ok(runId&&conversationId);
+  assert.ok(Number.isSafeInteger(input.phase)&&Array.isArray(input.receipts));
+  const entry={ordinal:modelCalls.length+1,role:req.headers["x-oneearth-fixture-role"],runId,input,decision:null,wire};modelCalls.push(entry);await log("model-wire.ndjson",{phase:"request",...entry});
+  if(gates.model.enabled&&!gates.model.released&&input.phase===0&&input.session.query.includes(gates.model.query)){
+    gates.model.heldRunIds.push(runId);
     await waitFor(()=>{if(res.destroyed)throw Error("Held model response was closed");return gates.model.released;},"model gate release",105000);
   }
   const decision=choose(input);entry.decision=decision;await log("model-wire.ndjson",{phase:"response",ordinal:entry.ordinal,runId:entry.runId,decision});
@@ -93,7 +102,12 @@ app.post("/message:send",async(req,res)=>{
   if(kind==="oneearth.paper.query.v1")return direct(res,"oneearth.paper.result.v1",{records:[],nextCursor:null,total:0,cached:true,catalog:{complete:true,revision:"fixed-paper"}},{operation:"list"});
   if(kind==="oneearth.haina.catalog.query.v1")return direct(res,"oneearth.haina.catalog.result.v1",{records:[],nextCursor:null,total:0,complete:true,synced:"2026-11-29T00:00:00.000Z",endpoint:fixtureUrl,areaId:"fixture",warning:"",refreshing:false});
   assert.equal(kind,"oneearth.discovery.request.v1");
+  const attempt={ordinal:discoveryAttempts.length+1,requestId:messageId};
+  discoveryAttempts.push(attempt);
   const op=(await db.query(`SELECT s.operation_id AS "operationId",o.body->>'runId' AS "runId",r.checkpoint FROM runtime_operation_steps s JOIN runtime_operations o ON o.operation_id=s.operation_id JOIN runtime_steps r ON r.id=s.operation_id WHERE s.request_id=$1`,[messageId])).rows[0];
+  assert.ok(op,"A discovery request must belong to a persisted operation");
+  attempt.operationId=op.operationId;
+  attempt.runId=op.runId;
   assert.equal(op.checkpoint.delegation.messageId,messageId);assert.equal(op.checkpoint.delegation.submitted,true);
   assert.ok(!submissions.some(x=>x.operationId===op.operationId),"An operation may not submit a duplicate A2A request");
   const remoteId=randomUUID(),nonce=randomBytes(12).toString("hex"),partial=/部分|取消|独立后续/u.test(input.query);
@@ -149,11 +163,13 @@ async function saveManifest(){await writeFile(join(evidence,"manifest.json"),JSO
   controllerPid:process.pid,frontendIndexSha256:process.env.ONEEARTH_PRODUCT_DIST_SHA,registryEnabled:enabled,generation,roles:roles.map(({role,pid,ready,exit,startedAt,generation})=>({role,pid,ready,exit,startedAt,generation})),
   startup:"normal index.ts plus two runtime-worker.ts spawned together before any readiness wait; no product table precreation",wireLog:join(evidence,"model-wire.ndjson"),discoveryLog:join(evidence,"discovery.ndjson"),
   scopeSamplesEndpoint:fixtureUrl+"/control/scope",countersEndpoint:fixtureUrl+"/control/state",stopCommand:"curl -X POST "+fixtureUrl+"/control/stop",sourceUrlsAreSynthetic:true,staticSqliteCache:"fixture prewarmed; no cold-cache concurrency claim"},null,2)+"\n");}
-app.get("/control/state",(_req,res)=>res.json({modelCount:modelAttempts.length,validProductModelCount:modelCalls.length,legacyModelCount:legacyCalls.length,discoveryCount:submissions.length,spatialCount:spatialCalls.length,registryEnabled:enabled,generation,gates,
+app.get("/control/state",(_req,res)=>res.json({modelCount:modelAttempts.length,validProductModelCount:modelCalls.length,legacyModelCount:legacyCalls.length,discoveryAttemptCount:discoveryAttempts.length,discoveryAttempts,discoveryCount:submissions.length,spatialCount:spatialCalls.length,registryEnabled:enabled,generation,gates,
   modelCalls:modelCalls.map(({ordinal,runId,role,decision})=>({ordinal,runId,role,decision})),submissions,roles:roles.map(({role,pid,ready,exit,startedAt,generation})=>({role,pid,ready,exit,startedAt,generation}))}));
 app.get("/control/scope",(req,res)=>{const grid=gridSpec("h3",2),point=req.query.which==="B"?[120,30]:[105,25],selection={id:cellAt(point,grid),point,grid};const scope=registerScope(emptyFilters(),selection);res.json({revision,range:{scope:{kind:"grid",place:"隔离研究网格",selection,coverageScope:scope}}});});
 app.post("/control/gates",(req,res)=>{
   for(const kind of ["model","discovery"])if(req.body[kind])Object.assign(gates[kind],{enabled:req.body[kind].enabled===true,query:String(req.body[kind].query??""),released:false});
+  if(req.body.model)gates.model.heldRunIds=[];
+  if(req.body.discovery)gates.discovery.heldRemoteIds=[];
   res.json(gates);
 });
 app.post("/control/release",(req,res)=>{
