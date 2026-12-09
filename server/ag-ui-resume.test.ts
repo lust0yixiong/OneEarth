@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -26,7 +27,7 @@ const clarify={decide:{kind:"clarify",subject:"question",question:"采用哪个�
 const respond={decide:{kind:"respond",reply:"已按实际补充保留条件。",targets:[]}};
 
 test("persisted native interrupt resumes with one same-thread original claim and verified legacy confirmation guards",{skip:!fixture,timeout:25000},async t=>{
- assert.ok(fixture);assert.match(new URL(fixture).pathname,/native_agui.*(?:module_runtime|m2)/);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const old={runtime:process.env.ONEEARTH_RUNTIME_DATABASE_URL,path:process.env.PATH};process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const dir=await mkdtemp(path.join(tmpdir(),"oe-native-resume-")),mode=path.join(dir,"plan.json"),log=path.join(dir,"calls");
  await writeFile(mode,JSON.stringify(clarify));await writeFile(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let p='';for await(const b of process.stdin)p+=b;while(fs.existsSync(${JSON.stringify(path.join(dir,"hold"))}))await new Promise(r=>setTimeout(r,10));fs.appendFileSync(${JSON.stringify(log)},'call\\n');process.stdout.write(fs.readFileSync(${JSON.stringify(mode)},'utf8'));`,{mode:0o700});process.env.PATH=dir+path.delimiter+(old.path||"");

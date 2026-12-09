@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -65,13 +66,11 @@ test("same case and immutable observation identity are checked before trusting a
 
 test("native HTTP with real PostgreSQL freezes published USGS/METAR and emits only deterministic original values",
   {skip:!fixture,timeout:25000},async t=>{
-  const database=new URL(fixture!);
-  assert.match(database.hostname,/^(127\.0\.0\.1|localhost)$/u);
-  assert.match(database.pathname,/^\/native_agui_[a-z0-9_]+caseobservation[a-z0-9_]*$/u);
+  assertPgTestDsn(fixture);
   const {quake,metar}=observations();
   const oldRuntime=process.env.ONEEARTH_RUNTIME_DATABASE_URL,oldKey=process.env.DEEPSEEK_API_KEY,originalRequest=https.request;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
-  process.env.DEEPSEEK_API_KEY="ISOLATED_CASE_OBSERVATION_FIXTURE";
+  process.env.DEEPSEEK_API_KEY="CONTROLLED_CASE_OBSERVATION";
   const dir=await mkdtemp(path.join(tmpdir(),"oneearth-case-observation-"));
   t.after(async()=>{
     https.request=originalRequest;
@@ -129,7 +128,7 @@ test("native HTTP with real PostgreSQL freezes published USGS/METAR and emits on
     const result=await post(run);assert.equal(result.status,200,await result.clone().text());
     const parsed=(await result.text()).split("\n\n").filter(line=>line.startsWith("data: ")).map(line=>EventSchema.parse(JSON.parse(line.slice(6))));
     const terminal=parsed.filter(event=>event.type==="RUN_ERROR"||event.type==="RUN_FINISHED");
-    assert.equal(terminal.length,1);assert.equal(terminal[0].type,ending);
+    assert.equal(terminal.length,1);assert.equal(terminal[0].type,ending,JSON.stringify({event:terminal[0],error:(await tasks.terminal(run.runId))?.error,modelRequests:inputs.length}));
     return parsed;
   };
   const original=input("这次地震有多深？",context(quake.kind,quake));

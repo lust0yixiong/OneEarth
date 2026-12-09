@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {setTimeout as pause} from "node:timers/promises";
@@ -24,10 +25,7 @@ const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 
 test("frozen coverage recovery handles outage, expiry, cancellation and unknown model results on the original run",{skip:!fixture,timeout:15000},async t=>{
   assert.ok(fixture);
-  const url=new URL(fixture);
-  assert.equal(url.hostname,"127.0.0.1");
-  assert.ok(url.port);
-  assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+  assertPgTestDsn(fixture);
   const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
   const api=await postgresTaskStore("runtime"),worker=await postgresTaskStore("runtime");

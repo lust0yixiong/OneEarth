@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -18,9 +19,7 @@ const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 
 test("Runtime API upgrades the request ledger before restoring an old planning call",{skip:!fixture,timeout:15_000},async t=>{
  assert.ok(fixture);
- const url=new URL(fixture);
- assert.equal(url.hostname,"127.0.0.1");
- assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const admin=new Pool({connectionString:fixture});
  t.after(()=>admin.end());
  for(const oldSchema of ["unbound receipt and missing phase columns","missing receipt table"]){

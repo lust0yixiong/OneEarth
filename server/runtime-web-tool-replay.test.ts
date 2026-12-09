@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
@@ -9,8 +10,7 @@ const fixture=process.env.ONEEARTH_WEB_TOOL_REPLAY_TEST_DATABASE_URL;
 test("replay needs the original unbound web grant with live authority",
   {skip:!fixture&&"requires a disposable local runtime PostgreSQL database"},async t=>{
     const database=new URL(fixture!);
-    assert.equal(database.hostname,"127.0.0.1");
-    assert.match(database.pathname,/^\/oneearth_test_[a-z0-9_]+$/);
+    assertPgTestDsn(fixture);
     const pool=new Pool({connectionString:database.href});
     assert.equal((await pool.query("SELECT to_regclass('runtime_tasks') AS tasks")).rows[0].tasks,null);
     const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;

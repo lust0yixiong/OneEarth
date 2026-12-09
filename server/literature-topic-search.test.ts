@@ -1,3 +1,5 @@
+import {tmpdir} from "node:os";
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
@@ -176,13 +178,11 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
   const {publishedPaperLookup}=await import("./literature-topic-search");
   let db:InstanceType<typeof Pool>;
   if(fixtureDb){
-    const url=new URL(fixtureDb);
-    assert.match(url.pathname,/^\/serial_literature_test_[a-z0-9_]+$/u);
-    assert.ok(["localhost","127.0.0.1"].includes(url.hostname));
+    assertPgTestDsn(fixtureDb);
     db=new Pool({connectionString:fixtureDb,connectionTimeoutMillis:1000});
   }else{
     assert.ok(pgBin);
-    const state=mkdtempSync("/tmp/oe-lit-pg-"),data=join(state,"db");
+    const state=mkdtempSync(tmpdir()+"/oe-lit-pg-"),data=join(state,"db");
     const pg=(name:string,args:string[])=>execFileSync(join(pgBin,name),args,{encoding:"utf8",stdio:"pipe"});
     let postgresRunning=false;
     t.after(()=>{

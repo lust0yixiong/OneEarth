@@ -1,3 +1,4 @@
+import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {execFileSync} from "node:child_process";
@@ -23,7 +24,7 @@ import {emptyFilters} from "../src/domain/spatial";
 
 const pgBin=process.env.ONEEARTH_A2A_TEST_PG_BIN;
 test("natural production PG route/worker freezes authority, releases, reopens and reuses an unattached same-chat receipt",{skip:!pgBin&&"set ONEEARTH_A2A_TEST_PG_BIN",timeout:30000},async t=>{
-  assert.ok(pgBin);const dir=mkdtempSync("/tmp/oe-natural-runtime-pg-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
+  assert.ok(pgBin);const dir=mkdtempSync(tmpdir()+"/oe-natural-runtime-pg-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   const pg=(command:string,args:string[])=>execFileSync(path.join(pgBin,command),args,{stdio:"pipe",encoding:"utf8"});
   let started=false,store:TaskStore|undefined,stop:(()=>Promise<void>)|undefined,server:ReturnType<express.Express["listen"]>|undefined;
   t.after(async()=>{await stop?.();server?.closeAllConnections();if(server)await new Promise<void>(r=>server!.close(()=>r()));await store?.close();if(old===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=old;

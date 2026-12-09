@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import type {Payload} from "./task-store";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -49,8 +50,7 @@ test("only bounded final HTTP rejection headers qualify as a direct rejection",(
 
 test("bound direct HTTP rejection and Responses terminal settle the original AG-UI phase without redispatch",{skip:!fixture,timeout:30_000},async t=>{
  assert.ok(fixture);
- const url=new URL(fixture);
- assert.equal(url.hostname,"127.0.0.1");assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const env=new Map<string,string|undefined>();
  const set=(key:string,value:string)=>{env.set(key,process.env[key]);process.env[key]=value;};
  set("ONEEARTH_RUNTIME_DATABASE_URL",fixture);

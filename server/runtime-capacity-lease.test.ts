@@ -1,3 +1,4 @@
+import {tmpdir} from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {execFileSync,spawn} from "node:child_process";
@@ -14,7 +15,7 @@ import {runtimeTaskLease} from "./runtime-task-lease";
 
 const bin=process.env.ONEEARTH_A2A_TEST_PG_BIN,fixture=process.env.ONEEARTH_RUNTIME_TEST_DATABASE_URL;
 test("independent runtime processes share model reservations and task claims are fenced across cancellation and expiry",{skip:!bin&&!fixture&&"set ONEEARTH_RUNTIME_TEST_DATABASE_URL or ONEEARTH_A2A_TEST_PG_BIN",timeout:45000},async t=>{
- const dir=mkdtempSync("/tmp/oe-runtime-lease-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
+ const dir=mkdtempSync(tmpdir()+"/oe-runtime-lease-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  const pg=(name:string,args:string[])=>execFileSync(path.join(bin!,name),args,{stdio:"pipe"});let started=false;
  if(!fixture){assert.ok(bin);pg("initdb",["-D",data,"-U","oneearth_fixture","-A","trust","--no-locale","--encoding=UTF8"]);pg("pg_ctl",["-D",data,"-l",path.join(dir,"pg.log"),"-o",'-c listen_addresses= -k "'+dir+'"',"-w","start"]);started=true;}
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture??"postgresql://oneearth_fixture@localhost/postgres?host="+encodeURIComponent(dir);

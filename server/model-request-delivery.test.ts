@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type https from "node:https";
@@ -91,10 +92,7 @@ test("personal Responses before-send failure preserves the unsent receipt and ne
 const deliveryDatabase=process.env.ONEEARTH_MODEL_REQUEST_DELIVERY_TEST_DATABASE_URL;
 test("direct Responses accounting retains HTTP 429, interrupted response and actual returned usage separately",{skip:!deliveryDatabase,timeout:10000},async t=>{
  assert.ok(deliveryDatabase);
- const database=new URL(deliveryDatabase);
- assert.equal(database.hostname,"127.0.0.1");
- assert.ok(database.port);
- assert.match(database.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(deliveryDatabase);
  const pool=new Pool({connectionString:deliveryDatabase});
  let release:undefined|(()=>Promise<void>);
  t.after(async()=>{try{await release?.();}finally{await pool.end();}});

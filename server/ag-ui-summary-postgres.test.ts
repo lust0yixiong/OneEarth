@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -40,7 +41,7 @@ async function live(response:Response){
 }
 
 test("persisted explicit summaries alone produce paired native reasoning, dedupe and caps without entering model history",{skip:!fixture,timeout:25000},async t=>{
- assert.ok(fixture);assert.match(new URL(fixture).pathname,/native_agui.*progress/);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const old={runtime:process.env.ONEEARTH_RUNTIME_DATABASE_URL,path:process.env.PATH};process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const dir=await mkdtemp(path.join(tmpdir(),"oe-native-summary-")),stdin=path.join(dir,"stdin"),calls=path.join(dir,"calls");
  await writeFile(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let p='';for await(const b of process.stdin)p+=b;fs.appendFileSync(${JSON.stringify(stdin)},JSON.stringify(p)+'\\n');fs.appendFileSync(${JSON.stringify(calls)},'call\\n');process.stdout.write(JSON.stringify({decide:{kind:'respond',reply:'仅依据本轮用户问题说明。',targets:[]}}));`,{mode:0o700});process.env.PATH=dir+path.delimiter+(old.path||"");

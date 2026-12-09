@@ -12,6 +12,7 @@
     "sync:research-data": "node --import tsx scripts/sync-assertion-postgres.ts",
     "sync:haina": "node scripts/sync-haina.mjs",
     "test": "node --import ./scripts/test-legacy-executor.mjs --import tsx --test --test-concurrency=4 src/domain/*.test.ts server/*.test.ts server/native-executors/*.test.ts",
+    "test:pg": "node scripts/test-postgres.mjs",
     "test:ui": "node scripts/smoke.mjs && tsx scripts/interaction-check.ts",
     "test:data-ui": "node scripts/data-view-check.mjs",
     "test:chat-experience": "node scripts/chat-experience-check.mjs",

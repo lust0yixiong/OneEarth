@@ -1,3 +1,4 @@
+import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {randomUUID,createHash} from "node:crypto";
@@ -31,7 +32,7 @@ const pgBin = process.env.ONEEARTH_A2A_TEST_PG_BIN;
 test("real discovery PostgreSQL migrates v2, preserves publication order, and serves bounded projection deltas",
   {skip:!pgBin && "set ONEEARTH_A2A_TEST_PG_BIN",timeout:45000}, async t=>{
   assert.ok(pgBin);
-  const work=mkdtempSync("/tmp/oe-paper-pg-");
+  const work=mkdtempSync(tmpdir()+"/oe-paper-pg-");
   const data=path.join(work,"db");
   const pg=(name:string,args:string[])=>execFileSync(path.join(pgBin,name),args,{encoding:"utf8",stdio:"pipe"});
   let started=false;

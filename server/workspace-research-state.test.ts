@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {mkdtemp,rm,writeFile} from "node:fs/promises";
@@ -27,7 +28,7 @@ const nextPublication="b".repeat(64);
 test("workspace actions and native runs bind the submitted range despite concurrency or expired handles",
   {skip:!database,timeout:30000},async t=>{
   assert.ok(database);
-  assert.match(new URL(database).pathname,/test/u);
+  assertPgTestDsn(database);
   const originalUrl=process.env.ONEEARTH_RUNTIME_DATABASE_URL,originalPath=process.env.PATH;
   const dir=await mkdtemp(path.join(tmpdir(),"oe-research-range-test-"));
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;

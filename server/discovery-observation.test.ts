@@ -1,3 +1,4 @@
+import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import {execFileSync, spawn} from "node:child_process";
 import {randomBytes, randomUUID} from "node:crypto";
@@ -32,7 +33,7 @@ const events = (task:Document) => task.artifacts.map(artifact=>artifact.parts[0]
 test("actual discovery worker persists and resumes a private operation in the same A2A Task",
   {skip:!pgBin && "set ONEEARTH_A2A_TEST_PG_BIN to PostgreSQL binaries",timeout:30000}, async t => {
   assert.ok(pgBin);
-  const dir = mkdtempSync("/tmp/oe-obs-");
+  const dir = mkdtempSync(tmpdir()+"/oe-obs-");
   const data = path.join(dir,"data");
   const pg = (name:string,args:string[]) => execFileSync(path.join(pgBin,name),args,{encoding:"utf8",stdio:"pipe"});
   let stopService: (()=>Promise<void>)|undefined, stopFixture: (()=>Promise<void>)|undefined;

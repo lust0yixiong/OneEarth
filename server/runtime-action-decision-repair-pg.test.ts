@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -31,9 +32,7 @@ const hold=()=>{let release=()=>{};const wait=new Promise<void>(resolve=>{releas
 
 test("Flash v7 and v8 preserve the one confirmed format correction and its original budget and inputs", {skip:!fixture,timeout:60000},async t=>{
   assert.ok(fixture);
-  const url=new URL(fixture);
-  assert.equal(url.hostname,"127.0.0.1");
-  assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+  assertPgTestDsn(fixture);
   const env=new Map<string,string|undefined>();
   function set(name:string,value:string){env.set(name,process.env[name]);process.env[name]=value;}
   set("ONEEARTH_RUNTIME_DATABASE_URL",fixture);

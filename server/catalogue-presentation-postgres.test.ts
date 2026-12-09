@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -29,9 +30,7 @@ const item=(id:number,state:CataloguePresentationItem["state"]="rendered"):Catal
 test("catalogue presentation original identity and immutable item states through runtime HTTP and PostgreSQL",
   {skip:!fixture,timeout:20_000},async t=>{
   assert.ok(fixture);
-  const database=new URL(fixture);
-  assert.match(database.hostname,/^(127\.0\.0\.1|localhost)$/);
-  assert.match(database.pathname,/^\/native_agui_[a-z0-9_]+catalogue[a-z0-9_]*$/);
+  assertPgTestDsn(fixture);
   const old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
   const dir=await mkdtemp(join(tmpdir(),"oneearth-catalogue-presentation-test."));

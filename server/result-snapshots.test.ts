@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -12,8 +13,7 @@ import {snapshotResult,validResultSnapshot} from "../src/domain/result-snapshot"
 const database=process.env.ONEEARTH_ENTRY_SECURITY_TEST_DATABASE_URL;
 test("snapshot quota is atomic across concurrent writers and preserves existing share links",{skip:!database},async()=>{
  assert.ok(database);
- const url=new URL(database);
- assert.equal(url.hostname,"127.0.0.1");assert.match(url.pathname,/_test(?:_|$)/u);
+ assertPgTestDsn(database);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
  const pool=new Pool({connectionString:database,max:1});

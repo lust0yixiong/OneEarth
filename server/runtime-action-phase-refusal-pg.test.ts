@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -20,7 +21,7 @@ const fixture=process.env.ONEEARTH_ACTION_REFUSAL_TEST_DATABASE_URL;
 // receipt. This is implementation regression, not normal API/native acceptance.
 // The launcher must provision/drop an owned random DB and role in finally.
 test("PG controlled adapter phase refusal is durable across original planning recovery and worker handoff",{skip:!fixture,timeout:30000},async t=>{
- assert.ok(fixture);const url=new URL(fixture);assert.equal(url.hostname,"127.0.0.1");assert.equal(url.port,"56578");assert.match(url.pathname,/^\/oneearth_action_refusal_test_[a-f0-9]+$/u);assert.match(url.username,/^oneearth_refusal_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const before=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime"),other=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture}),research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
  t.after(async()=>{await Promise.all([tasks.close(),other.close(),db.end(),research.close()]);if(before===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=before;});

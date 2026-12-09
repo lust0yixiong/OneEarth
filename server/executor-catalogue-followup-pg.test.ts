@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -26,8 +27,7 @@ const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 
 test("natural catalogue follow-up reads only the latest authorized and delivered original selection",{skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);
- assert.equal(new URL(fixture).hostname,"127.0.0.1");
- assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime");

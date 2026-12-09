@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -58,9 +59,7 @@ test("discovery summary distinguishes saved zero, failed with no result, and a l
 test("successive web failures keep both partial discovery summaries and their exact original receipt reads",
  {skip:!fixture,timeout:25_000},async t=>{
  assert.ok(fixture);
- const database=new URL(fixture);
- assert.equal(database.hostname,"127.0.0.1");
- assert.match(database.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const previous=new Map<string,string|undefined>();
  const set=(name:string,value:string)=>{previous.set(name,process.env[name]);process.env[name]=value;};
  set("ONEEARTH_RUNTIME_DATABASE_URL",fixture);

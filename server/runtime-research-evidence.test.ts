@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -62,9 +63,7 @@ test("older discovery snapshots remain title-only; catalogue fields cannot becom
 test("unscoped public sourcing uses one actual A2A result or reports the recorded evidence gap",
   {skip:!database,timeout:35_000},async t=>{
   assert.ok(database);
-  const uri=new URL(database);
-  assert.equal(uri.hostname,"127.0.0.1");
-  assert.match(uri.pathname,/^\/oneearth_research_evidence_test_[a-f0-9]+$/);
+  assertPgTestDsn(database);
   const env=new Map<string,string|undefined>();
   const set=(key:string,value:string)=>{env.set(key,process.env[key]);process.env[key]=value;};
   set("ONEEARTH_RUNTIME_DATABASE_URL",database);
