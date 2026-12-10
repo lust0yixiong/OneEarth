@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -52,9 +53,7 @@ for(const revision of ["flash-structured.v6","flash-structured.v8"] as const)
 test(revision+" projects the verified conversation branch into bounded research history",
  {skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);
- const url=new URL(fixture);
- assert.equal(url.hostname,"127.0.0.1");
- assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime");
@@ -260,8 +259,7 @@ test("V10 commits safe items across corrected final answers and isolates sibling
  {skip:!fixture,timeout:30000},async t=>{
  assert.ok(fixture);
  const url=new URL(fixture);
- assert.equal(url.hostname,"127.0.0.1");
- assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime");

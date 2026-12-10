@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -115,9 +116,7 @@ test("old cached questions and quoted attachments follow the actual authorized a
 test("native Chat hides stored observation details on original delivery, refresh and repeated reads after source revocation",
  {skip:!fixture,timeout:15000},async t=>{
  assert.ok(fixture);
- const fixtureUrl=new URL(fixture);
- assert.equal(fixtureUrl.hostname,"127.0.0.1");
- assert.match(fixtureUrl.pathname,/^\/oneearth_observation_delivery_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const config=Object.fromEntries(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_SKILL_REGISTRY","ONEEARTH_SKILL_SERVICE_TOKEN"].map(key=>[key,process.env[key]]));
  const directory=await mkdtemp(join(tmpdir(),"oneearth-observation-reader-"));
  const registry=join(directory,"grants.json");

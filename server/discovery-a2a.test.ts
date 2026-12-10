@@ -1,3 +1,4 @@
+import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {randomUUID} from "node:crypto";
@@ -58,7 +59,7 @@ const pgBin = process.env.ONEEARTH_A2A_TEST_PG_BIN;
 test("isolated PostgreSQL and loopback exercise the A2A provider and legacy compatibility",
   {skip:!pgBin && "set ONEEARTH_A2A_TEST_PG_BIN to local PostgreSQL binaries",timeout:30000}, async t => {
   assert.ok(pgBin);
-  const dir = mkdtempSync("/tmp/oe-a2a-");
+  const dir = mkdtempSync(tmpdir()+"/oe-a2a-");
   const data = path.join(dir,"data");
   const pg = (name:string,args:string[]) => execFileSync(path.join(pgBin,name),args,{encoding:"utf8",stdio:"pipe"});
   let started = false;

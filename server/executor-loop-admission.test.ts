@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -18,9 +19,7 @@ const fixture=process.env.ONEEARTH_EXECUTOR_LOOP_ADMISSION_TEST_DATABASE_URL;
 test("executor tools share workspace admission and queue the original run from its committed discovery result",
   {skip:!fixture,timeout:25_000},async t=>{
     assert.ok(fixture);
-    const url=new URL(fixture);
-    assert.equal(url.host,"127.0.0.1:56578");
-    assert.match(url.pathname,/^\/oneearth_executor_admission_[a-f0-9]+$/u);
+    assertPgTestDsn(fixture);
     const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
     process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
     const tasks=await postgresTaskStore("runtime");

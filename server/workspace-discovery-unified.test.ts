@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -14,7 +15,7 @@ import {runtimeTaskLease} from "./runtime-task-lease";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 test("new discovery facade shares admission; failed transaction, legacy replay and worker fence retain original authority",{skip:!fixture,timeout:15000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).host,"127.0.0.1:56578");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const before=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture}),research=await workspaceResearchStateStore(new Pool({connectionString:fixture}));
  t.after(async()=>{await Promise.all([tasks.close(),db.end(),research.close()]);if(before===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=before;});

@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
@@ -10,7 +11,7 @@ import {emptyFilters} from "../src/domain/spatial";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("legacy original card claim, child registration and budget binding commit or roll back together",{skip:!fixture,timeout:30000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;const tasks=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture});
  t.after(async()=>{await Promise.all([tasks.close(),db.end()]);if(old===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=old;});
  const conversationId=randomUUID();

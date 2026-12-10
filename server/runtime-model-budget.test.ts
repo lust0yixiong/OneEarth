@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -17,7 +18,7 @@ test("provider usage is separate from byte accounting and requires consistent te
 
 test("foreground and resumed worker reserve the same durable run budget atomically", {skip:!fixture}, async t=>{
   assert.ok(fixture);
-  assert.match(new URL(fixture).pathname,/(?:^|[-_])test(?:[-_]|$)/);
+  assertPgTestDsn(fixture);
   const foregroundPool=new Pool({connectionString:fixture}),workerPool=new Pool({connectionString:fixture});
   let api:Awaited<ReturnType<Awaited<ReturnType<typeof createRuntimeModelCapacity>>["acquire"]>>|undefined;
   let worker:typeof api;
@@ -55,7 +56,7 @@ test("foreground and resumed worker reserve the same durable run budget atomical
 
 test("operation continuations and worker execution share the original model ledger and retain each actual lease identity", {skip:!fixture}, async t=>{
   assert.ok(fixture);
-  assert.match(new URL(fixture).pathname,/(?:^|[-_])test(?:[-_]|$)/);
+  assertPgTestDsn(fixture);
   const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
   const pool=new Pool({connectionString:fixture}),tasks=await postgresTaskStore("runtime");

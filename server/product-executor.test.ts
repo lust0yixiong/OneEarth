@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {bindAgUiResume} from "./ag-ui-interrupt";
 import {bindProductClarification,productClarificationHistory} from "./postgres-product-clarification";
 import assert from "node:assert/strict";
@@ -27,7 +28,7 @@ import type {ExecutorSourceRequest} from "./executor-run-authority";
 
 const fixture=process.env.ONEEARTH_PRODUCT_EXECUTOR_TEST_DATABASE_URL;
 test("registered Flash text decisions preserve scoped receipts, source capabilities and stateless application sessions",{skip:!fixture,timeout:30_000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).host,"127.0.0.1:56578");assert.match(new URL(fixture).pathname,/^\/oneearth_product_executor_test_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const before=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(key=>[key,process.env[key]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
  const api=await postgresTaskStore("runtime"),worker=await postgresTaskStore("runtime"),pg=new Pool({connectionString:fixture});

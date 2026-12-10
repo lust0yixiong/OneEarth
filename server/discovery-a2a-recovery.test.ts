@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -14,8 +15,7 @@ const fixture = process.env.ONEEARTH_A2A_RECOVERY_TEST_DATABASE_URL;
 test("discovery recovery only reads accepted jobs with their exact message fingerprint",
   {skip:!fixture&&"requires a disposable local discovery PostgreSQL database"}, async t => {
     const url = new URL(fixture!);
-    assert.equal(url.hostname,"127.0.0.1");
-    assert.match(url.pathname,/^\/oneearth_test_[a-z0-9_]+$/);
+    assertPgTestDsn(fixture);
     const pool = new Pool({connectionString:url.href});
     t.after(()=>pool.end());
     assert.equal((await pool.query("SELECT to_regclass('discovery_tasks') AS tasks")).rows[0].tasks,null);

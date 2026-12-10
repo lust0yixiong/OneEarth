@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {researchFocusEventName} from "../src/domain/research-region";
 import {explicitResearchDate,literalRelativeResearchTime,restoredIntent} from "./plan-adaptation";
 import {researchAreaInQuestion,researchRegions} from "./research-region";
@@ -106,8 +107,7 @@ test("literal location and calendar recognizers preserve geographic and temporal
 });
 test("executor discovery preserves original channel scope through PostgreSQL and A2A recovery",{skip:!fixture,timeout:35000},async t=>{
  assert.ok(fixture);
- const database=new URL(fixture);
- assert.equal(database.hostname,"127.0.0.1");assert.match(database.pathname,/(?:^|_)test(?:_|$)/u);
+ assertPgTestDsn(fixture);
  const previous=Object.fromEntries(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_DISCOVERY_RECOVERY_TOKEN","ONEEARTH_DISCOVERY_URL",
   "ONEEARTH_DEEPSEEK_SEARCH","ONEEARTH_DEEPSEEK_FETCH","DEEPSEEK_API_KEY"].map(key=>[key,process.env[key]]));
  const recoveryToken="fixed-discovery-policy-recovery-fixture";

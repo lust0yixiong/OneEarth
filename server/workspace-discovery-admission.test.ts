@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -23,8 +24,7 @@ import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 const fixture=process.env.ONEEARTH_WORKSPACE_DISCOVERY_TEST_DATABASE_URL;
 test("independent workspace and native Chat discovery share admission, durable execution and archived sources",
   {skip:!fixture,timeout:75_000},async t=>{
-    assert.ok(fixture&&new URL(fixture).host==="127.0.0.1:56578");
-    assert.match(new URL(fixture).pathname,/test/u);
+    assert.ok(fixture);assertPgTestDsn(fixture);
     const scratch=await mkdtemp(join(tmpdir(),"oe-shared-discovery-"));
     const pg=new Pool({connectionString:fixture});
     const token=randomBytes(24).toString("hex");

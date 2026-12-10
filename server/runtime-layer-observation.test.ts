@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -79,13 +80,11 @@ test("the deterministic answer identifies a NASA POWER derivative and preserves 
 
 test("native HTTP and PostgreSQL freeze exact rainfall, CTD and glacier values with no reread after archive recovery",
   {skip:!fixture,timeout:25_000},async t=>{
-  const database=new URL(fixture!);
-  assert.match(database.hostname,/^(127\.0\.0\.1|localhost)$/u);
-  assert.match(database.pathname,/^\/native_agui_[a-z0-9_]+layerobservation[a-z0-9_]*$/u);
+  assertPgTestDsn(fixture);
   const old={runtime:process.env.ONEEARTH_RUNTIME_DATABASE_URL,key:process.env.DEEPSEEK_API_KEY,
     spatial:process.env.ONEEARTH_SPATIAL_URL,request:https.request};
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
-  process.env.DEEPSEEK_API_KEY="FIXED_LAYER_OBSERVATION_TEST";
+  process.env.DEEPSEEK_API_KEY="CONTROLLED_LAYER_OBSERVATION";
   const dir=await mkdtemp(path.join(tmpdir(),"oneearth-layer-observation-"));
   const seen:{prompt:string;planning:boolean}[]=[],reads:string[]=[];
   const nativeLayer="2024/03-final-"+rain.revision.slice(0,12);
@@ -156,7 +155,7 @@ test("native HTTP and PostgreSQL freeze exact rainfall, CTD and glacier values w
     const result=await post(wire);assert.equal(result.status,200,await result.clone().text());
     const parsed=(await result.text()).split("\n\n").filter(line=>line.startsWith("data: ")).map(line=>EventSchema.parse(JSON.parse(line.slice(6))));
     const terminal=parsed.filter(event=>event.type==="RUN_FINISHED"||event.type==="RUN_ERROR");
-    assert.equal(terminal.length,1);assert.equal(terminal[0].type,ending);
+    assert.equal(terminal.length,1);assert.equal(terminal[0].type,ending,JSON.stringify({event:terminal[0],error:(await tasks.terminal(wire.runId))?.error,modelRequests:seen.length}));
     return parsed;
   };
   const originalRain=input("这里的原始格点降水量？",context(rain.kind,rain));

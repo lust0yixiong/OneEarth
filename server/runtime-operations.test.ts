@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
@@ -10,7 +11,7 @@ import {TaskConflict} from "./task-store";
 const database=process.env.ONEEARTH_OPERATION_TEST_DATABASE_URL;
 test("one PostgreSQL operation queue serves browser, service, and human waits without losing ownership",{skip:!database,timeout:20000},async t=>{
   assert.ok(database);
-  assert.match(new URL(database).pathname,/(?:^|_)test(?:_|$)/u);
+  assertPgTestDsn(database);
   const prior=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
   const first=await postgresTaskStore("runtime"),second=await postgresTaskStore("runtime"),audit=new Pool({connectionString:database});

@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -16,7 +17,7 @@ import type {CoverageAttachment} from "../src/domain/coverage-attachment";
 
 const database=process.env.ONEEARTH_WORKSPACE_RESEARCH_OPERATION_TEST_DATABASE_URL;
 test("range operations fence business writes and preserve the original action and receipt",{skip:!database,timeout:30000},async t=>{
- assert.ok(database);assert.match(new URL(database).pathname,/test/u);
+ assert.ok(database);assertPgTestDsn(database);
  const original=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
  const a=await postgresTaskStore("runtime"),b=await postgresTaskStore("runtime"),audit=new Pool({connectionString:database});
  let stale=false,calls=0,gate:Promise<void>|undefined;

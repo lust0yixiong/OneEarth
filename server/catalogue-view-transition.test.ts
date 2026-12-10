@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomBytes,randomUUID,createHash} from "node:crypto";
@@ -68,7 +69,7 @@ test("view successors bind the original exact page target and only a fully rende
 
 const database=process.env.ONEEARTH_MAP_APPLICATION_TEST_DATABASE_URL;
 test("real PG keeps after-view on its original step and inherits only complete non-late original-page facts",{skip:!database,timeout:20000},async t=>{
- assert.ok(database);const url=new URL(database);assert.equal(url.host,"127.0.0.1:56578");assert.match(url.pathname,/^\/oneearth_map_application_test_[a-f0-9]{12}$/);
+ assert.ok(database);assertPgTestDsn(database);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
  const tasks=await postgresTaskStore("runtime"),pool=new Pool({connectionString:database}),map=runtimeMapOperations(tasks.operations);await map.initialize();
  await tasks.operations.transaction(db=>db.query(runtimeActionSchema).then(()=>{}));

@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomBytes,randomUUID,createHash} from "node:crypto";
@@ -47,7 +48,7 @@ function fixture(){
 // Controlled original browser facts exercise runtime derivation and both real
 // human-claim checks. This is not a claim of actual Chrome rendering.
 test("verified original page view facts freeze the next phase card while external navigation remains a conflict",{skip:!database,timeout:20000},async t=>{
- assert.ok(database);assert.equal(new URL(database).host,"127.0.0.1:56578");assert.match(new URL(database).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assert.ok(database);assertPgTestDsn(database);
  const before=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
  const tasks=await postgresTaskStore("runtime"),db=new Pool({connectionString:database}),map=runtimeMapOperations(tasks.operations);await map.initialize();
  t.after(async()=>{await Promise.all([tasks.close(),db.end()]);if(before===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=before;});

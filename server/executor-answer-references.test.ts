@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -74,9 +75,7 @@ test("old inherited web excerpts keep their original read and edition across thr
  skip:!fixture,timeout:15000,
 },async t=>{
  assert.ok(fixture);
- const url=new URL(fixture);
- assert.equal(url.hostname,"127.0.0.1");
- assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime");

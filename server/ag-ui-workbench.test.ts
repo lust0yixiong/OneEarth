@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -25,7 +26,7 @@ const frame=(type:string,sequence_number:number,extra:Record<string,unknown>={})
 async function* events(response:globalThis.Response){assert.equal(response.status,200);assert.match(response.headers.get("content-type")||"",/text\/event-stream/);let pending="";for await(const bytes of response.body as any){pending+=Buffer.from(bytes).toString("utf8");for(;;){const index=pending.indexOf("\n\n");if(index<0)break;const record=pending.slice(0,index);pending=pending.slice(index+2);if(record.startsWith("data: "))yield EventSchema.parse(JSON.parse(record.slice(6)));}}assert.equal(pending,"");}
 
 test("native AG-UI normal HTTP + PG + pinned public Flash text: incremental, attributed, cancelled and read-only after disconnect",{skip:!fixture,timeout:25000},async t=>{
- assert.ok(fixture);assert.match(new URL(fixture).pathname,/native_agui.*module_runtime/);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const old={runtime:process.env.ONEEARTH_RUNTIME_DATABASE_URL,key:process.env.DEEPSEEK_API_KEY,request:https.request,path:process.env.PATH};
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.DEEPSEEK_API_KEY="CONTROLLED_NON_SECRET_KEY";
  const tasks=await postgresTaskStore("runtime"),audit=productDatabase("RUNTIME");let calls=0,mode="plain",mismatchResponses=0,hold=latch();const inputs:string[]=[];

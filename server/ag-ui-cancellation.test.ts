@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -26,7 +27,7 @@ const config={executor:"codex",model:"gpt-6-luna"};
 const paper:PaperRecord={id:"earthnano:"+"b".repeat(64),dsKey:"doi:10.9999/native-cancel",papers:1,paperTitle:"Controlled metadata record",studyContext:"",points:[],need:{product:"Controlled dataset",name:"Dataset",type:"Dataset",source:"文献资料",status:"Published",detail:"Metadata only",profile:{role:"data",spatial:"coverage",coverage:"world",access:"Public",limitation:"Metadata only"},tabs:[]}};
 
 for(const order of ["cancel-first-late-stop","complete-first","cancel-first-remote-completes"] as const)test("native run cancellation ordering with two physical workers: "+order,{skip:!fixture,timeout:25000},async t=>{
- assert.ok(fixture);assert.match(new URL(fixture).pathname,/native_agui.*(?:module_runtime|m2)/);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const old={ONEEARTH_RUNTIME_DATABASE_URL:process.env.ONEEARTH_RUNTIME_DATABASE_URL,PATH:process.env.PATH,ONEEARTH_DISCOVERY_URL:process.env.ONEEARTH_DISCOVERY_URL};
  const dir=await mkdtemp(path.join(tmpdir(),"oe-native-cancel-"));
  const admin=new Pool({connectionString:fixture});

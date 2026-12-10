@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {queryCatalogueActionDomain} from "./workspace-catalogue-query-operation";
 import {gridCatalogueBatch} from "./runtime-result-batch";
 import {gridSpec,cellAt} from "../src/domain/spatial";
@@ -24,7 +25,7 @@ import {workspaceWebResearchDomain} from "./workspace-web-research";
 import {auditedMethodRevision,candidateMaterialRevision,compactResearchHandoffRevision,documentEvidenceRevision,evidenceBoundsRevision,evidenceContinuityRevision,factorCheckRevision,factorResultRevision,groundedFactorRevision,independentMechanismRevision,integratedEvidenceRevision,recoveredEvidenceRevision,researchBlindAuditRevision,researchReviewRevision,researchWorkflowRevision,scientificMethodRevision} from "./research-summary";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("Flash durable delivery, revision-bound recovery and blind research review",{skip:!fixture,timeout:30000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const reviewFlags=["ONEEARTH_R2_REVIEW_ENABLED","ONEEARTH_R2_BLIND_AUDIT_ENABLED","ONEEARTH_R2_COMPACT_HANDOFF_ENABLED","ONEEARTH_R2_AUDITED_METHOD_ENABLED","ONEEARTH_R2_FACTOR_CHECK_ENABLED","ONEEARTH_R2_EVIDENCE_BOUNDS_ENABLED","ONEEARTH_R2_FACTOR_ROUTE_ENABLED","ONEEARTH_R2_DOCUMENT_EVIDENCE_ENABLED","ONEEARTH_R2_FACTOR_RESULT_ENABLED","ONEEARTH_R2_INTEGRATED_EVIDENCE_ENABLED","ONEEARTH_R2_GROUNDED_FACTOR_ENABLED","ONEEARTH_R2_RECOVERED_EVIDENCE_ENABLED"];
  const old=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY",...reviewFlags].map(k=>[k,process.env[k]]));
  for(const flag of reviewFlags)delete process.env[flag];

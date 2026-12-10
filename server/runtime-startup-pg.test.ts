@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {spawn,type ChildProcess} from "node:child_process";
 import {randomUUID} from "node:crypto";
@@ -9,7 +10,7 @@ import {createRuntimeActions} from "./runtime-action-factory";
 
 const fixture=process.env.ONEEARTH_STARTUP_TEST_DATABASE_URL;
 test("runtime startup serializes migrations across processes and leaves action assembly free of DDL",{skip:!fixture,timeout:60000},async t=>{
- assert.ok(fixture);assert.match(new URL(fixture).pathname,/^\/oneearth_startup_test_[a-f0-9]{12}$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const audit=new Pool({connectionString:fixture}),children=new Set<ChildProcess>();

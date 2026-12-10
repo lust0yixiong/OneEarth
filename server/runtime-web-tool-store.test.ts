@@ -1,3 +1,4 @@
+import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import {execFileSync} from "node:child_process";
@@ -24,7 +25,7 @@ const operation={kind:"search" as const,provider:"Bing" as const,query:"NOAA win
 const errorStatus=(status:number)=>(e:unknown)=>e instanceof WebToolAccessError&&e.status===status;
 
 test("isolated PG runtime web receipts, authority, lifecycle and production-worker independence",{skip:!pgBin&&"set ONEEARTH_A2A_TEST_PG_BIN",timeout:45000},async t=>{
-  assert.ok(pgBin);const dir=mkdtempSync("/tmp/oe-runtime-web-tools-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL,oldDiscovery=process.env.ONEEARTH_DISCOVERY_URL;
+  assert.ok(pgBin);const dir=mkdtempSync(tmpdir()+"/oe-runtime-web-tools-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL,oldDiscovery=process.env.ONEEARTH_DISCOVERY_URL;
   const pg=(command:string,args:string[])=>execFileSync(path.join(pgBin,command),args,{stdio:"pipe",encoding:"utf8"});let started=false;
   const closers:(()=>Promise<unknown>)[]=[];
   t.after(async()=>{for(const close of closers.reverse())await close();if(old===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=old;

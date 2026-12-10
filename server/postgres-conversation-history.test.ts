@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
@@ -9,7 +10,7 @@ const fixture=process.env.ONEEARTH_HISTORY_TEST_DATABASE_URL;
 
 test("runtime history includes old and handed-off turns in admission order, within the admitted session", {skip:!fixture}, async t=>{
   assert.ok(fixture);
-  assert.match(new URL(fixture).pathname,/(?:^|[-_])test(?:[-_]|$)/);
+  assertPgTestDsn(fixture);
   const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
   const tasks=await postgresTaskStore("runtime");

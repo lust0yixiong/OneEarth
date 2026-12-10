@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import test from "node:test";
@@ -17,7 +18,7 @@ import {workspaceResearchStateStore} from "./workspace-research-state";
 
 const fixture=process.env.ONEEARTH_EXECUTOR_MULTI_TEST_DATABASE_URL;
 test("one run preserves mixed serial/parallel receipts, original authority and scoped cancellation across workers",{skip:!fixture,timeout:30_000},async t=>{
-  assert.ok(fixture);assert.equal(new URL(fixture).host,"127.0.0.1:56578");assert.match(new URL(fixture).pathname,/^\/oneearth_executor_multi_test_[a-f0-9]+$/u);
+  assert.ok(fixture);assertPgTestDsn(fixture);
   const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
   const api=await postgresTaskStore("runtime"),worker=await postgresTaskStore("runtime"),audit=new Pool({connectionString:fixture});
   const state=await workspaceResearchStateStore(new Pool({connectionString:fixture}),async()=>null as never);

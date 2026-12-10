@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -56,9 +57,7 @@ const ordinary={kind:"answer",message:"沿用已经核对的交付记录。"} as
 test("unified delivery shares the accepted step and version across PostgreSQL, AG-UI, record and authorized branches",
  {skip:!fixture,timeout:25000},async t=>{
   assert.ok(fixture);
-  const url=new URL(fixture);
-  assert.equal(url.hostname,"127.0.0.1");
-  assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+  assertPgTestDsn(fixture);
   const previous=new Map([flag,"ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_DISCOVERY_URL"].map(key=>[key,process.env[key]]));
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
   delete process.env[flag];

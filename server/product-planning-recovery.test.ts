@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -20,8 +21,7 @@ import {workspaceResearchStateStore} from "./workspace-research-state";
 
 const fixture=process.env.ONEEARTH_PRODUCT_PLANNING_TEST_DATABASE_URL;
 test("startup reconciles a saved zero-operation decision with its original authority and never resends unknown model work",{skip:!fixture,timeout:30_000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).hostname,"127.0.0.1");
- assert.match(new URL(fixture).pathname,/^\/oneearth_product_planning_test_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const before=new Map(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_EXECUTOR_LOOP_ENABLED","DEEPSEEK_API_KEY"].map(key=>[key,process.env[key]]));
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;process.env.ONEEARTH_EXECUTOR_LOOP_ENABLED="true";process.env.DEEPSEEK_API_KEY="FIXTURE_ONLY";
  const tasks=await postgresTaskStore("runtime"),db=new Pool({connectionString:fixture}),state=await workspaceResearchStateStore(new Pool({connectionString:fixture}));

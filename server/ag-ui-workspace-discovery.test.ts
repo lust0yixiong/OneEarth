@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -31,7 +32,7 @@ const fixture=process.env.ONEEARTH_AGUI_TEST_DATABASE_URL;
 test("native workspace discovery links one protected operation and cites the same completed batch without another execution",
  {skip:!fixture,timeout:15000},async t=>{
  assert.ok(fixture);
- assert.match(new URL(fixture).pathname,/native_agui.*module_runtime/u);
+ assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime");

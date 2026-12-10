@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -19,7 +20,7 @@ function latch() {
 
 test("Chat receipt and research handoff retain identity while the existing worker is busy", {skip: !fixture, timeout: 15000}, async t => {
   assert.ok(fixture);
-  assert.match(new URL(fixture).pathname, /(?:^|[-_])test(?:[-_]|$)/);
+  assertPgTestDsn(fixture);
   const old = process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL = fixture;
   const tasks = await postgresTaskStore("runtime");

@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {readWorkspaceResearchAction} from "../src/domain/workspace-research-state";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -49,7 +50,7 @@ function fixture(){
 // Real PG domain writes and controlled browser receipts through their original
 // operation APIs; this is a runtime composition test, not Chrome rendering.
 test("own adopted/cleared range controls compose with original map frames without inheriting global changes",{skip:!database,timeout:25000},async t=>{
- assert.ok(database);assert.equal(new URL(database).host,"127.0.0.1:56578");assert.match(new URL(database).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assert.ok(database);assertPgTestDsn(database);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
  const tasks=await postgresTaskStore("runtime"),db=new Pool({connectionString:database}),research=await workspaceResearchStateStore(new Pool({connectionString:database})),map=runtimeMapOperations(tasks.operations);await map.initialize();
  t.after(async()=>{await Promise.all([tasks.close(),db.end(),research.close()]);if(previous===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=previous;});

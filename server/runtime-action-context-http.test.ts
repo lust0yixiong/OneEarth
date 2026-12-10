@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,7 +14,7 @@ import {gridSpec,cellAt,emptyFilters} from "../src/domain/spatial";
 import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
 const fixture=process.env.ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL;
 test("normal API operation child claim rolls back on killed API and committed child resumes the exact range/query phase",{skip:!fixture,timeout:90000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).host,"127.0.0.1:56578");assert.match(new URL(fixture).pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const scratch=await mkdtemp(join(tmpdir(),"oe-context-http-")),source=process.cwd(),pg=new Pool({connectionString:fixture}),roles:ChildProcess[]=[],errors:string[]=[],modelCalls:any[]=[],heldLocks=new Set<PoolClient>();
  const grid=gridSpec("h3",2),point:[number,number]=[105,25],selection={id:cellAt(point,grid),grid,point},filters=emptyFilters();
  const summary={selection,filters,caseId:null,layer:"all",metric:"products",candidateCount:null,candidateIdentity:null};

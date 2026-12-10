@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {executorAccessHash} from "./executor-run-authority";
 import {workspaceWebResearchDomain} from "./workspace-web-research";
 import assert from "node:assert/strict";
@@ -29,11 +30,10 @@ const scopes={purpose:"确认历史图纸能对应同一批档案。",work:"先�
 const plan=(firstAction=scopes,capture=true)=>readResearchHandoffV10({kind:"handoff",message:"可开始准备核验。",firstAction},new Map(),capture);
 
 for(const mode of ["current","archive","evidence"])test(mode==="evidence"?"V12 preserves qualified evidence and applies user correction to the authorized branch":mode==="archive"?"offline replay of the original published V10 handoffs and rejected statement":"V11 commits and reads only the authorized parent's delivered work plan",
- {skip:!fixture||mode==="archive"&&!replay,timeout:20000},async t=>{
+ {skip:!fixture ? "Requires ONEEARTH_ACTION_LOOP_TEST_DATABASE_URL." :
+   mode==="archive"&&!replay && "Requires the original V10 replay archive (ONEEARTH_WORK_PLAN_REPLAY_FILE).",timeout:20000},async t=>{
  assert.ok(fixture);
- const url=new URL(fixture);
- assert.equal(url.hostname,"127.0.0.1");
- assert.match(url.pathname,/^\/oneearth_action_loop_test_[a-f0-9]+$/u);
+ assertPgTestDsn(fixture);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime");

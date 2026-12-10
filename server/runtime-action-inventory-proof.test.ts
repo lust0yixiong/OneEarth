@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
@@ -83,7 +84,7 @@ test("map freeze attests the original member admission, independent of the curre
 
 const database=process.env.ONEEARTH_SCOPE_PROOF_TEST_DATABASE_URL;
 test("real PG original range receipt yields inventory proof; corrupted/late/foreign facts never do",{skip:!database,timeout:30000},async t=>{
- assert.ok(database);const url=new URL(database);assert.equal(url.host,"127.0.0.1:56578");assert.match(url.pathname,/^\/oneearth_scope_proof_test_[a-f0-9]+$/u);
+ assert.ok(database);assertPgTestDsn(database);
  const previous=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=database;
  const tasks=await postgresTaskStore("runtime"),audit=new Pool({connectionString:database});
  t.after(async()=>{await tasks.close();await audit.end();if(previous===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;else process.env.ONEEARTH_RUNTIME_DATABASE_URL=previous;});

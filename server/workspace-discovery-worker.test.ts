@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -40,9 +41,7 @@ async function waitFor<T>(read:()=>Promise<T|undefined>){
 
 test("workspace discovery worker recovers a lost A2A receipt and owns cancellation without a Chat run",{skip:!database,timeout:22000},async t=>{
   assert.ok(database);
-  const url=new URL(database);
-  assert.equal(url.hostname,"127.0.0.1");
-  assert.match(url.pathname,/(?:^|_)test(?:_|$)/u);
+  assertPgTestDsn(database);
   const priorDatabase=process.env.ONEEARTH_RUNTIME_DATABASE_URL,priorDiscovery=process.env.ONEEARTH_DISCOVERY_URL,
     priorToken=process.env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
   const reset=(key:string,value:string|undefined)=>{if(value===undefined)delete process.env[key];else process.env[key]=value;};

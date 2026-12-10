@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -43,7 +44,7 @@ function assertBalanced(frames:any[]){
 }
 
 test("native HTTP streams only persisted lifecycle steps across park, recovery and one original ending",{skip:!fixture,timeout:20000},async t=>{
- assert.ok(fixture);assert.match(new URL(fixture).pathname,/native_agui.*progress/);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const original=process.env.ONEEARTH_RUNTIME_DATABASE_URL;process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
  const tasks=await postgresTaskStore("runtime"),other=await postgresTaskStore("runtime"),db=productDatabase("RUNTIME"),controls=new Map<string,Control>();
  const app=express();app.use(express.json());

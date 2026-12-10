@@ -1,3 +1,4 @@
+import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -16,7 +17,7 @@ import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery"
 import {closeRuntimeModelCapacity} from "./runtime-model-capacity";
 const fixture=process.env.ONEEARTH_RANGE_GRANT_TEST_DATABASE_URL;
 test("normal Flash API cannot turn explanatory or conditional range text into a write grant",{skip:!fixture,timeout:60000},async t=>{
- assert.ok(fixture);assert.equal(new URL(fixture).host,"127.0.0.1:56578");assert.match(new URL(fixture).pathname,/test/u);
+ assert.ok(fixture);assertPgTestDsn(fixture);
  const scratch=await mkdtemp(join(tmpdir(),"oe-range-command-")),saved=new Map<string,string|undefined>(),pg=new Pool({connectionString:fixture});
  const set=(k:string,v:string)=>{saved.set(k,process.env[k]);process.env[k]=v;};
  set("ONEEARTH_RUNTIME_DATABASE_URL",fixture);set("ONEEARTH_EXECUTOR_LOOP_ENABLED","true");set("DEEPSEEK_API_KEY","RANGE_GRANT_FIXTURE_ONLY");
