@@ -98,7 +98,7 @@ export async function waitForFixture(probe, process, signal) {
   throw Error("Fixture process did not become ready. See " + process.log);
 }
 
-export async function startFixtureGarage({ root, output, env, children, ports, signal }) {
+export async function startFixtureGarage({ root, output, env, children, ports, signal, recordOwnership }) {
   const command = process.env.ONEEARTH_GARAGE_BIN || "garage";
   const version = execFileSync(command, ["--version"], { env, encoding: "utf8", timeout: 5_000 }).trim();
   const rpcPort = await availablePort();
@@ -127,8 +127,10 @@ export async function startFixtureGarage({ root, output, env, children, ports, s
     }).trim();
   }
 
+  recordOwnership?.();
   const server = launchFixtureProcess(command, ["-c", config, "server"], env, join(output, "garage.log"));
   children.push(server);
+  recordOwnership?.(server.pid);
   await waitForFixture(() => {
     garage("status");
     return true;

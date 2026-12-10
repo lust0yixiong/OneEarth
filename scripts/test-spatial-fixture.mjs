@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -82,13 +82,17 @@ async function run() {
   const baseEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: temporary, NODE_ENV: "production" };
   let gateway;
   let pgPid;
+  let garagePid;
   function recordResources() {
     const resources = {
       runnerPid: process.pid, root, ports, postgresData: join(root, "db"),
       garageConfig: join(root, "garage.toml"), childPids: children.map(child => child.pid).filter(Boolean),
-      postgresPid: pgPid, postgres: report.postgres, garage: report.garage,
+      postgresPid: pgPid, garagePid, postgres: report.postgres, garage: report.garage,
     };
-    writeFileSync(join(output, "owned-resources.json"), JSON.stringify(resources, null, 2) + "\n");
+    const target = join(output, "owned-resources.json");
+    const pending = target + ".tmp";
+    writeFileSync(pending, JSON.stringify(resources, null, 2) + "\n", { mode: 0o600 });
+    renameSync(pending, target);
   }
 
   try {
@@ -102,7 +106,13 @@ async function run() {
     report.postgres = { version: cluster.version, spatialDatabase: spatialDb.name, runtimeDatabase: runtimeDb.name };
     recordResources();
 
-    const garage = await startFixtureGarage({ root, output, env: baseEnv, children, ports, signal });
+    const garage = await startFixtureGarage({
+      root, output, env: baseEnv, children, ports, signal,
+      recordOwnership(pid) {
+        garagePid = pid;
+        recordResources();
+      },
+    });
     report.garage = { version: garage.version, bucket: garage.bucket, prefix: garage.prefix };
     gateway = await objectGateway(garage.s3Port);
     listeners.push(gateway);
