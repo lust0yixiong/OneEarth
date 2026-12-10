@@ -85,3 +85,17 @@ shasum -a 256 -c public/brand/SHA256SUMS
 ```
 
 使用 [.node-version](.node-version) 指定的 Node.js。真实服务所需的上游授权和环境变量见[配置模板](.env.example)。
+
+### 核心 CI 和候选浏览器回归
+
+拉取请求在 Ubuntu 24.04 上自动运行锁定安装、类型检查、默认测试、隔离 PostgreSQL 16 和构建。检查 `Core CI` 的产物可核对实际检出 SHA、Git tree、测试原始输出和构建摘要。
+
+候选浏览器回归在 macOS 的干净候选检出上运行，需要 `sandbox-exec`、PostgreSQL 和 PostGIS、Garage、Chromium 与 Playwright WebKit。按 [.node-version](.node-version) 使用 Node，执行 `npm ci` 后安装 WebKit。用 `ONEEARTH_A2A_TEST_PG_BIN` 和 `ONEEARTH_GARAGE_BIN` 指定工具路径，Chromium 默认使用系统 Google Chrome，可用 `CHROME_PATH` 指定其他可执行文件。V12 需要独占本机 11904、11905、11906、11907 与 56578；运行时无需产品 `.env`、现有数据库或真实上游凭据。
+
+```sh
+npm ci
+./node_modules/.bin/playwright-core install webkit
+node scripts/test-candidate.mjs --output /tmp/oneearth-candidate-$(date +%s)
+```
+
+入口构建一次，依次执行双浏览器 V12 正常提交、真断流与恢复，以及 P4 的 IMERG、C40、森林固定图层。使用 `--sha` 和 `--tree` 可额外核对预期检出。选择仓库外尚未存在的证据目录，读取其中的 `report.json`、持久状态对照、场景结果及清理报告。
