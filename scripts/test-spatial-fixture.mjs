@@ -82,7 +82,17 @@ async function run() {
   const baseEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: temporary, NODE_ENV: "production" };
   let gateway;
   let pgPid;
+  function recordResources() {
+    const resources = {
+      runnerPid: process.pid, root, ports, postgresData: join(root, "db"),
+      garageConfig: join(root, "garage.toml"), childPids: children.map(child => child.pid).filter(Boolean),
+      postgresPid: pgPid, postgres: report.postgres, garage: report.garage,
+    };
+    writeFileSync(join(output, "owned-resources.json"), JSON.stringify(resources, null, 2) + "\n");
+  }
+
   try {
+    recordResources();
     for (const dir of ["tmp", "home", "input", "spatial", "workbench"]) mkdirSync(join(root, dir), { mode: 0o700 });
     const cluster = await startPgCluster(bin, root, baseEnv);
     ports.postgres = cluster.port;
@@ -90,6 +100,7 @@ async function run() {
     const spatialDb = cluster.database();
     const runtimeDb = cluster.database();
     report.postgres = { version: cluster.version, spatialDatabase: spatialDb.name, runtimeDatabase: runtimeDb.name };
+    recordResources();
 
     const garage = await startFixtureGarage({ root, output, env: baseEnv, children, ports, signal });
     report.garage = { version: garage.version, bucket: garage.bucket, prefix: garage.prefix };
@@ -102,6 +113,7 @@ async function run() {
 
     ports.spatial = await availablePort();
     ports.workbench = await availablePort();
+    recordResources();
     const spatialUrl = "http://127.0.0.1:" + ports.spatial;
     const workbenchUrl = "http://127.0.0.1:" + ports.workbench;
     const serviceEnv = {
@@ -122,6 +134,7 @@ async function run() {
       const child = launchFixtureProcess(process.execPath, ["--import", "tsx", file, ...parameters],
         env, join(output, name + ".log"));
       children.push(child);
+      recordResources();
       return child;
     }
     async function seed(name) {
