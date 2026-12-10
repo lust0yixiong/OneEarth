@@ -53,6 +53,7 @@
     "backup:sample": "node --import tsx scripts/transfer-sample.ts",
     "status": "node scripts/status.mjs",
     "test:spatial": "node scripts/accept-spatial.mjs",
+    "test:spatial:fixture": "node scripts/test-spatial-fixture.mjs",
     "test:fault": "node scripts/accept-fault-and-confirmation.mjs",
     "test:compat": "node scripts/accept-restored.mjs",
     "test:performance": "node scripts/compare-browser.mjs",
