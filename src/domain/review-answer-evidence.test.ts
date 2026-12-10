@@ -13,6 +13,11 @@ function setup(){
 }
 const fact=(claim='论文抽测30株')=>({claim,claimType:'reported-fact',displayCitations:[1],sourceRefs:['S2'],witnesses:[],kind:'unsupported-detail',action:'verify-or-remove-detail'});
 const audit=(findings:unknown[]=[])=>({sampledClaims:1,completeAnswerAudit:false,findings});
+function deferred<T>() {
+ let resolve!: (value: T) => void;
+ const promise = new Promise<T>(done => {resolve = done;});
+ return {promise, resolve};
+}
 test('wrapper binds display1 to originalS2, labels supplied structured relations and excludes assistant notes',()=>{
  const {input}=setup();input.webHits[0].priorEvidence=[{url:ref.url,title:ref.title,excerpt:'Old actually read literal window',readAt:'2026-11-15T00:00:00Z',readBy:'platform',stage:'page-excerpt'}];input.catalogue=[{id:'not-used',title:'other',source:'catalog',summary:'SOURCE ASSERTION SUMMARY',study:'SOURCE STUDY CONTEXT',researchNotes:[{note:'ASSISTANT ADVICE MUST NOT APPEAR'}],excerpts:[],sourceTextChars:0,includedChars:0,omittedBlocks:0,omittedPages:[],notice:''}];
  input.parsedAnswer=parseSynthesis(JSON.stringify(empty('论文抽测30株。[S2] 另见来源关系。[S1]')),input.references,input.webHits);
@@ -39,9 +44,98 @@ test('new S reference, new URL, rewritten-question field and new computation rej
  const bad=[empty('新结论。[S99]'),empty('新结论。[额外来源](https://evil.example/new)[S2]'),{...empty('被改问题的答复。[S2]'),question:'different question'},{...empty('新计算。[S2]'),calculationRequests:[{operation:'arithmetic',scope:'example',sourceRefs:[],arguments:'{"expression":"1+1"}'}]}];
  for(const reply of bad){const {input,events}=setup();let calls=0;input.run=async()=>++calls===1?audit([fact()]):reply;const checked=await reviewAnswerEvidence(input);assert.equal(calls,2);assert.notEqual(checked.answer.message,input.parsedAnswer.message);assert.equal(checked.answer.message.includes('论文抽测30株'),false);assert.equal('withheldClaims' in checked&&checked.withheldClaims,1);assert.deepEqual(checked.answer.references,input.parsedAnswer.references);assert.equal(input.parsedAnswer.message,'论文抽测30株。〔1〕');assert.match(checked.answer.limitation,/复核未完成/);assert.equal(events.at(-1)?.status,'partial');}
 });
-test('audit timeout and repair timeout abort their dependency under the shared deadline and leave true partial tool status',async()=>{
- for(const phase of ['audit','repair']){const {input,events}=setup();let calls=0,aborted=false;input.budgets={totalMs:20,auditMs:5,repairMs:5};input.run=async(_p,_s,signal)=>{calls++;if(phase==='repair'&&calls===1)return audit([fact()]);return new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>{aborted=true;reject(Error('aborted'));}));};const checked=await reviewAnswerEvidence(input);assert.ok(aborted);assert.ok(checked.elapsedMs<150);if(phase==='audit')assert.equal(checked.answer.message,input.parsedAnswer.message);else{assert.notEqual(checked.answer.message,input.parsedAnswer.message);assert.equal('withheldClaims' in checked&&checked.withheldClaims,1);}assert.match(checked.answer.limitation,/复核未完成/);assert.ok(events.at(-1)?.status==='partial'||events.at(-1)?.status==='failed');assert.equal(calls,phase==='audit'?1:2);}
-});
+for (const phase of ['audit', 'repair'] as const) {
+ for (const control of (phase === 'audit' ? ['phase-budget', 'parent-cancel'] as const :
+  ['phase-budget', 'shared-budget', 'parent-cancel'] as const)) {
+  test(`${phase} ${control} cancels the active dependency and preserves partial answer semantics`, async t => {
+   const {input, events} = setup();
+   const parent = new AbortController();
+   input.parentSignal = parent.signal;
+   input.budgets = {totalMs: 20, auditMs: 5, repairMs: 5};
+   t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: 1000});
+   const active = deferred<AbortSignal>();
+   const auditStarted = deferred<void>();
+   const auditFinished = deferred<unknown>();
+   const signals: AbortSignal[] = [];
+   const aborts: number[] = [];
+   let calls = 0;
+   input.run = (_prompt, _schema, signal) => {
+    signals.push(signal);
+    calls++;
+    assert.notEqual(signal, parent.signal);
+    assert.equal(signal.aborted, false);
+    if (phase === 'repair' && calls === 1) {
+     auditStarted.resolve();
+     return auditFinished.promise;
+    }
+    active.resolve(signal);
+    return new Promise((_resolve, reject) => {
+     signal.addEventListener('abort', () => {
+      aborts.push(Date.now());
+      reject(Error('dependency-aborted'));
+     }, {once: true});
+    });
+   };
+   let settled = false;
+   const pending = reviewAnswerEvidence(input).then(result => {settled = true; return result;});
+   if (phase === 'repair') {
+    // Start the real audit work before advancing its wall-clock consumption.
+    await auditStarted.promise;
+    assert.equal(events.at(-1)?.id, 'answer-source-review');
+    if (control === 'shared-budget') {
+     // Date advances without firing timers to model CPU work in the audit.
+     t.mock.timers.setTime(1018);
+    }
+    auditFinished.resolve(audit([fact()]));
+   }
+   const dependency = await active.promise;
+   const started = Date.now();
+   const duration = control === 'shared-budget' && phase === 'repair' ? 2 : 5;
+   assert.equal(calls, phase === 'audit' ? 1 : 2);
+   assert.equal(events.at(-1)?.id, phase === 'audit' ? 'answer-source-review' : 'answer-source-repair');
+   assert.equal(events.at(-1)?.status, 'running');
+   t.mock.timers.tick(duration - 1);
+   await Promise.resolve();
+   assert.equal(settled, false);
+   assert.equal(dependency.aborted, false);
+   assert.deepEqual(aborts, []);
+   assert.equal(parent.signal.aborted, false);
+   if (control === 'parent-cancel') parent.abort(Error('user-cancelled'));
+   else t.mock.timers.tick(1);
+   const checked = await pending;
+   assert.equal(dependency.aborted, true);
+   assert.deepEqual(aborts, [started + duration - (control === 'parent-cancel' ? 1 : 0)]);
+   assert.equal(parent.signal.aborted, control === 'parent-cancel');
+   assert.equal(checked.status, 'partial');
+   assert.equal(checked.phase, phase);
+   assert.equal(checked.elapsedMs, Date.now() - 1000);
+   assert.equal(checked.error, control === 'parent-cancel' ? 'parent-cancelled' :
+    phase === 'audit' ? 'audit-deadline-or-run-failure' : 'review-deadline');
+   if (phase === 'audit') {
+    assert.equal(checked.answer.message, input.parsedAnswer.message);
+    assert.equal(checked.withheldClaims, 0);
+   } else {
+    assert.equal(signals[0].aborted, false, 'completed audit dependency stays completed');
+    assert.ok(events.some(event => event.id === 'answer-source-review' && event.status === 'done'));
+    assert.notEqual(checked.answer.message, input.parsedAnswer.message);
+    assert.equal(checked.answer.message.includes('论文抽测30株'), false);
+    assert.equal(checked.withheldClaims, 1);
+   }
+   assert.deepEqual(checked.answer.references, input.parsedAnswer.references);
+   assert.match(checked.answer.limitation, /复核未完成/);
+   assert.equal(events.at(-1)?.status, 'partial');
+   const finalEvent = JSON.parse(events.at(-1)!.output!);
+   assert.equal(finalEvent.phase, phase);
+   assert.equal(finalEvent.completeScientificVerification, false);
+   t.mock.timers.tick(100);
+   await Promise.resolve();
+   assert.equal(calls, phase === 'audit' ? 1 : 2);
+   assert.equal(aborts.length, 1);
+   t.diagnostic(JSON.stringify({phase, control, started, duration, abortedAt: aborts[0],
+    elapsedMs: checked.elapsedMs, calls, status: checked.status}));
+  });
+ }
+}
 test('parent cancellation does not invoke run, and malformed audit is failed rather than passed',async()=>{
  const {input,events}=setup();const controller=new AbortController();controller.abort();input.parentSignal=controller.signal;let called=false;input.run=async()=>{called=true;return audit();};const cancelled=await reviewAnswerEvidence(input);assert.equal(called,false);assert.match(cancelled.answer.limitation,/复核未完成/);assert.equal(events.at(-1)?.status,'partial');
  const other=setup();other.input.run=async()=>({madeUp:'fact'});const malformed=await reviewAnswerEvidence(other.input);assert.equal(malformed.status,'failed');assert.equal(other.events.at(-1)?.status,'failed');

@@ -29,22 +29,23 @@ function planned(question:string,action:unknown){return {action:"workspace",goal
 const action=(valueId="sydney-aus")=>({kind:"set-control",layerId:"c40",controlId:"city",valueId});
 
 async function provider(t:TestContext){
-  const app=express(),state={value:manifest(),status:200,badEtag:false,noEtag:false,oversized:false,afterModel:undefined as string|undefined},requests:Array<{path:string;condition?:string;status:number;bytes:number}>=[];
+  const app=express(),state={value:manifest(),status:200,badEtag:false,noEtag:false,oversized:false,hold:false,afterModel:undefined as string|undefined},requests:Array<{path:string;condition?:string;status:number;bytes:number}>=[];
   app.get(c40CityManifestPath,(req,res)=>{
     if(state.afterModel&&existsSync(state.afterModel))state.value=manifest(95);
     const body=state.oversized?Buffer.alloc(2*1024*1024+1,32):bytes(state.value),etag='"'+(state.badEtag?"0".repeat(64):digest(state.value))+'"';
     const status=state.status!==200?state.status:!state.noEtag&&req.get("if-none-match")===etag?304:200;
-    requests.push({path:req.path,condition:req.get("if-none-match"),status,bytes:status===200?body.length:0});
+    requests.push({path:req.path,condition:req.get("if-none-match"),status:state.hold?0:status,bytes:!state.hold&&status===200?body.length:0});
+    if(state.hold)return;
     if(!state.noEtag)res.set("etag",etag);res.set("cache-control","no-cache");res.status(status);
     if(status===200)res.type("json").end(body);else res.end();
   });
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");
   const origin="http://127.0.0.1:"+address.port;
-  t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));});
+  t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));assert.equal(server.listening,false);t.diagnostic("loopback provider closed: "+origin);});
   return {state,requests,origin,resolve:workspaceC40Publications({origin})};
 }
 
-test("published city 50 resolves into a small authoritative window and the same single planner",async t=>{
+test("published city 50 resolves into a small authoritative window and the same single planner",{timeout:15000},async t=>{
   const p=await provider(t),snapshot=view(p.state.value),query="切换到 Sydney 看看",r=await p.resolve(snapshot,query,new AbortController().signal);
   assert.ok(validWorkspaceViewContext(r.view));assert.ok(r.proof);assert.deepEqual(r.matches,["sydney-aus"]);
   assert.deepEqual(r.read,{status:200,bytes:bytes(p.state.value).length});
@@ -56,7 +57,7 @@ test("published city 50 resolves into a small authoritative window and the same 
   assert.ok(!Object.hasOwn((turnPlanningSchema({workspaceView:r.view}).properties as any).workspaceAction.anyOf[1].properties,"publicationRevision"));
 });
 
-test("current neighbors and named late entries remain bounded as a publication grows from 60 to 95",async t=>{
+test("current neighbors and named late entries remain bounded as a publication grows from 60 to 95",{timeout:15000},async t=>{
   const p=await provider(t),old=view(p.state.value),initial=await p.resolve(old,"下一项",new AbortController().signal);
   p.state.value=manifest(95);assert.equal(await initial.revalidate!(new AbortController().signal),false);
   const stale=await p.resolve(old,"切换到Sydney",new AbortController().signal);assert.match(stale.issue!,/已更新/);assert.equal(stale.proof,undefined);
@@ -65,7 +66,7 @@ test("current neighbors and named late entries remain bounded as a publication g
   assert.ok(fresh.view!.activeLayer!.controls[0].options.some(option=>option.id==="sydney-aus"));assert.equal(fresh.proof!.revision,digest(p.state.value));
 });
 
-test("case, whitespace and declared aliases normalize without fabricating city translations",async t=>{
+test("case, whitespace and declared aliases normalize without fabricating city translations",{timeout:15000},async t=>{
   const p=await provider(t);
   for(const query of ["切换到 sYdNeY 看看","切换到 SYDNEY   HARBOUR 看看","切换到 sydney-aus"]){
     const r=await p.resolve(view(p.state.value),query,new AbortController().signal);assert.deepEqual(r.matches,["sydney-aus"]);
@@ -76,7 +77,7 @@ test("case, whitespace and declared aliases normalize without fabricating city t
   assert.deepEqual((await p.resolve(view(p.state.value),"切换到 Yorkshire",new AbortController().signal)).matches,[]);
 });
 
-test("ambiguous aliases, duplicate IDs and a removed current city never produce an action proof",async t=>{
+test("ambiguous aliases, duplicate IDs and a removed current city never produce an action proof",{timeout:15000},async t=>{
   const p=await provider(t);p.state.value.cities[48].name="Sydney";
   let r=await p.resolve(view(p.state.value),"切换到Sydney",new AbortController().signal);assert.match(r.issue!,/多个/);assert.equal(r.proof,undefined);
   p.state.value=manifest();p.state.value.cities[10].id=p.state.value.cities[0].id;
@@ -85,7 +86,7 @@ test("ambiguous aliases, duplicate IDs and a removed current city never produce 
   r=await p.resolve(invalid,"切换到Sydney",new AbortController().signal);assert.match(r.issue!,/不在发布目录/);
 });
 
-test("unavailable, changed hash and oversized responses cannot fall back to an old cached publication",async t=>{
+test("unavailable, changed hash and oversized responses cannot fall back to an old cached publication",{timeout:15000},async t=>{
   const p=await provider(t),snapshot=view(p.state.value);
   assert.ok((await p.resolve(snapshot,"Sydney",new AbortController().signal)).proof);
   p.state.status=404;assert.equal((await p.resolve(snapshot,"Sydney",new AbortController().signal)).proof,undefined);
@@ -96,7 +97,7 @@ test("unavailable, changed hash and oversized responses cannot fall back to an o
   p.state.oversized=false;p.state.noEtag=true;assert.ok((await p.resolve(snapshot,"Sydney",new AbortController().signal)).proof,"raw bytes can prove a publication when a strong ETag is absent");
 });
 
-test("ordinary Earth, forest and legacy C40 contexts never contact the city endpoint",async t=>{
+test("ordinary Earth, forest and legacy C40 contexts never contact the city endpoint",{timeout:15000},async t=>{
   const p=await provider(t),signal=new AbortController().signal;
   await p.resolve(undefined,"你好",signal);await p.resolve({version:1,surface:"earth"},"定位到上海",signal);
   const forest=view();forest.activeLayer!.id="forest";delete forest.activeLayer!.controls[0].publication;
@@ -105,26 +106,62 @@ test("ordinary Earth, forest and legacy C40 contexts never contact the city endp
   assert.equal(p.requests.length,0);
 });
 
-async function runtime(t:TestContext){
+async function runtime(t:TestContext,{realDeadline=false}={}){
   const p=await provider(t),dir=mkdtempSync(path.join(tmpdir(),"oe-c40-runtime-")),log=path.join(dir,"calls.jsonl"),reply=path.join(dir,"reply.json"),marker=path.join(dir,"model-returned");
+  const fetches:Array<{path:string;state:string;error?:string}>=[],control={beforeTransport:false};
+  writeFileSync(log,"");
   const oldPath=process.env.PATH,oldOrigin=process.env.ONEEARTH_SPATIAL_URL,originalFetch=globalThis.fetch;
-  writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let prompt='';for await(const b of process.stdin)prompt+=b;fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({prompt})+'\\n');fs.writeFileSync(${JSON.stringify(marker)},'done');process.stdout.write(fs.readFileSync(${JSON.stringify(reply)},'utf8'));\n`,{mode:0o700});
+  writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let prompt='';for await(const b of process.stdin)prompt+=b;fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({prompt,pid:process.pid})+'\\n');fs.writeFileSync(${JSON.stringify(marker)},'done');process.stdout.write(fs.readFileSync(${JSON.stringify(reply)},'utf8'));\n`,{mode:0o700});
   process.env.PATH=dir+path.delimiter+oldPath;process.env.ONEEARTH_SPATIAL_URL=p.origin;
-  globalThis.fetch=(url,init)=>{assert.equal(new URL(String(url)).href,p.origin+c40CityManifestPath,"no imagery, geocoder or research source requests");return originalFetch(url,init);};
+  globalThis.fetch=async(url,init)=>{
+    assert.equal(new URL(String(url)).href,p.origin+c40CityManifestPath,"no imagery, geocoder or research source requests");
+    const attempt={path:new URL(String(url)).pathname,state:"entered",error:undefined as string|undefined};fetches.push(attempt);
+    try{
+      if(control.beforeTransport)await new Promise<never>((_resolve,reject)=>{
+        const signal=init!.signal!;const abort=()=>reject(signal.reason);
+        if(signal.aborted)abort();else signal.addEventListener("abort",abort,{once:true});
+      });
+      const response=await originalFetch(url,init);attempt.state=String(response.status);return response;
+    }catch(error){attempt.state=init?.signal?.aborted?"aborted":"failed";attempt.error=error instanceof Error?error.name:String(error);throw error;}
+  };
   const tasks=openTaskStore(":memory:"),services={tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no grid handle"),researchRegionService:{locate:async()=>assert.fail("not a research region")},adminBoundaryDir:dir,canonicalCache:new Map()} as unknown as RuntimeServices;
-  t.after(()=>{globalThis.fetch=originalFetch;tasks.close();if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;if(oldOrigin===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldOrigin;rmSync(dir,{recursive:true,force:true});});
-  return {...p,marker,tasks,async run(query:string,output:unknown,contextOverrides:Partial<DiscoveryContext>={}){
-    writeFileSync(reply,JSON.stringify(output));const id=randomUUID(),body={query,conversationId:randomUUID(),turnId:randomUUID(),history:[],config:{executor:"codex" as const,model:""},
+  t.after(()=>{globalThis.fetch=originalFetch;tasks.close();if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;if(oldOrigin===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldOrigin;rmSync(dir,{recursive:true,force:true});assert.equal(existsSync(dir),false);t.diagnostic("runtime fixture files removed and process globals restored");});
+  return {...p,marker,tasks,fetches,control,async run(query:string,output:unknown,contextOverrides:Partial<DiscoveryContext>={}){
+    const callOffset=readFileSync(log,"utf8").trim().split("\n").filter(Boolean).length,fetchOffset=fetches.length,requestOffset=p.requests.length;
+    rmSync(marker,{force:true});writeFileSync(reply,JSON.stringify(output));const id=randomUUID(),body={query,conversationId:randomUUID(),turnId:randomUUID(),history:[],config:{executor:"codex" as const,model:""},
       // A forged internal-looking browser field must never become a proof.
       workspacePublication:{revision:"0".repeat(64),ids:["invented-city"]},
       context:{caseId:null,filters:{...emptyFilters(),place:"独立研究附件范围"},selection:null,citation:null,gridSystem:"h3" as const,layer:"all" as const,camera:{center:[0,0] as [number,number],zoom:1,reason:"test"},
         attachedScope:[{kind:"time" as const,period:[2010,2011] as [number,number],utcWindow:null}],workspaceView:view(p.state.value),...contextOverrides}};
-    tasks.submit(id,body);tasks.claim();const result=await executeTurn(services,id,body,new AbortController().signal,event=>tasks.append(id,event));tasks.finish(id,result.error?"failed":"complete",result);
-    return {outcome:result,result:result.result as any,prompts:readFileSync(log,"utf8").trim().split("\n").map(line=>JSON.parse(line).prompt as string),record:tasks.terminal(id)};
+    // The happy path tests publication semantics, not OS scheduling within 2.5s.
+    // Keep the requested production budget observable. Separate fault tests use
+    // the real deadline; the test-level timeout and t.signal bound every path.
+    const timeout=AbortSignal.timeout,budgets:number[]=[],deadlines:AbortController[]=[];
+    const clock=t.mock.method(AbortSignal,"timeout",(milliseconds:number)=>{
+      if(milliseconds!==2500)return timeout(milliseconds);
+      budgets.push(milliseconds);
+      if(realDeadline)return timeout(milliseconds);
+      const deadline=new AbortController();deadlines.push(deadline);return deadline.signal;
+    });
+    let result:Awaited<ReturnType<typeof executeTurn>>;
+    try{
+      tasks.submit(id,body);tasks.claim();
+      result=await executeTurn(services,id,body,t.signal,event=>tasks.append(id,event));
+      tasks.finish(id,result.error?"failed":"complete",result);
+    }finally{
+      clock.mock.restore();
+      for(const deadline of deadlines)deadline.abort();
+    }
+    assert.equal(AbortSignal.timeout,timeout,"restore the production clock before leaving the run");
+    const calls=readFileSync(log,"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)).slice(callOffset);
+    const record=tasks.terminal(id),reads=fetches.slice(fetchOffset),requests=p.requests.slice(requestOffset);
+    assert.deepEqual(budgets,reads.map(()=>2500),"each actual C40 read still requests its production 2500ms budget");
+    t.diagnostic(JSON.stringify({taskId:id,query,models:calls.map(call=>({pid:call.pid,promptSha256:createHash("sha256").update(call.prompt).digest("hex")})),reads,requests,budgets,clock:realDeadline?"real":"controlled"}));
+    return {outcome:result,result:result.result as any,prompts:calls.map(call=>call.prompt as string),calls,reads,requests,record};
   }};
 }
 
-test("production runtime accepts a late city in one model decision, preserves scope and archives its stable versioned action",async t=>{
+test("production runtime accepts a late city in one model decision, preserves scope and archives its stable versioned action",{timeout:15000},async t=>{
   const f=await runtime(t),query="切换到 Sydney 看看",r=await f.run(query,planned(query,action()));
   assert.equal(r.outcome.error,undefined);assert.equal(r.prompts.length,1);assert.match(r.prompts[0],/独立研究附件范围/);assert.match(r.prompts[0],/2010,2011/);
   assert.ok(!r.prompts[0].includes('"City 59"'));assert.deepEqual(r.result.workspaceAction,{...action(),publicationRevision:digest(f.state.value)});
@@ -134,19 +171,22 @@ test("production runtime accepts a late city in one model decision, preserves sc
   assert.deepEqual(f.requests.map(request=>request.status),[200,304]);
 });
 
-test("a publication changed while the model runs refuses the old action and retains the answer record",async t=>{
+test("a publication changed while the model runs refuses the old action and retains the answer record",{timeout:15000},async t=>{
   const f=await runtime(t);f.state.afterModel=f.marker;const query="切换到 Sydney 看看",r=await f.run(query,planned(query,action()));
   assert.equal(r.outcome.error,undefined);assert.equal(r.result.workspaceAction,undefined);assert.equal(r.result.clarification,true);assert.match(r.result.message,/目录已变化/);
   assert.deepEqual(f.requests.map(request=>request.status),[200,200]);assert.ok(r.record);
 });
 
-test("an unknown C40 city with a neutral action does not become a normal geographic flight",async t=>{
+test("an unknown C40 city with a neutral action does not become a normal geographic flight",{timeout:15000},async t=>{
   const f=await runtime(t),query="切换到 Atlantis 看看",r=await f.run(query,planned(query,null));
   assert.equal(r.outcome.error,undefined);assert.equal(r.result.workspaceAction,undefined);assert.equal(r.result.camera,undefined);assert.equal(r.result.clarification,true);assert.match(r.result.message,/未切换城市/);
   assert.equal(r.prompts.length,1);assert.equal(f.requests.length,1);
+  assert.deepEqual(r.reads.map(read=>read.state),["200"]);
+  assert.deepEqual((r.record as any).result,JSON.parse(JSON.stringify(r.result)));
+  assert.equal(r.result.filters,undefined);assert.equal(r.result.clearSelection,undefined);
 });
 
-test("C40 retains explicit camera navigation and local zoom without changing city control",async t=>{
+test("C40 retains explicit camera navigation and local zoom without changing city control",{timeout:15000},async t=>{
   const f=await runtime(t);
   for(const query of ["定位到 120.2E, 30.3N","把地图定位到 120.2E, 30.3N，保持图层"]){
     const r=await f.run(query,planned(query,null));assert.equal(r.outcome.error,undefined);
@@ -159,7 +199,7 @@ test("C40 retains explicit camera navigation and local zoom without changing cit
   assert.equal(navigationTarget("切换到 Atlantis 看看",true)?.verb,"切换到");
 });
 
-test("an unresolved C40 menu cannot reuse a previous research case's geographic filters",async t=>{
+test("an unresolved C40 menu cannot reuse a previous research case's geographic filters",{timeout:15000},async t=>{
   const f=await runtime(t);
   for(const verb of ["切换到","切到"]){
     const query=verb+"阿尔卑斯看看",ctx={caseId:"Q02",filters:emptyFilters(),selection:null,citation:null,gridSystem:"h3" as const,layer:"all" as const,camera:{center:[0,0] as [number,number],zoom:1,reason:"test"}};
@@ -173,7 +213,7 @@ test("an unresolved C40 menu cannot reuse a previous research case's geographic 
   }
 });
 
-test("C40 without publication prevents unresolved menu fallback but keeps legacy typed choices and explicit camera moves",async t=>{
+test("C40 without publication prevents unresolved menu fallback but keeps legacy typed choices and explicit camera moves",{timeout:15000},async t=>{
   const f=await runtime(t),legacy=view(f.state.value);delete legacy.activeLayer!.controls[0].publication;
   const query="切换到阿尔卑斯看看",r=await f.run(query,planned(query,null),{caseId:"Q02",workspaceView:legacy});
   assert.equal(r.outcome.error,undefined);assert.equal(r.result.camera,undefined);assert.equal(r.result.filters,undefined);assert.match(r.result.message,/未切换城市/);
@@ -186,10 +226,35 @@ test("C40 without publication prevents unresolved menu fallback but keeps legacy
   assert.equal(f.requests.length,0,"no publication means no server city-directory authority query");
 });
 
-test("guessed late IDs and model-supplied revisions cannot bypass server publication proof",async t=>{
+test("guessed late IDs and model-supplied revisions cannot bypass server publication proof",{timeout:15000},async t=>{
   const p=await provider(t),resolved=await p.resolve(view(p.state.value),"切换到 Sydney",new AbortController().signal);
   const input={question:"切换到 Sydney",context:{caseId:null,filters:emptyFilters(),selection:null,citation:null,gridSystem:"h3" as const,layer:"all" as const,camera:{center:[0,0] as [number,number],zoom:1,reason:"test"},workspaceView:resolved.view},history:[],workspacePublication:resolved.proof};
   assert.throws(()=>parseTurnPlan(JSON.stringify(planned(input.question,action("city-059"))),input),/不能猜测/);
   assert.throws(()=>parseTurnPlan(JSON.stringify(planned(input.question,{...action(),publicationRevision:digest(p.state.value)})),input),/不能猜测/);
   assert.throws(()=>parseTurnPlan(JSON.stringify(planned(input.question,action())),{...input,workspacePublication:undefined}),/不能猜测/);
+});
+
+for(const phase of ["before transport","after request"] as const)test("C40 directory deadline retains clarification and never falls back: "+phase,{timeout:15000},async t=>{
+  const f=await runtime(t,{realDeadline:true}),query="切换到 Atlantis 看看";
+  f.control.beforeTransport=phase==="before transport";f.state.hold=phase==="after request";
+  const r=await f.run(query,planned(query,null));
+  assert.equal(r.outcome.error,undefined);assert.equal(r.prompts.length,1);
+  assert.deepEqual(r.reads.map(read=>read.state),["aborted"]);
+  assert.equal(r.reads[0].error,"TimeoutError");
+  assert.equal(r.requests.length,phase==="before transport"?0:1);
+  const read=r.result.runTrace.calls.find((call:any)=>call.id==="workspace-c40-publication");
+  assert.equal(read.status,"partial");assert.ok(JSON.parse(read.output).issue);
+  assert.equal(r.result.workspaceAction,undefined);assert.equal(r.result.camera,undefined);
+  assert.equal(r.result.filters,undefined);assert.equal(r.result.clearSelection,undefined);
+  assert.equal(r.result.clarification,true);assert.match(r.result.message,/未切换城市/);
+  assert.deepEqual((r.record as any).result,JSON.parse(JSON.stringify(r.result)));
+});
+
+test("explicit coordinate navigation without a workspace view legitimately skips model and directory",{timeout:15000},async t=>{
+  const f=await runtime(t),query="定位到 120.2E, 30.3N";
+  const r=await f.run(query,planned(query,null),{workspaceView:undefined});
+  assert.equal(r.outcome.error,undefined);assert.equal(r.prompts.length,0);
+  assert.equal(r.reads.length,0);assert.equal(r.requests.length,0);
+  assert.deepEqual(r.result.camera.center,[120.2,30.3]);assert.equal(r.result.workspaceAction,undefined);
+  assert.deepEqual((r.record as any).result,JSON.parse(JSON.stringify(r.result)));
 });
