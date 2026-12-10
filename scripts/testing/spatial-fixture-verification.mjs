@@ -170,7 +170,7 @@ export async function verifyStoredObjects(garage, snapshot, signal) {
       { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
     assert.equal(Boolean(listed.IsTruncated), false);
     const expected = new Set(snapshot.objects.map(({ hash }) => garage.prefix + hash.slice(0, 2) + "/" + hash));
-    assert.deepEqual(listed.Contents.map(object => object.Key).sort(), [...expected].sort());
+    assert.deepEqual((listed.Contents ?? []).map(object => object.Key).sort(), [...expected].sort());
     return expected.size;
   } finally {
     client.destroy();

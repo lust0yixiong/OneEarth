@@ -33,16 +33,24 @@ export async function discoverySink() {
   };
 }
 
-export function launchFixtureProcess(command, args, env, log) {
+export function launchFixtureProcess(command, args, env, log, monitorListener = false) {
   const fd = openSync(log, "a", 0o600);
+  const stdio = monitorListener ? ["ignore", fd, fd, "ipc"] : ["ignore", fd, fd];
   let child;
   try {
-    child = spawn(command, args, { env, stdio: ["ignore", fd, fd] });
+    child = spawn(command, args, { env, stdio });
   } finally {
     closeSync(fd);
   }
 
   let outcome;
+  let port;
+  if (monitorListener) {
+    child.on("message", message => {
+      const address = message?.fixturePort;
+      if (Number.isInteger(address) && address > 0 && address <= 65_535) port ??= address;
+    });
+  }
   const closed = new Promise(resolve => {
     function finish(result) {
       outcome = result;
@@ -55,6 +63,7 @@ export function launchFixtureProcess(command, args, env, log) {
   return {
     pid: child.pid,
     log,
+    get port() { return port; },
     assertRunning() {
       if (outcome) throw Error("Fixture process stopped early. See " + log);
     },
@@ -103,8 +112,7 @@ export async function startFixtureGarage({ root, output, env, children, ports, s
   const version = execFileSync(command, ["--version"], { env, encoding: "utf8", timeout: 5_000 }).trim();
   const rpcPort = await availablePort();
   const s3Port = await availablePort();
-  ports.garageRpc = rpcPort;
-  ports.garageS3 = s3Port;
+  const garageConfiguredPorts = { rpc: rpcPort, s3: s3Port };
   const config = join(root, "garage.toml");
   writeFileSync(config, [
     "metadata_dir = " + JSON.stringify(join(root, "garage-meta")),
@@ -127,14 +135,16 @@ export async function startFixtureGarage({ root, output, env, children, ports, s
     }).trim();
   }
 
-  recordOwnership?.();
+  recordOwnership?.(garageConfiguredPorts);
   const server = launchFixtureProcess(command, ["-c", config, "server"], env, join(output, "garage.log"));
   children.push(server);
-  recordOwnership?.(server.pid);
+  recordOwnership?.(garageConfiguredPorts, server.pid);
   await waitForFixture(() => {
     garage("status");
     return true;
   }, server, signal);
+  ports.garageRpc = rpcPort;
+  recordOwnership?.(garageConfiguredPorts, server.pid);
 
   const node = garage("node", "id", "-q").split("@")[0];
   if (!/^[a-f0-9]{16,64}$/u.test(node)) throw Error("Garage did not return the fixture node ID.");

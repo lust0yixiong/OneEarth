@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { findPgBin, startPgCluster, stopOwnedPgClusters } from "./testing/pg-test-cluster.mjs";
 import {
-  availablePort, discoverySink, launchFixtureProcess, objectGateway, startFixtureGarage, waitForFixture,
+  discoverySink, launchFixtureProcess, objectGateway, startFixtureGarage, waitForFixture,
 } from "./testing/spatial-fixture-runtime.mjs";
 import {
   fixtureHttp, installPublicationFault, snapshotSpatial, verifySpatialEndpoints, verifySpatialInventory,
@@ -83,11 +84,12 @@ async function run() {
   let gateway;
   let pgPid;
   let garagePid;
+  let garageConfiguredPorts;
   function recordResources() {
     const resources = {
       runnerPid: process.pid, root, ports, postgresData: join(root, "db"),
       garageConfig: join(root, "garage.toml"), childPids: children.map(child => child.pid).filter(Boolean),
-      postgresPid: pgPid, garagePid, postgres: report.postgres, garage: report.garage,
+      postgresPid: pgPid, garagePid, garageConfiguredPorts, postgres: report.postgres, garage: report.garage,
     };
     const target = join(output, "owned-resources.json");
     const pending = target + ".tmp";
@@ -108,12 +110,15 @@ async function run() {
 
     const garage = await startFixtureGarage({
       root, output, env: baseEnv, children, ports, signal,
-      recordOwnership(pid) {
+      recordOwnership(configuredPorts, pid) {
+        garageConfiguredPorts = configuredPorts;
         garagePid = pid;
         recordResources();
       },
     });
     report.garage = { version: garage.version, bucket: garage.bucket, prefix: garage.prefix };
+    await verifyStoredObjects(garage, { objects: [] }, signal);
+    ports.garageS3 = garage.s3Port;
     gateway = await objectGateway(garage.s3Port);
     listeners.push(gateway);
     ports.objectGateway = Number(new URL(gateway.url).port);
@@ -121,11 +126,7 @@ async function run() {
     listeners.push(discovery);
     ports.discoverySink = Number(new URL(discovery.url).port);
 
-    ports.spatial = await availablePort();
-    ports.workbench = await availablePort();
     recordResources();
-    const spatialUrl = "http://127.0.0.1:" + ports.spatial;
-    const workbenchUrl = "http://127.0.0.1:" + ports.workbench;
     const serviceEnv = {
       ...baseEnv,
       ONEEARTH_DATA_DIR: join(root, "input"),
@@ -136,13 +137,16 @@ async function run() {
       ONEEARTH_OBJECT_ENDPOINT: gateway.url,
       ONEEARTH_SPATIAL_DATABASE_URL: spatialDb.url,
       ONEEARTH_STATE_DIR: join(root, "spatial"),
-      ONEEARTH_SPATIAL_PORT: String(ports.spatial),
+      ONEEARTH_SPATIAL_PORT: "0",
+      ONEEARTH_ROLE: "spatial",
     };
 
-    function launch(file, parameters, env, name) {
+    function launch(file, parameters, env, name, monitorListener = false) {
       signal.throwIfAborted();
-      const child = launchFixtureProcess(process.execPath, ["--import", "tsx", file, ...parameters],
-        env, join(output, name + ".log"));
+      const imports = ["--import", "tsx"];
+      if (monitorListener) imports.push("--import", fileURLToPath(new URL("./testing/spatial-fixture-listener.mjs", import.meta.url)));
+      const child = launchFixtureProcess(process.execPath, [...imports, file, ...parameters],
+        env, join(output, name + ".log"), monitorListener);
       children.push(child);
       recordResources();
       return child;
@@ -160,12 +164,28 @@ async function run() {
       }
       assert.ok(existsSync(join(output, name + "-manifest.json")), "Missing seed manifest.");
     }
-    async function ready(child, origin) {
+    async function startService(file, env, name, portName) {
+      const child = launch(file, [], env, name, true);
+      let origin;
       await waitForFixture(async () => {
+        if (child.port === undefined) return false;
+        if (!origin) {
+          ports[portName] = child.port;
+          recordResources();
+          origin = "http://127.0.0.1:" + child.port;
+        }
         const response = await fixtureHttp(origin, "/api/health", signal);
         await response.arrayBuffer();
         return response.ok;
       }, child, signal);
+      return { child, origin };
+    }
+    function startWorkbench(spatialUrl, name, portName) {
+      return startService("server/index.ts", {
+        ...serviceEnv, ONEEARTH_ROLE: "workbench", PORT: "0", ONEEARTH_HOST: "127.0.0.1",
+        ONEEARTH_RUNTIME_DATABASE_URL: runtimeDb.url, ONEEARTH_SPATIAL_URL: spatialUrl,
+        ONEEARTH_STATE_DIR: join(root, "workbench"), ONEEARTH_DIST_DIR: resolve("dist"),
+      }, name, portName);
     }
 
     report.phase = "seed";
@@ -197,30 +217,24 @@ async function run() {
     writeFileSync(join(output, "spatial-index.json"), JSON.stringify(first, null, 2) + "\n");
 
     report.phase = "spatial-start";
-    const spatialStartEnv = { ...spatialEnv, ONEEARTH_ROLE: "spatial" };
+    const spatialStartEnv = { ...spatialEnv };
     if (values.fault === "startup") spatialStartEnv.ONEEARTH_SPATIAL_DATABASE_URL += "_missing";
-    const spatial = launch("server/spatial-service.ts", [], spatialStartEnv, "spatial");
-    await ready(spatial, spatialUrl);
+    const spatial = await startService("server/spatial-service.ts", spatialStartEnv, "spatial", "spatialInitial");
     if (values.fault === "startup") throw Error("Expected the spatial startup fault to fail.");
 
     report.phase = "verify-inventory";
-    const representatives = await verifySpatialInventory(spatialUrl, first, signal);
+    const representatives = await verifySpatialInventory(spatial.origin, first, signal);
     report.phase = "workbench-start";
-    const workbench = launch("server/index.ts", [], {
-      ...serviceEnv, ONEEARTH_ROLE: "workbench", PORT: String(ports.workbench), ONEEARTH_HOST: "127.0.0.1",
-      ONEEARTH_RUNTIME_DATABASE_URL: runtimeDb.url, ONEEARTH_SPATIAL_URL: spatialUrl,
-      ONEEARTH_STATE_DIR: join(root, "workbench"), ONEEARTH_DIST_DIR: resolve("dist"),
-    }, "workbench");
-    await ready(workbench, workbenchUrl);
+    const workbench = await startWorkbench(spatial.origin, "workbench", "workbenchInitial");
 
     report.phase = "verify-http";
-    await verifySpatialEndpoints(spatialUrl, workbenchUrl, first, representatives, signal);
-    await spatial.stop();
+    await verifySpatialEndpoints(spatial.origin, workbench.origin, first, representatives, signal);
+    await workbench.child.stop();
+    await spatial.child.stop();
     report.phase = "spatial-restart";
-    const restarted = launch("server/spatial-service.ts", [], { ...spatialEnv, ONEEARTH_ROLE: "spatial" },
-      "spatial-restarted");
-    await ready(restarted, spatialUrl);
-    report.http = await verifySpatialEndpoints(spatialUrl, workbenchUrl, first, representatives, signal);
+    const restarted = await startService("server/spatial-service.ts", spatialEnv, "spatial-restarted", "spatial");
+    const restartedWorkbench = await startWorkbench(restarted.origin, "workbench-restarted", "workbench");
+    report.http = await verifySpatialEndpoints(restarted.origin, restartedWorkbench.origin, first, representatives, signal);
     report.verificationPassed = true;
 
     if (values.serve) {
@@ -228,7 +242,7 @@ async function run() {
       const readyInfo = { ...report.http, pid: process.pid, output };
       writeFileSync(join(output, "ready.json"), JSON.stringify(readyInfo, null, 2) + "\n");
       console.log(JSON.stringify(readyInfo));
-      await Promise.race([workbench.wait(signal), restarted.wait(signal)]);
+      await Promise.race([restartedWorkbench.child.wait(signal), restarted.child.wait(signal)]);
       throw Error("A fixture service exited during browser verification.");
     }
     report.phase = "complete";
@@ -245,10 +259,10 @@ async function run() {
     await clean(() => {
       assert.ok(report.pids.every(pidGone), "A fixture process is still running.");
     });
-    await clean(async () => {
-      for (const [name, port] of Object.entries(ports))
-        assert.ok(await checkPortClosed(port), "Fixture port still in use: " + name + " " + port);
-    });
+    // Closing the owned handles and processes confirms release; the OS can reuse a port before this observation.
+    report.portChecks = {};
+    for (const [name, port] of Object.entries(ports)) report.portChecks[name] = await checkPortClosed(port);
+    report.garageConfiguredPorts = garageConfiguredPorts;
     if (!report.cleanupErrors.length) await clean(() => rmSync(root, { recursive: true, force: true }));
     report.cleanup = !report.cleanupErrors.length && !existsSync(root);
     report.interrupted = interrupted ?? null;
