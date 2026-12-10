@@ -68,10 +68,7 @@ export const pgTestCases = {
   "server/workspace-research-state.test.ts": ["ONEEARTH_WORKSPACE_RESEARCH_TEST_DATABASE_URL"],
 };
 
-// This tracked suite joins the required run after its per-mode recovery work.
-export const pendingPgTestCases = {
-  "server/runtime-ordinary-resume.test.ts": "OneEarth #8: independent database and cleanup per worker recovery mode",
-};
+export const pendingPgTestCases = {};
 
 export const optionalPgTestCases = {
   "server/research-work-plan-pg.test.ts": {
