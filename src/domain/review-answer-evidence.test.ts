@@ -47,7 +47,7 @@ test('new S reference, new URL, rewritten-question field and new computation rej
 for (const phase of ['audit', 'repair'] as const) {
  for (const control of (phase === 'audit' ? ['phase-budget', 'parent-cancel'] as const :
   ['phase-budget', 'shared-budget', 'parent-cancel'] as const)) {
-  test(`${phase} ${control} cancels the active dependency and preserves partial answer semantics`, async t => {
+  test(`${phase} ${control} cancels the active dependency and preserves partial answer semantics`, {timeout: 2000}, async t => {
    const {input, events} = setup();
    const parent = new AbortController();
    input.parentSignal = parent.signal;
@@ -56,6 +56,12 @@ for (const phase of ['audit', 'repair'] as const) {
    const active = deferred<AbortSignal>();
    const auditStarted = deferred<void>();
    const auditFinished = deferred<unknown>();
+   // node:test's real timeout covers every handshake and result await, including
+   // failures in the mocked production deadline. Release our dependencies too.
+   t.after(() => {
+    parent.abort(Error('test-cleanup'));
+    auditFinished.resolve(audit());
+   });
    const signals: AbortSignal[] = [];
    const aborts: number[] = [];
    let calls = 0;
@@ -102,8 +108,8 @@ for (const phase of ['audit', 'repair'] as const) {
    assert.equal(parent.signal.aborted, false);
    if (control === 'parent-cancel') parent.abort(Error('user-cancelled'));
    else t.mock.timers.tick(1);
-   const checked = await pending;
    assert.equal(dependency.aborted, true);
+   const checked = await pending;
    assert.deepEqual(aborts, [started + duration - (control === 'parent-cancel' ? 1 : 0)]);
    assert.equal(parent.signal.aborted, control === 'parent-cancel');
    assert.equal(checked.status, 'partial');
