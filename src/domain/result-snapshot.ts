@@ -100,6 +100,29 @@ export function validResultSnapshot(v: unknown): v is ResultSnapshot {
   );
 }
 
+/** Compare snapshot JSON bodies, without changing the bytes sent to storage.
+ * JSON.stringify has already omitted object undefined and converted array holes
+ * or undefined to null. Parse/validate that wire value before sorting object
+ * keys; arrays, duplicates, null and missing properties retain their meaning. */
+export function sameResultSnapshotContent(a: string | null | undefined, b: string | null | undefined): boolean {
+  const key = (raw: string | null | undefined): string | undefined => {
+    if (typeof raw !== "string") return;
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (!validResultSnapshot(value)) return;
+      const ordered = (item: unknown): unknown => {
+        if (typeof item === "number" && !Number.isFinite(item)) throw Error("Non-finite JSON number");
+        if (Array.isArray(item)) return item.map(ordered);
+        if (object(item)) return Object.fromEntries(Object.keys(item).sort().map(name => [name, ordered(item[name])]));
+        return item;
+      };
+      return JSON.stringify(ordered(value));
+    } catch { return; }
+  };
+  const left = key(a);
+  return left !== undefined && left === key(b);
+}
+
 export function snapshotResult(
   view: ResultSnapshot["view"],
   batch: CandidateSet,
