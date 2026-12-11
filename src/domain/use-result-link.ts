@@ -6,6 +6,7 @@ import {
   loadResultSnapshot,
   snapshotMaxBytes,
   snapshotResult,
+  sameResultSnapshotContent,
 } from "./result-snapshot";
 import type { State } from "./store";
 
@@ -135,7 +136,7 @@ export function useResultLink(
         if (
           s.resumeLinkedWorkspace &&
           (query === undefined || query === s.search.query) &&
-          capture({ ...s, linkStatus: null }) === existing.current.raw
+          sameResultSnapshotContent(capture({ ...s, linkStatus: null }), existing.current.raw)
         ) {
           patch({
             linkStatus: null,
@@ -197,14 +198,14 @@ export function useResultLink(
       setNotice("");
       return;
     }
-    if (raw && existing.current?.raw === raw) {
+    if (raw && existing.current && sameResultSnapshotContent(existing.current.raw, raw)) {
       setLink(existing.current.id);
       setNotice("");
       return;
     }
     const previous = writing.current;
     const id =
-      previous && previous.session === s.sessionId && previous.raw === raw
+      previous && previous.session === s.sessionId && sameResultSnapshotContent(previous.raw, raw)
         ? previous.id
         : randomId();
     writing.current = { raw, id, session: s.sessionId };
