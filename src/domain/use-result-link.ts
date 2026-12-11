@@ -85,6 +85,8 @@ export function useResultLink(
     raw: string | null | undefined;
     id: string;
     session: string;
+    request?: Promise<void>;
+    writes?: number;
   } | null>(null);
   const existing = useRef<{ raw: string; id: string } | null>(null);
   const captureState = useMemo(() => s, [
@@ -179,7 +181,10 @@ export function useResultLink(
   }, [s.linkStatus, s.sessionId, patch]);
 
   useLayoutEffect(() => {
-    if (s.linkStatus) return;
+    if (s.linkStatus) {
+      writing.current = null;
+      return;
+    }
     // A layer opened from a shared result keeps that result address: the
     // snapshot describes the batch, while ?viz describes the layer on top.
     if (s.fieldLayer && new URL(location.href).searchParams.has("result")) {
@@ -187,8 +192,9 @@ export function useResultLink(
       return;
     }
     if(payload?.state!==captureState){
-      // Never leave a previous selection's URL available during capture.
-      setLink(null);writing.current=null;setNotice("");return;
+      // Never leave a previous selection's URL available during capture, but
+      // keep the same-session in-flight identity until the new capture settles.
+      setLink(null);setNotice("");return;
     }
     const raw = payload.raw;
     if (!raw && !payload.error) {
@@ -199,17 +205,19 @@ export function useResultLink(
       return;
     }
     if (raw && existing.current && sameResultSnapshotContent(existing.current.raw, raw)) {
+      writing.current = null;
       setLink(existing.current.id);
       setNotice("");
       return;
     }
     const previous = writing.current;
-    const id =
-      previous && previous.session === s.sessionId && sameResultSnapshotContent(previous.raw, raw)
-        ? previous.id
-        : randomId();
-    writing.current = { raw, id, session: s.sessionId };
+    const sameInFlight =
+      !!previous &&
+      previous.session === s.sessionId &&
+      sameResultSnapshotContent(previous.raw, raw);
+    const id = sameInFlight ? previous.id : randomId();
     if (!raw || new Blob([raw]).size > snapshotMaxBytes) {
+      writing.current = null;
       // A batch too large to persist has no shared result to open on reload.
       // Keep the local workspace address instead of publishing a missing ID.
       setLink(null);
@@ -219,21 +227,39 @@ export function useResultLink(
       );
       return;
     }
+    let request =
+      sameInFlight && previous.writes === writes ? previous.request : undefined;
+    if (!request) {
+      // Complete the immutable write even after navigation. The address may already have been copied.
+      const nextRequest = sameOriginRequest("/api/results/" + id, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: raw,
+        keepalive: new Blob([raw]).size < 60000,
+      }).then(async (res) => {
+        if (!res.ok)
+          throw Error((await res.json()).error || "HTTP " + res.status);
+      });
+      request = nextRequest;
+      void nextRequest.catch(() => {
+        if (writing.current?.request === nextRequest) {
+          writing.current = {
+            raw: writing.current.raw,
+            id: writing.current.id,
+            session: writing.current.session,
+          };
+        }
+      });
+    }
+    writing.current = { raw, id, session: s.sessionId, request, writes };
     setLink(id);
     let current = true;
     setNotice("正在保存结果链接…");
-    // Complete the immutable write even after navigation. The address may already have been copied.
-    void sameOriginRequest("/api/results/" + id, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: raw,
-      keepalive: new Blob([raw]).size < 60000,
-    })
-      .then(async (res) => {
-        if (!res.ok)
-          throw Error((await res.json()).error || "HTTP " + res.status);
+    void request
+      .then(() => {
         if (current) {
           existing.current = { id, raw };
+          if (writing.current?.request === request) writing.current = null;
           setNotice("");
         }
       })
