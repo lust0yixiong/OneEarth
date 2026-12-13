@@ -326,6 +326,9 @@ export interface AnswerNotes {
 }
 export type ClarificationReply = {parentTaskId:string};
 export interface Message {
+  /** UI lineage only. Never used as authorization for runtime replay. */
+  revisionOf?:string;
+  continuesFrom?:string;
   observationView?:import("./observation-delivery").ObservationDeliveryView;
   answerReferenceFacts?:AnswerReferenceFact[];
   datasetMetadata?:DatasetMetadataFact[];
@@ -389,6 +392,8 @@ export interface VisualizationState {
   color: boolean;
 }
 export interface DiscoveryAttempt {
+  /** Local history cursor only. Never transmitted as a capability. */
+  versionParent?:string|null;
   nativeResume?: boolean;
   abandonedQuestionCheckId?: string;
   abandonedClarificationId?:string;

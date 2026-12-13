@@ -433,12 +433,8 @@ try{
     const toggle=page.getByRole("button",{name:"资料预览",exact:true});
     const dock=page.locator("#workbench-preview"), chat=page.locator("#oneearth-chat-panel");
     const input=page.getByRole("textbox",{name:"向 OneEarth 提问",exact:true});
-    assert.equal(await toggle.getAttribute("aria-pressed"),"false");
-    await toggle.click();
-    await dock.getByRole("heading",{name:"资料预览",exact:true}).waitFor();
-    await toggle.click();
-    await dock.waitFor({state:"hidden"});
-
+    assert.equal(await toggle.count(),0,"no empty preview control");
+    assert.equal(await dock.isVisible(),false);
     const card=page.locator(".answer-citation").first();
     await card.click();
     await dock.getByRole("button",{name:"预览原目录记录",exact:true}).click();
@@ -446,6 +442,7 @@ try{
     await reader.getByRole("heading",{name:haina.title,exact:true}).waitFor();
     const textTab=reader.getByRole("button",{name:"文字片段",exact:true});
     await textTab.click();
+    assert.equal(await dock.isVisible(),true);
     assert.equal(await textTab.getAttribute("aria-pressed"),"true");
     const existingReader=await reader.elementHandle();
     await toggle.click();
@@ -457,20 +454,21 @@ try{
     await existingReader.dispose();
 
     await input.fill("保留这段追问草稿");
-    if(width>900)await page.getByRole("button",{name:"移动 Chat 窗口",exact:true}).press("ArrowLeft");
+    if(width>900)await page.getByRole("separator",{name:"调整研究视图宽度",exact:true}).press("ArrowLeft");
     const original=await chat.boundingBox();
-    await page.getByRole("button",{name:"全屏 Chat",exact:true}).click();
-    const leave=page.getByRole("button",{name:"退出 Chat 全屏",exact:true});
+    await page.getByRole("button",{name:"放大对话视图",exact:true}).click();
+    const leave=page.getByRole("button",{name:"恢复研究视图",exact:true});
     await leave.waitFor();
-    const expanded=await chat.boundingBox(),side=await dock.boundingBox();
+    const expanded=await chat.boundingBox(),side=await dock.isVisible();
     assert.ok(width>900 ? expanded.width>original.width : expanded.height>original.height);
-    assert.ok(width>900 ? side.x+side.width<=expanded.x+1 : side.y+side.height<=expanded.y+1);
+    assert.equal(side,false,"maximizing conversation preserves preview without covering the conversation");
     assert.equal(await input.inputValue(),"保留这段追问草稿");
     const output=process.env.ONEEARTH_COMPOSER_SCREENSHOTS;
     if(output&&engine==="chromium")await page.screenshot({path:join(output,`chat-expanded-${width}.png`)});
     await leave.click();
     const restored=await chat.boundingBox();
     for(const key of ["x","y","width","height"])assert.ok(Math.abs(restored[key]-original[key])<2,`Chat restores ${key}`);
+    assert.equal(await dock.isVisible(),true);
     assert.equal(await textTab.getAttribute("aria-pressed"),"true");
   }
 
@@ -591,12 +589,14 @@ try{
         await page.getByLabel("数据速览",{exact:true}).getByRole("button",{name:"预览原目录记录",exact:true}).click();
         const reader=page.getByLabel("原始证据预览",{exact:true});
         await reader.getByRole("button",{name:"放大预览",exact:true}).click();
-        assert.ok(await reader.evaluate(node=>node.matches(":modal")));
+        assert.equal(await reader.evaluate(node=>node.matches(":modal")),false);
+        assert.equal(await page.locator(".oe-shell").getAttribute("data-layout"),"canvas");
+        assert.ok((await reader.boundingBox()).width>1000);
         if(action==="缩回预览"){
           await page.setViewportSize({width:820,height:640});
           await reader.getByRole("heading",{name:haina.title,exact:true}).waitFor();
           await reader.getByRole("button",{name:action,exact:true}).click();
-          await focusReturns(page,reader.getByRole("button",{name:"展开完整内容",exact:true}));
+          await focusReturns(page,reader.getByRole("button",{name:"放大预览",exact:true}));
         }else{
           if(action==="引用该字段")await reader.getByRole("searchbox",{name:"查找字段或值"}).fill("条目编号");
           await reader.getByRole("button",{name:action,exact:true}).click();

@@ -1,3 +1,4 @@
+import {useSurface} from "../shell/context";
 import {isImeKey} from "../domain/ime-key";
 import {literatureDisplay} from "../domain/literature-label";
 import {BackToSourceList,sourcePreviewSummary,useShortSourcePreview,useSourceReturn} from "./SourcePreviewHost";
@@ -54,16 +55,19 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
   const tab = Math.min(position?.tab ?? Math.max(0, doc.tabs.findIndex(t => t.kind === s.previewKind)), doc.tabs.length - 1);
   const setPage = (page: number) => patch({ readerPosition: { tab, page } });
   const [loadedSource,setLoadedSource]=useState<{tab:number;quote:SourceQuote|null}>();
+  const shell=useSurface();
+  const inShell=docked && !!shell && !sourceReturn;
+  const inCanvas=inShell && shell.layout==="canvas";
   const [expanded, setExpanded] = useState(false);
-  const short=useShortSourcePreview(docked);
+  const short=useShortSourcePreview(docked) && !inShell;
   const [details,setDetails]=useState(false);
   const [openedDetails,setOpenedDetails]=useState(false);
   const [summaryOnly,setSummaryOnly]=useState(false);
   const [fieldQuery,setFieldQuery]=useState("");
   const contentId=useId();
   const summarized=!expanded&&(short?!details:summaryOnly);
-  useLayoutEffect(()=>visible?registerWorkspacePanel("evidence",{evidence:expanded?"expanded":"docked"}):undefined,
-    [expanded,registerWorkspacePanel,visible]);
+  useLayoutEffect(()=>visible?registerWorkspacePanel("evidence",{evidence:expanded || inCanvas?"expanded":"docked"}):undefined,
+    [expanded,inCanvas,registerWorkspacePanel,visible]);
   const [pdfZoom, setPdfZoom] = useState(1);
   const [imageError, setImageError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -90,11 +94,21 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
   const oldFocus = useRef<Element | null>(document.activeElement);
   const part = doc.tabs[tab];
   const remoteSource=part.kind==="web" || (part.kind==="pdf"&&!part.pages?.length);
+  const [detected,detect]=useState<{tab:number;kind:import("../domain/source-preview").SourcePreview["kind"]}>();
+  const onKind=(kind:import("../domain/source-preview").SourcePreview["kind"])=>detect({tab,kind});
   const pageSize = tablePageSize;
   const sourceQuote=loadedSource?.tab===tab?loadedSource.quote:null;
   const setSourceQuote=(quote:SourceQuote|null)=>setLoadedSource({tab,quote});
   const maxPage = part.kind === "pdf" ? (part.pages?.length || 1) - 1 : Math.ceil((part.rows?.length || 1) / pageSize) - 1;
   const page = Math.max(0, Math.min(position?.page || 0, maxPage));
+  useLayoutEffect(()=>{
+    if(!shell||!visible)return;
+    const type=remoteSource&&detected?.tab===tab?detected.kind:part.kind;
+    shell.reader.current=type==="pdf"||type==="markdown"?
+      {kind:"DocumentView",page:type==="pdf"?(remoteSource?sourceQuote?.page:page+1):undefined}:
+      type==="web"||type==="html"?{kind:"WebView"}:{kind:"EvidenceView"};
+    return ()=>{shell.reader.current=null};
+  },[shell,visible,detected,tab,part.kind,remoteSource,page,sourceQuote]);
   const rows = part.rows?.slice(page * pageSize, (page + 1) * pageSize) || [];
   const catalogueFields=part.kind==="table"&&part.columns?.[0]==="字段"&&part.columns[1]==="记录值";
   const fieldFilter=catalogueFields?fieldQuery.trim().toLocaleLowerCase():"";
@@ -111,6 +125,7 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
     };
   }, []);
   function closePreview() {
+    if(inCanvas)shell.layoutTo("both");
     // Closing is also a navigation boundary: an old animation must never
     // remove a source the user has just reopened.
     if(docked&&!s.inspector&&sourceReturn)sourceReturn.resume();
@@ -123,12 +138,13 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
       const modal=document.querySelector("dialog:modal");
       if(modal && !modal.contains(host.current))return;
       event.preventDefault();
-      if(short && details)setDetails(false);
+      if(inCanvas)shell.layoutTo("both");
+      else if(short && details)setDetails(false);
       else closePreview();
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [details, docked, expanded, patch, short, s.inspector, sourceReturn, visible]);
+  }, [details, docked, expanded, patch, short, s.inspector, sourceReturn, visible,inCanvas,shell]);
   function cite(field?:typeof matchingFields[number]) {
     const citationPart=field?{...part,rows:[field.row],rowNumbers:[part.rowNumbers?.[field.index]??field.index+1]}:
       remoteSource && sourceQuote?{...part,kind:"text" as const,label:sourceQuote.label,body:sourceQuote.body,quote:sourceQuote.body,url:sourceQuote.url,sourcePage:sourceQuote.page}:part;
@@ -178,10 +194,10 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
             {details?"收起详情":"展开完整内容"}<ChevronDown size={14}/>
           </button> : <button
             ref={previewToggle}
-            aria-label={expanded ? "缩回预览" : "放大预览"}
-            onClick={() => setExpanded(!expanded)}
+            aria-label={inCanvas || expanded ? "缩回预览" : "放大预览"}
+            onClick={() => { if(inShell){setSummaryOnly(false);shell.layoutTo(inCanvas?"both":"canvas");}else setExpanded(!expanded); }}
           >
-            {expanded ? <Minimize2 size={16} /> : <Expand size={16} />}
+            {inCanvas || expanded ? <Minimize2 size={16} /> : <Expand size={16} />}
           </button>}
           <button
             aria-label="关闭预览"
@@ -363,7 +379,7 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
             )}
           </>
         ) : part.kind === "pdf" && !part.pages?.length && webUrl(original) ? (
-          <WebSourceReader key={original} url={original!} title={doc.title} snippet={part.body} onContent={setSourceQuote}/>
+          <WebSourceReader key={original} url={original!} title={doc.title} snippet={part.body} onKind={onKind} onContent={setSourceQuote}/>
         ) : part.kind === "pdf" && !!part.pages?.length ? (
           <>
             <div className="pdf-pages">
@@ -438,7 +454,7 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
             <p>{part.after}</p>
           </>
         ) : part.kind==="web" && webUrl(original) ? (
-          <WebSourceReader key={original} url={original!} title={doc.title} snippet={part.body} onContent={setSourceQuote}/>
+          <WebSourceReader key={original} url={original!} title={doc.title} snippet={part.body} onKind={onKind} onContent={setSourceQuote}/>
 
         ) : (
           <p className="evidence-explanation">

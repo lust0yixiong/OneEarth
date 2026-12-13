@@ -1,3 +1,6 @@
+import {visualizationEntities} from "../domain/entity-visualization";
+import { DatasetNavigation, MetadataTools } from "../shell/DatasetView";
+import { useSurface } from "../shell/context";
 import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
 import {datasetScope} from "../domain/question-scope";
@@ -7,7 +10,7 @@ import {loadRemoteAssetIds} from "../domain/datasets";
 import {useWebPreview} from "./use-web-preview";
 import {publicLayerForDataset,type PublicLayerPoint,type PublicLayerSelection} from "../domain/haina-public-layer";
 import {usePublicLayerManifest,type HainaPublicLayer} from "./use-haina-public-layer";
-import {EntityVisualization} from "./EntityVisualization";
+
 import {regionalForDataset} from "../domain/regional-cases";
 import {readC40Catalogue} from "./use-c40-layer";
 import {readForestPublication} from "./use-forest-layer";
@@ -27,6 +30,7 @@ import { SeptemberComparison } from "./SeptemberComparison";
 import { Fragment, useState, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import {
   ChartNoAxesCombined,
+  ArrowLeft,
   FileSearch,
   ExternalLink,
   Download,
@@ -92,6 +96,7 @@ function Overview({
     openVisualization,
     preview,
   } = useWorkspace();
+  const shell=useSurface();
   const coverageReview = asset.caseId === "haina"
     ? hainaScopeReview(Number(asset.id.slice("haina:".length)),asset.title) : undefined;
   const pushed = observationById(asset.id);
@@ -123,18 +128,41 @@ function Overview({
       previewKind: tab.kind,
     });
   const batch=s.inspector&&"parent" in s.inspector?s.inspector.parent:undefined;
+  const entities=visualizationEntities(asset).filter(e=>!pushed?.file || e.url!==observationURL(pushed.key)+"/file");
   const facts=materialDetails(asset,doc.tabs);
   const checked=batch ? checkedScenes({...batch,ids:[asset.id],filters,selection}) : [];
   return (
     <>
-      <button className="data-view-button" onClick={()=>attachScope(datasetScope(asset))}>用此数据集提问</button>
-      <div className="dataset-meta">
-        {[assetLabel(asset), asset.categories.join(" / "), asset.status].join(
-          " · ",
+      <div className="dataset-meta">{[asset.source,asset.version,asset.status].filter(Boolean).join(" · ")}</div>
+      {asset.profile?.access && <p className="oe-dataset-access">{asset.profile.access}</p>}
+      <div className="inspector-links">
+        <button className="data-view-button" onClick={()=>attachScope(datasetScope(asset))}>用此数据集提问</button>
+        {s.inspector && "assetId" in s.inspector && !shell?.paired &&
+          <DataGlobeButton asset={asset} scope={s.inspector}/>}
+        {pushed?.file && <a href={observationURL(pushed.key)+"/file"} download><Download size={13}/>下载原文件 · {pushed.file.name}</a>}
+        {pushed?.productUrl && <a href={pushed.productUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/>打开提供方产品</a>}
+        {asset.url && (
+          <a href={asset.url} rel="noreferrer" target="_blank">
+            <ExternalLink size={13} />
+            {pushed ? "查看接收记录" : asset.profile?.role === "request"
+              ? "查看申请条件"
+              : asset.profile?.role === "method"
+                ? "打开方法文档"
+                : asset.kind === "clue"
+                  ? "访问线索来源"
+                  : "访问发布方"}
+          </a>
         )}
       </div>
+      {entities.length>0 && <details className="oe-files">
+        <summary>空间数据文件 · {entities.length}</summary>
+        {entities.map(e=><a key={e.url} href={e.url} target="_blank" rel="noreferrer">
+          <ExternalLink size={13}/> {e.format} · {e.label}
+        </a>)}
+      </details>}
+      <div className="dataset-intro">
       <p>{batch?.sceneKey ? "当前选中影像 · "+batch.sceneKey : asset.description}</p>
-      {!checked.length && facts.length>0 && <p>可核对内容 · {facts.join("；")}</p>}
+      </div>
       {checked.length>0 && <div className="material-row">
         <strong>本次范围已核 {checked.length} {observationUnit(checked)}</strong>
         {checked.slice(0,3).map(r=><a key={r.id} href={r.url} target="_blank" rel="noreferrer">{r.id} · {r.date.slice(0,10)}</a>)}
@@ -151,8 +179,8 @@ function Overview({
           <dt>发布时间</dt><dd>{pushed.publishedAt || "提供方未声明"}</dd>
           <dt>OneEarth 接收</dt><dd>{pushed.receivedAt}</dd>
         </>}
-        <dt>来源</dt>
-        <dd>{asset.source}</dd>
+        <dt>资料类型</dt>
+        <dd>{[assetLabel(asset), ...asset.categories].filter(Boolean).join(" · ")}</dd>
         {rain && <>
           <dt>OneEarth 降水图层</dt>
           <dd>{rainCoverageLabel(rainPublication)}
@@ -166,8 +194,7 @@ function Overview({
             <dd>{asset.profile.coverage}
               {coverageReview?.original && <div><a href={coverageReview.original} target="_blank" rel="noreferrer">查看原始来源 <ExternalLink size={12}/></a></div>}
             </dd>
-            <dt>获取方式</dt>
-            <dd>{asset.profile.access}</dd>
+
             <dt>使用条件</dt>
             <dd>{asset.profile.limitation}</dd>
           </>
@@ -207,50 +234,21 @@ function Overview({
           · {lookup ? "已核坐标 " + lookup.point.join(", ") : spatialRelation(asset, filters, selection)}
         </dd>
       </dl>
-      <div className="inspector-links">
-        <EntityVisualization asset={asset} hidePublicButton={s.view==="earth" && !!s.inspector && "parent" in s.inspector}/>
-        {eligible && (
-          <button
-            className="native-content-button"
-            onClick={() =>
-              active
-                ? patch({ inspector: null })
-                : openData(asset.caseId, asset.needIndex, filters, selection)
-            }
-          >
-            {asset.caseId === "Q19" ? "查看温盐剖面" : "对照冰川前缘"}
-          </button>
-        )}
-        {wind && (
-          <button
-            className="visualize-button"
-            onClick={() =>
-              s.visualization && s.view === "earth"
-                ? patch({ inspector: null })
-                : openVisualization("gfs-wind", selection)
-            }
-          >
-            在球上探索风场
-          </button>
-        )}
-        {pushed?.file && <a href={observationURL(pushed.key)+"/file"} download><Download size={13}/>下载原文件 · {pushed.file.name}</a>}
-        {pushed?.productUrl && <a href={pushed.productUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/>打开提供方产品</a>}
-        {asset.url && (
-          <a href={asset.url} rel="noreferrer" target="_blank">
-            <ExternalLink size={13} />
-            {pushed ? "查看接收记录" : asset.profile?.role === "request"
-              ? "查看申请条件"
-              : asset.profile?.role === "method"
-                ? "打开方法文档"
-                : asset.kind === "clue"
-                  ? "访问线索来源"
-                  : "访问发布方"}
-          </a>
-        )}
-      </div>
-      <DatasetLineage asset={asset} />
-      <PaperResearchQuestions key={asset.id} assetId={asset.id}/>
-      <h3>材料与获取</h3>
+      {(tabs.length>0 || asset.card?.size || asset.dataEntities?.length || wind) && <section className="dataset-section" data-dataset-section="数据结构">
+        <h3>数据结构</h3>
+        <dl>
+          {asset.card?.size && <><dt>文件规模</dt><dd>{asset.card.size}</dd></>}
+          {wind && <><dt>文件格式</dt><dd>GRIB2 · {frame.level}</dd></>}
+          {asset.dataEntities?.map((f,i)=><Fragment key={i}><dt>{f.format}</dt><dd><a href={f.url} target="_blank" rel="noreferrer">{f.label}</a></dd></Fragment>)}
+          {tabs.map((t,i)=><Fragment key={i}><dt>{t.label}</dt><dd>
+            {t.columns?.join("、") || ({table:"表格",text:"文本摘录",pdf:"PDF",code:"代码",trace:"过程记录",web:"网页"})[t.kind]}
+            {t.version && " · "+t.version}
+          </dd></Fragment>)}
+        </dl>
+      </section>}
+      <section className="dataset-section" data-dataset-section="数据预览">
+      <h3>数据预览</h3>
+      {asset.kind==="clue" && <p>以下为已收录的资料，原始数据的获取条件需向发布方核实。</p>}
       {wind ? (
         <div className="material-row">
           <span>
@@ -313,6 +311,14 @@ function Overview({
           </div>
         ))
       )}
+      </section>
+      <section className="dataset-section" data-dataset-section="研究与证据">
+        <h3>研究与证据</h3>
+        {asset.why && asset.why!==asset.description && <p>{asset.why}</p>}
+        {!!facts.length && <p>可核对内容 · {facts.join("；")}</p>}
+        <p>{[asset.title,asset.version,asset.source].filter(Boolean).join(" · ")}</p>
+      <DatasetLineage asset={asset} />
+      <PaperResearchQuestions key={asset.id} assetId={asset.id}/>
       {asset.tabs
         .filter((t) => t.kind === "web" && t.url && t.url !== asset.url)
         .map((t, i) => (
@@ -334,6 +340,7 @@ function Overview({
             <p>{t.body}</p>
           </details>
         ))}
+      </section>
     </>
   );
 }
@@ -400,6 +407,7 @@ function DataGlobeButton({asset,scope,published=false}:{
   published?:boolean;
   scope?:{filters:Filters;selection:Selection|null};
 }) {
+  const shell=useSurface();
   const {state:s,openData,openVisualization,openPublicLayer}=useWorkspace();
   const pilot=publicLayerForDataset(asset?.datasetId) ?? publicLayerForDataset(asset?.id);
   const publication=usePublicLayerManifest(published?undefined:pilot);
@@ -435,7 +443,10 @@ function DataGlobeButton({asset,scope,published=false}:{
       openData(asset.caseId,asset.needIndex,scope.filters,scope.selection);
     }
   }
-  return <button type="button" className="data-globe-button" disabled={pilot ? !readyPilot : !(readyLayer || wind || native)} onClick={open}>数据上球</button>;
+  if(!asset)return null;
+  if(!(pilot || layer || wind || native))return s.inspector && "parent" in s.inspector && s.inspector.parent ? <button type="button" className="data-globe-button" title="这份资料没有可用的实值图层" disabled>数据上球</button> : null;
+  return <button type="button" className="data-globe-button" disabled={pilot ? !readyPilot : !(readyLayer || wind || native)}
+    onClick={()=>shell ? shell.pairDataset(open) : open()}>数据上球</button>;
 }
 
 function HainaLayerDetails({haina,selection}:{haina:HainaPublicLayer;selection:PublicLayerSelection}) {
@@ -483,7 +494,9 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
   const recordButton=useRef<HTMLButtonElement>(null);
   const summaryButton=useRef<HTMLButtonElement>(null);
   const heading=useRef<HTMLSpanElement>(null);
-  const short=useShortSourcePreview(docked);
+  const shell=useSurface();
+  const body=useRef<HTMLDivElement>(null);
+  const short=useShortSourcePreview(docked) && !(item && "assetId" in item);
   const [details,setDetails]=useState(false);
   const contentId=useId();
   useLayoutEffect(()=>{
@@ -502,18 +515,19 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
     };
   },[catalogue,short]);
   useEffect(()=>{
-    if(!visible||!catalogue||s.evidence)return;
+    if(!visible||(!catalogue && !(item && "assetId" in item))||s.evidence)return;
     const closeOnEscape=(event:KeyboardEvent)=>{
       if(event.key!=="Escape"||event.defaultPrevented||isImeKey(event))return;
       const activeDialog=document.querySelector("dialog:modal");
       if(activeDialog&&!activeDialog.contains(heading.current))return;
       event.preventDefault();
-      if(short&&details)setDetails(false);
+      if(shell?.paired)shell.unpair();
+      else if(short&&details)setDetails(false);
       else closeInspector();
     };
     document.addEventListener("keydown",closeOnEscape);
     return ()=>document.removeEventListener("keydown",closeOnEscape);
-  },[catalogue,closeInspector,details,short,s.evidence,visible]);
+  },[catalogue,closeInspector,details,short,s.evidence,visible,item,shell]);
   useCatalogRevision();
   const assetId=item && "assetId" in item?item.assetId:undefined;
   const summary=!!assetId && !!paperRecords.get(assetId)?.catalogSummary;
@@ -535,7 +549,7 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
   const asset = "assetId" in item ? assetById.get(item.assetId) : undefined;
   const batch = "batch" in item ? item.batch : null;
   const parent = "parent" in item ? item.parent : undefined;
-  const collection = batch || parent;
+
   const comparison = "comparison" in item ? item.comparison : null;
   const pilot=publicLayerForDataset(asset?.datasetId) ?? publicLayerForDataset(asset?.id);
   const activeHaina=s.view==="earth" && s.publicLayer?.id===pilot ? s.publicLayer : null;
@@ -543,7 +557,7 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
   const previewCatalogue=()=>{if(catalogue)patch({evidence:catalogue,previewKind:"table"});};
   return (
     <section
-      hidden={docked&&!!s.evidence}
+      data-single={!!asset} hidden={docked&&!!s.evidence}
       aria-label="数据速览" onClick={previewWeb}
       className={
         "data-inspector overview-inspector" + (compact ? " compact" : "")
@@ -551,24 +565,27 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
     >
       <div className="data-inspector-heading">
         <div className="preview-heading-group">
-          <span className="eyebrow" ref={heading}><ChartNoAxesCombined size={14} />数据速览</span>
+          <span className="eyebrow" ref={heading}><ChartNoAxesCombined size={14} />{asset?(compact?asset.title:"数据集详情"):"数据速览"}</span>
           {docked&&!short&&catalogue?.scope.includes("本轮")&&<span className="preview-provenance"><Link2 size={13}/>本轮资料</span>}
         </div>
         <div className="icon-actions">
           {docked&&<BackToSourceList/>}
           {parent && s.view === "earth" && (
-            <button onClick={() => inspectCandidates(parent)}>
-              同批资料（{parent.ids.length}）
+            <button className="dataset-back" title={"同批资料（"+parent.ids.length+"）"}
+              aria-label={"同批资料（"+parent.ids.length+"）"} onClick={() => inspectCandidates(parent)}>
+              <ArrowLeft size={16}/><span>同批资料（{parent.ids.length}）</span>
             </button>
           )}
-          {collection && s.view === "earth" &&
-            <DataGlobeButton asset={summary ? undefined : asset} scope={"assetId" in item ? item : undefined}
-              published={!!activeHaina && !!haina.catalogue.manifest}/>}
+          {batch && s.view==="earth" && <button className="data-globe-button" disabled
+            title="选择一份具有实值图层的资料后，可将其显示在地球上">数据上球</button>}
+          {asset && !summary && !compact && <MetadataTools asset={asset}/>}
+          {shell?.paired && <button className="return-conversation" onClick={shell.unpair}>恢复对话</button>}
           {short ? <button className="preview-disclosure" type="button" aria-controls={contentId} aria-expanded={details}
             onClick={()=>setDetails(!details)}>{details?"收起详情":"展开完整内容"}<ChevronDown size={14}/></button> : <button
             aria-label={compact ? "展开数据速览" : "收起数据速览"}
             onClick={() => {
               patch({ evidence: null });
+              if(shell?.paired)shell.unpair();
               setCollapsed(!compact);
             }}
           >
@@ -590,9 +607,11 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
         {catalogue && <button ref={summaryButton} type="button" onClick={previewCatalogue}>
           <FileSearch size={14}/>预览原目录记录
         </button>}
-      </div> : <h2>{title}</h2>}
-      <div className="overview-body" id={contentId} hidden={short?!details:compact}
+      </div> : !asset && <h2>{title}</h2>}
+      {asset && !compact && !summary && <DatasetNavigation body={body}/>}
+      <div ref={body} className="overview-body" id={contentId} hidden={short?!details:compact}
         role={docked?"region":undefined} aria-label={docked?"完整速览内容":undefined} tabIndex={docked?0:undefined}>
+        {asset && <h2 data-dataset-section="数据概览">{title}</h2>}
         {catalogue && <>
           {catalogue.tabs.filter(tab=>tab.kind==="text"&&tab.body).map(tab=><p key={tab.label}>{tab.body}</p>)}
           <div className="overview-record-actions">
@@ -612,11 +631,6 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
             flyToResearchRegion(research.region,research.messageId);
           }}><MapPin size={15}/>定位研究范围</button>}
         </>}
-        {activeHaina && <HainaLayerDetails haina={haina} selection={activeHaina}/>}
-        {parent && <BatchContext batch={parent} />}
-        {asset && parent && "assetId" in item &&
-          <SaveResearchList single batch={{...parent, ids:[asset.id], filters:item.filters, selection:item.selection,
-            gridSystem:item.selection?.grid.system || parent.gridSystem}} />}
         {summary && <p role="status">{readError || "正在读取完整论文资料…"}{readError && <button onClick={()=>retryRead(n=>n+1)}>重试</button>}</p>}
         {asset && !summary && "assetId" in item && (
           <Overview
@@ -626,6 +640,11 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
             selection={item.selection}
           />
         )}
+        {activeHaina && <HainaLayerDetails haina={haina} selection={activeHaina}/>}
+        {parent && <BatchContext batch={parent} />}
+        {asset && parent && "assetId" in item &&
+          <SaveResearchList single batch={{...parent, ids:[asset.id], filters:item.filters, selection:item.selection,
+            gridSystem:item.selection?.grid.system || parent.gridSystem}} />}
         {batch && <ResearchCollection batch={batch} />}
         {"comparedBatch" in item && item.comparedBatch && (
           <>

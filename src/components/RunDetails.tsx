@@ -1,7 +1,10 @@
+import {lazy as defer,Suspense as Pending} from "react";
+import {validHourlySelection,type HourlySelection} from "../domain/hourly-selection";
+const SelectionSteps=defer(()=>import("../shell/EvidenceView").then(m=>({default:m.SelectionSteps})));
 import {researchProgressAreas,researchProgressStates,type ResearchProgress} from "../domain/native-agui-research-progress";
 import {literatureDisplay, literatureText} from "../domain/literature-label";
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
-import {Clock3,Copy,Check,ChevronDown} from "lucide-react";
+import {Clock3,Copy,Check,ChevronDown,CircleAlert} from "lucide-react";
 import type {ProviderReasoningSnapshot,RunTrace,SearchRun,ToolCall} from "../domain/types";
 import {mergeProviderReasoning} from "../domain/provider-reasoning";
 
@@ -129,13 +132,14 @@ function ProviderReasoning({snapshots}:{snapshots:ProviderReasoningSnapshot[]}) 
     </div>;
   });
 }
-export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,working=false,failed=false,openFinding,initiallyOpen,onOpenChange,researchProgress,processStatus,cancelling=false,notices}:{trace?:RunTrace;stage?:string;runs?:SearchRun[];working?:boolean;failed?:boolean;openFinding?:(id:string)=>void;initiallyOpen?:boolean;onOpenChange?:(open:boolean)=>void;researchProgress?:ResearchProgress;processStatus?:string;cancelling?:boolean;notices?:ReactNode}) {
+export function RunDetails({notes,hourly,trace:rawTrace,stage:rawStage,runs:rawReported,working=false,failed=false,openFinding,initiallyOpen,onOpenChange,researchProgress,processStatus,cancelling=false,notices}:{notes?:import("../domain/types").AnswerNotes;hourly?:HourlySelection;trace?:RunTrace;stage?:string;runs?:SearchRun[];working?:boolean;failed?:boolean;openFinding?:(id:string)=>void;initiallyOpen?:boolean;onOpenChange?:(open:boolean)=>void;researchProgress?:ResearchProgress;processStatus?:string;cancelling?:boolean;notices?:ReactNode}) {
+  const slice=validHourlySelection(hourly)?hourly:null;
   const trace=useMemo(()=>literatureDisplay(rawTrace),[rawTrace]);
   const reported=useMemo(()=>literatureDisplay(rawReported),[rawReported]);
   const reasoning=useMemo(()=>mergeProviderReasoning(undefined,rawTrace?.providerReasoning) ?? [],[rawTrace?.providerReasoning]);
   const stage=rawStage && literatureText(rawStage);
   const runs=reported ?? trace?.searches ?? [];
-  const [open,setOpen]=useState(initiallyOpen ?? working),[now,setNow]=useState(Date.now);
+  const [open,setOpen]=useState(initiallyOpen ?? false),[now,setNow]=useState(Date.now);
   useEffect(()=>{if(working){const timer=setInterval(()=>setNow(Date.now()),1000);return ()=>clearInterval(timer);}},[working]);
   const calls:ToolCall[]=[...(trace?.calls || []),...runs.map((r,i)=>({
     id:"search-"+i,kind:"tool" as const,name:r.engine+(r.cacheStoredAt?"（本地缓存）":""),input:r.query,status:r.status,error:r.error,
@@ -144,8 +148,11 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
   const stages=trace?.stages?.length?trace.stages:stage && !researchProgress && !working?[stage]:[];
   const currentAction=working && !cancelling && researchProgress?.actions.slice().reverse().find(action=>action.status==="running");
   const elapsed=Math.max(0,Math.floor((now-(trace?.started||now))/1000));
-  if(!researchProgress && !calls.length && !stages.length && !reasoning.length && !trace?.findings?.length){
-    return working ? <><p className="oe-chat-wait-status" data-chat-progress-status="" role="status">{processStatus ?? "正在处理本轮"}</p>{notices}</> : null;
+  if(!slice && !researchProgress && !calls.length && !stages.length && !reasoning.length && !trace?.findings?.length){
+    return working ? <><p className="oe-chat-wait-status" data-chat-progress-status="" role="status">{processStatus ?? "正在处理本轮"}</p>{notices}</> : <details className="oe-run"><summary><Check size={14}/>{failed?"本轮未完成":"回答已生成"}<ChevronDown size={13}/></summary>{notes?<div className="oe-input-steps">
+        <p>{notes.reviewed>0?"核对 "+notes.reviewed+" 项材料":"本轮没有逐步执行记录"} · {notes.references?.length??0} 处引用</p>
+        {notes.elapsedMs>0&&<p>执行用时 {(notes.elapsedMs/1000).toFixed(1)} 秒</p>}
+      </div>:<p>本轮未返回可展开的执行步骤。</p>}</details>;
   }
   const findings=trace?.findings?.length ? <section className="oe-findings" aria-label="阶段发现" aria-live={working?"polite":"off"}>
     {trace.findings.map(f=><div key={f.id}>
@@ -161,21 +168,25 @@ export function RunDetails({trace:rawTrace,stage:rawStage,runs:rawReported,worki
       <CallHistory calls={calls} runs={runs} working={working} failed={failed}/>
     </div>}
   </> : null;
+  const issues=(researchProgress?.actions ?? calls).filter(action=>
+    action.status==="partial" || action.status==="failed" || action.status==="timeout");
+  const limited=!working && !failed && issues.length>0;
   const summary=working ? processStatus ?? (currentAction
     ? (currentAction.topic ?? researchProgressAreas[currentAction.area].label)+" · "+elapsed+" 秒"
     : "已用时 "+elapsed+" 秒")
-    : researchProgress ? researchProgress.actions.length+" 项操作" : undefined;
+    : limited ? issues.length+" 项操作受限" : researchProgress ? researchProgress.actions.length+" 项操作" : undefined;
   return <details className="oe-run" open={open} onToggle={e=>{
     const expanded=e.currentTarget.open;
     setOpen(expanded);
     onOpenChange?.(expanded);
   }}>
-    <summary><Clock3 size={14}/><span>{working || researchProgress ? "执行过程" : "思考过程"}</span>
+    <summary data-limited={limited||undefined}>{working||failed?<Clock3 size={14}/>:limited?<CircleAlert size={14}/>:<Check size={14}/>}<span>{working?"执行过程":failed?"本轮未完成":limited?"研究过程":researchProgress?"研究过程":calls.length?"已完成 "+calls.length+" 次调用":slice?"已核对逐时降水输入":"查看回答过程"}</span>
       {summary && <span className="oe-research-progress-summary" role={working && processStatus?"status":undefined}
         data-chat-progress-status={working?"":undefined}>{summary}</span>}
       <ChevronDown size={13}/>
     </summary>
     {notices}
+    {open && slice && <Pending fallback={null}><SelectionSteps selection={slice}/></Pending>}
     {!!reasoning.length && <ProviderReasoning snapshots={reasoning}/>}
     {researchProgress && <ol className="oe-research-progress" aria-label="执行过程">
       {researchProgress.actions.map(action => {

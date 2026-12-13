@@ -1,3 +1,6 @@
+import {validResearchSurface,type ResearchSurface} from "./research-surface";
+import {validHourlySelection,type HourlySelection} from "./hourly-selection";
+import {validAnswerSelection,type AnswerSelection} from "./answer-selection";
 import {validWorkspaceViewContext,type WorkspaceViewContext} from "./workspace-view-context";
 import {validFlightMapReceipt} from "./flight-catalogue";
 
@@ -20,6 +23,9 @@ export type BrowserBatchRef = {
 };
 
 export type BrowserTurnFrame = {
+  presentation?:ResearchSurface;
+  hourly?:HourlySelection;
+  answerSelection?:AnswerSelection;
   version: 1;
   capturedAt?: number;
   batch?: BrowserBatchRef;
@@ -145,7 +151,10 @@ export function validWorkspaceObservation(value:unknown): value is WorkspaceObse
 }
 
 export function validBrowserTurnFrame(value: unknown): value is BrowserTurnFrame {
-  if(!object(value)||value.version!==1||!keys(value,["version","capturedAt","batch","related","globe","panels"])||
+  if(!object(value)||value.version!==1||!keys(value,["version","capturedAt","batch","related","globe","panels","answerSelection","hourly","presentation"])||
+    value.presentation!==undefined&&!validResearchSurface(value.presentation)||
+    value.hourly!==undefined&&(!validHourlySelection(value.hourly)||value.answerSelection!==undefined)||
+    value.answerSelection!==undefined&&!validAnswerSelection(value.answerSelection)||
     value.capturedAt!==undefined&&!timestamp(value.capturedAt))return false;
   const {batch,related,globe,panels}=value;
   if(batch!==undefined&&(!object(batch)||!keys(batch,["batchId","localBatchId","answerId","title","visibleIds","origin","expanded"])||

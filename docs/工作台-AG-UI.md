@@ -8,6 +8,8 @@
 
 ## 提交一轮 Chat
 
+工作台新增的可选字段位于 `forwardedProps.oneearth.submission.context.browserTurnFrame`，沿用版本 1 和原有 SSE 事件。`presentation` 说明可指代的视图。`answerSelection` 和 `hourly` 分别表示回答表选区和逐时降水选区，每次最多一种。回答表按原表从零计数，不能用排序后的行位置。详见[结构和限制](工作台研究界面-联调.md#请求与兼容)及[视觉上下文](组件四态与工作台.md)。已有论文表格继续用 `citation.locator`。
+
 示例需要 `curl`、`jq`、Node.js，以及实例已经配置的 DeepSeek Flash。先在同一终端执行以下命令。将 `base` 换成要联调的工作台地址。
 
 ```sh

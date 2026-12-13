@@ -3,6 +3,15 @@ import {readWorkspaceResearchOperationView,readWorkspaceResearchState,workspaceI
  type WorkspaceResearchAction,type WorkspaceResearchOperationView} from "./workspace-research-state";
 import {validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader} from "./workspace-discovery";
 
+// The handle is durable before POST. Same-tab observers must not poll it until
+// that first request has settled. A reload still recovers by GET as before.
+const pendingSubmissions=new Set<string>();
+export const isRangeSubmitting=(actionId:string)=>pendingSubmissions.has(actionId);
+export async function duringRangeSubmission<T>(actionId:string,send:()=>Promise<T>){
+ pendingSubmissions.add(actionId);
+ try{return await send();}finally{pendingSubmissions.delete(actionId);}
+}
+
 function request(conversationId:string,actionId:string,accessKey:string,signal:AbortSignal|undefined,submit?:WorkspaceResearchAction){
  if(!workspaceIdPattern.test(conversationId)||!workspaceIdPattern.test(actionId)||!validWorkspaceDiscoveryKey(accessKey))throw Error("研究范围操作身份无效。");
  return sameOriginRequest(workspaceResearchPath(conversationId)+"/actions"+(submit?"":"/"+encodeURIComponent(actionId)),{

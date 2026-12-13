@@ -1,3 +1,6 @@
+import {GridResult} from "../shell/GridResult";
+import {FocusView} from "../shell/FocusView";
+import {useSurface} from "../shell/context";
 import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
 import {visibleCatalogueEntityIds} from "../domain/catalogue-frame-observation";
@@ -281,7 +284,11 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   useEffect(()=>{
     if(needsRainPeriod && layer)patch({fieldLayer:layer});
   },[needsRainPeriod,layer,patch]);
-  const [preferredStyle,setDistributionStyle]=useDistributionMode();
+  const shell=useSurface();
+  // Continue in exact-grid mode after an atlas pick unless a user preference exists.
+  const [gridSession,rememberGrid]=useState<string>();
+  useEffect(()=>{if(shell.atlasIndex)rememberGrid(s.sessionId);},[shell.atlasIndex,s.sessionId]);
+  const [preferredStyle,setDistributionStyle]=useDistributionMode(shell.atlasIndex || gridSession===s.sessionId ? "grid":undefined);
   const distributionContext:DistributionContext=s.mapResult?.selection?"fixed-cell":s.mapResult?.metric==="scenes"?"scenes":"catalog";
   const requestedDistribution = resolveDistributionMode(preferredStyle,distributionContext);
   const cesiumDistribution = strictCesiumMode && basicCesiumScene;
@@ -509,7 +516,6 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   latest.current=scene;
   const c = caseById(s.caseId);
   const [gridList, setGridList] = useState<CandidateSet | null>(null);
-  const [gridListCoverageRevision,setGridListCoverageRevision]=useState<string>();
   const scopeRequest=useRef<AbortController | null>(null);
   useEffect(()=>{
     return ()=>{
@@ -537,7 +543,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     setGridList(null);
   }, [s.sessionId, s.selection, s.filters, s.layer, s.mapResult, s.visualization, s.dataView, s.overview, s.caseId, s.source]);
   useEffect(() => {
-    if (!gridList || s.evidence) return;
+    if (!gridList || s.evidence || s.inspector || shell.active) return;
     const escape = (event: KeyboardEvent) => {
       if(event.key!=="Escape" || event.defaultPrevented || isImeKey(event) ||
         document.querySelector("dialog:modal"))return;
@@ -546,7 +552,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [gridList, s.evidence]);
+  }, [gridList, s.evidence,s.inspector,shell.active]);
   const [policy, setPolicy] = useState(false);
   const [globeRenderFailed, setGlobeRenderFailed] = useState(false);
   const [globeRetry, setGlobeRetry] = useState(0);
@@ -845,6 +851,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           filters: s.filters, selection: s.selection, layer: s.layer, camera: s.camera,
           gridSystem: s.gridSystem, catalogConditions: conditions };
     inspectAsset(id, batch.filters, batch.selection, batch);
+    shell.pairLayerDetails(id);
   };
   const inspectForest = () => inspectDatasetLayer("haina:1846764", "大兴安岭", ["实体数据", "检索词「大兴安岭」"]);
   const inspectC40 = () => inspectDatasetLayer("haina:1846639", "C40", ["实体数据", "检索词「C40」"]);
@@ -1081,9 +1088,203 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     if (s.visualization) batch.ids = windProbe ? ["wind-0"] : [];
     if (s.dataView?.kind === "ctd") batch.ids = dataSamples.length ? ["Q19-4"] : [];
     if (s.dataView?.kind === "front") batch.ids = entries.length ? ["Q20-1"] : [];
-    setGridListCoverageRevision(selectedCoverage?.revision);
     setGridList(batch);
   };
+  // Spatial membership and authorized range adoption stay in GlobeView.
+  const inlineGrid=!!(shell.gridHost && countedCatalog && !layer && s.selection && !showingSavedResultGrid);
+  const hasBatch=!!selectedBatch;
+  useEffect(()=>{
+    if(inlineGrid&&hasBatch)openGridList();
+  },[inlineGrid,hasBatch,s.sessionId,s.selection,s.filters,s.layer,s.mapResult,s.visualization,s.dataView,s.overview,s.caseId,s.source]);
+  const gridCard=!layer && s.selection && (frame.anchor||inlineGrid) && !showingSavedResultGrid && (
+        <div
+          className="grid-popover-stack"
+          style={{
+            "--anchor-x": `${(frame.anchor?.x||0) + 15}px`,
+            "--anchor-y": `${Math.max((frame.anchor?.y||0) - 65, 12)}px`,
+            "--map-inset": `${rightInset}px`,
+          } as CSSProperties}
+        >
+          <div className="map-popover">
+          <div className="popover-heading">
+            <span>
+              {s.selection.grid.label} ·{" "}
+              {s.visualization ? "位置风速" : "选中网格"}
+            </span>
+            <button
+              aria-label="清除选格"
+              onClick={() => patch({ selection: null })}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <button className="fly-to-grid" onClick={()=>flyToGrid(s.selection!)}><LocateFixed size={13}/>定位此网格</button>
+          <small className="picked-location">
+            {geoOrientation(s.selection.point).split("（")[0]} ·{" "}
+            {s.selection.point
+              .map(
+                (v, i) =>
+                  Math.abs(v).toFixed(2) +
+                  "°" +
+                  (i ? (v < 0 ? "S" : "N") : v < 0 ? "W" : "E"),
+              )
+              .join(" ")}
+          </small>
+          {inlineGrid && shell.atlasIndex && selectedCoverage && selectedCount!==undefined &&
+            (selectedCoverage.revision!==shell.atlasIndex.revision || shell.atlasIndex.count!==selectedCount) &&
+            <div role="status" className="oe-index-change">空间索引已更新{shell.atlasIndex.count!==selectedCount?
+              " · 格内可定位数据集由 "+shell.atlasIndex.count+" 种变为 "+selectedCount+" 种":""}</div>}
+          <strong hidden={inlineGrid&&!!gridList&&!outsideFrozen}>
+            {(catalogMode || c) && !s.dataView && !s.visualization
+              ? outsideFrozen
+                ? "点击位置在原选格之外"
+                : countedCatalog ? selectedCount===undefined ? "正在读取格内可定位数据集…" : "格内可定位数据集 "+selectedCount+" 种"
+                : catalogMode && s.filters.source==="paper" ? selectedAssets.length+" 份论文研究数据" : "关联 "+(distribution?.total||0)+" 种产品"+(selectedScenes.length?" · 已核 "+selectedScenes.length+" "+observationUnit(selectedScenes):"")
+              : s.visualization
+                ? windProbe
+                  ? windProbe.speed.toFixed(2) + " m/s"
+                  : "风场正在载入"
+                : c
+                  ? s.dataView?.kind === "ctd"
+                    ? dataSamples.length
+                      ? (
+                          dataSamples.reduce((n, s) => n + s.value, 0) /
+                          dataSamples.length
+                        ).toFixed(4) +
+                        " " +
+                        dataInfo!.unit
+                      : "此格无有效采样值"
+                    : inArea && !entries.length
+                      ? model?.areaTitle
+                      : entries.length + " 条定位依据"
+                  : s.selection.counts?.length
+                    ? (s.source < 0 ? s.selection.counts.reduce((a, b) => a + b, 0) : s.selection.counts[s.source] ?? 0)
+                        .toLocaleString() + " 条模拟记录"
+                    : "正在读取来源统计…"}
+          </strong>
+          {countedCatalog && !outsideFrozen && selectedCount!==undefined && <div className="cell-color-basis">
+            {smoothedMode ? "本格精确数量；热度按邻域计数平滑生成" : selectedCount===0 ? "本格不着色 · 覆盖资料另列" : "网格着色依据 · "+countBand(selectedCount)!.label+" 档"}
+          </div>}
+          <p>
+            {countedCatalog && !outsideFrozen && <span className="cell-hit-row cell-related-total">
+              {s.mapResult?"关联产品共":"当前已载入的关联产品"} {distribution?.total||0} 种（含覆盖与范围说明）
+            </span>}
+            {(catalogMode || c) && !s.dataView && !s.visualization ? (
+              outsideFrozen ? (
+                "此批次限定于已保存的原格。可解除原选格，查看这些资料在其他位置的依据。"
+              ) : pushMode ? (
+                selectedAssets.length ? selectedAssets.slice(0,3).map(a=>{
+                  const r=observationById(a.id)!;
+                  return <span key={a.id} className="cell-hit-row">{r.satellite} · {observationStamp(r)}</span>;
+                }) : "当前观测足迹未与此格相交。"
+              ) : (
+                <>
+                  {s.mapResult?.selection && (
+                    <span className="cell-hit-row">
+                      按原格 {s.mapResult.selection.grid.label} 统计
+                    </span>
+                  )}
+                  {localHits.length > 0 && (
+                    <span className="cell-hit-row">
+                      {localHits
+                        .slice(0, 2)
+                        .map((a) => a.title)
+                        .join("、")}
+                      {localHits.length > 2 ? " 等" : ""}
+                    </span>
+                  )}
+                  <span className="cell-hit-row">
+                    全球覆盖 {products(globalHits).size} 种{catalogMode && "（不参与着色）"}
+                    {globalHits.length > 0 && " · "+globalHits.slice(0,2).map(a=>a.title).join("、")}
+                  </span>
+                  {!!frame.clusterKeys?.length && <span className="cell-hit-row">局地聚集 · {frame.clusterKeys.length} 种产品：{[...new Set(selectedAssets.filter(a=>frame.clusterKeys!.includes(productKey(a) || "")).map(a=>a.title))].join("、")}</span>}
+                  {!!bandHits.length && <span className="cell-hit-row">元数据覆盖说明 {products(bandHits).size} 种（不参与着色）</span>}
+                  {catalogMode && !!globalHits.length && !!bandHits.length && <span className="cell-hit-row cell-count-note">覆盖类别可重叠，关联总数按产品去重</span>}
+                  {areaHits.length > 0 && (
+                    <span className="cell-hit-row">
+                      相关范围或研究区域 {areaHits.length} 项 ·{" "}
+                      {areaHits.slice(0, 2).map((a) => a.title).join("、")}{areaHits.length > 2 && " 等"}
+                    </span>
+                  )}
+                  {entries.length > 0 && (
+                    <span className="cell-hit-row">
+                      格内 {entries.length} 条定位依据
+                    </span>
+                  )}
+                </>
+              )
+            ) : s.visualization ? (
+              windProbe ? (
+                `${s.selection.point.map((v) => v.toFixed(3)).join(", ")}° · u ${windProbe.u.toFixed(2)} · v ${windProbe.v.toFixed(2)} m/s，风向来向 ${windProbe.from.toFixed(0)}°。数值来自原 1° 风场的双线性插值。`
+              ) : (
+                "载入完成后可读取此位置的风矢量。"
+              )
+            ) : c ? (
+              s.dataView?.kind === "ctd" ? (
+                dataSamples.length ? (
+                  dataSamples.length +
+                  " 个站次 · 最近实测层 " +
+                  (dataSamples.length === 1
+                    ? dataSamples[0].depth +
+                      " m · " +
+                      dataSamples[0].name.split("_").pop()
+                    : Math.min(...dataSamples.map((s) => s.depth)) +
+                      "–" +
+                      Math.max(...dataSamples.map((s) => s.depth)) +
+                      " m · 格内均值")
+                ) : (
+                  "当前采样日与目标深度下没有命中观测。"
+                )
+              ) : entries.length ? (
+                entries
+                  .slice(0, 2)
+                  .map((e) => e.label)
+                  .join("、")
+              ) : inArea ? (
+                "点击位置在所示范围内，可查看范围依据。"
+              ) : (
+                "当前条件下暂无已核数据命中。"
+              )
+            ) : (
+              "来源计数来自同一批模拟记录，网格相交分别统计。"
+            )}
+          </p>
+          {inlineGrid&&<details className="grid-method"><summary>统计口径</summary>
+            <p>{smoothedMode?"热度显示邻域平滑值，列表按当前格计数。":"着色按格内可定位的数据集种数分档。"}全球覆盖和范围说明单独列出，覆盖不代表本格已有实测值。</p>
+          </details>}
+          <div className="popover-actions">
+            <button
+              ref={listButton}
+              aria-expanded={!!gridList && !s.evidence}
+              aria-controls={gridList ? "grid-data-popover" : undefined}
+              onClick={gridList ? closeGridList : openGridList}
+              disabled={
+                s.visualization
+                  ? !windProbe
+                  : s.dataView?.kind === "ctd"
+                    ? !dataSamples.length
+                    : false
+              }
+            >
+              <List size={12} />
+              {gridList?"收起数据":"查看数据"}
+            </button>
+            <button
+              disabled={s.attachingMapScope || (indexedScope && outsideFrozen)}
+              onClick={() => void askSelectedScope()}
+            >
+              {s.attachingMapScope ? "正在附加范围…" : indexedScope ? "用此范围提问" : "引用位置提问"}
+              <ArrowUpRight size={12} />
+            </button>
+          </div>
+          </div>
+          {gridList && (
+            <div className="grid-evidence-anchor" hidden={!inlineGrid&&!!s.evidence}>
+              <GridDataPopover batch={gridList} source={s.source} onClose={closeGridList} indexedCount={selectedCount} organizeByLocation={countedCatalog} coverageBatch={s.mapResult} coverageRevision={selectedCoverage?.revision} />
+            </div>
+          )}
+        </div>
+      );
   const footer = <div className={toolsHost && (catalogMode||forestMode||c40Mode||publicLayer) ? "catalog-distribution" : undefined}>
       <div className="map-footer" ref={mapFooter}>
         {forestLayer && forest.manifest ? <ForestTimeline manifest={forest.manifest} date={forest.date} playing={animate}
@@ -1223,7 +1424,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             }}>
               <option value="">全部来源</option>
               {s.filters.source==="expert" && <option value="expert" hidden>科学家推荐</option>}
-              <option value="public">开放触达</option><option value="haina">海纳专区</option>
+              <option value="public">开放触达</option><option value="haina">海纳数据枢纽</option>
               <option value="constellation" disabled={strictCesiumMode}>
                 {strictCesiumMode ? "三体星座（当前地图暂不支持）" : "三体星座"}
               </option><option value="paper">论文研究数据</option>
@@ -1421,7 +1622,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               <X size={14} />
             </button>
           </div>
-          <h2>{c.title}</h2>
+          {(shell.layout==="canvas" || shell.paired || !!s.messages.length || !!s.selection || shell.study || shell.hourly) &&
+            <h2>{c.title}</h2>}
           <p>
             {s.dataView?.kind === "ctd"
               ? dataInfo!.label +
@@ -1631,6 +1833,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
         <button type="button" className="map-chat-toggle" aria-label={s.chatOpen?"收起 Chat":"打开 Chat"} title={s.chatOpen?"收起对话":"展开对话"}
           aria-expanded={s.chatOpen} aria-controls="oneearth-chat-panel"
           onClick={()=>patch({chatOpen:!s.chatOpen})}><PanelRight size={18}/></button>
+        <FocusView label="地图"/>
         <button ref={layerMenuButton} data-basemap aria-label="切换底图" title="图层" aria-expanded={basemapOpen} aria-haspopup="dialog" onClick={()=>setBasemapOpen(open=>!open)}>
           <Layers size={18} />
         </button>
@@ -1658,188 +1861,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           {basemapStyle(basemapId)?.name} · 底图 © Esri
         </div>
       )}
-      {!layer && s.selection && frame.anchor && !showingSavedResultGrid && (
-        <div
-          className="grid-popover-stack"
-          style={{
-            "--anchor-x": `${frame.anchor.x + 15}px`,
-            "--anchor-y": `${Math.max(frame.anchor.y - 65, 12)}px`,
-            "--map-inset": `${rightInset}px`,
-          } as CSSProperties}
-        >
-          <div className="map-popover">
-          <div className="popover-heading">
-            <span>
-              {s.selection.grid.label} ·{" "}
-              {s.visualization ? "位置风速" : "选中网格"}
-            </span>
-            <button
-              aria-label="清除选格"
-              onClick={() => patch({ selection: null })}
-            >
-              <X size={14} />
-            </button>
-          </div>
-          <button className="fly-to-grid" onClick={()=>flyToGrid(s.selection!)}><LocateFixed size={13}/>定位此网格</button>
-          <small className="picked-location">
-            {geoOrientation(s.selection.point).split("（")[0]} ·{" "}
-            {s.selection.point
-              .map(
-                (v, i) =>
-                  Math.abs(v).toFixed(2) +
-                  "°" +
-                  (i ? (v < 0 ? "S" : "N") : v < 0 ? "W" : "E"),
-              )
-              .join(" ")}
-          </small>
-          <strong>
-            {(catalogMode || c) && !s.dataView && !s.visualization
-              ? outsideFrozen
-                ? "点击位置在原选格之外"
-                : countedCatalog ? selectedCount===undefined ? "正在读取格内可定位数据集…" : "格内可定位数据集 "+selectedCount+" 种"
-                : catalogMode && s.filters.source==="paper" ? selectedAssets.length+" 份论文研究数据" : "关联 "+(distribution?.total||0)+" 种产品"+(selectedScenes.length?" · 已核 "+selectedScenes.length+" "+observationUnit(selectedScenes):"")
-              : s.visualization
-                ? windProbe
-                  ? windProbe.speed.toFixed(2) + " m/s"
-                  : "风场正在载入"
-                : c
-                  ? s.dataView?.kind === "ctd"
-                    ? dataSamples.length
-                      ? (
-                          dataSamples.reduce((n, s) => n + s.value, 0) /
-                          dataSamples.length
-                        ).toFixed(4) +
-                        " " +
-                        dataInfo!.unit
-                      : "此格无有效采样值"
-                    : inArea && !entries.length
-                      ? model?.areaTitle
-                      : entries.length + " 条定位依据"
-                  : s.selection.counts?.length
-                    ? (s.source < 0 ? s.selection.counts.reduce((a, b) => a + b, 0) : s.selection.counts[s.source] ?? 0)
-                        .toLocaleString() + " 条模拟记录"
-                    : "正在读取来源统计…"}
-          </strong>
-          {countedCatalog && !outsideFrozen && selectedCount!==undefined && <div className="cell-color-basis">
-            {smoothedMode ? "本格精确数量；热度按邻域计数平滑生成" : selectedCount===0 ? "本格不着色 · 覆盖资料另列" : "网格着色依据 · "+countBand(selectedCount)!.label+" 档"}
-          </div>}
-          <p>
-            {countedCatalog && !outsideFrozen && <span className="cell-hit-row cell-related-total">
-              {s.mapResult?"关联产品共":"当前已载入的关联产品"} {distribution?.total||0} 种（含覆盖与范围说明）
-            </span>}
-            {(catalogMode || c) && !s.dataView && !s.visualization ? (
-              outsideFrozen ? (
-                "此批次限定于已保存的原格。可解除原选格，查看这些资料在其他位置的依据。"
-              ) : pushMode ? (
-                selectedAssets.length ? selectedAssets.slice(0,3).map(a=>{
-                  const r=observationById(a.id)!;
-                  return <span key={a.id} className="cell-hit-row">{r.satellite} · {observationStamp(r)}</span>;
-                }) : "当前观测足迹未与此格相交。"
-              ) : (
-                <>
-                  {s.mapResult?.selection && (
-                    <span className="cell-hit-row">
-                      按原格 {s.mapResult.selection.grid.label} 统计
-                    </span>
-                  )}
-                  {localHits.length > 0 && (
-                    <span className="cell-hit-row">
-                      {localHits
-                        .slice(0, 2)
-                        .map((a) => a.title)
-                        .join("、")}
-                      {localHits.length > 2 ? " 等" : ""}
-                    </span>
-                  )}
-                  <span className="cell-hit-row">
-                    全球覆盖 {products(globalHits).size} 种{catalogMode && "（不参与着色）"}
-                    {globalHits.length > 0 && " · "+globalHits.slice(0,2).map(a=>a.title).join("、")}
-                  </span>
-                  {!!frame.clusterKeys?.length && <span className="cell-hit-row">局地聚集 · {frame.clusterKeys.length} 种产品：{[...new Set(selectedAssets.filter(a=>frame.clusterKeys!.includes(productKey(a) || "")).map(a=>a.title))].join("、")}</span>}
-                  {!!bandHits.length && <span className="cell-hit-row">元数据覆盖说明 {products(bandHits).size} 种（不参与着色）</span>}
-                  {catalogMode && !!globalHits.length && !!bandHits.length && <span className="cell-hit-row cell-count-note">覆盖类别可重叠，关联总数按产品去重</span>}
-                  {areaHits.length > 0 && (
-                    <span className="cell-hit-row">
-                      相关范围或研究区域 {areaHits.length} 项 ·{" "}
-                      {areaHits.slice(0, 2).map((a) => a.title).join("、")}{areaHits.length > 2 && " 等"}
-                    </span>
-                  )}
-                  {entries.length > 0 && (
-                    <span className="cell-hit-row">
-                      格内 {entries.length} 条定位依据
-                    </span>
-                  )}
-                </>
-              )
-            ) : s.visualization ? (
-              windProbe ? (
-                `${s.selection.point.map((v) => v.toFixed(3)).join(", ")}° · u ${windProbe.u.toFixed(2)} · v ${windProbe.v.toFixed(2)} m/s，风向来向 ${windProbe.from.toFixed(0)}°。数值来自原 1° 风场的双线性插值。`
-              ) : (
-                "载入完成后可读取此位置的风矢量。"
-              )
-            ) : c ? (
-              s.dataView?.kind === "ctd" ? (
-                dataSamples.length ? (
-                  dataSamples.length +
-                  " 个站次 · 最近实测层 " +
-                  (dataSamples.length === 1
-                    ? dataSamples[0].depth +
-                      " m · " +
-                      dataSamples[0].name.split("_").pop()
-                    : Math.min(...dataSamples.map((s) => s.depth)) +
-                      "–" +
-                      Math.max(...dataSamples.map((s) => s.depth)) +
-                      " m · 格内均值")
-                ) : (
-                  "当前采样日与目标深度下没有命中观测。"
-                )
-              ) : entries.length ? (
-                entries
-                  .slice(0, 2)
-                  .map((e) => e.label)
-                  .join("、")
-              ) : inArea ? (
-                "点击位置在所示范围内，可查看范围依据。"
-              ) : (
-                "当前条件下暂无已核数据命中。"
-              )
-            ) : (
-              "来源计数来自同一批模拟记录，网格相交分别统计。"
-            )}
-          </p>
-          <div className="popover-actions">
-            <button
-              ref={listButton}
-              aria-expanded={!!gridList && !s.evidence}
-              aria-controls={gridList ? "grid-data-popover" : undefined}
-              onClick={gridList ? closeGridList : openGridList}
-              disabled={
-                s.visualization
-                  ? !windProbe
-                  : s.dataView?.kind === "ctd"
-                    ? !dataSamples.length
-                    : false
-              }
-            >
-              <List size={12} />
-              查看数据
-            </button>
-            <button
-              disabled={s.attachingMapScope || (indexedScope && outsideFrozen)}
-              onClick={() => void askSelectedScope()}
-            >
-              {s.attachingMapScope ? "正在附加范围…" : indexedScope ? "用此范围提问" : "引用位置提问"}
-              <ArrowUpRight size={12} />
-            </button>
-          </div>
-          </div>
-          {gridList && (
-            <div className="grid-evidence-anchor" hidden={!!s.evidence}>
-              <GridDataPopover batch={gridList} source={s.source} onClose={closeGridList} organizeByLocation={countedCatalog} coverageBatch={s.mapResult} coverageRevision={gridListCoverageRevision} />
-            </div>
-          )}
-        </div>
-      )}
+      {inlineGrid ? createPortal(<GridResult label={s.selection!.grid.label} count={outsideFrozen?undefined:selectedCount}
+        onClear={()=>patch({selection:null})}>{gridCard}</GridResult>,shell.gridHost!) : gridCard}
       {s.dataView?.kind === "ctd" && (
         <div className="data-map-scale">
           <span>仅着色有样本的网格 · 最近实测层 ±5 m</span>

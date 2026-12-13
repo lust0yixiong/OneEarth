@@ -749,7 +749,12 @@ export function createRenderer(
         }
         // Over imagery the catalogue tint stays lighter, otherwise the basemap is barely visible.
         ctx!.save();
-        if(scene.basemap)ctx!.globalAlpha=.62;
+        // A local research extent can fill the entire viewport. Keep boundaries
+        // readable underneath dense cells without changing the scale or counts.
+        const localHeat=displayMode==="heatmap" && scene.researchRegion?.visible &&
+          scene.researchRegion.region.status==="located";
+        const opacity=localHeat ? 1-.55*Math.max(0,Math.min(1,(scene.camera.zoom-2)/5)) : 1;
+        ctx!.globalAlpha=Math.min(scene.basemap ? .62 : 1,opacity);
         distributionPainters[displayMode]({ctx:ctx!,projection,grid:evidenceGrid,counts:paintedCounts,width,height,dragging:interacting,scenes:pushMode,mesh:showMesh});
         ctx!.restore();
         if (showMesh) {
@@ -814,11 +819,9 @@ export function createRenderer(
           const inside = scene.selection && !outsideMappedSelection(scene.mapResult!, scene.selection);
           paint(cellShape(frozenSelection.id, frozenSelection.grid).geometry, inside ? "#cd922a40" : null, "#805f36", 1.6);
         } else if (scene.selection) {
-          paint(
-            cellShape(scene.selection.id, scene.selection.grid).geometry,
-            "#cd922a40",
-            "#a87324",
-          );
+          const shape=cellShape(scene.selection.id,scene.selection.grid).geometry;
+          paint(shape, null, "#ffffff", 1, 3.6);
+          paint(shape, "#d68a2f2b", "#114186", 1, 1.65);
         }
       } else {
         const marks: {

@@ -1,0 +1,26 @@
+/* OneEarth typography 1.1 • Desktop > 780px. Product roles and utility classes share one scale. */
+:root {
+  --oe-sans:
+    Inter, "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+    system-ui, sans-serif;
+  --oe-display: 500 clamp(1.6875rem, 3.2vw, 2.875rem) / 1.3913 var(--oe-sans);
+  --oe-title: 600 clamp(1.375rem, 2vw, 1.625rem) / 1.4615 var(--oe-sans);
+  --oe-heading: 500 1rem/1.5rem var(--oe-sans);
+  --oe-input: 400 1rem/1.5rem var(--oe-sans);
+  --oe-body: 400 0.875rem/1.375rem var(--oe-sans);
+  --oe-action: 500 0.875rem/1.375rem var(--oe-sans);
+  --oe-meta: 400 0.8125rem/1.25rem var(--oe-sans);
+  --oe-metric: 500 0.8125rem/1.25rem var(--oe-sans);
+}
+@media (max-width: 780px) {
+  :root {
+    --oe-display: 500 clamp(1.375rem, 7.7vw, 2.5rem) / 1.4 var(--oe-sans);
+    --oe-title: 600 1.25rem/1.4 var(--oe-sans);
+    --oe-heading: 500 0.9375rem/1.375rem var(--oe-sans);
+    --oe-input: 400 1rem/1.5rem var(--oe-sans);
+    --oe-body: 400 0.875rem/1.375rem var(--oe-sans);
+    --oe-action: 500 0.8125rem/1.25rem var(--oe-sans);
+    --oe-meta: 400 0.75rem/1.125rem var(--oe-sans);
+    --oe-metric: 500 0.75rem/1.125rem var(--oe-sans);
+  }
+}

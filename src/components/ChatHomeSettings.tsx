@@ -17,9 +17,9 @@ export function ChatHomeSettings(){
     requestAnimationFrame(()=>fields.current[index+delta]?.focus());
   }
   return <section aria-labelledby="chat-home-heading" className="chat-home-settings">
-    <h2 id="chat-home-heading"><MessageCircle size={19}/>Chat 首页</h2>
+    <h2 id="chat-home-heading"><MessageCircle size={19}/>推荐问题</h2>
     <details><summary>配置首页问题<span>{config?config.questions.length+" 个问题":""}</span><ChevronDown size={15}/></summary>
-      <p className="chat-home-help">设置空白对话中展示的问题。保存后对当前部署的所有访问者生效。</p>
+      <p className="chat-home-help">设置首屏「更多研究问题」和空白对话中的问题。保存后对当前部署的所有访问者生效。</p>
       {loadError && <p role="alert">{loadError} <button type="button" onClick={()=>void reloadChatHome()}>重新读取</button></p>}
       {loading && !config && <p role="status">正在读取首页问题…</p>}
       <form onSubmit={async e=>{

@@ -1,8 +1,12 @@
-import { useState, useEffect, useLayoutEffect, useCallback, lazy, Suspense, type CSSProperties } from "react";
+import {usePresentation} from "./shell/use-presentation";
+import {Start} from './shell/Start';
+import {Split,Surface,useShell} from './shell/Surface';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense, type CSSProperties } from "react";
 import { SettingsPage } from "./components/SettingsPage";
 import { useDataAccessNavigation } from "./components/use-data-access-navigation";
 import { ArrowLeft, Globe, Rows3, BookOpen, Settings, X, Info, Menu } from "lucide-react";
 import { useWorkspace, WorkspaceProvider } from "./domain/store";
+const HourlyMap=lazy(()=>import("./shell/Hourly").then(m=>({default:m.HourlyMap})));
 const GlobeView = lazy(() =>
   import("./components/GlobeView").then((m) => ({ default: m.GlobeView })),
 );
@@ -15,7 +19,7 @@ const CasesView = lazy(() =>
   import("./components/CasesView").then((m) => ({ default: m.CasesView })),
 );
 
-import { ChatBoundary, useChatLayout } from "./components/ChatBoundary";
+import { useChatLayout } from "./components/ChatBoundary";
 import { ChatPanel } from "./components/ChatPanel";
 import {useHainaPublicLayer,type HainaPublicLayer} from "./components/use-haina-public-layer";
 import { DatasetInspector } from "./components/DatasetInspector";
@@ -37,6 +41,7 @@ const nav: { id: View; label: string; icon: typeof Globe }[] = [
 ];
 function Workspace() {
   const { state: s, resultLink, patch, openCatalog, openEarth, openMappedCatalog } = useWorkspace();
+  const shell=useShell();
   const legacyHaina=useHainaPublicLayer(s.view==="earth" && !s.linkStatus && !s.globeLayers.length ? s.publicLayer : null);
   const [layerHaina,setLayerHaina]=useState<HainaPublicLayer|null>(null);
   const haina=layerHaina?.catalogue.manifest?.datasetId===s.publicLayer?.id&&layerHaina
@@ -56,27 +61,40 @@ function Workspace() {
   const [previewOverride, setPreviewOverride] = useState<{
     sessionId:typeof s.sessionId; inspector:typeof s.inspector; evidence:typeof s.evidence; visible:boolean;
   }>();
-  const [maximizeChat, setMaximizeChat] = useState(false);
   const [compactNavigation,setCompactNavigation]=useState(false);
-  const chatMaximized = s.chatOpen && maximizeChat;
-  useLayoutEffect(()=>{setMaximizeChat(false);},[s.view]);
-  useLayoutEffect(()=>{
-    if(s.flight?.id || s.globeLayerFocus || s.globeLayerFit || s.mapRevealId)setMaximizeChat(false);
-  },[s.flight?.id,s.globeLayerFocus,s.globeLayerFit,s.mapRevealId]);
+  const chatMaximized = shell.value.layout==="chat";
   useEffect(()=>{
-    if (!s.chatOpen) setMaximizeChat(false);
-  },[s.chatOpen]);
+    if(!compactNavigation)return
+    const dismiss=(event:PointerEvent)=>{
+      if(event.target instanceof Element&&!event.target.closest('#workspace-navigation,.workbench-menu-toggle'))setCompactNavigation(false)
+    }
+    document.addEventListener('pointerdown',dismiss)
+    return ()=>document.removeEventListener('pointerdown',dismiss)
+  },[compactNavigation])
   const hasPreviewContent = Boolean(s.inspector || s.evidence);
   const previewOpen = previewOverride?.sessionId===s.sessionId &&
     previewOverride.inspector===s.inspector && previewOverride.evidence===s.evidence
     ? previewOverride.visible : hasPreviewContent;
   const openSourcePreview=useCallback(()=>setPreviewOverride(undefined),[]);
   const docked = s.chatOpen && previewOpen;
+  // A locate command must reveal GeoView even if the source drawer just
+  // returned its inspector to the dock. Preserve the preview for reopening.
+  const lastReveal=useRef(s.mapRevealId);
+  useLayoutEffect(()=>{
+    if(lastReveal.current===s.mapRevealId)return;
+    lastReveal.current=s.mapRevealId;
+    if(!s.mapRevealId || s.view!=="earth" || shell.value.paired)return;
+    if(hasPreviewContent)setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:false});
+    if(shell.value.active)shell.value.show("");
+    if(shell.value.hourly)shell.value.setHourly(null);
+    if(shell.value.layout==="chat")shell.value.layoutTo("both");
+  },[s.mapRevealId,s.view,s.sessionId,s.inspector,s.evidence,hasPreviewContent,shell.value]);
+  usePresentation(shell.value,docked);
   const chatLayout = useChatLayout(s.chatOpen,chatMaximized,docked,s.view==="earth");
   const stacked = s.chatOpen && chatLayout.overlay && (s.view==="earth" || chatMaximized);
-  useEffect(()=>{if(!stacked)setCompactNavigation(false);},[stacked]);
+  useEffect(()=>{setCompactNavigation(false);},[stacked]);
   const showWorkspace=()=>{
-    setMaximizeChat(false);
+    shell.value.show("");shell.value.setHourly(null);
     setCompactNavigation(false);
   };
   const {x,y,height}=chatLayout.frame;
@@ -116,12 +134,18 @@ function Workspace() {
       </section>}
     </main>
   );
-  return (<SourcePreviewProvider frame={s.chatOpen?chatLayout.frame:null} hasPreview={docked&&hasPreviewContent}
+  return (<Surface.Provider value={{...shell.value,show:id=>{
+      if(id&&docked)setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:false});
+      shell.value.show(id);
+    }}}>
+    <Start publication={s.paperFeed?.revision} visible={shell.atHome&&!settings} enter={shell.enter} resume={shell.started} busy={shell.busy} error={s.error}/>
+    <SourcePreviewProvider frame={s.chatOpen?{x:0,y:64,width:innerWidth*shell.ratio/100,height:innerHeight-64}:null} hasPreview={docked&&hasPreviewContent}
     onOpenPreview={openSourcePreview}>
-    {settings && <SettingsPage onBack={closeSettings} resetLayout={chatLayout.reset}/>}
-    <div inert={settings} aria-hidden={settings || undefined}
+    {settings && <SettingsPage onBack={closeSettings} resetLayout={()=>{chatLayout.reset();shell.resize(42);shell.value.layoutTo("both")}}/>}
+    <div {...shell.targets} inert={settings||shell.atHome} aria-hidden={settings||shell.atHome||undefined}
+      data-paired={shell.value.paired && docked} data-landing={shell.atHome} data-layout={shell.value.layout} data-view={s.view} data-overlay={!!shell.value.active}
       className={[
-        "app",
+        "app oe-shell",
         !s.chatOpen && "chat-collapsed",
         chatMaximized && "chat-maximized",
         chatLayout.resizing && "chat-resizing",
@@ -132,24 +156,23 @@ function Workspace() {
       ]
         .filter(Boolean)
         .join(" ")}
-      style={workspaceStyle}
+      style={{...workspaceStyle,"--split":shell.ratio+"%"} as CSSProperties}
     >
       <header className="app-header">
         <button
           className="wordmark"
-          onClick={()=>{showWorkspace();openEarth();}}
+          onClick={shell.home}
           aria-label="OneEarth 首页"
         >
           <img
-            src="/brand/OneEarth-lockup-light-transparent@1x.png"
+            src="/atlas/OneEarth.png"
             alt="OneEarth"
             width="853"
             height="244"
           />
         </button>
-        <span className="workspace-name">{productGoal}</span>
         <div className="header-actions">
-          {stacked && <button className="workbench-menu-toggle" type="button" aria-label="工作台菜单"
+          {<button className="workbench-menu-toggle" type="button" aria-label="工作台菜单"
             aria-expanded={compactNavigation} aria-controls="workspace-navigation"
             onKeyDown={event=>{if(event.key==="Escape")setCompactNavigation(false);}}
             onClick={()=>setCompactNavigation(!compactNavigation)}><Menu size={18}/></button>}
@@ -160,16 +183,12 @@ function Workspace() {
             <ArrowLeft size={14} aria-hidden="true" />
             返回主页
           </a>}
-          <button className="build-info" onClick={() => setAbout(!about)}>
-            <span />
-            关于 OneEarth
-            <Info size={13} />
-          </button>
+
         </div>
       </header>
       <nav id="workspace-navigation" className="app-nav" aria-label="主导航" data-compact-open={compactNavigation}
         onKeyDown={event=>{
-          if(!stacked || event.key!=="Escape" || event.defaultPrevented)return;
+          if(event.key!=="Escape" || event.defaultPrevented)return;
           event.preventDefault();
           setCompactNavigation(false);
           document.querySelector<HTMLElement>(".workbench-menu-toggle")?.focus();
@@ -186,7 +205,7 @@ function Workspace() {
               if(id==="discover")openMappedCatalog();
               else if(id==="earth")openEarth();
               else patch({view:id,evidence:null});
-              if (id!=="earth" && chatLayout.overlay) patch({chatOpen:false});
+              shell.value.layoutTo(id==="earth"?"both":"canvas");
             }}
           >
             <Icon size={21} strokeWidth={1.6} />
@@ -194,23 +213,27 @@ function Workspace() {
           </button>
         ))}
         <div className="nav-bottom">
-          <button className="model-settings-trigger" title="设置" aria-label="设置" onClick={()=>{setCompactNavigation(false);openSettings();}}><Settings size={19}/>{stacked && <span>设置</span>}</button>
+          <button onClick={()=>{setCompactNavigation(false);setAbout(!about)}}><Info size={19}/><span>关于 OneEarth</span></button>
+          <button className="model-settings-trigger" title="设置" aria-label="设置" onClick={()=>{setCompactNavigation(false);openSettings();}}><Settings size={19}/><span>设置</span></button>
         </div>
       </nav>
-      <main className="main-workspace">
+      <Split value={shell.ratio} resize={shell.resize}/>
+      <div id="oe-composer" ref={shell.setComposer} />
+      <div id="oe-stage" ref={shell.setStage} hidden={!shell.value.active || docked}/>
+      <main className="main-workspace" inert={s.chatOpen && !shell.value.paired && (docked || !!shell.value.active || chatMaximized)}>
         <div className="main-surface">
           <Suspense
             fallback={<div className="loading-surface">正在载入空间数据…</div>}
           >
-            {s.view === "discover" ? (
+            {shell.value.hourly&&s.view==="earth"?<HourlyMap/>:s.view === "discover" ? (
               <DiscoverView />
             ) : s.view === "cases" ? (
               <CasesView />
             ) : (
               <GlobeView haina={legacyHaina} onLayerHaina={setLayerHaina}
-                compactCanvas={!chatMaximized && (docked||stacked)}
+                compactCanvas={stacked || (shell.value.layout==="both" && innerWidth<1150)}
                 compactWindControls={chatLayout.overlay || docked}
-                rightInset={chatMaximized || stacked ? 0 : docked ? innerWidth-previewLeft+14 : chatLayout.mapInset} toolsHost={mapToolsHost} />
+                rightInset={0} toolsHost={mapToolsHost} />
             )}
           </Suspense>
         </div>
@@ -229,16 +252,10 @@ function Workspace() {
           <p>从回答或「来源与依据」打开资料。</p>
         </section>}
       </div></SourcePreviewOutlet>}
-      <ChatPanel layout={chatLayout} stacked={stacked} previewOpen={docked}
+      <ChatPanel historyRequest={shell.historyRequest} layout={chatLayout} stacked={stacked} previewOpen={docked}
         onTogglePreview={()=>setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:!previewOpen})}
-        maximized={chatMaximized} onToggleMaximized={()=>setMaximizeChat(value=>!value)}/>
+        maximized={chatMaximized} onToggleMaximized={()=>shell.value.layoutTo(chatMaximized?"both":"chat")}/>
       {!s.chatOpen && previewOpen && <EvidenceReader />}
-      {!chatMaximized && <ChatBoundary
-        open={s.chatOpen}
-        showToggle={s.view!=="earth"}
-        onToggle={() => patch({ chatOpen: !s.chatOpen })}
-        layout={chatLayout}
-      />}
       {s.error && (
         <div className="error-notice" role="alert">
           <Info size={16} />
@@ -256,7 +273,7 @@ function Workspace() {
           <header className="about-heading">
             <img
               className="about-brand"
-              src="/brand/OneEarth-lockup-light-transparent@1x.png"
+              src="/atlas/OneEarth.png"
               alt="OneEarth"
             />
           </header>
@@ -270,7 +287,7 @@ function Workspace() {
         </div>
       )}
     </div>
-  </SourcePreviewProvider>);
+  </SourcePreviewProvider></Surface.Provider>);
 }
 export default function App() {
   return (

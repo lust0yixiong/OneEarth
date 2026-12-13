@@ -70,6 +70,19 @@ export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOn
     saveDraft(key,draft);
   }
 
+  async function deliver(response:ClarificationAnswer){
+      if (!clarificationAnswerText(prompt,response) || submittingRef.current) return;
+      submittingRef.current=true;
+      setSubmitting(true);
+      try {
+        if(await submit(response))saveDraft(key);
+        else setError("此问题暂时无法回复，请回到原消息查看状态。");
+      }finally{
+        submittingRef.current=false;
+        setSubmitting(false);
+      }
+  }
+
   return <section id={id} className="oe-clarification-card" aria-labelledby={questionId}
     onKeyDown={event=>{
       if(event.key==="Escape" && !event.nativeEvent.isComposing){
@@ -80,16 +93,7 @@ export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOn
     }}>
     <form onSubmit={async event=>{
       event.preventDefault();
-      if (!ready || submittingRef.current) return;
-      submittingRef.current=true;
-      setSubmitting(true);
-      try {
-        if(await submit(answer))saveDraft(key);
-        else setError("此问题暂时无法回复，请回到原消息查看状态。");
-      }finally{
-        submittingRef.current=false;
-        setSubmitting(false);
-      }
+      await deliver(answer);
     }}>
       <div className="oe-clarification-body">
         <header>
@@ -105,7 +109,13 @@ export function ClarificationCard({id,sessionId,parentTaskId,prompt,seed,focusOn
             return <button type="button" key={option.id} aria-pressed={selected}
               ref={index===0 ? element=>{firstInput.current=element;} : undefined}
               className="oe-clarification-option"
-              onClick={()=>change({optionId:selected?undefined:option.id,text:confirming && !selected?"":draft.text})}>
+              disabled={submitting}
+              onClick={()=>{
+                if(submittingRef.current)return;
+                const choice={optionId:option.id,...(!confirming&&text?{text}:{})};
+                change(choice);
+                void deliver({parentTaskId,...choice});
+              }}>
               <span className="oe-clarification-choice-mark" aria-hidden="true">{selected?<Check size={14}/>:index+1}</span>
               <span>{option.label}</span>
             </button>;

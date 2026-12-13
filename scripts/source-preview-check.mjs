@@ -3,21 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {isNativeChatSubmission,nativeChatSubmission} from './read-native-chat.mjs';
 import {nativeChatFixture} from './native-chat-fixture.mjs';
-// Two actual PDF pages with an unused large stream; range loading must avoid the whole file.
-function fixturePdf(){
- const objects=[
-  '<< /Type /Catalog /Pages 2 0 R >>',
-  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
-  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',
-  ...['First page measured height.','Second page uncertainty is 2 metres.'].map(text=>{const s=`BT /F1 14 Tf 50 720 Td (${text}) Tj ET`;return `<< /Length ${Buffer.byteLength(s)} >>\nstream\n${s}\nendstream`;}),
-  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  '<< /Length 700000 >>\nstream\n'+' '.repeat(700000)+'\nendstream',
- ];
- let body='%PDF-1.7\n',offsets=[0];for(const [i,obj] of objects.entries()){offsets.push(Buffer.byteLength(body));body+=`${i+1} 0 obj\n${obj}\nendobj\n`;}
- const xref=Buffer.byteLength(body);body+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
- return Buffer.from(body);
-}
+import {fixturePdf} from './research-pdf-fixture.mjs';
 const base=process.env.ONEEARTH_URL||'http://127.0.0.1:5274',publicUrl='https://example.org/oneearth-preview-fixture',
   webUrl='https://example.org/oneearth-web-fixture',fileUrl='/api/source-preview/files/'+'a'.repeat(64)+'.pdf',pdf=fixturePdf();
 if(new URL(base).port==='5174')throw Error('必须使用隔离实例。');
@@ -33,11 +19,13 @@ try{
  await p.route('**/api/source-preview/check',route=>route.fulfill({json:{url:route.request().postDataJSON().url,disposition:'preview'}}));
  await p.route('**/api/ag-ui',route=>nativeChatFixture(route,{response:reply}));
  let failing=false;
+ const replacement=fileUrl.replace("a".repeat(64),"b".repeat(64));
+ let activeFile=fileUrl;
  await p.route(webUrl,r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><meta charset=utf-8><article>数据目录按观测时间组织，样例有独立的版本标识。</article>'}));
  await p.route('**/api/source-preview',r=>r.fulfill(r.request().postDataJSON().url===webUrl ? {json:{kind:'html',title:webTitle,label:'网页正文',
-    paragraphs:['数据目录按观测时间组织，样例有独立的版本标识。'],links:[],pdfLinks:[],url:webUrl,originalUrl:webUrl,canEmbed:true,fetchedAt:new Date().toISOString(),truncated:false}} : failing?{status:502,json:{error:'来源站点返回 HTTP 403。'}}:{json:{kind:'pdf',range:true,fileUrl,originalUrl:publicUrl,url:publicUrl,title:'Fixture PDF',fetchedAt:new Date().toISOString(),bytes:pdf.length}}));
- await p.route('**'+fileUrl,async r=>{const m=r.request().headers().range?.match(/bytes=(\d+)-(\d+)/);assert.ok(m);const start=Number(m[1]),end=Number(m[2]);ranges.push([start,end]);await r.fulfill({status:206,headers:{'Content-Type':'application/pdf','Content-Range':`bytes ${start}-${end}/${pdf.length}`,'Accept-Ranges':'bytes'},body:pdf.subarray(start,end+1)});});
- await p.goto(base);await p.getByLabel('向 OneEarth 提问',{exact:true}).fill('预览回归测试');await p.getByLabel('发送消息',{exact:true}).click();await p.locator('.oe-answer-footer').waitFor();
+    paragraphs:['数据目录按观测时间组织，样例有独立的版本标识。'],links:[],pdfLinks:[],url:webUrl,originalUrl:webUrl,canEmbed:true,fetchedAt:new Date().toISOString(),truncated:false}} : failing?{status:502,json:{error:'来源站点返回 HTTP 403。'}}:{json:{kind:'pdf',range:true,fileUrl:activeFile,originalUrl:publicUrl,url:publicUrl,title:'Fixture PDF',fetchedAt:new Date().toISOString(),bytes:pdf.length}}));
+ for(const file of [fileUrl,replacement]) await p.route('**'+file,async r=>{const m=r.request().headers().range?.match(/bytes=(\d+)-(\d+)/);assert.ok(m);const start=Number(m[1]),end=Number(m[2]);ranges.push([start,end]);await r.fulfill({status:206,headers:{'Content-Type':'application/pdf','Content-Range':`bytes ${start}-${end}/${pdf.length}`,'Accept-Ranges':'bytes'},body:pdf.subarray(start,end+1)});});
+ await p.goto(base);await p.locator('#ask textarea').fill('预览回归测试');await p.locator('#ask textarea').press('Enter');await p.locator('.oe-answer-footer').waitFor();
  if(output)await p.screenshot({path:output+'/answer.png'});
  await p.locator('.answer-citation[href="'+webUrl+'"]').first().click();
  await p.frameLocator('.web-source-preview iframe').getByText('数据目录按观测时间组织，样例有独立的版本标识。',{exact:true}).waitFor();
@@ -52,5 +40,75 @@ try{
  const sent=p.waitForRequest(isNativeChatSubmission);await p.getByLabel('向 OneEarth 提问',{exact:true}).fill('说明这个引用页中的不确定度。');await p.getByLabel('发送消息',{exact:true}).click();const input=nativeChatSubmission(await sent);const quote=input.forwardedProps.oneearth.submission.context.citation;assert.match(quote.body,/Second page uncertainty is 2 metres/);assert.equal(quote.url,publicUrl+'#page=2');assert.equal(quote.locator.page,2);await p.locator('.oe-answer-footer').nth(1).waitFor();
  const requested=ranges.reduce((sum,[a,z])=>sum+z-a+1,0);assert.ok(ranges.length>=2);assert.ok(requested<pdf.length,`${requested} must be less than ${pdf.length}`);
  failing=true;await p.locator('.answer-citation[href="'+publicUrl+'"]').last().click();await reader.getByText('来源站点返回 HTTP 403。',{exact:true}).waitFor();assert.equal(await reader.getByRole('link',{name:'在新标签页打开原始来源'}).getAttribute('href'),publicUrl);assert.ok(await reader.getByRole('button',{name:'重试读取',exact:true}).isEnabled());
+ await p.keyboard.press("Escape");
+ await p.setViewportSize({width:1440,height:900});
+ failing=false;
+ const card=p.locator('.result-frame:not(.in-stage)').filter({hasText:"关联资料"}).first();
+ await card.getByRole("button",{name:"展开",exact:true}).click();
+ await p.locator(".oe-item").filter({hasText:title}).first().click();
+ const inline=p.locator(".result-frame:not(.in-stage):has(.oe-evidence)");
+ const stage=p.locator(".result-frame.in-stage");
+ const act=(loc,name)=>loc.getByRole("button",{name,exact:true}).click();
+ await act(inline,"预览网页");
+ await inline.locator('canvas[data-page="1"]').waitFor();
+ await act(inline,"下一页");
+ await act(inline,"放大文档");
+ async function checkPage(loc){
+   await loc.locator('canvas[data-page="2"]').waitFor();
+   await loc.getByText("125%",{exact:true}).waitFor();
+   await loc.getByText('引用第 2 页文字',{exact:true}).waitFor();
+   assert.match(await loc.locator(".pdf-text").textContent(),/Second page uncertainty/);
+ }
+ await checkPage(inline);
+ const setScroll=async loc=>loc.locator(".source-pdf-page").evaluate(el=>{
+   el.scrollTo(el.scrollWidth * 0.1,el.scrollHeight * 0.2);
+   return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(el.scrollTop/el.scrollHeight))));
+ });
+ const y=await setScroll(inline);
+ assert.ok(y>0,"test page must scroll");
+ await act(inline,"在画布中打开");
+ await checkPage(stage);
+ const restored=await stage.locator(".source-pdf-page").evaluate(el=>el.scrollTop/el.scrollHeight);
+ assert.ok(Math.abs(restored-y)<0.02,"reading position should follow canvas");
+ await stage.locator(".source-pdf-page").evaluate(el=>el.scrollTo(0,0));
+ if(output)await p.screenshot({path:output+"/reader-1440.png"});
+ await act(stage,"返回对话");
+ await checkPage(inline);
+ await act(inline,"引用第 2 页文字");
+ await p.locator(".citation-attachment").filter({hasText:"PDF 第 2 页文字摘录"}).waitFor();
+ const next=p.waitForRequest(isNativeChatSubmission);
+ await p.locator("#chat-question-input").fill("再核对第二页");
+ await p.getByLabel("发送消息",{exact:true}).click();
+ const submitted=nativeChatSubmission(await next).forwardedProps.oneearth.submission.context;
+ const attached=submitted.citation;
+ const presentation=submitted.browserTurnFrame.presentation;
+ assert.ok(presentation.views.some(v=>v.kind==="DocumentView" && v.page===2 && v.reference===1 && v.placement==="inline"));
+ assert.doesNotMatch(JSON.stringify(presentation),/Second page|example.org|preview fixture|再核对第二页/);
+ assert.equal(attached.locator.page,2);
+ assert.equal(attached.url,publicUrl+"#page=2");
+ assert.match(attached.body,/Second page uncertainty/);
+ await p.locator('.oe-answer-footer').nth(2).waitFor();
+ activeFile=replacement;
+ await act(inline,"在画布中打开");
+ await stage.locator('canvas[data-page="1"]').waitFor();
+ await stage.getByText("100%",{exact:true}).waitFor();
+ await stage.getByText("引用第 1 页文字",{exact:true}).waitFor();
+ assert.doesNotMatch(await stage.locator(".pdf-text").textContent(),/Second page/);
+ await p.setViewportSize({width:390,height:844});
+ await stage.locator('canvas[data-page="1"]').waitFor();
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(output)await p.screenshot({path:output+"/reader-390.png"});
+ await p.setViewportSize({width:1440,height:900});
+ await act(stage,"返回对话");
+ await act(inline,"返回");
+ await act(inline,"返回");
+ await p.locator(".oe-item").filter({hasText:webTitle}).first().click();
+ await act(inline,"预览网页");
+ await inline.locator("article").getByText("数据目录按观测时间组织，样例有独立的版本标识。").waitFor();
+ await act(inline,"在画布中打开");
+ await stage.frameLocator("iframe").getByText("数据目录按观测时间组织，样例有独立的版本标识。").waitFor();
+ await act(stage,"返回对话");
+ await inline.locator("article").waitFor();
+ console.log("PASS resource list → inline PDF → canvas → inline, page 2 at 125%, cited in request. Web excerpt → embedded original → excerpt.");
  assert.deepEqual(errors,[]);console.log('PASS actual two-page PDF rendering, page navigation, range bytes '+requested+'/'+pdf.length+', zoom/mobile, original-URL page quote sent into a follow-up and explicit inaccessible-source fallback.');
 }finally{await b.close();}

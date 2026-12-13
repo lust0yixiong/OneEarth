@@ -1,3 +1,12 @@
+import {viewCommand} from "../shell/view-command";
+import {lazy as defer,Suspense as Pending} from "react";
+import {validHourlySelection,methodLabel,requestedRank,place,coordinates} from "../domain/hourly-selection";
+const EvidenceView=defer(()=>import("../shell/EvidenceView").then(m=>({default:m.EvidenceView})));
+const HourlyChart=defer(()=>import("../shell/Hourly").then(m=>({default:m.HourlyChart})));
+import {StudyCard} from "../shell/StudyCard";
+import {changeMethod} from "../domain/hourly-selection";
+import {useSurface} from "../shell/Surface";
+import {createPortal as intoShell} from "react-dom";
 import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
 import {nativeAgUiStepLabels} from "../domain/native-agui-progress";
@@ -51,7 +60,7 @@ import {
   ListTree,
   GripHorizontal,
   History,
-  SlidersHorizontal,
+  MessageSquare,
 } from "lucide-react";
 import { useWorkspace } from "../domain/store";
 import { caseById } from "../domain/catalog";
@@ -77,7 +86,7 @@ function chatScrollPosition(viewport:HTMLDivElement) {
 function chatReadingPosition(viewport:HTMLDivElement, conversation:HTMLDivElement|null) {
   const latest=conversation?.lastElementChild;
   if (!latest) return 0;
-  const target=latest.querySelector("[data-answer-start]") ?? latest.querySelector("[data-chat-progress-status]");
+  const target=latest.querySelector(".oe-run") ?? latest.querySelector("[data-answer-start]") ?? latest.querySelector("[data-chat-progress-status]");
   const bottom=Math.max(0,viewport.scrollHeight-viewport.clientHeight);
   if(!target)return bottom;
   const top=target.getBoundingClientRect().top-viewport.getBoundingClientRect().top+
@@ -105,12 +114,12 @@ const catalogueReceiptLabels:Record<CataloguePresentationState,string>={
 
 function AnswerAuthor({message}:{message?:Message}) {
   const intent=message?.researchIntent ?? message?.candidates?.researchRecord?.intent;
-  const region=intent?.region?.trim() || message?.researchRegion?.label || "未指定地区";
-  const time=(intent?.time?.trim() || "未指定时间")
+  const region=intent?.region?.trim() || message?.researchRegion?.label || "";
+  const time=(intent?.time?.trim() || "")
     .replace(/^(\d{4})\s*年?\s*[—–\-~～至到]\s*(\d{4})\s*年?$/, "$1年-$2年");
   return <><img className="chat-author-mark" src="/brand/OneEarth-wordmark-black-red.svg" alt="OneEarth" />
-    {message && !hasObservation(message) &&
-      <span className="chat-answer-scope" aria-label="本轮研究范围" title={region+" / "+time}><span aria-hidden="true">·</span><span aria-label="空间位置">{region}</span><span aria-hidden="true">/</span><span aria-label="时间范围">{time}</span></span>}
+    {message && (region||time) && !hasObservation(message) &&
+      <span className="chat-answer-scope" aria-label="本轮研究范围" title={[region,time].filter(Boolean).join(" / ")}>{region&&<span aria-label="空间位置">{region}</span>}{region&&time&&<span aria-hidden="true">/</span>}{time&&<span aria-label="时间范围">{time}</span>}</span>}
   </>;
 }
 
@@ -222,7 +231,7 @@ function ChatTaskStatus({lifecycle,remoteOnly=false,delivery}:{lifecycle?:TaskLi
   const stops=lifecycle?.remoteStops??[];
   const remote=describeRemoteStops(stops);
   const label=remoteOnly ? undefined : delivery ? answerDeliveryLabel(delivery)
-    : phase && (phase.phase==="complete" || phase.phase==="failed") ? runtimePhaseLabel(phase) : undefined;
+    : phase && phase.phase==="failed" ? runtimePhaseLabel(phase) : undefined;
   if(!remote && !label)return null;
   return <div className="answer-reply-context" role="status" data-answer-delivery={delivery?.status}>
     {label && <span>{label}</span>}
@@ -231,13 +240,14 @@ function ChatTaskStatus({lifecycle,remoteOnly=false,delivery}:{lifecycle?:TaskLi
   </div>;
 }
 
-export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,onToggleMaximized}:{
-  layout:ChatLayout;stacked:boolean;previewOpen:boolean;onTogglePreview:()=>void;
+export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePreview,maximized,onToggleMaximized}:{
+  historyRequest:number;layout:ChatLayout;stacked:boolean;previewOpen:boolean;onTogglePreview:()=>void;
   maximized:boolean;onToggleMaximized:()=>void;
 }) {
   const home=useChatHome();
+  const shell=useSurface();
   const {
-    state: s,
+    state: s,branch,selectVersion,
     historyIds,
     patch,
     send,
@@ -272,11 +282,11 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
     else next.delete(runId);
     return next;
   }),[]);
-  const chatMessages=useMemo(()=>displayedChatMessages(s.messages,recoverableClarifications),[s.messages,recoverableClarifications]);
+  const chatMessages=useMemo(()=>displayedChatMessages(branch.messages,recoverableClarifications),[branch.messages,recoverableClarifications]);
   const latest=chatMessages.at(-1);
   const latestAnswer=latest?.role==="assistant"&&!latest.failed?latest:chatMessages.slice().reverse().find(message=>message.role==="assistant"&&!message.failed);
   const conversationIntent=latestAnswer?.researchIntent ?? latestAnswer?.candidates?.researchRecord?.intent;
-  const conversationRegion=s.researchRange?scopeLabel(s.researchRange.scope):
+  const conversationRegion=s.researchRange?undefined:
     conversationIntent?.region?.trim() || latestAnswer?.researchRegion?.label;
   const period=s.filters.period;
   const conversationPeriod=conversationIntent?.time?.trim() || (period?.length?period.join("—"):undefined);
@@ -287,23 +297,37 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
   const [composerSources,setComposerSources]=useState<Message|null>(null);
   const [sourcesOpenKey,setSourcesOpenKey]=useState(0);
   useEffect(()=>setComposerSources(null),[s.sessionId]);
-  const questions=useMemo(()=>{
-    let last:Message|undefined;
-    const byId=new Map(s.messages.filter(m=>m.role==="user").map(m=>[m.id,m]));
-    const preceding:Message[]=[],byAnswer=new Map<string,Message>();
-    for(const m of s.messages) {
-      if(m.role==="user"){last=m;preceding.push(m);}
-      else {
-        // Exact reply IDs take precedence. Legacy late replies carry the
-        // original question in context; never jump to a newer, unrelated one.
-        const question=m.replyTo?byId.get(m.replyTo):m.context?.startsWith("原问题 · ")
-          ?preceding.slice().reverse().find(q=>m.context!.startsWith("原问题 · "+q.text+" · ")):last;
-        if(question)byAnswer.set(m.id,question);
-      }
-    }
-    return byAnswer;
-  },[s.messages]);
+  const questions=branch.index.owners;
   const [text, setText] = useState("");
+  const [editing,edit]=useState<string>();
+  function switchQuestion(id:string){
+    if(s.activeChats.length)return;
+    selectVersion(id);
+    edit(undefined);
+    setSelectedDiscovery(undefined);setSelectedRun(undefined);setComposerSources(null);
+    closeClarification();
+    shell.show("");shell.citeRows(null);
+    const target=branch.index.users.get(branch.index.end(id)!);
+    if(target&&validHourlySelection(target.browserTurnFrame?.hourly))restoreSlice(target);
+    else {shell.setHourly(null);patch({inspector:null,evidence:null});}
+    requestAnimationFrame(()=>locateQuestion(id));
+  }
+  function versionNavigation(message:Message){
+    const family=branch.index.families.get(branch.index.roots.get(message.id)??message.id);
+    if(!family||family.length<2)return null;
+    const index=family.findIndex(item=>item.id===message.id);
+    return <span className="oe-versions">
+      <button title="上一版问题" disabled={!index||!!s.activeChats.length||!!editing} onClick={()=>switchQuestion(family[index-1].id)}>‹</button>
+      {index+1} / {family.length}
+      <button title="下一版问题" disabled={index===family.length-1||!!s.activeChats.length||!!editing} onClick={()=>switchQuestion(family[index+1].id)}>›</button>
+    </span>
+  }
+  function restoreSlice(question:Message){
+    const slice=question.browserTurnFrame?.hourly;
+    if(!validHourlySelection(slice))return;
+    shell.show("");shell.citeRows(null);shell.setHourly(slice);shell.layoutTo("both");
+    patch({view:"earth",inspector:null,evidence:null});
+  }
   const [selectedDiscovery,setSelectedDiscovery]=useState<{sessionId:string;reference:WorkspaceDiscoveryReference;query:string}>();
   const discoveryReference=selectedDiscovery?.sessionId===s.sessionId ? selectedDiscovery : undefined;
   const [selectedRun,setSelectedRun]=useState<{sessionId:string;reference:WorkspaceDiscoveryRunReference;query:string}>();
@@ -390,9 +414,25 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
     }).catch(() => { if (active) setHistoryStatus("浏览器暂时无法读取历史会话。"); });
     return () => { active = false; };
   }, [historyOpen, sessionSummaries]);
+  const drafts=useRef(new Map<string,string>());
+  useEffect(()=>{
+    if(historyRequest)setHistoryOpen(true)
+  },[historyRequest]);
+  useEffect(()=>{
+    shell.listen(value=>{setText(prev=>prev.trim()&&prev!==value?prev+"\n"+value:value);requestAnimationFrame(()=>input.current?.focus())});
+  },[shell]);
+  useEffect(()=>{
+    edit(undefined);
+    setText(drafts.current.get(s.sessionId)||"");
+    const last=branch.tip&&branch.index.users.get(branch.tip);
+    if(last && historyIds.has(last.id) && validHourlySelection(last.browserTurnFrame?.hourly) &&
+      !s.inspector && !s.evidence && !s.researchRange && !s.caseId && !s.selection)
+      shell.setHourly(last.browserTurnFrame.hourly);
+  },[s.sessionId]);
+  useEffect(()=>()=>{drafts.current.set(s.sessionId,text)},[s.sessionId,text]);
   async function chooseSession(id?: string) {
     if (!await switchSession(id)) return;
-    setText("");
+    shell.citeRows(null);shell.setHourly(null);shell.closeStudy();shell.show("");shell.layoutTo("both");
     setSelectedDiscovery(undefined);
     setHistoryOpen(false);
     input.current?.focus({preventScroll:true});
@@ -424,6 +464,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
   const renderedMessages=useMemo(()=>chatMessages.map((m) => {
     const initiallyOpenProcess=!m.researchProgress && m.runTrace?.providerReasoning?.length ? liveProcessOpen.current.get(m.id) : undefined;
     const parent=m.replyTo && questions.get(m.id);
+    const selectionAtSubmission=questions.get(m.id)?.browserTurnFrame?.hourly;
     const resumedBy=m.nativeInterrupt?.resumedBy;
     const replyTerminal=resumedBy ? claimedReplyTerminals.get(resumedBy) : undefined;
     const nativeCheck=m.nativeInterrupt?.kind==="question-check" ? m.nativeInterrupt : undefined;
@@ -483,10 +524,18 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
                   )}
                 </div>
               )}
-              {m.role==="user" && <><p>{m.text}</p><QuestionScope items={m.attachedScope || []}/>
+              {m.role==="user" && validHourlySelection(m.browserTurnFrame?.hourly)&&
+                <button className="hourly-restore" title="恢复此轮的范围和方法" onClick={()=>restoreSlice(m)}>{place(m.browserTurnFrame.hourly.cell)} · {methodLabel(m.browserTurnFrame.hourly)} ↗</button>}
+              {m.role==="user" && <>{m.browserTurnFrame?.answerSelection&&<small>引用回答 · 表 {m.browserTurnFrame.answerSelection.table+1} · 第 {m.browserTurnFrame.answerSelection.rows.map(i=>i+1).join("、")} 行</small>}<p>{m.text}</p><QuestionScope items={m.attachedScope || []}/>
                 <footer className="question-meta" aria-label="提问时间与复制">
                   <time dateTime={new Date(m.time).toISOString()} title={new Date(m.time).toLocaleString("zh-CN")}>{new Date(m.time).toLocaleTimeString("zh-CN",{hour:"numeric",minute:"2-digit",hour12:false})}</time>
                   <CopyButton text={m.text} label="复制问题"/>
+                  {versionNavigation(m)}
+                  <button type="button" disabled={!!s.activeChats.length} title="编辑后在当前会话提问，保留原记录" onClick={()=>{
+                    if(input.current?.value.trim()){input.current.focus();patch({error:"请先处理正在编辑的草稿。"});return}
+                    shell.citeRows(m.browserTurnFrame?.answerSelection??null);
+                    shell.setHourly(null);restoreSlice(m);edit(m.id);shell.draft(m.text)
+                  }}>编辑后提问</button>
                 </footer>
               </>}
               {m.id === s.unansweredQuestionId && m === s.messages.at(-1) && !s.activeChats.some(chat=>chat.userMessageId===m.id) && (
@@ -621,13 +670,37 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
               ))}
               {m.research && <ResearchRows message={m}/>}
               </AnswerBody>}
+              {m.role==="assistant" && !m.failed && !m.nativeInterrupt && !m.questionCheck && !m.clarification &&
+                validHourlySelection(selectionAtSubmission) && <Pending fallback={null}>
+                  <EvidenceView selection={selectionAtSubmission} origin={m.id} restore={()=>restoreSlice(questions.get(m.id)!)}/>
+                </Pending>}
+              {m.role==="assistant"&&!m.failed&&!m.nativeInterrupt&&!m.questionCheck&&!m.clarification&&<div className="oe-turn-actions">
+                <CopyButton text={m.text} label="复制回答正文"/>
+                {questions.has(m.id)&&<button disabled={!!s.activeChats.length||!!editing}
+                  title={selectionAtSubmission?"用原始 ERA5 切片、点位和方法重新计算并回答":"保留原回答并重新提问"}
+                  onClick={()=>{
+                    const question=questions.get(m.id)!;
+                    if(m.workspaceReceipt||m.caseObservation||m.layerObservation||m.workspaceDiscoveries?.length){
+                      patch({error:"这轮涉及工作台操作或实时资料，请编辑问题，核对当前对象后提交。"});return;
+                    }
+                    const frame=question.browserTurnFrame;
+                    void send(question.text,()=>{
+                      shell.show("");shell.setHourly(null);
+                      if(frame?.hourly)restoreSlice(question);
+                    },undefined,undefined,frame?.answerSelection,frame?.hourly,question.id,true)
+                  }}>重新回答</button>}
+                <button title="研究记录和导出" onClick={e=>{
+                  const d=e.currentTarget.closest(".message")?.querySelector("details.answer-record");
+                  if(d instanceof HTMLDetailsElement){d.open=!d.open;d.scrollIntoView({block:"nearest"})}
+                }}>更多</button>
+              </div>}
               {m.failed && (retryAttempt ? (
                 <button disabled={s.activeChats.some(chat=>chat.userMessageId===retryAttempt.userMessageId)}
                   onClick={() => void retry(retryAttempt,m.id)}>{clarificationFailure?"重新连接":"重试"}</button>
               ) : <small>{clarificationFailure?"可发送一条新问题继续。":"旧记录没有保存完整请求，可重新提问。"}</small>)}
             </article>
-          );}),[chatMessages,s.messages,recoverableClarifications,claimedReplyTerminals,verifiedInterrupts,s.sessionId,s.unansweredQuestionId,s.activeChats,s.camera,s.gridSystem,historyIds,questions,patch,confirmQuestion,attachScope,retry,inspectAsset,answerReady,regionsByQuestion,flyToResearchRegion,locateQuestion,replyTargets,openClarification,activeClarification,closeClarification]);
-  if (!s.chatOpen) return null;
+          );}),[branch,editing,selectVersion,send,chatMessages,s.messages,recoverableClarifications,claimedReplyTerminals,verifiedInterrupts,s.sessionId,s.unansweredQuestionId,s.activeChats,s.camera,s.gridSystem,shell.layout,historyIds,questions,patch,confirmQuestion,attachScope,retry,inspectAsset,answerReady,regionsByQuestion,flyToResearchRegion,locateQuestion,replyTargets,openClarification,activeClarification,closeClarification]);
+  if (!s.chatOpen && !shell.composer) return null;
   const topLevel:ReactElement[]=[];
   // A live reply and its archived result share a key and a position below their original question.
   const replies=new Map<string,ReactElement[]>(chatMessages.filter(m=>m.role==="user").map(m=>[m.id,[]]));
@@ -639,7 +712,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
   }
   const settledIds=new Set(s.messages.filter(message=>!message.failed).map(message=>message.id));
   for(const chat of s.activeChats){
-    if(settledIds.has(chat.id))continue;
+    if(settledIds.has(chat.id)||branch.index.users.has(chat.userMessageId)&&!replies.has(chat.userMessageId))continue;
     const question=s.messages.find(message=>message.id===chat.userMessageId);
     const phase=chat.taskLifecycle?.runtimePhase;
     const cancelling=chat.cancelling || phase?.phase==="cancel-pending";
@@ -687,7 +760,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
       id="oneearth-chat-panel"
       className="chat-panel"
       aria-label="数据探索对话"
-      style={stacked?undefined:layout.panelStyle}
+
       onKeyDown={event=>{
         if(event.key!=="Escape" || event.defaultPrevented || isImeKey(event.nativeEvent) ||
           (event.target instanceof Element && event.target.closest("dialog:modal")))return;
@@ -702,24 +775,13 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
         onToggleMaximized();
       }}
     >
-      {!maximized&&!stacked&&<><button
-        className="chat-move-handle"
-        aria-label="移动 Chat 窗口"
-        title="拖动移动 Chat，双击恢复默认布局"
-        {...layout.pointerHandlers("move")}
-        onKeyDown={layout.keyboard("move")}
-        onDoubleClick={layout.reset}
-      >
-        <GripHorizontal size={18} />
-      </button>
-      <ChatResizeHandles layout={layout} /></>}
       <header className="workbench-chat-heading">
         <div className="icon-actions">
-          <button type="button" aria-label="资料预览"
+          {Boolean(s.inspector || s.evidence) && !maximized && <button type="button" aria-label="资料预览"
             title={previewOpen?"隐藏预览区":"显示预览区"} aria-pressed={previewOpen}
             aria-controls={previewOpen?"workbench-preview":undefined} onClick={onTogglePreview}>
             <Files size={17} aria-hidden="true"/>
-          </button>
+          </button>}
         </div>
         <div className="chat-tools" role="toolbar" aria-label="对话操作">
         <div className="icon-actions">
@@ -727,14 +789,6 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
             onClick={() => setHistoryOpen(!historyOpen)} aria-label="历史会话" title="历史会话">
             <History size={17} />
           </button>
-          {!maximized&&<button
-            className="chat-restore-layout"
-            aria-label="恢复 Chat 默认布局"
-            title="恢复 Chat 默认位置和大小"
-            onClick={layout.reset}
-          >
-            <SlidersHorizontal size={17} />
-          </button>}
           <button
             title="开始新对话"
             aria-label="开始新对话"
@@ -745,7 +799,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
           {!following && <button className="workbench-latest" type="button" title="回到最新位置" aria-label="回到最新位置"
             onClick={returnToLatest}><ArrowDown size={16} aria-hidden="true"/></button>}
           <button type="button" className="chat-maximize-toggle" aria-pressed={maximized}
-            aria-label={maximized?"退出 Chat 全屏":"全屏 Chat"} title={maximized?"退出 Chat 全屏":"全屏 Chat"}
+            aria-label={maximized?"恢复研究视图":"放大对话视图"} title={maximized?"恢复研究视图":"放大对话视图"}
             onClick={onToggleMaximized}>
             {maximized ? <Minimize2 size={17} aria-hidden="true"/> : <Maximize2 size={17} aria-hidden="true"/>}
           </button>
@@ -767,6 +821,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
           ))}
         </section>
       )}
+      <div id="oe-grid" ref={shell.setGridHost}/>
       <div className="chat-scroll" ref={scrollViewport} tabIndex={0} role="region" aria-label="对话记录" onClick={previewWeb} onWheel={event=>{
         const viewport=event.currentTarget;
         if(scrollMode.current==="manual" || event.deltaY===0 || event.ctrlKey ||
@@ -791,7 +846,9 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
         lastScroll.current=next;
       }}>
         <div className="chat-scroll-content" ref={scrollContent}>
-          {!s.messages.length && <div className="chat-greeting">
+          <StudyCard key={s.sessionId}/>
+          {shell.hourly&&<Pending fallback={<p>正在读取 ERA5 逐时切片…</p>}><HourlyChart/></Pending>}
+          {!s.messages.length && !s.selection && !shell.study && !shell.hourly && <div className="chat-greeting">
             <h2>{c ? c.title : "你想研究什么问题？"}</h2>
             <p>
               {c
@@ -799,9 +856,9 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
                 : "可以讨论数据的含义、差异与关系，也可以查找资料或在地球上查看。"}
             </p>
           </div>}
-          {s.messages.length === 0 && !c && (
+          {s.messages.length === 0 && !c && !s.selection && !shell.study && !shell.hourly && (
             <div className="suggested-queries">
-              {(home.config?.questions || []).map(question=><button key={question} onClick={() => send(question)}>
+              {(home.config?.questions || []).map(question=><button key={question} onClick={() => shell.draft(question)}>
                 <span>{question}</span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </button>)}
@@ -823,7 +880,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
           {c && (
             <div className="followup-suggestions">
               {examples.map((q) => (
-                <button key={q} disabled={s.attachingMapScope} onClick={() => send(q)}>
+                <button key={q} disabled={s.attachingMapScope} onClick={() => shell.draft(q)}>
                   {q}
                   <ArrowUpRight size={12} />
                 </button>
@@ -835,9 +892,9 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
       {!following && <div className="chat-return-latest">
         <button type="button" onClick={returnToLatest}><ArrowDown size={14} aria-hidden="true"/>回到最新位置</button>
       </div>}
-      <div className="chat-compose">
+      {shell.composer && intoShell(<div className="chat-compose">
         {s.sessionError && <p className="session-storage-error" role="alert">{s.sessionError} <button onClick={() => void retrySessionSave()}>重试保存会话</button></p>}
-        {(s.researchRange || canAdoptCurrentSelection(s) || (s.researchRangeActionId===null && s.legacyResearchRange)) &&
+        {(s.researchRange || (canAdoptCurrentSelection(s) && !shell.gridHost?.childElementCount) || (s.researchRangeActionId===null && s.legacyResearchRange)) &&
           <div className="research-range-row">
           {s.researchRange && <span data-research-range="" role="status"
             data-cell-id={s.researchRange.scope.selection.id}
@@ -851,7 +908,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
             <button type="button" className="activity-link" disabled={s.attachingMapScope}
               onClick={()=>void adoptLegacyResearchRange()}>采用旧浏览器范围</button>
           </>}
-          {canAdoptCurrentSelection(s) && <button type="button" className="activity-link"
+          {(canAdoptCurrentSelection(s) && !shell.gridHost?.childElementCount) && <button type="button" className="activity-link"
             disabled={s.attachingMapScope} onClick={()=>void adoptCurrentResearchRange()}>{adoptCurrentSelectionQuestion}</button>}
         </div>}
         {clarification && activeClarification && <ClarificationCard
@@ -880,6 +937,20 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
           }}/>
         </div>
         <div className="chat-composer-frame">
+        {editing&&<div className="oe-selection-ref">编辑问题 · 保留原记录
+          <button aria-label="退出编辑" onClick={()=>edit(undefined)}><X size={14}/></button></div>}
+        {shell.hourly&&!shell.selection&&<div className="oe-selection-ref">
+          <button title={coordinates(shell.hourly.cell)} onClick={()=>{shell.show("");shell.layoutTo("both");document.querySelector('.oe-hour-chart')?.scrollIntoView({block:'center'})}}>
+            <MapPin size={14}/>{place(shell.hourly.cell)} · {methodLabel(shell.hourly)}
+          </button>
+          <button aria-label="退出逐时降水研究" onClick={()=>{shell.show("");shell.setHourly(null)}}><X size={14}/></button>
+        </div>}
+        {shell.selection&&<div className="oe-selection-ref">
+          <button title="定位原回答" onClick={()=>document.getElementById("message-"+shell.selection!.taskId)?.scrollIntoView({block:"center"})}>
+            <Quote size={13}/>回答中的{shell.selection.column?"图表":"数据表"} · 第 {shell.selection.rows.map(i=>i+1).join("、")} 行
+          </button>
+          <button aria-label="移除回答选区" onClick={()=>shell.citeRows(null)}><X size={14}/></button>
+        </div>}
         {(conversationRegion || conversationPeriod || hasComposerSources) && <div className="composer-context-bar">
           {(conversationRegion || conversationPeriod) && <div className="workbench-composer-scope" role="group" aria-label="对话研究条件">
             {conversationRegion ? <MapPin size={14} aria-hidden="true"/> : <CalendarDays size={14} aria-hidden="true"/>}
@@ -926,21 +997,59 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!text.trim() || s.attachingMapScope) return;
+            if (!text.trim() || s.attachingMapScope || (editing && s.activeChats.length)) return;
             const submitted=text;
+            if(!editing&&!s.draftScope?.length&&!shell.selection&&!s.citation){
+              const action=viewCommand(shell,submitted);
+              if(action==="changed"){setText("");patch({error:undefined});return}
+              if(action!=="pass"){
+                patch({error:action==="ambiguous"?"请先在画布中打开要操作的结果。":"当前结果中没有对应的项目或可用选区，请检查筛选条件。"});
+                return;
+              }
+            }
+            let hours: number[]|undefined;
+            let rows=shell.selection;
+            if(!rows && !s.citation && !s.draftScope?.length && /(?:选中|勾选)(?:的|了)?(?:这)?[一二两三四五六七八九十几0-9]*行|这[一二两三四五六七八九十几0-9]+行|筛选后(?:的)?(?:结果|数据|记录)/.test(submitted)) {
+              const candidates=Array.from(shell.rowScopes.values(),read=>read()).filter(v=>v!==undefined);
+              const temporal=shell.analysisHours;
+              const hourlyView=document.querySelector(".result-frame .oe-hour-chart");
+              if(temporal && temporal.cell===shell.hourly?.cell && hourlyView && !hourlyView.closest("[hidden],[inert]")){
+                const box=hourlyView.getBoundingClientRect();
+                const viewport=hourlyView.closest(".chat-scroll,#oe-stage")?.getBoundingClientRect();
+                const top=Math.max(box.top,viewport?.top??0),bottom=Math.min(box.bottom,viewport?.bottom??innerHeight);
+                if(bottom>top && hourlyView.contains(document.elementFromPoint(box.x+box.width/2,(top+bottom)/2)))hours=temporal.hours;
+              }
+              if(hours&&(candidates.length || !hours.length)){
+                patch({error:hours.length?"多个表格都有选区，请先明确要分析的表格。":"逐时表没有选中的可见记录，请调整筛选。"});return;
+              }
+              if(candidates.length>1 || candidates[0]===null){
+                patch({error:candidates.length>1?"多个表格都有选区，请在目标表格里点引用后再发送。":"当前选区为空或内容过多，请调整范围后再发送。"});
+                return;
+              }
+              rows=candidates[0]??null;
+            }
+            const requested=!rows && shell.hourly ? hours?
+              {...changeMethod(shell.hourly,"manual"),hours}:requestedRank(shell.hourly,submitted) : undefined;
             void send(submitted,()=>{
+              if(!hours && requested && requested!==shell.hourly)shell.setHourly(requested);
               setText(current=>current===submitted ? "" : current);
+              edit(undefined);if(shell.selection)shell.citeRows(null);
               setSelectedDiscovery(current=>current===discoveryReference ? undefined : current);
               setSelectedRun(current=>current===runReference?undefined:current);
-            },discoveryReference?.reference,runReference?.reference);
+            },discoveryReference?.reference,runReference?.reference,rows??undefined,requested,editing);
           }}
         >
+          {shell.layout==="canvas" && <button type="button" className="oe-return-chat"
+            aria-label="显示对话" title="显示对话" onClick={()=>{
+              shell.layoutTo("both");
+              requestAnimationFrame(()=>{returnToLatest();input.current?.focus({preventScroll:true})});
+            }}><MessageSquare size={17}/><span aria-live="polite">{s.activeChats.length?"回答中":latest?.role==="assistant"?"查看回答":"对话"}</span></button>}
           <textarea
             id="chat-question-input"
             ref={input}
             aria-label="向 OneEarth 提问"
-            rows={2}
-            placeholder={chatMessages.length?"继续追问数据、版本或使用条件…":"描述你的研究问题…"}
+            rows={1}
+            placeholder={chatMessages.length?"继续提问…":"你想研究什么？"}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -967,7 +1076,7 @@ export function ChatPanel({layout,stacked,previewOpen,onTogglePreview,maximized,
         </form>
         </div>
         </div>
-      </div>
+      </div>,shell.composer)}
       {composerSources && <SourceDrawer key={sourcesOpenKey} rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}
         title="本条回答的来源与依据" question={questions.get(composerSources.id)?.text} close={()=>setComposerSources(null)}/>}
     </aside>

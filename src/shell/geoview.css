@@ -1,0 +1,341 @@
+/* OneEarth 1.5. Retain 0.3.7 layout, controls and breakpoints. */
+:root {
+  --workbench-ink: var(--oe-ink);
+  --workbench-secondary: var(--oe-muted);
+  --workbench-chrome: var(--oe-paper);
+  --workbench-divider: var(--oe-rule);
+  --workbench-control: var(--oe-paper);
+  --workbench-page: var(--oe-canvas);
+  --workbench-selection: var(--oe-selected);
+  --workbench-focus: var(--oe-focus);
+  --workbench-action: var(--oe-primary);
+  --workbench-control-line: var(--oe-control);
+  --workbench-radius: var(--oe-radius-small);
+  --workbench-panel-radius: var(--oe-radius-card);
+  --workbench-error: var(--oe-error);
+  --workbench-error-surface: var(--oe-error-bg);
+  --workbench-control-shadow: 0 2px 10px #1333540d;
+  --workbench-panel-shadow: 0 6px 22px #13335412;
+  --workbench-reader-shadow: 0 8px 28px #13335416;
+  --green: var(--oe-primary);
+  --line: var(--oe-rule);
+  --forest: var(--oe-ink);
+  --muted: var(--oe-muted);
+  --paper: var(--oe-canvas);
+  background: var(--oe-canvas);
+  font-family: var(--oe-sans);
+  color: var(--oe-copy);
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--oe-primary);
+}
+.app,
+.app :is(button, input, textarea, select) {
+  font-family: var(--oe-sans);
+}
+.app a {
+  color: var(--oe-link);
+}
+.app :focus-visible {
+  outline-color: var(--oe-focus);
+}
+.app
+  :is(.app-header, .app-nav, .earth-side-controls, .chat-panel, .globe-timeline, .map-controls-row)
+  svg.lucide {
+  stroke-width: var(--oe-stroke-icon);
+}
+.app .app-header .workspace-name {
+  font: var(--oe-action);
+  color: var(--oe-ink);
+}
+.app :is(.app-header .build-info, .app-nav button) {
+  color: var(--oe-muted);
+}
+.app .app-header .build-info {
+  font: var(--oe-meta);
+}
+.app .app-nav button.active {
+  color: var(--oe-primary);
+}
+.app .chat-panel {
+  background: var(--oe-paper);
+}
+.app .workbench-chat-heading {
+  background: var(--oe-paper);
+  border-color: var(--oe-rule);
+}
+.app .chat-scroll {
+  scrollbar-color: var(--oe-rule) transparent;
+}
+.app .chat-scroll .chat-greeting h2 {
+  color: var(--oe-ink);
+  font: var(--oe-title);
+  letter-spacing: 0;
+}
+.app .chat-panel .chat-greeting > p,
+.app .chat-panel .answer-prose {
+  font: var(--oe-body);
+  color: var(--oe-copy);
+}
+.app .chat-panel :is(.suggested-queries, .followup-suggestions) button {
+  font: var(--oe-body);
+  color: var(--oe-copy);
+  background: var(--oe-paper);
+  border: 1px solid var(--oe-rule);
+  border-radius: var(--oe-radius-button);
+}
+.app .chat-panel :is(.suggested-queries, .followup-suggestions) button svg {
+  color: var(--oe-primary);
+  flex: none;
+}
+.app .chat-panel :is(.suggested-queries, .followup-suggestions) button:hover:not(:disabled) {
+  color: var(--oe-hover);
+  border-color: var(--oe-primary);
+  background: var(--oe-canvas);
+}
+.app .chat-panel .messages .message.user {
+  color: var(--oe-ink);
+  background: transparent;
+  border-color: var(--oe-rule);
+}
+.app .chat-compose .chat-composer-input {
+  border-color: var(--oe-control);
+  border-radius: var(--oe-radius-input);
+  background: var(--oe-paper);
+}
+.app .chat-panel .chat-composer-input textarea {
+  color: var(--oe-ink);
+  font: var(--oe-input);
+}
+.app .chat-compose .compose-bottom > button {
+  border-radius: var(--oe-radius-button);
+}
+.app .chat-compose .compose-bottom > button:hover:not(:disabled) {
+  background: var(--oe-hover);
+}
+.app .earth-view:not(.wind-mode) {
+  background: radial-gradient(ellipse at 45% 39%, #fff 0%, var(--oe-canvas) 65%, #eaf3f8 100%);
+}
+.app .earth-view:not(.wind-mode) .geographic-context {
+  font: var(--oe-action);
+}
+.app .earth-view .geographic-context small {
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+.app .earth-view:not(.wind-mode) .earth-side-controls {
+  background: rgb(255 255 255 / 86%);
+  border-color: var(--oe-rule);
+  box-shadow: var(--workbench-control-shadow);
+}
+.app
+  .earth-view:not(.wind-mode)
+  .earth-side-controls
+  button:is([aria-expanded="true"], :hover):not(:disabled) {
+  color: var(--oe-primary);
+  background: var(--oe-selected);
+}
+.app .earth-view .globe-timeline:not(.forest-timeline),
+.app .catalog-distribution .map-controls-row {
+  border-color: var(--oe-rule);
+  background: rgb(255 255 255 / 92%);
+  border-radius: var(--oe-radius-button);
+}
+.app .earth-view .globe-timeline .time-toggle .time-caption {
+  font: var(--oe-metric);
+}
+.app .earth-view .globe-timeline :is(button, .time-edge, .time-toggle b) {
+  font: var(--oe-meta);
+}
+.app .earth-view .globe-timeline .time-track {
+  background: var(--oe-rule);
+}
+.app .earth-view .time-rail input::-webkit-slider-thumb {
+  border-color: var(--oe-primary);
+}
+.app .earth-view .time-rail input::-moz-range-thumb {
+  border-color: var(--oe-primary);
+}
+.app
+  .catalog-distribution
+  .map-controls-row
+  :is(
+    .map-legend,
+    .grid-toolbar,
+    .grid-toolbar select,
+    .grid-toolbar > strong,
+    .grid-toolbar label,
+    .distribution-mode-label,
+    .distribution-mode-trigger
+  ) {
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+.app .catalog-distribution .grid-toolbar :is(.distribution-mode-trigger, .distribution-source-picker) {
+  border-color: var(--oe-rule);
+  border-radius: var(--oe-radius-small);
+  background: var(--oe-canvas);
+  color: var(--oe-copy);
+}
+.app .catalog-distribution .grid-toolbar :is(select, .distribution-mode-trigger strong) {
+  color: var(--oe-ink);
+  font-weight: 500;
+}
+.app .catalog-distribution .grid-toolbar input {
+  accent-color: var(--oe-primary);
+}
+.app
+  .earth-view
+  :is(
+    .time-range-panel,
+    .globe-layer-menu,
+    .distribution-mode-menu,
+    .map-popover,
+    .grid-data-popover,
+    .grid-hover-overview
+  ) {
+  background: var(--oe-paper);
+  border-color: var(--oe-rule);
+  border-radius: var(--oe-radius-card);
+  color: var(--oe-ink);
+  font: var(--oe-body);
+}
+.app
+  .earth-view
+  :is(.time-range-panel, .globe-layer-menu, .distribution-mode-menu)
+  :is(label, button, small, legend, .distribution-mode-copy small) {
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+.app
+  .earth-view
+  :is(.time-range-panel, .globe-layer-menu, .distribution-mode-menu)
+  :is(strong, .distribution-mode-heading) {
+  font: var(--oe-action);
+  color: var(--oe-ink);
+}
+.app .earth-view .globe-layer-menu .basemap-list label:is(.active, :hover),
+.app .earth-view .distribution-mode-menu .distribution-mode-option:is([aria-checked="true"], :hover) {
+  border-color: var(--oe-rule);
+  background: var(--oe-selected);
+}
+.app .earth-view .distribution-mode-option.heatmap .distribution-mode-preview {
+  background: radial-gradient(
+    circle at 65% 35%,
+    var(--oe-coverage-6),
+    var(--oe-coverage-3) 55%,
+    var(--oe-coverage-1)
+  );
+  color: var(--oe-ink);
+}
+.app .earth-view .time-range-panel input {
+  color: var(--oe-ink);
+  border-color: var(--oe-rule);
+}
+.app .earth-view .time-range-panel button {
+  background: var(--oe-primary);
+  color: var(--oe-paper);
+  border-color: var(--oe-primary);
+}
+@media (max-width: 780px) {
+  .app .chat-panel .suggested-queries button {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .app .earth-view:not(.wind-mode) .geographic-context {
+    font: var(--oe-meta);
+  }
+}
+.app .earth-view .time-range-panel button[type],
+.app .earth-view .globe-timeline .time-range-panel button {
+  color: var(--oe-paper);
+  background: var(--oe-primary);
+  border-radius: var(--oe-radius-small);
+}
+.app .earth-view .globe-timeline .time-edge {
+  color: var(--oe-muted);
+}
+.app .earth-view .globe-layer-menu .globe-dataset-list p {
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+.app .earth-view .globe-layer-menu input[type="radio"] {
+  accent-color: var(--oe-primary);
+}
+.app
+  .earth-view
+  .map-popover
+  :is(.popover-heading, .picked-location, .cell-hit-row, .cell-color-basis, p, small) {
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+.app .earth-view .map-popover > strong {
+  font: var(--oe-heading);
+  color: var(--oe-ink);
+}
+.app .earth-view .map-popover :is(.fly-to-grid, .popover-actions button) {
+  font: var(--oe-metric);
+  color: var(--oe-primary);
+}
+.app .earth-view .map-popover .popover-actions button {
+  border-radius: var(--oe-radius-small);
+  background: var(--oe-selected);
+}
+.app .earth-view .map-popover .popover-actions button:hover {
+  background: var(--oe-primary);
+  color: var(--oe-paper);
+}
+.app .earth-view .map-popover .popover-heading button {
+  color: var(--oe-muted);
+}
+.app .earth-view .geographic-context small {
+  word-spacing: 4px;
+}
+.app .earth-view .distribution-source-picker span {
+  color: var(--oe-muted);
+}
+.app .earth-view .grid-toolbar input[type="checkbox"] {
+  accent-color: var(--oe-primary);
+}
+.app .chat-panel .chat-scroll .suggested-queries button {
+  color: var(--oe-copy);
+}
+.app .chat-panel .chat-scroll .suggested-queries button:hover {
+  color: var(--oe-primary);
+  border-color: var(--oe-primary);
+}
+
+/* Keep layer identity and the primary action available on small canvases. */
+.app.oe-shell.workbench-stacked .earth-view .map-controls-row[data-compact-open=false]:has(.forest-legend-bar) {
+  display:flex; padding:4px; gap:2px; max-height:105px; overflow:auto;
+}
+.app.oe-shell.workbench-stacked .map-controls-row[data-compact-open=false]:has(.forest-legend-bar) > :not(.forest-legend-bar),
+.app.oe-shell.workbench-stacked .map-controls-row[data-compact-open=false] .forest-legend-bar:not(.c40-legend-bar) > span:has(.forest-channel) { display:none; }
+.app.oe-shell .forest-timeline .time-rail input[type=range] { pointer-events:auto; touch-action:pan-y; cursor:ew-resize; }
+
+@media (max-width:900px) {
+  .app.oe-shell[data-paired=true] .main-workspace:has(.forest-timeline .time-range-panel) {
+    height:var(--map-h); overflow:visible;
+  }
+  .app.oe-shell[data-paired=true] .earth-view:has(.forest-timeline .time-range-panel) { overflow:visible; }
+  .app.oe-shell[data-paired=true] .forest-timeline .time-range-panel {
+    left:0; bottom:calc(100% + 4px); padding:7px 10px; gap:5px; max-height:calc(var(--map-h) - 104px);
+  }
+}
+@media (max-width:900px) and (max-height:700px) {
+  .app.oe-shell[data-paired=true]:has(.forest-timeline .time-range-panel) > .workbench-preview { visibility:hidden; }
+}
+@media(max-width:420px) {
+  .app.oe-shell.workbench-stacked .map-controls-row[data-compact-open=false] .forest-legend-bar > [data-image-status=loaded] {
+    display:none;
+  }
+  .app.oe-shell.workbench-stacked .earth-view:has(.forest-timeline) .earth-location .geographic-context > strong {
+    max-width:115px; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+}
+@media(max-width:900px) and (max-height:700px) {
+  .app.oe-shell[data-paired=true] .earth-view:has(.forest-timeline) .earth-location { display:none; }
+}
+
+.app.oe-shell .earth-view:has(.research-region-layer) .geographic-context {
+  background:rgb(255 255 255 / 91%); border-radius:var(--oe-radius-small); padding:3px 6px;
+}
