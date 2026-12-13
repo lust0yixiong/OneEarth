@@ -72,23 +72,22 @@ GitHub 的 `lust0yixiong/OneEarth` 是产品代码与规范的主仓库，集成
 
 1. 任务写明目标、所属模块、涉及的接口和可观察的验收结果。在独立分支或 worktree 工作，使用独立端口及可写数据目录。主程负责协调同时涉及入口路由、共享类型或发布脚本的修改。
 2. 接口改动随 PR 提交请求与响应样例、事件及错误行为、标识与权限、兼容策略和受影响的调用方。对照提供方实现、消费方调用和至少一条契约或集成测试。涉及数据库时记录迁移与恢复方式。
-3. 模块维护方交接实际运行的命令、结果和待验证项，由主程归档到相应 PR。一般代码改动运行 `npm ci`、`npm run check`、`npm test`、`npm run build`。涉及真实服务或球体的改动在独立实例补做相应联调。浏览器脚本先核对目标 URL，确保指向本次测试实例。
+3. 模块维护方交接实际运行的命令、结果和待验证项，由主程归档到相应 PR。涉及真实服务或球体的改动在独立实例补做相应联调。浏览器脚本先核对目标 URL，确保指向本次测试实例。
 4. 主程集成到候选版本，记录 Git 提交、配置引用、启动或恢复方法。总体审查方独立复核指定提交，确认验收结论。主程归档结论，维护候选分支、标签和发布记录。性能结论应记录样本、浏览器、设备和负载条件。
 5. 原型工程及 5174 部署保持只读。Git 仓库管理源码、规范、可分发的产品素材和经筛选的验收证据。真实密钥、授权原始文件、私有研究记录、数据库备份与运行目录放在各自受控的存储中。
 
-新成员可以从空目录取得源码并校验品牌素材。
+新成员可以从空目录取得源码。
 
 ```sh
 gh repo clone lust0yixiong/OneEarth
 cd OneEarth
-shasum -a 256 -c public/brand/SHA256SUMS
 ```
 
 使用 [.node-version](.node-version) 指定的 Node.js。真实服务所需的上游授权和环境变量见[配置模板](.env.example)。
 
 ### 核心 CI 和候选浏览器回归
 
-拉取请求在 Ubuntu 24.04 上自动运行锁定安装、类型检查、默认测试、隔离 PostgreSQL 16 和构建。检查 `Core CI` 的产物可核对实际检出 SHA、Git tree、测试原始输出和构建摘要。
+[Core CI](.github/workflows/core-ci.yml) 的产物可用于核对实际检出版本和测试结果。
 
 候选浏览器回归在 macOS 的干净候选检出上运行，需要 `sandbox-exec`、PostgreSQL 和 PostGIS、Garage、Chromium 与 Playwright WebKit。按 [.node-version](.node-version) 使用 Node，执行 `npm ci` 后安装 WebKit。用 `ONEEARTH_A2A_TEST_PG_BIN` 和 `ONEEARTH_GARAGE_BIN` 指定工具路径，Chromium 默认使用系统 Google Chrome，可用 `CHROME_PATH` 指定其他可执行文件。V12 需要独占本机 11904、11905、11906、11907 与 56578；运行时无需产品 `.env`、现有数据库或真实上游凭据。
 
