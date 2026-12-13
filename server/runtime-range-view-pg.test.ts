@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {readWorkspaceResearchAction} from "../src/domain/workspace-research-state";
 import assert from "node:assert/strict";
@@ -59,6 +60,8 @@ test("own adopted/cleared range controls compose with original map frames withou
  const initial=structuredClone(context),all:RuntimeOperation[]=[];
  const gridCoverage=f.result.gridCoverage!;assert.equal(gridCoverage.status,"ready");if(gridCoverage.status!=="ready")throw Error();
  assert.ok(gridCoverage.summary);
+ const revision=gridCoverage.revision;assert.ok(typeof revision==="string");
+ const watermark=coverageWatermarkFixture(revision);
  const parsed=readWorkspaceResearchAction({kind:"adopt-research-range",actionId:randomUUID(),expectedRevision:0,range:{scope:{kind:"grid",place:"原目标范围",selection:gridCoverage.summary.selection,coverageScope:{id:gridCoverage.scopeId!,revision:gridCoverage.revision,summary:gridCoverage.summary}}}});
  assert.ok(parsed?.kind==="adopt-research-range");if(!parsed||parsed.kind!=="adopt-research-range")throw Error();const range=parsed.range;
  async function completeMap(phase:number,beforeView:WorkspaceViewContext,afterView:WorkspaceViewContext){
@@ -87,7 +90,7 @@ test("own adopted/cleared range controls compose with original map frames withou
   const admission=runtimeActionAdmission(tasks.operations,[workspaceRangeActionDomain(tasks.operations)]);
   const op=await tasks.operations.transaction(tx=>admission.admit(tx,"range-composition:"+actionId,c,action,own?{executorSessionId:c.executorBinding!.sessionId,executorCycle:phase,executorCallOrder:0}:{} ,"explicit-ui"));
   const task=await tasks.claim();assert.equal(task?.id,op.operationId);assert.ok(task?.lease);
-  await runtimeTaskLease.run(task!.lease,()=>runWorkspaceResearchOperation(tasks.operations,op,new AbortController().signal,lockVerifiedActionInTransaction,async()=>gridCoverage));
+  await runtimeTaskLease.run(task!.lease,()=>runWorkspaceResearchOperation(tasks.operations,op,new AbortController().signal,lockVerifiedActionInTransaction,async()=>({...gridCoverage,watermark})));
   const completed=(await tasks.operations.read(op.operationId))!;assert.equal(completed.status,"complete");all.push(completed);return completed;
  }
  const after0={...f.after,operations:context.body!.context.workspaceView!.operations};

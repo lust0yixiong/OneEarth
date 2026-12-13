@@ -43,6 +43,7 @@ app.use("/api/coverage", express.json({ limit: "2mb" }), coverageRouter(coverage
 app.get("/api/health", (_req,res) => res.json({
   status:"ok",service:"spatial",engine:index.engine,postgis,objects:objects.backend,
   paperProjection: publication.head(),
+  watermark: publication.watermark(),
 }));
 app.get("/api/spatial/layers", async (_req,res) => res.json(await index.layers()));
 function date(value:unknown):value is string {

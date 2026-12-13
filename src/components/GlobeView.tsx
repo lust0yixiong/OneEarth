@@ -1130,6 +1130,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               )
               .join(" ")}
           </small>
+          {countedCatalog && selectedCoverage?.notice && <div role="status" className="oe-index-change">{selectedCoverage.notice}</div>}
           {inlineGrid && shell.atlasIndex && selectedCoverage && selectedCount!==undefined &&
             (selectedCoverage.revision!==shell.atlasIndex.revision || shell.atlasIndex.count!==selectedCount) &&
             <div role="status" className="oe-index-change">空间索引已更新{shell.atlasIndex.count!==selectedCount?

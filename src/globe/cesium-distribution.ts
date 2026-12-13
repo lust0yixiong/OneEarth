@@ -454,9 +454,9 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       }
       const loading = result?.pending || pending || limited
         ? result?.error || (limited ? "可见网格超出绘制上限，请放大查看。" : pending ? "正在细化可见网格…" : "正在读取网格分布…")
-        : "";
+        : result?.notice ?? "";
       const emptyPeriod = !!(state.filters.period || state.filters.utcWindow) && !!result &&
-        !result.pending && !result.error && !pending && !limited &&
+        !result.pending && result.canReportEmpty && !pending && !limited &&
         ids.length > 0 && cellsVisible === 0;
       return {visibleCells: cellsVisible, loading, regionOutline: !!geometry, emptyPeriod};
     },

@@ -3,6 +3,7 @@ import {dateEvidence} from "../src/domain/time-window";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
 import type {DiscoveryContext} from "../src/domain/types";
 import type {spatialCoverageClient} from "./spatial-coverage-client";
+import {coverageAllowsNewDirectoryAction} from "./coverage-freshness";
 
 export async function questionGridEvidence(ctx:DiscoveryContext,coverage:ReturnType<typeof spatialCoverageClient>,
     signal:AbortSignal):Promise<GridCoverageEvidence|undefined>{
@@ -38,6 +39,8 @@ export function verifiedGridContext(context:DiscoveryContext,evidence:GridCovera
 }
 
 export function gridCoverageSummary(evidence:GridCoverageEvidence){
+  if(evidence.summary&&!coverageAllowsNewDirectoryAction(evidence)&&
+    (evidence.status==="ready"||evidence.reason==="unavailable"))return "当前发布目录的新鲜度未知或已落后（水位状态："+(evidence.watermark?.freshness??"unknown")+"）。可继续只读查看上一完整代（覆盖修订 "+evidence.revision+"），不能据此宣称最新目录数量或无数据。";
   if (evidence.status==="ready") {
     const ids = evidence.sourceIds.slice(0,32);
     const units=evidence.summary?.metric==="scenes"?" 条影像目录记录":" 种目录数据集";

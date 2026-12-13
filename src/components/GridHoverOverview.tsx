@@ -11,7 +11,7 @@ export function GridHoverOverview({hover,filters,batch,index,locate,width,height
   width:number;height:number;pushConfigured?:number;
 }) {
   const card=useRef<HTMLElement>(null),[cardHeight,setCardHeight]=useState(230);
-  const {members,error}=useGridMembership(true,hover.selection,filters,batch);
+  const {members,error,notice}=useGridMembership(true,hover.selection,filters,batch);
   const summary=useMemo(()=>members?summarizeGridAccess(members,index):null,[members,index]);
   const label=useMemo(()=>locate(hover.selection.point).replace(/（.*?）/g,""),[locate,hover.selection]);
   const position=gridHoverPlacement(hover.x,hover.y,width,height,cardHeight);
@@ -34,6 +34,6 @@ export function GridHoverOverview({hover,filters,batch,index,locate,width,height
       <div><span>数据线索</span>{count("clues","条")}</div>
       <div><span>即时数据</span>{summary?.timely?count("timely","条"):pushConfigured===0?<span className="grid-hover-pending">尚未接入</span>:count("timely","条")}</div>
     </div>
-    <footer><span>{error?"概览暂时无法读取，点击网格查看详情":"点击网格，查看资料与来源"}</span><ArrowUpRight size={14}/></footer>
+    <footer><span>{error?"概览暂时无法读取，点击网格查看详情":notice||"点击网格，查看资料与来源"}</span><ArrowUpRight size={14}/></footer>
   </section>;
 }

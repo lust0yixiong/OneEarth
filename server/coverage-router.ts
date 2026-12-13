@@ -6,6 +6,7 @@ import { backgroundCoverageProduct, productKey, regionRecords } from "../src/dom
 import { cellAt, gridSpec } from "../src/domain/spatial";
 import { validContext } from "./validation";
 import { coverageGeometryKey, coverageScope, coverageCounter, coverageProducts, type coverageIndex } from "./coverage-index";
+import type { PaperProjectionWatermark } from "./paper-projection-watermark";
 import type { CandidateSet, Filters, GridSpec, Selection } from "../src/domain/types";
 import type { CoverageScopeSummary } from "../src/domain/coverage";
 
@@ -28,6 +29,7 @@ function validBatch(batch:any) {
 type CoveragePublication = {
   revision(): string | null;
   generation?(): string | undefined;
+  watermark?(): PaperProjectionWatermark;
   hydrateBatch?(ids: string[]): void;
   batchAvailable?(ids: string[]): boolean;
   paperCandidates?(generation: string, filters: Filters, batch: CandidateSet | null, grid: GridSpec, cells: string[]): Promise<string[] | null>;
@@ -82,12 +84,16 @@ function summarizeScope(
   };
 }
 
-function expired(res: Response, revision: string) {
-  return res.status(410).json({ code: "coverage_scope_expired", error: "数据已更新或查询范围已过期，请重新载入。", revision });
+function withWatermark<T extends Record<string, unknown>>(body: T, watermark?: PaperProjectionWatermark): T & { watermark?: PaperProjectionWatermark } {
+  return watermark ? { ...body, watermark } : body;
 }
 
-function unavailable(res: Response) {
-  return res.status(503).json({ code: "coverage_unavailable", error: "覆盖未知，网格分布暂时无法读取。" });
+function expired(res: Response, revision: string, watermark?: PaperProjectionWatermark) {
+  return res.status(410).json(withWatermark({ code: "coverage_scope_expired", error: "数据已更新或查询范围已过期，请重新载入。", revision }, watermark));
+}
+
+function unavailable(res: Response, watermark?: PaperProjectionWatermark) {
+  return res.status(503).json(withWatermark({ code: "coverage_unavailable", error: "覆盖未知，网格分布暂时无法读取。" }, watermark));
 }
 
 function sourceReferences(scope: Scope, view: PreparedScope, grid: GridSpec, cell: string, geometryKeys: string[], members: string[]) {
@@ -126,8 +132,9 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.get("/revision", (_req, res) => {
     const revision = currentRevision();
-    if (revision === null) { unavailable(res); return; }
-    res.json({ revision });
+    const watermark = publication.watermark?.();
+    if (revision === null) { unavailable(res, watermark); return; }
+    res.json(withWatermark({ revision }, watermark));
   });
   router.post("/scopes",(req,res)=>{
     const {filters: requestedFilters, batch: requestedBatch = null, revision: expected} = req.body || {};
@@ -143,9 +150,10 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       res.status(400).json({error:"网格查询条件无效。"});return;
     }
     const revision = currentRevision();
-    if (revision === null) { unavailable(res); return; }
+    const watermark = publication.watermark?.();
+    if (revision === null) { unavailable(res, watermark); return; }
     if (expected !== undefined && expected !== revision) {
-      res.status(409).json({ code: "coverage_revision_changed", error: "覆盖数据已更新。", revision }); return;
+      res.status(409).json(withWatermark({ code: "coverage_revision_changed", error: "覆盖数据已更新。", revision }, watermark)); return;
     }
     const filters = normalizeFilters(requestedFilters);
     const batch: CandidateSet | null = requestedBatch ? {
@@ -156,11 +164,11 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
     // Hydration registers references without publishing them to the catalogue.
     if (batch) {
       if (publication.batchAvailable && !publication.batchAvailable(batch.ids)) {
-        res.status(503).json({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }); return;
+        res.status(503).json(withWatermark({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }, watermark)); return;
       }
       publication.hydrateBatch?.(batch.ids);
       if (batch.ids.some(id => !assetById.has(id))) {
-        res.status(503).json({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }); return;
+        res.status(503).json(withWatermark({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }, watermark)); return;
       }
     }
     const batchKey = scopeBatchKey(batch);
@@ -181,16 +189,16 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       scopeKeys.delete(oldest[0]);
       scopes.delete(oldest[1].id);
     }
-    res.json({ id: scope.id, revision, scope: scope.summary });
+    res.json(withWatermark({ id: scope.id, revision, scope: scope.summary }, watermark));
   });
   router.post("/cells",async(req,res)=>{
     const {id,cells,includeProducts,includeReferences,requireSelection}=req.body||{};
     const grid=grids.find(g=>g.key===req.body?.grid?.key && g.system===req.body.grid.system && g.n===req.body.grid.n);
     const revision = currentRevision();
-    if (revision === null) { unavailable(res); return; }
+    if (revision === null) { unavailable(res, publication.watermark?.()); return; }
     const scope=scopes.get(id);
     if (!scope || (req.body.revision !== undefined && req.body.revision !== revision)) {
-      expired(res, revision); return;
+      expired(res, revision, publication.watermark?.()); return;
     }
     if(!grid || !Array.isArray(cells) || !cells.length || cells.length>512 || !cells.every(cell=>typeof cell==="string" &&
       validContext({...context(scope.filters,scope.batch),selection:{id:cell,grid,point:[0,0]}}))) {res.status(400).json({error:"网格编号无效。"});return;}
@@ -213,21 +221,21 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       const generation = publication.generation?.();
       if (scope.generation !== generation) {
         if (scope.batch && publication.batchAvailable && !publication.batchAvailable(scope.batch.ids)) {
-          expired(res, revision); return;
+          expired(res, revision, publication.watermark?.()); return;
         }
         scope.generation = generation;
         scope.views.clear();
       }
       let paperIds: string[] | undefined;
       if (publication.paperCandidates) {
-        if (!generation) { unavailable(res); return; }
+        if (!generation) { unavailable(res, publication.watermark?.()); return; }
         const candidates = await publication.paperCandidates(generation, scope.filters, scope.batch, grid, requested);
         const latest = currentRevision();
-        if (latest === null) { unavailable(res); return; }
+        if (latest === null) { unavailable(res, publication.watermark?.()); return; }
         if (latest !== scope.revision || !scopes.has(scope.id) || publication.generation?.() !== generation) {
-          expired(res, latest); return;
+          expired(res, latest, publication.watermark?.()); return;
         }
-        if (candidates === null) { unavailable(res); return; }
+        if (candidates === null) { unavailable(res, publication.watermark?.()); return; }
         paperIds = candidates;
       }
       const key = JSON.stringify(paperIds ?? null);
@@ -241,8 +249,16 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       }
       const result=await index.read(grid,requested,view.prepared.geometries);
       const latest = currentRevision();
-      if (latest === null) { unavailable(res); return; }
-      if (latest !== scope.revision || !scopes.has(scope.id) || publication.generation?.() !== generation) { expired(res, latest); return; }
+      const watermark = publication.watermark?.();
+      if (latest === null) { unavailable(res, watermark); return; }
+      if (
+        latest !== scope.revision ||
+        !scopes.has(scope.id) ||
+        publication.generation?.() !== generation ||
+        (generation !== undefined && watermark && watermark.local?.generation !== generation)
+      ) {
+        expired(res, latest, watermark); return;
+      }
       let base=view.bases.get(grid.key);
       if(!base){base=catalogGrid(grid,scope.filters,scope.batch,undefined,view.paperIds);view.bases.set(grid.key,base);}
       const counts=result.hits.map(([cell,geometries]):[string,number]=>[cell,view.count(geometries,base!.get(cell))]);
@@ -256,11 +272,11 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
         revision, cells: counts.filter(([,count])=>count>0), ready: counts.map(([cell])=>cell),
         pending: result.pending, members, references, sourceIds,
       };
-      res.json(requireSelection ? { ...response, scope: scope.summary } : response);
-    } catch { unavailable(res); }
+      res.json(withWatermark(requireSelection ? { ...response, scope: scope.summary } : response, watermark));
+    } catch { unavailable(res, publication.watermark?.()); }
   });
   router.use((_error: unknown, _req: unknown, res: Response, _next: unknown) => {
-    unavailable(res);
+    unavailable(res, publication.watermark?.());
   });
   return router;
 }

@@ -128,7 +128,7 @@ export interface FrameInfo {
   clusterKeys?: string[];
   coloredProducts?: number;
   coloredSelection?: string;
-  coverageSelection?: {selection: Selection; filters: Filters; batch: Scene["mapResult"]; revision: string};
+  coverageSelection?: {selection: Selection; filters: Filters; batch: Scene["mapResult"]; revision: string; notice?: string};
   emptyCoveragePeriod?: Filters;
   productCell?: { level: string; count: number; anchor: { x: number; y: number } | null };
   gridLabel: string;
@@ -689,6 +689,7 @@ export function createRenderer(
         canvas.dataset.coveragePending=String(coverage.pending||viewportPending);
         canvas.dataset.coverageSource="server-index";
         if(coverage.pending||viewportPending)loading=coverage.error || (viewportPending?"正在细化可见网格…":"正在读取网格分布…");
+        else if(coverage.notice)loading=coverage.notice;
         let regions:ReturnType<typeof regionRecords>=[];
         if(scene.mapResult?.clusterOverlay || (!coarse && (scene.mapResult || scene.filters.source==="constellation"))) {
           if(!regionView || regionView.revision!==catalogRevision() || regionView.filters!==scene.filters || regionView.batch!==scene.mapResult)
@@ -701,12 +702,13 @@ export function createRenderer(
           const selected=scene.selection.grid.key===evidenceGrid.key ? coverage : !frozen ?
             selectedCoverageClient.read(scene.selection.grid,[scene.selection.id],scene.filters,scene.mapResult,publicationKey,interacting) : undefined;
           if (selected?.revision) coverageSelection={
-            selection:scene.selection,filters:scene.filters,batch:scene.mapResult,revision:selected.revision,
+            selection:scene.selection,filters:scene.filters,batch:scene.mapResult,revision:selected.revision,notice:selected.notice,
           };
           if(!pushMode) {
             coloredSelection=scene.selection.grid.key+"/"+scene.selection.id;
             coloredProducts=selected?.ready.has(scene.selection.id)?selected.cells.get(scene.selection.id)??0:undefined;
           }
+          if(selected?.notice)loading=selected.notice;
           if(selected?.pending && !loading)loading=selected.error || "正在读取所选网格计数…";
         }
         for (const areaCase of scene.mapResult?.selection ? [] : ["Q07"]) {

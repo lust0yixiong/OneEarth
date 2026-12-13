@@ -1,3 +1,4 @@
+import {readCoverageRevision, refreshCoverageClients} from "./coverage-freshness";
 import {versionIndex} from "./conversation-versions";
 import {validResearchSurface,type ResearchSurface} from "./research-surface";
 import {duringRangeSubmission,isRangeSubmitting} from "./workspace-research-client";
@@ -26,7 +27,7 @@ import {workspaceViewActionAllowed, type WorkspaceViewPublication} from "./works
 import { loadWorkspaceResearchState, WorkspaceResearchActionError, discoveryClarificationResult, loadResearchRecord, researchRecordId, cancelChatRequest, readArchivedChatTrace, readRecordWorkspaceReceipt, reportWorkspaceReceipt, isClarificationAttempt, type ResearchRecord } from "./runtime-client";
 import {clarificationAnswerText,validClarificationPrompt,type ClarificationAnswer} from "./clarification";
 import {datasetScope,mergeScope,scopedQuestionContext,type ScopeItem} from "./question-scope";
-import {attachCoverageScope,waitForBoundCoverage} from "./coverage-attachment";
+import {attachCoverageScope,waitForBoundCoverage,type CoverageAttachment} from "./coverage-attachment";
 import {boundCatalogueMapBatch,cataloguePresentationTarget,catalogueSourceOwner,readCataloguePresentation,type CatalogueFrameObservation,
   type CataloguePresentation,type CataloguePresentationTarget} from "./catalogue-presentation";
 import {createCataloguePresentationObserver} from "./catalogue-presentation-client";
@@ -787,12 +788,7 @@ async function currentResearchRangeInput(state:State,signal:AbortSignal,visibleR
   if(!canAdoptCurrentSelection(state) || !state.selection)
     throw Error("请先在地图的数据目录中选择一个 H3 网格。");
   const {selection,mapResult,filters}=structuredClone({selection:state.selection,mapResult:state.mapResult,filters:state.filters});
-  let revision=visibleRevision;
-  if(!revision){
-    const response=await fetch("/api/coverage/revision",{cache:"no-store",signal});
-    const payload=response.ok ? await response.json().catch(()=>null) : null;
-    revision=payload?.revision;
-  }
+  const revision=visibleRevision ?? await readCoverageRevision(signal,!!mapResult);
   if(typeof revision!=="string" || !/^[0-9a-f]{64}$/.test(revision))
     throw Error("覆盖未知，暂时无法采用当前选格。");
   const place=await import("../data/evidence/geo-orientation.mjs")
@@ -1142,7 +1138,10 @@ function useWorkspaceValue(initialState: State) {
           if(last?.error!==message)patch({paperFeed:{...(last??{loaded:0,total:0,loading:false,complete:false,
             sourceTotal:null,filteredOut:0,updatedAt:null}),error:message}});
         }
-      }finally{checking=false;}
+      }finally{
+        checking=false;
+        if(!controller.signal.aborted)refreshCoverageClients();
+      }
     }
     void check();
     const timer=setInterval(check,60_000);
@@ -3066,15 +3065,13 @@ function useWorkspaceValue(initialState: State) {
           });
           const stale=()=>({state:"superseded" as const,observedAt:Date.now()});
           let arrival:FlightMapReceipt=workspaceCurrent()?await waitForFlight():stale();
-          let scope:ScopeItem|undefined;
+          let scope:(Extract<ScopeItem,{kind:"grid"}> & {coverageScope:CoverageAttachment})|undefined;
           if(arrival.state==="arrived"){
             if(!hasAuthority())arrival=stale();
             else try{
               const ground=arrival.ground;
               const timeout=AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]);
-              const response=await fetch("/api/coverage/revision",{signal:timeout,cache:"no-store"});
-              const revision=response.ok?(await response.json()).revision:undefined;
-              if(typeof revision!=="string"||!/^[a-f0-9]{64}$/.test(revision))throw Error("覆盖版本暂不可查。");
+              const revision=await readCoverageRevision(timeout,false);
               if(!hasAuthority())arrival=stale();
               else{
                 const selection={id:ground.id,point:ground.point,grid:gridSpec("h3",ground.level)};
@@ -3103,6 +3100,15 @@ function useWorkspaceValue(initialState: State) {
             if(isCurrent())patch({error:"原飞行回执未能核对或视图已变化，未查目录。"});
             return;
           }
+          // Receipt upload may outlive the upstream publication head, even at the same revision.
+          try {
+            await waitForBoundCoverage(scope.coverageScope,scope.selection,
+              AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]));
+          } catch {
+            if(hasAuthority())patch({error:"飞行已完成，暂时无法核对最新目录，未自动追问。"});
+            return;
+          }
+          if(!hasAuthority())return;
           const now=latest.current,turnId=randomId();
           const {workspaceView,browserTurnFrame,...snapshot}=chatRequestSnapshot(now,null,delivery.id);
           const next:DiscoveryAttempt={...snapshot,view:now.view,userMessageId:turnId,query:flightCatalogueFollowUp,

@@ -1,4 +1,5 @@
 import {navigationFlightFromSteps,validNavigationViewReceipt} from "./navigation-arrival";
+import {coverageResponseAllowsNewDirectoryAction} from "./coverage-freshness";
 import {normalizeResearchCoverage,sameResearchFilters} from "../src/domain/workspace-research-state";
 import {matchesFlightGround} from "../src/domain/flight-catalogue";
 import {readResearchRangeScope} from "../src/domain/research-range";
@@ -484,9 +485,9 @@ async function runAdmittedMapNavigation(services:RuntimeServices,operations:Runt
    const attachment=await services.coverage.registerSelection?.(op.input.body.context.filters,selection,signal);
    signal.throwIfAborted();
    const summary=attachment&&typeof attachment!=="string"?attachment.summary:undefined;
-   const scopeInput=summary&&matchesFlightGround(ground,summary.selection)&&sameResearchFilters(summary.filters,op.input.body.context.filters)&&
+   const scopeInput=attachment&&typeof attachment!=="string"&&coverageResponseAllowsNewDirectoryAction(attachment.watermark,attachment.revision)&&summary&&matchesFlightGround(ground,summary.selection)&&sameResearchFilters(summary.filters,op.input.body.context.filters)&&
     summary.caseId===null&&summary.layer==="all"&&summary.metric==="products"&&summary.candidateCount===null&&summary.candidateIdentity===null?
-    {kind:"grid",selection,place:arrival.resolution.label,conditionRevision:Math.max(1,Number(op.input.researchRevision)),coverageScope:{...attachment as object,summary:normalizeResearchCoverage(summary)}}:undefined;
+    {kind:"grid",selection,place:arrival.resolution.label,conditionRevision:Math.max(1,Number(op.input.researchRevision)),coverageScope:{id:attachment.id,revision:attachment.revision,summary:normalizeResearchCoverage(summary)}}:undefined;
    const scope=readResearchRangeScope(scopeInput);
    await operations.transaction(async db=>{
     if(!await lockVerifiedActionInTransaction(db,op,{expectedStepId:step!.stepId,allowedStates:["waiting"]}))return;

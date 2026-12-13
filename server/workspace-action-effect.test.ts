@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -34,12 +35,12 @@ test("one native run waits for the original page, then consumes one durable rece
   app.post("/api/coverage/scopes",(req,res)=>{
     reads.push({path:req.path,body:req.body});const id=randomUUID();
     const summary={selection:req.body.selection,filters:req.body.filters,caseId:null,layer:"all",metric:"products",candidateCount:null,candidateIdentity:null};
-    scopes.set(id,summary);res.json({id,revision,scope:summary});
+    scopes.set(id,summary);res.json({id,revision,watermark:coverageWatermarkFixture(revision),scope:summary});
   });
   app.post("/api/coverage/cells",(req,res)=>{
     reads.push({path:req.path,body:req.body});const summary=scopes.get(req.body.id);
     assert.ok(summary);assert.deepEqual(req.body.cells,[summary.selection.id]);
-    res.json({revision,ready:req.body.cells,scope:summary,cells:[],members:[[summary.selection.id,[]]]});
+    res.json({revision,watermark:coverageWatermarkFixture(revision),ready:req.body.cells,scope:summary,cells:[],members:[[summary.selection.id,[]]]});
   });
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");
   const addr=server.address();assert.ok(addr&&typeof addr!=="string");

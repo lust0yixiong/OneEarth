@@ -1,4 +1,5 @@
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -29,7 +30,7 @@ test("range operations fence business writes and preserve the original action an
   const scope=scopes.get(req.body.id);
   if(stale||!scope||scope.revision!==req.body.revision){res.sendStatus(410);return;}
   assert.deepEqual(req.body.cells,[scope.summary.selection.id]);
-  res.json({revision:scope.revision,ready:req.body.cells,scope:scope.summary,cells:[[req.body.cells[0],0]],members:[[req.body.cells[0],[]]]});
+  res.json({revision:scope.revision,watermark:coverageWatermarkFixture(scope.revision),ready:req.body.cells,scope:scope.summary,cells:[[req.body.cells[0],0]],members:[[req.body.cells[0],[]]]});
  });
  const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");
  const coverage=spatialCoverageClient("http://127.0.0.1:"+address.port);

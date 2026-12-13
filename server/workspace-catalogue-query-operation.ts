@@ -9,6 +9,7 @@ import type {DiscoveryResponse} from "../src/domain/types";
 import {queryPapers} from "./discovery-a2a-client";
 import {gridCatalogueAnswer,gridCataloguePaperIds} from "./grid-catalogue-answer";
 import {readGridHainaRecords} from "./runtime-turn-haina";
+import {coverageForNewDirectoryAction} from "./coverage-freshness";
 import {gridCatalogueBatch} from "./runtime-result-batch";
 import {lockWorkspaceResearchState,readWorkspaceResearchCoverage} from "./workspace-research-state";
 import {lockVerifiedActionInTransaction,runtimeActionDigest} from "./runtime-action-admission";
@@ -81,7 +82,7 @@ export async function runWorkspaceCatalogueQueryOperation(services:RuntimeServic
  const dispatch=await operations.prepareDispatch(op.operationId,input.stepId);if(!dispatch)return new TaskParked();
  // An expired handle can be recreated from the frozen filters and publication
  // only when the original selection is independent of a candidate batch.
- const coverage=await readWorkspaceResearchCoverage(input.scope,services.coverage,signal,true);
+ const coverage=coverageForNewDirectoryAction(await readWorkspaceResearchCoverage(input.scope,services.coverage,signal,true));
  let catalogue:DiscoveryResponse;
  if(coverage.status!=="ready")catalogue={message:"原范围覆盖暂时无法核对，目录查询未取得可授权绘制的结果。",gridCoverage:coverage};
  else{

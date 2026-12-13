@@ -1,10 +1,11 @@
+import {CoverageUnavailable, coverageEpoch, coverageStatus, readCoverageBody, subscribeCoverageChecks} from "../domain/coverage-freshness";
 import { sameOriginRequest } from "../domain/same-origin-request";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { catalogRevision } from "../domain/datasets";
 import type { CandidateSet, Filters, Selection } from "../domain/types";
 import type { CoverageResponse } from "../domain/coverage";
 import { coverageBatchKey } from "../domain/coverage";
-type Membership = { members: ReadonlySet<string>; referenceIds: string[]; references: [string, string[]][] };
+type Membership = { status: ReturnType<typeof coverageStatus>; members: ReadonlySet<string>; referenceIds: string[]; references: [string, string[]][] };
 const cache = new Map<string, Membership>();
 export function useGridMembership(
   enabled: boolean,
@@ -14,7 +15,9 @@ export function useGridMembership(
   includeReferences = false,
   publicationRevision?: string,
 ) {
+  const epoch = useSyncExternalStore(subscribeCoverageChecks, coverageEpoch, coverageEpoch);
   const key = JSON.stringify([
+    batch ? null : epoch,
     includeReferences,
     publicationRevision ?? (includeReferences ? "references" : catalogRevision()),
     selection.grid.key,
@@ -22,7 +25,7 @@ export function useGridMembership(
     filters,
     coverageBatchKey(batch),
   ]);
-  const [result, setResult] = useState<{ key: string; membership: Membership | null; error: string }>({
+  const [result, setResult] = useState<{ key: string; membership: Membership | null; error: string; failedWatermark?: CoverageUnavailable["watermark"] }>({
     key: "",
     membership: null,
     error: "",
@@ -45,11 +48,8 @@ export function useGridMembership(
         signal: controller.signal,
       });
       if (response.status === 409) throw Error("目录已更新，请重新选择网格。");
-      if (!response.ok) {
-        if (response.status === 404 || response.status === 410) scope = undefined;
-        throw Error("格内定位关系暂时无法读取，请重试。");
-      }
-      return response.json();
+      if (response.status === 404 || response.status === 410) scope = undefined;
+      return readCoverageBody(response);
     }
     async function read() {
       try {
@@ -78,7 +78,8 @@ export function useGridMembership(
           return;
         }
         const row = data.members?.find(([cell]) => cell === selection.id);
-        const count = new Map(data.cells).get(selection.id) || 0;
+        const counts = new Map(data.cells);
+        const count = counts.has(selection.id) ? counts.get(selection.id) : 0;
         if (
           !row ||
           !Array.isArray(row[1]) ||
@@ -101,6 +102,7 @@ export function useGridMembership(
         )
           throw Error("格内来源名单暂时无法核对，请重试。");
         const loaded = {
+          status: coverageStatus(data),
           members: new Set(row[1]),
           references,
           referenceIds: [...new Set(references.flatMap(([, ids]) => ids))],
@@ -113,6 +115,7 @@ export function useGridMembership(
           setResult({
             key,
             membership: null,
+            failedWatermark: error instanceof CoverageUnavailable ? error.watermark : null,
             error: error instanceof Error ? error.message : "格内定位关系暂时无法读取。",
           });
       }
@@ -124,6 +127,8 @@ export function useGridMembership(
     };
   }, [enabled, key, retry]);
   return {
+    notice: batch ? "" : membership?.status.notice,
+    watermark: membership ? membership.status.watermark : result.key === key ? result.failedWatermark : undefined,
     members: membership?.members ?? null,
     referenceIds: membership?.referenceIds,
     references: membership?.references,

@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -112,7 +113,7 @@ test("independent workspace and native Chat discovery share admission, durable e
     upstream.post("/api/coverage/cells",(req,res)=>{
       if(req.body.id!==coverageScope.id||req.body.revision!==publication){res.sendStatus(410);return;}
       assert.deepEqual(req.body.cells,[selection.id]);
-      res.json({revision:publication,ready:req.body.cells,scope:coverageScope.summary,cells:[[selection.id,0]],members:[[selection.id,[]]]});
+      res.json({revision:publication,watermark:coverageWatermarkFixture(publication),ready:req.body.cells,scope:coverageScope.summary,cells:[[selection.id,0]],members:[[selection.id,[]]]});
     });
     upstream.post("/api/coverage/scopes",(_req,res)=>{res.sendStatus(409);});
     const provider=upstream.listen(Number(process.env.ONEEARTH_TEST_UPSTREAM_PORT??0),"127.0.0.1");await once(provider,"listening");

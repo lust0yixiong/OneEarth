@@ -1,4 +1,5 @@
 import {publicAnswerContext,PublicAnswerBuffer,PublicMessageExtractor} from "./public-answer-stream";
+import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {TaskParked} from "./task-store";
 import {pickedSamples} from "./question-grid";
 import {sourceExcerpts,scopeSourceTabs} from "./evidence-excerpts";
@@ -364,10 +365,11 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     constellation:base.pushFeed && {configured:base.pushFeed.configured,count:base.pushFeed.records.length,
       limit:50,latestObservedAt:base.pushFeed.records[0]?.observedAt},
     lookup:{summary:base.message,research:base.research?.rows,conditions:base.catalogMatch?.conditions,
-      gridCoverage:base.gridCoverage&&{status:base.gridCoverage.status,
-        count:base.gridCoverage.status==="ready"?base.gridCoverage.count:undefined,
+      gridCoverage:base.gridCoverage&&{status:coverageForNewDirectoryAction(base.gridCoverage).status,
+        count:base.gridCoverage.status==="ready"&&coverageAllowsNewDirectoryAction(base.gridCoverage)?base.gridCoverage.count:undefined,
+        freshness:base.gridCoverage.watermark?.freshness??"unknown",
         revision:base.gridCoverage.revision,
-        rule:"所附范围的覆盖结论以本字段为准。未知须写覆盖未知，不能写零。文献和目录线索可独立说明，不能当作该格的覆盖或现场观测。"},
+        rule:"所附范围的覆盖结论以本字段为准。未知须写覆盖未知，不能写零或宣称当前目录已核实；可标明状态后只读查看上一完整代。文献和目录线索可独立说明，不能当作该格的覆盖或现场观测。"},
       lookups:base.catalogMatch?.lookups?.map(l=>({matched:l.matched,point:l.point})),gap:base.gap?.missing}};
     const pinnedRefs=[...locatedRefs,...[...exactReadRefs,...parentCitations].map(ref=>ref.token.replace(/[\[\]]/g,""))];
     const packet=packSynthesisContext(instructions,synthesisInput,{question:query,matchHints:sourceMatchHints,areaTerms:[retrieval?.plan.researchIntent?.region||"",...sourceMatchHints],time:retrieval?.plan.researchIntent?.time,pinnedRefs,maxBytes:budgetPolicy.promptBytes});

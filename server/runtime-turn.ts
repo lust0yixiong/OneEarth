@@ -1,4 +1,5 @@
 import {plainPublicAnswer} from "./public-answer-stream";
+import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {runtimeStepContext} from "./runtime-step";
 import {TaskParked} from "./task-store";
 import {delegatedResearchProgress,isResearchTimeout,type ResearchProgressFact} from "./research-progress";
@@ -185,7 +186,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(hasScope&&!signal.aborted)researchProgress({...action,status:isResearchTimeout(error)?"timeout":"failed"});
       throw error;
     }
-    if(hasScope&&evidence)researchProgress(evidence.status==="ready"?
+    if(hasScope&&evidence)researchProgress(coverageAllowsNewDirectoryAction(evidence)&&evidence.status==="ready"?
       {...action,status:"done",...(evidence.count<=1_000_000?{count:evidence.count}:{})}:{...action,status:"failed"});
     const unavailableDefault=adopted&&evidence?.status==="unknown";
     if (evidence) report({id:unavailableDefault?"adopted-grid-availability":"question-grid",kind:"tool",
@@ -536,6 +537,9 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       ...turnMetadata(query,{history,conversationContext}),observationMaterialsUnavailable:true}};
     const gridQuestion=turn.gridIntent==="count"||turn.gridIntent==="catalogue"?turn.gridIntent:gridLimits?.currentCoverageOnly?"catalogue":undefined;
     if(gridQuestion&&gridCoverage){
+      if(!coverageAllowsNewDirectoryAction(gridCoverage))return {result:{
+        message:gridCoverageSummary(gridCoverage),clarification:true,
+        gridCoverage:coverageForNewDirectoryAction(gridCoverage),runTrace}};
       const archivedIds=gridCataloguePaperIds(gridCoverage).filter(id=>cachedPapers.get(id));
       const papers=gridQuestion==="catalogue"?await loadPapers(gridCataloguePaperIds(gridCoverage)):[];
       const coveredHaina=gridQuestion==="catalogue"&&gridCoverage.status==="ready"

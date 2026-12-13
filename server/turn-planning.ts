@@ -1,4 +1,5 @@
 import {TaskParked} from "./task-store";
+import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {estimatedHistoryTokens,historyReadSelections,historySummarySchema,conversationTokenLimit,type RuntimeConversationHistory} from "./conversation-history";
 import {createHash} from "node:crypto";
 import {assetById} from "../src/domain/datasets";
@@ -78,7 +79,7 @@ export const gridTurnPlanSchema={...turnPlanSchema,required:[...turnPlanSchema.r
   gridIntent:{type:"string",enum:["none","count","catalogue","deeper"]}}};
 function permitsCataloguePresentation(view:WorkspaceViewContext|undefined,coverage:TurnInput["gridCoverage"]) {
   return view?.surface==="earth" && view.operations?.includes("present-catalogue")===true &&
-    coverage?.status==="ready" && !!coverage.summary;
+    !!coverage && coverageAllowsNewDirectoryAction(coverage) && !!coverage.summary;
 }
 
 function literalPresentationInstruction(question:string,quote:unknown) {
@@ -184,8 +185,10 @@ function foregroundPayload(input:TurnInput,targets:TurnTarget[]){
       alreadyRead,evidenceStage,historicalSourceOnly,...(excerpt&&!(input.turnContext?.conversation&&basis==="history")?{excerpt:excerpt.slice(0,200)}:{}),
       provenance:input.turnContext?{taskIds:sourceTasks(key),
         role:basis==="history"?(sourceTasks(key).length>0?"server-recorded-material":"browser-mirror-unverified"):"current-provided-object",acquiredThisTurn:false}:undefined})),
-    ...(input.gridCoverage?{gridCoverage:{status:input.gridCoverage.status,count:input.gridCoverage.status==="ready"?input.gridCoverage.count:undefined,
-      catalogueReady:!!input.gridCoverage.summary}}:{}),
+    ...(input.gridCoverage?{gridCoverage:{status:coverageForNewDirectoryAction(input.gridCoverage).status,
+      count:input.gridCoverage.status==="ready"&&coverageAllowsNewDirectoryAction(input.gridCoverage)?input.gridCoverage.count:undefined,
+      catalogueReady:coverageAllowsNewDirectoryAction(input.gridCoverage)&&!!input.gridCoverage.summary,
+      freshness:input.gridCoverage.watermark?.freshness??"unknown"}}:{}),
     ...(input.adoptedRangeUnavailable?{adoptedRangeUnavailable:true}:{}),
     ...(input.caseObservation?{caseObservation:input.caseObservation}:{}),
     ...(input.layerObservation?{layerObservation:input.layerObservation}:{}),
@@ -541,11 +544,12 @@ export async function prepareTurn(input:TurnInput,signal:AbortSignal,deps:Planni
     (input.gridCoverage?.status==="ready"&&input.gridCoverage.summary?'\n网格覆盖已核实时，每种决定都必须在 decide 之外同级给出 gridIntent。目录列举示例 {"decide":{"kind":"respond","reply":null,"targets":[]},"gridIntent":"catalogue"}。count=只计权威覆盖数；catalogue=已命中目录身份；deeper=科学或原文判断；none=其他。目录不等于原文或新资料。':""):
     turnPlanningInstructions+(input.gridCoverage?.status==="ready"&&input.gridCoverage.summary?gridPlanningInstructions:"")+
     (input.observationUnavailable?unavailableObservationInstructions:"")+(input.observationAvailable?availableObservationInstructions:"")+(input.context.workspaceView?workspaceViewInstructions:"")+
-    (input.context.workspaceView?.activeLayer?.controls.some(control=>control.publication)?publishedWorkspaceInstructions:"")+(input.semanticDecision?foregroundInstructions:""))+adoptedRangeInstructions;
+    (input.context.workspaceView?.activeLayer?.controls.some(control=>control.publication)?publishedWorkspaceInstructions:"")+(input.semanticDecision?foregroundInstructions:""))+adoptedRangeInstructions+
+    (input.gridCoverage&&!coverageAllowsNewDirectoryAction(input.gridCoverage)?"\n所附范围的当前发布目录新鲜度未确认，不能声称当前目录数量、无数据或新增目录已核实。可在注明状态后只读查看上一完整代及已核验的历史对象；不得据此发起新的公共范围采用或自动目录呈现。":"");
   const historyRules=input.conversationHistory?`\nconversation是服务端按需读取的同会话目录和问答投影，8000估算tokens包括索引/摘要/回读。blocks是整段整表，index标出尚未装入的原轮；摘要是模型对指定原块的语义归纳，不是已读证据或执行回执。旧答复不冒充实际检索/读取；旧引用的历史read层不表示其原文在本次历史文本里。historicalSourceOnly仅提供原引用身份，不能当作当前已读片段，实际读取仍要依本轮意图与许可。观测受限轮不可从历史恢复事实或引用。若现有块足够就直接决定；缺少所指旧轮内容可选decide:{kind:"history-read",selections:[{taskId:原任务UUID,turnId:原turnId或null,blockIds:所需q1/a1等，空数组请求整轮}]}，至多一次、最多3轮，不接受URL或跨会话。补充后仍只用原授权范围，不能借历史把批准换对象；未装入/未摘要不是不存在。`: "";
   const coverageScope=input.context.attachedScope?.find(item=>item.kind==="grid")?.coverageScope;
   const {numberedRead:_,numberedAssertion:__,workspacePublication:___,conversationHistory:____,...planningInput}=input;
-  const grid=input.gridCoverage;
+  const grid=input.gridCoverage&&coverageForNewDirectoryAction(input.gridCoverage);
   const buildPayload=()=>input.semanticDecision?foregroundPayload(input,available):{...planningInput,gridCoverage:grid?.status==="ready"?{status:grid.status,count:grid.count,summary:grid.summary,sourceIds:grid.sourceIds.slice(0,32),sourceIdsTruncated:grid.sourceIds.length>32}:grid,
     context:{...input.context,citation:input.context.citation?{...input.context.citation,body:input.context.citation.body.slice(0,2400),notice:"仅展示本轮引用的有界预览；不是完整来源"}:null},availableTargets:available,history:input.history.map(({conversationEvidence,...t})=>({...t,
     previousReadings:conversationEvidence?.map(({excerpt,...r})=>({...r,excerptPreview:excerpt.slice(0,300)}))}))};
