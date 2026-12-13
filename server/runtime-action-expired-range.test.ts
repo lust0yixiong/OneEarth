@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -75,7 +76,7 @@ test("frozen coverage recovery handles outage, expiry, cancellation and unknown 
     unavailableOnce=false;
     coverageAttempts.push(state);
     const identity={cellId:cell!.id,gridKey:cell!.grid.key,revision:coverageScope.revision};
-    return state==="ready"?{...identity,scopeId:coverageScope.id,status:"ready",summary,count:0,members:[],sourceIds:[]}:{...identity,status:"unknown",reason:state};
+    return state==="ready"?{...identity,scopeId:coverageScope.id,status:"ready",watermark:coverageWatermarkFixture(coverageScope.revision),summary,count:0,members:[],sourceIds:[]}:{...identity,status:"unknown",reason:state};
   };
   const rangeDomain=workspaceRangeActionDomain(api.operations,coverage);
   const domain={...rangeDomain,preflight:async(...args:Parameters<NonNullable<typeof rangeDomain.preflight>>)=>{

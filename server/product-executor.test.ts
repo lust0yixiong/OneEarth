@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {bindAgUiResume} from "./ag-ui-interrupt";
 import {bindProductClarification,productClarificationHistory} from "./postgres-product-clarification";
@@ -34,7 +35,7 @@ test("registered Flash text decisions preserve scoped receipts, source capabilit
  const api=await postgresTaskStore("runtime"),worker=await postgresTaskStore("runtime"),pg=new Pool({connectionString:fixture});
  const grid=gridSpec("h3",2),point:[number,number]=[99,38],selection={id:cellAt(point,grid),point,grid};
  const coverageScope={id:randomUUID(),revision:"a".repeat(64),summary:{selection,filters:emptyFilters(),caseId:null,layer:"all" as const,metric:"products" as const,candidateCount:null,candidateIdentity:null}};
- const state=await workspaceResearchStateStore(new Pool({connectionString:fixture}),async()=>({status:"ready",scopeId:coverageScope.id,revision:coverageScope.revision,summary:coverageScope.summary,cellId:selection.id,gridKey:grid.key,count:1,members:[],sourceIds:[]}));
+ const state=await workspaceResearchStateStore(new Pool({connectionString:fixture}),async()=>({status:"ready",scopeId:coverageScope.id,revision:coverageScope.revision,watermark:coverageWatermarkFixture(coverageScope.revision),summary:coverageScope.summary,cellId:selection.id,gridKey:grid.key,count:1,members:[],sourceIds:[]}));
  const discovery=workspaceDiscoveryOperations(api.operations,undefined,api.runtimeStatus,api.chat),projection=workspaceDiscoveryExecutorProjection(api.chat);
  const inputs:any[]=[],wires:Buffer[]=[];
  const server=http.createServer(async(req,res)=>{
