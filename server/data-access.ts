@@ -1,4 +1,5 @@
 import {DatabaseSync,type SQLInputValue} from "node:sqlite";
+import {accountsEnabled} from "./account-ownership";
 import {createHash} from "node:crypto";
 import {Router} from "express";
 import {accessDatasetKey,accessMembership,validAccessSection,type AccessCatalogues,type AccessPage,type AccessQuery,type AccessRow,type AccessSection} from "../src/domain/data-access";
@@ -85,6 +86,8 @@ export function dataAccessIndex(file:string){
   }
   function search(q:AccessQuery):AccessPage{
     const conditions:string[]=[],args:SQLInputValue[]=[];
+    const visible=accountsEnabled()?"json_extract(r.payload,'$.observation') IS NULL AND r.id NOT LIKE 'observation:%' AND NOT EXISTS(SELECT 1 FROM json_each(r.origins) WHERE value='constellation')":"1";
+    conditions.push(visible);
     const query=q.query.trim();
     if(query){
       const terms=[...new Set(query.split(/\s+/))],long=terms.filter(t=>[...t].length>=3),short=terms.filter(t=>[...t].length<3);
@@ -106,13 +109,13 @@ export function dataAccessIndex(file:string){
     const keys=db.prepare(`SELECT r.dataset_key FROM access_records r WHERE ${sectionWhere} GROUP BY r.dataset_key ORDER BY ${q.section==="timely"?"max(r.received) DESC,r.dataset_key DESC":"min(r.title) COLLATE NOCASE,r.dataset_key"} LIMIT ? OFFSET ?`).all(...args,q.limit,page*q.limit);
     const rows:AccessRow[]=keys.map(({dataset_key})=>{
       const matching=db.prepare(`SELECT r.payload FROM access_records r WHERE ${sectionWhere} AND r.dataset_key=? ORDER BY r.title,r.id`).all(...args,String(dataset_key)).map(r=>JSON.parse(String(r.payload)) as Entry);
-      const related=db.prepare("SELECT payload FROM access_records WHERE dataset_key=? ORDER BY entities DESC,title,id").all(String(dataset_key)).map(r=>JSON.parse(String(r.payload)) as Entry);
+      const related=db.prepare(`SELECT r.payload FROM access_records r WHERE r.dataset_key=? AND ${visible} ORDER BY r.entities DESC,r.title,r.id`).all(String(dataset_key)).map(r=>JSON.parse(String(r.payload)) as Entry);
       const main=matching[0];
       return {key:String(dataset_key),asset:main.asset,ids:matching.map(r=>r.asset.id),relatedIds:related.map(r=>r.asset.id),evidenceKinds:[...new Set(related.flatMap(r=>r.evidenceKinds))],
         papers:Math.max(...related.map(r=>r.papers)),entityId:related.find(r=>r.asset.holding)?.asset.id,observation:main.observation,mappable:main.mappable};
     });
-    const types=db.prepare(`SELECT DISTINCT t.value AS value FROM access_records r,json_each(r.types) t WHERE r.${q.section}=1 ORDER BY t.value`).all().map(r=>String(r.value));
-    const sourceIds=db.prepare(`SELECT DISTINCT o.value AS value FROM access_records r,json_each(r.origins) o WHERE r.${q.section}=1 ORDER BY o.value`).all().map(r=>String(r.value));
+    const types=db.prepare(`SELECT DISTINCT t.value AS value FROM access_records r,json_each(r.types) t WHERE r.${q.section}=1 AND ${visible} ORDER BY t.value`).all().map(r=>String(r.value));
+    const sourceIds=db.prepare(`SELECT DISTINCT o.value AS value FROM access_records r,json_each(r.origins) o WHERE r.${q.section}=1 AND ${visible} ORDER BY o.value`).all().map(r=>String(r.value));
     const channels=q.section==="timely"?db.prepare(`SELECT json_extract(r.payload,'$.observation.sourceId') AS source_id,
       json_extract(r.payload,'$.observation.sourceName') AS name,count(*) AS n,max(r.received) AS latest FROM access_records r WHERE ${sectionWhere} GROUP BY source_id,name ORDER BY latest DESC`).all(...args)
       .map(r=>({id:String(r.source_id),name:String(r.name),count:Number(r.n),latest:String(r.latest)})):[];
@@ -132,7 +135,7 @@ export function dataAccessRouter(index:ReturnType<typeof dataAccessIndex>,refres
       q.scope?.utcWindow&&(!Array.isArray(q.scope.utcWindow)||q.scope.utcWindow.length!==2||!q.scope.utcWindow.every(Number.isFinite)))
       {res.status(400).json({error:"数据触达查询条件无效。"});return;}
     try{await refresh();if(res.destroyed)return;const page=index.search(q);registerObservations(page.rows.flatMap(r=>r.observation?[r.observation]:[]));
-      res.set("Cache-Control","no-store").json({...page,stream:streamStatus?.(),catalogues:catalogueStatus?.()});}
+      res.set("Cache-Control","no-store").json({...page,stream:accountsEnabled()?undefined:streamStatus?.(),catalogues:catalogueStatus?.()});}
     catch{res.status(503).json({error:"数据索引暂时无法读取，请重试。"});}
   });
   return router;

@@ -1,3 +1,4 @@
+import {hasAccount,canShowSource} from "../domain/account-runtime";
 import {visualizationEntities} from "../domain/entity-visualization";
 import { DatasetNavigation, MetadataTools } from "../shell/DatasetView";
 import { useSurface } from "../shell/context";
@@ -139,9 +140,9 @@ function Overview({
         <button className="data-view-button" onClick={()=>attachScope(datasetScope(asset))}>用此数据集提问</button>
         {s.inspector && "assetId" in s.inspector && !shell?.paired &&
           <DataGlobeButton asset={asset} scope={s.inspector}/>}
-        {pushed?.file && <a href={observationURL(pushed.key)+"/file"} download><Download size={13}/>下载原文件 · {pushed.file.name}</a>}
-        {pushed?.productUrl && <a href={pushed.productUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/>打开提供方产品</a>}
-        {asset.url && (
+        {!hasAccount() && pushed?.file && <a href={observationURL(pushed.key)+"/file"} download><Download size={13}/>下载原文件 · {pushed.file.name}</a>}
+        {pushed?.productUrl && canShowSource(pushed.productUrl) && <a href={pushed.productUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/>打开提供方产品</a>}
+        {asset.url && canShowSource(asset.url) && (
           <a href={asset.url} rel="noreferrer" target="_blank">
             <ExternalLink size={13} />
             {pushed ? "查看接收记录" : asset.profile?.role === "request"
@@ -320,7 +321,7 @@ function Overview({
       <DatasetLineage asset={asset} />
       <PaperResearchQuestions key={asset.id} assetId={asset.id}/>
       {asset.tabs
-        .filter((t) => t.kind === "web" && t.url && t.url !== asset.url)
+        .filter((t) => t.kind === "web" && t.url && canShowSource(t.url) && t.url !== asset.url)
         .map((t, i) => (
           <div className="material-row" key={i}>
             <span>{t.label}</span>
@@ -618,7 +619,7 @@ export function DatasetInspector({haina,docked=false,visible=true}:{haina:HainaP
             <button ref={recordButton} type="button" onClick={previewCatalogue}>
               <FileSearch size={15}/>预览原目录记录
             </button>
-            {catalogue.url && <a href={catalogue.url} data-external target="_blank" rel="noreferrer">
+            {catalogue.url && canShowSource(catalogue.url) && <a href={catalogue.url} data-external target="_blank" rel="noreferrer">
               来源入口 <ExternalLink size={13}/>
             </a>}
           </div>

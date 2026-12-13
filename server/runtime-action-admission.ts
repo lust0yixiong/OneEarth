@@ -1,4 +1,5 @@
 import {allowsIndependentResearch,verifyRuntimeWebProposal,verifySavedRuntimeWebBinding} from "./workspace-web-research";
+import {accountTaskActive} from "./account-ownership";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {resolveWorkspaceCollectionTarget} from "../src/domain/workspace-collection-action";
 import {hasMapControlGrant,mapControlAllowed} from "./workspace-control-action";
@@ -82,6 +83,7 @@ export async function lockActionRun(db:PoolClient,runId:string,conversationId:st
  }else if(!recovering&&(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_until>$2`,[runId,Date.now()])).rowCount)throw new TaskConflict("原轮已由worker接手。");
 }
 export async function lockVerifiedActionInTransaction(db:PoolClient,operation:RuntimeOperation,options:{expectedStepId?:string;allowedStates?:string[]}={}):Promise<boolean>{
+ if(!await accountTaskActive(db,operation.operationId))return false;
  const lease=runtimeTaskLease.getStore();
  if(lease?.id!==operation.operationId)return false;
  const live=(await db.query<{body:RuntimeOperation;current_step_id:string|null}>(`SELECT o.body,o.current_step_id FROM runtime_tasks t JOIN runtime_operations o ON o.operation_id=t.id

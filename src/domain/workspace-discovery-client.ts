@@ -1,3 +1,4 @@
+import { accountLocal } from "./account-runtime";
 import {sameOriginRequest} from "./same-origin-request";
 import {randomId} from "./id";
 import {workspaceIdPattern,workspaceResearchPath} from "./workspace-research-state";
@@ -30,7 +31,7 @@ function isHandle(value:unknown):value is WorkspaceDiscoveryHandle {
 
 export function savedWorkspaceDiscoveries(conversationId:string):WorkspaceDiscoveryHandle[] {
   try {
-    const saved:unknown=JSON.parse(localStorage.getItem(storageKey(conversationId)) ?? "[]");
+    const saved:unknown=JSON.parse(accountLocal().getItem(storageKey(conversationId)) ?? "[]");
     if(!Array.isArray(saved))return [];
     return saved.slice(0,maxSavedOperations).filter(isHandle).map(({actionId,accessKey,operationId})=>
       ({actionId,accessKey,operationId}));
@@ -42,13 +43,13 @@ export function saveWorkspaceDiscovery(conversationId:string,handle:WorkspaceDis
   const index=saved.findIndex(item=>item.actionId===handle.actionId);
   if(index===-1)saved.unshift(handle);
   else saved[index]=handle;
-  localStorage.setItem(storageKey(conversationId),JSON.stringify(saved.slice(0,maxSavedOperations)));
+  accountLocal().setItem(storageKey(conversationId),JSON.stringify(saved.slice(0,maxSavedOperations)));
   window.dispatchEvent(new CustomEvent(workspaceDiscoveriesChanged,{detail:conversationId}));
 }
 
 export function removeWorkspaceDiscovery(conversationId:string,actionId:string) {
   const saved=savedWorkspaceDiscoveries(conversationId).filter(item=>item.actionId!==actionId);
-  localStorage.setItem(storageKey(conversationId),JSON.stringify(saved));
+  accountLocal().setItem(storageKey(conversationId),JSON.stringify(saved));
   window.dispatchEvent(new CustomEvent(workspaceDiscoveriesChanged,{detail:conversationId}));
 }
 

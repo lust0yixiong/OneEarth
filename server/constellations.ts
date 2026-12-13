@@ -208,6 +208,7 @@ export function constellationService(filename: string, sources: PushSources) {
     return db;
   }
   function satellites(): string[] {
+    if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return [];
     const conn = database();
     const dataVersion = Number(conn.prepare("PRAGMA data_version").get()?.data_version);
     if (satelliteCache?.dataVersion !== dataVersion) {
@@ -218,6 +219,7 @@ export function constellationService(filename: string, sources: PushSources) {
     return satelliteCache.names;
   }
   function latest(filter?: Coordinate | ObservationQuery, parentIds?: string[]): PushFeed {
+    if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return {records:[],checkedAt:new Date().toISOString(),configured:0};
     const query: ObservationQuery | undefined = Array.isArray(filter)
       ? { satellites: [], point: filter, unsupported: [], conditions: [] }
       : filter;
@@ -396,6 +398,7 @@ export function constellationService(filename: string, sources: PushSources) {
   return { router, latest, satellites,
     version:()=>String(database().prepare("PRAGMA data_version").get()?.data_version)+":"+String(database().prepare("SELECT max(rowid) AS n FROM observations").get()?.n||0),
     *catalogRecords():Generator<Observation>{
+      if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return;
       for(const row of database().prepare("SELECT payload FROM observations WHERE json_extract(payload,'$.test')=0").iterate())yield JSON.parse(String(row.payload));
     },
     status:()=>({configured:Object.values(sources).filter(s=>!s.test).length,

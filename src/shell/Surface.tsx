@@ -58,6 +58,7 @@ export function useShell() {
     return ()=>{observer.disconnect();resize.disconnect()};
   },[active,slots.items,stage,layout]);
   const [ratio, resize] = useState(42);
+  const [layerTimeHost,setLayerTimeHost]=useState<HTMLDivElement|null>(null);
   const [composer, setComposer] = useState<HTMLDivElement | null>(null);
   const [gridHost, setGridHost] = useState<HTMLDivElement | null>(null);
   const [study, setStudy] = useState<Study | null>(null);
@@ -212,7 +213,7 @@ export function useShell() {
     layout,
     layoutTo,
     paired, pairDataset, pairLayerDetails:requestLayerDetails, unpair:()=>setPartner(null),
-    composer,
+    composer,layerTimeHost,setLayerTimeHost,
     setGridHost,
     gridHost,
     stage,

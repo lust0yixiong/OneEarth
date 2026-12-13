@@ -1,4 +1,6 @@
 import {researchDeliverySchema} from "./runtime-research-context";
+import {accountSchema} from "./account-store";
+import {accountsEnabled,bindAccountTask,accountTaskEnabledSql} from "./account-ownership";
 import {runtimeActionRegistrySchema} from "./runtime-action-registry";
 import {nativeRuntimeActionSchema} from "./native-executors/checkpoint";
 import {workspaceCollectionSnapshotsSchema} from "./workspace-collection-snapshots";
@@ -54,6 +56,8 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
   try{
     await transaction(async db=>{
       await db.query("SELECT pg_advisory_xact_lock($1::bigint)",[lock+10]);
+      if(namespace==="runtime"&&!accountsEnabled()&&(await db.query("SELECT to_regclass('account_accounts') present")).rows[0]?.present&&
+        (await db.query("SELECT 1 FROM account_accounts LIMIT 1")).rowCount)throw Error("运行时库已有账号数据，必须启用 ONEEARTH_ACCOUNTS_ENABLED=1；不能降级为匿名访问。");
       // Take the lock runtime ALTER needs before the task index can take a ShareLock.
       await db.query(`
         CREATE TABLE IF NOT EXISTS ${tasks} (
@@ -69,6 +73,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         );
         CREATE INDEX IF NOT EXISTS ${events}_replay ON ${events}(id,seq);`);
       if(namespace==="runtime"){
+        if(accountsEnabled())await db.query(accountSchema);
         await db.query(`
           ALTER TABLE runtime_tasks ADD COLUMN IF NOT EXISTS lease_owner uuid;
           ALTER TABLE runtime_tasks ADD COLUMN IF NOT EXISTS lease_until bigint;
@@ -143,6 +148,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     return task;
   }
   async function submit(db:PoolClient,id:string,body:unknown,checkpoint?:Payload,options?:{created:number;handoff:true;workspaceEffectExpires?:number}){
+    if(namespace==="runtime")await bindAccountTask(db,id,body);
     const raw=JSON.stringify(body), hash=submissionFingerprint(raw), now=Date.now();
     if(namespace==="runtime"&&!options?.handoff){
       await lockRuntimeSubmission(db,id);
@@ -287,11 +293,13 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         const now=Date.now();
         if(namespace==="runtime"){
           await db.query("SELECT pg_advisory_xact_lock(7142541)");
-          const count=Number((await db.query("SELECT count(*) AS n FROM runtime_tasks WHERE status='running' AND lease_until>$1",[now])).rows[0].n);
+          const count=Number((await db.query(`SELECT count(*) AS n FROM runtime_tasks t WHERE status='running' AND lease_until>$1
+            ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}`,[now])).rows[0].n);
           if(count>=runtimeStepConcurrency())return;
         }
         const selected=(await db.query<StoreTask>(namespace==="runtime"?`SELECT t.* FROM runtime_tasks t LEFT JOIN runtime_steps s ON s.id=t.id
           WHERE (t.status='queued' OR (t.status='running' AND s.wake_at<=$1)) AND (t.lease_until IS NULL OR t.lease_until<$1)
+          ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}
           ORDER BY t.updated,t.created,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`:`SELECT * FROM ${tasks} WHERE status='queued'
           ORDER BY created,id LIMIT 1 FOR UPDATE SKIP LOCKED`,namespace==="runtime"?[now]:[])).rows[0];
         if(!selected)return;
@@ -355,7 +363,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
           WHERE (state='pending' OR (state='unconfirmed' AND updated<=$1)) AND ($2::uuid IS NULL OR task_id=$2)
           ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END,updated,task_id,discovery_id LIMIT 16`,[retryBefore,id??null])).rows;
       },
-      async renewLease(lease:RuntimeTaskLease){return !!(await pool.query("UPDATE runtime_tasks SET lease_until=$4 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND status='running' AND lease_until>$5",[lease.id,lease.owner,lease.fence,Date.now()+runtimeTaskLeaseMs,Date.now()])).rowCount;},
+      async renewLease(lease:RuntimeTaskLease){return !!(await pool.query(`UPDATE runtime_tasks SET lease_until=$4 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND status='running' AND lease_until>$5 AND ${accountTaskEnabledSql("runtime_tasks")}`,[lease.id,lease.owner,lease.fence,Date.now()+runtimeTaskLeaseMs,Date.now()])).rowCount;},
       async releaseLease(lease:RuntimeTaskLease){owned.delete(lease.id);await pool.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]);},
       async step(id:string){return (await pool.query<{checkpoint:Payload}>("SELECT checkpoint FROM runtime_steps WHERE id=$1",[id])).rows[0]?.checkpoint;},
       async clearStep(id:string){return transaction(async db=>{
@@ -400,6 +408,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
       });},
       async cancelledSteps(query?:CancelledStepQuery){const {rows}=await pool.query<{id:string;body:string;checkpoint:Payload}>(`SELECT t.id,t.body,s.checkpoint FROM runtime_steps s JOIN runtime_tasks t ON t.id=s.id
         WHERE t.status='cancelled' AND (t.task_type='run' OR s.checkpoint->>'kind'=$1)
+          ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}
           AND (s.checkpoint->'cancellation'->>'reconciled') IS DISTINCT FROM 'true'
           AND ($2::text[] IS NULL OR s.checkpoint->>'kind'=ANY($2))
           AND ($3::bigint IS NULL OR (CASE WHEN jsonb_typeof(s.checkpoint#>'{cancellation,nextCheckAt}')='number'
@@ -413,6 +422,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
           const {rows}=await db.query<{id:string;checkpoint:Payload|null;task_type:StoreTask["task_type"]}>(`SELECT t.id,s.checkpoint,t.task_type
             FROM runtime_tasks t LEFT JOIN runtime_steps s ON s.id=t.id LEFT JOIN runtime_operations o ON o.operation_id=t.id
             WHERE t.status='running' AND (t.lease_until IS NULL OR t.lease_until<$1)
+              ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners a JOIN account_accounts ac ON ac.id=a.account_id WHERE a.kind='task' AND a.id=t.id AND ac.enabled)":""}
               AND (t.lease_owner IS NOT NULL OR (o.suspended IS DISTINCT FROM true AND (s.wake_at IS NULL OR ($2 AND t.recovered_fence<t.lease_fence))))
             ORDER BY t.updated FOR UPDATE OF t SKIP LOCKED`,[Date.now(),firstRecovery]);
           for(const item of rows){

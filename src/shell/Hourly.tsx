@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play, Globe2 } from "lucide-react";
+import {createPortal} from "react-dom";
+import { Pause, Play, Globe2 } from "lucide-react";
 import { TableResult } from "./Table";
 import { useSurface } from "./context";
 import { FocusView } from "./FocusView";
@@ -41,16 +42,17 @@ const cities: [string, number, number][] = [
   ["台州", 121.42, 28.66],
 ];
 export function HourlyMap() {
-  const { hourly, setHourly } = useSurface();
+  const { hourly, setHourly, layerTimeHost } = useSurface();
   const s = hourly!;
   const [playing, play] = useState(false);
   const [pending, setPending] = useState<{ from: HourlySelection; cell: number } | null>(null);
   const target = pending?.from === s ? pending.cell : null;
   useEffect(() => {
+    if (!layerTimeHost) { play(false); return; }
     if (!playing) return;
     const timer = setTimeout(() => setHourly({ ...s, hour: (s.hour + 1) % 24 }), 1150);
     return () => clearTimeout(timer);
-  }, [playing, s]);
+  }, [playing, s, layerTimeHost, setHourly]);
   const frame = frames[s.hour];
   const tiles = useMemo(
     () =>
@@ -71,10 +73,6 @@ export function HourlyMap() {
     [frame],
   );
   const [x, y] = pixel(s.cell);
-  function seek(h: number) {
-    play(false);
-    setHourly({ ...s, hour: (h + 24) % 24 });
-  }
   function choose(cell: number) {
     play(false);
     if (s.method === "manual" && s.hours.length > 0 && s.cell !== cell) {
@@ -210,23 +208,11 @@ export function HourlyMap() {
             {clock(s.hour)}–{clock(s.hour + 1)}
           </b>
         </span>
-        <button title="上一小时" onClick={() => seek(s.hour - 1)}>
-          <ChevronLeft />
-        </button>
-        <button aria-label={playing ? "暂停" : "播放"} onClick={() => play(!playing)}>
-          {playing ? <Pause /> : <Play />}
-        </button>
-        <button title="下一小时" onClick={() => seek(s.hour + 1)}>
-          <ChevronRight />
-        </button>
-        <input
-          type="range"
-          min="0"
-          max="23"
-          aria-label="显示时段"
-          value={s.hour}
-          onChange={(e) => seek(+e.target.value)}
-        />
+        {layerTimeHost && createPortal(
+          <button type="button" aria-pressed={playing} onClick={()=>play(!playing)}>
+            {playing ? <Pause size={14}/> : <Play size={14}/>}
+            {playing ? "暂停" : "播放"}逐时降水
+          </button>,layerTimeHost)}
       </footer>
     </section>
   );

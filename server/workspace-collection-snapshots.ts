@@ -1,4 +1,5 @@
 import express,{type Router} from "express";
+import {bindAccountTask} from "./account-ownership";
 import {isDeepStrictEqual} from "node:util";
 import {workspaceIdPattern} from "../src/domain/workspace-research-state";
 import {validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
@@ -38,6 +39,7 @@ export function workspaceCollectionSnapshotRoutes(router:Router,operations:Runti
   try{
    assertRuntimeFreshAdmissionOpen();
    const saved=await operations.transaction(async db=>{
+    await bindAccountTask(db,runId,{conversationId});
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,7142604))",[runId]);
     const now=Date.now();
     await db.query("DELETE FROM runtime_workspace_collection_snapshots WHERE expires_at<=$1",[now]);

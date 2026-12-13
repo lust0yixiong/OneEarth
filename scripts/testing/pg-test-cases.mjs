@@ -1,5 +1,8 @@
 // Registered PostgreSQL test files and their existing environment gates.
 export const pgTestCases = {
+  "server/invite-admin.test.ts": ["ONEEARTH_ACCOUNT_TEST_DATABASE_URL"],
+  "server/account-access.test.ts": ["ONEEARTH_ACCOUNT_TEST_DATABASE_URL"],
+  "server/account-records.test.ts": ["ONEEARTH_ACCOUNT_TEST_DATABASE_URL"],
   "server/ag-ui-cancellation.test.ts": ["ONEEARTH_AGUI_TEST_DATABASE_URL"],
   "server/ag-ui-progress-postgres.test.ts": ["ONEEARTH_AGUI_TEST_DATABASE_URL"],
   "server/ag-ui-question-check.test.ts": ["ONEEARTH_AGUI_TEST_DATABASE_URL"],

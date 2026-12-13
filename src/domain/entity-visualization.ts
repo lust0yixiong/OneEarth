@@ -1,3 +1,4 @@
+import {canShowSource} from "./account-runtime";
 import type {Asset} from "./datasets";
 import {observationById,observationURL} from "./push-observations";
 import type {DataEntity} from "./types";
@@ -7,6 +8,7 @@ export function visualizationEntities(asset:Asset):DataEntity[] {
   const found=new Map<string,DataEntity>();
   function add(url:string,label:string) {
     if(!/^https?:\/\//i.test(url) && !url.startsWith("/api/constellations/"))return;
+    if(!canShowSource(url))return;
     const extension=/\.(tiff?|shp)(?:[?#]|$)/i.exec(label) || /\.(tiff?|shp)(?:[?#]|$)/i.exec(url);
     if(!extension)return;
     found.set(url,{label,url,format:/^tif/i.test(extension[1])?"GeoTIFF":"Shapefile"});

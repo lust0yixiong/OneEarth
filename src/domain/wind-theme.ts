@@ -1,9 +1,10 @@
+import { accountLocal } from "./account-runtime";
 import { useSyncExternalStore } from "react";
 import type { WindTheme } from "../globe/wind-layer";
 const key="oneearth.wind.theme";
 let memory: WindTheme = "light";
 function read(): WindTheme {
-  try {return localStorage.getItem(key)==="dark"?"dark":"light";}
+  try {return accountLocal().getItem(key)==="dark"?"dark":"light";}
   catch {return memory;}
 }
 function subscribe(update:()=>void) {
@@ -13,7 +14,7 @@ function subscribe(update:()=>void) {
 }
 function set(theme:WindTheme) {
   memory=theme;
-  try {localStorage.setItem(key,theme);} catch { /* Available for this session. */ }
+  try {accountLocal().setItem(key,theme);} catch { /* Available for this session. */ }
   window.dispatchEvent(new Event(key));
 }
 export function useWindTheme() {

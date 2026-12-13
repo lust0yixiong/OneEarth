@@ -1,4 +1,5 @@
 import {navigationFlightFromSteps,validNavigationViewReceipt} from "./navigation-arrival";
+import {accountAccessHash} from "./account-ownership";
 import {coverageResponseAllowsNewDirectoryAction} from "./coverage-freshness";
 import {normalizeResearchCoverage,sameResearchFilters} from "../src/domain/workspace-research-state";
 import {matchesFlightGround} from "../src/domain/flight-catalogue";
@@ -626,7 +627,7 @@ export function catalogueActionRoutes(router:Router,operations:RuntimeOperations
  admission:ReturnType<typeof runtimeActionAdmission>){
  const map=runtimeMapOperations(operations);
  const identity=(conversationId:string,actionId:string)=>"ui:"+conversationId+":"+actionId;
- const keyHash=(key:string)=>createHash("sha256").update(key).digest("hex");
+ const keyHash=accountAccessHash;
  router.put("/api/workspaces/:conversationId/actions/:operationId/effects/:stepId/application",express.json({limit:"2kb"}),async(req,res)=>{
   const {conversationId,operationId,stepId}=req.params,token=req.get("X-OneEarth-Workspace-Page");
   const {readWorkspaceCatalogueApplicationWrite}=await import("../src/domain/workspace-action-effect");

@@ -1,7 +1,7 @@
 import {Router,json} from "express";
-import {modelCredentialIssue,modelProfileAccessHeader,readModelProfileDraft} from "../src/domain/user-model-profile";
+import {modelCredentialIssue,readModelProfileDraft} from "../src/domain/user-model-profile";
 import {chatExecutorLabels,type ChatExecutorId} from "../src/domain/chat-executor-selection";
-import {validModelProfileOwner,type userModelProfiles} from "./user-model-profiles";
+import {modelProfileOwner,validModelProfileOwner,type userModelProfiles} from "./user-model-profiles";
 import {runtimeModelEndpoint,type RuntimeModel} from "./runtime-model-catalog";
 import {modelConnectionPolicy,modelEndpointFromBase,providerProbe} from "./user-model-transport";
 import {AgUiInputError} from "./ag-ui-input";
@@ -14,7 +14,7 @@ export function userModelProfileRoutes(store:ReturnType<typeof userModelProfiles
  router.use(json({limit:"10kb"}));
  router.post(["/test","/save"],async(req,res,next)=>{
   res.set("Cache-Control","no-store");
-  const owner=req.get(modelProfileAccessHeader);
+  const owner=modelProfileOwner(req,res);
   const draft=readModelProfileDraft(req.body?.profile);
   const executor=req.body?.executor;
   try{

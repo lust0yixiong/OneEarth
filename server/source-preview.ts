@@ -231,14 +231,14 @@ export function sourcePreview(directory:string,options:{request?:SourceRequest;t
       const controller=new AbortController(),cancel=()=>controller.abort();res.on('close',cancel);
       try{
         const bytes = await readRange(req.params.name, remote, start, end, controller.signal);
-        if(!res.destroyed)res.status(206).set({'Content-Type':'application/pdf','X-Content-Type-Options':'nosniff','Content-Range':'bytes '+start+'-'+end+'/'+remote.size,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=600'}).send(bytes);
+        if(!res.destroyed)res.status(206).set({'Content-Type':'application/pdf','X-Content-Type-Options':'nosniff','Content-Range':'bytes '+start+'-'+end+'/'+remote.size,'Accept-Ranges':'bytes','Cache-Control':'private, no-store'}).send(bytes);
       }catch(error){if(!res.destroyed)res.status(502).json({error:error instanceof SourceReadError?error.message:'PDF 分段读取失败，请重试。'});}
       finally{res.off('close',cancel);}
       return;
     }
     const filename=path.resolve(directory,req.params.name);
     try{await stat(filename);}catch{res.status(410).json({error:'PDF 预览缓存已过期，请重新读取来源。'});return;}
-    res.set({'Content-Type':'application/pdf','X-Content-Type-Options':'nosniff','Cache-Control':'private, max-age=600','Content-Disposition':'inline; filename="OneEarth-source.pdf"'});
+    res.set({'Content-Type':'application/pdf','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Disposition':'inline; filename="OneEarth-source.pdf"'});
     res.sendFile(filename,{dotfiles:"allow"},error=>{if(error&&!res.headersSent)res.sendStatus(404);});
   });
   return router;

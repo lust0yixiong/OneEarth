@@ -1,6 +1,9 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from "node:crypto";
 import {closeSync,constants,fstatSync,linkSync,lstatSync,mkdirSync,openSync,readFileSync,unlinkSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
+import type {Request,Response} from "express";
+import {workspaceKey} from "./workspace-key";
+import {modelProfileAccessHeader} from "../src/domain/user-model-profile";
 import {savedMessagesAuth,type ModelProfileDraft,type SavedModelProfile,userModelServiceId} from "../src/domain/user-model-profile";
 import type {RuntimeModel} from "./runtime-model-catalog";
 import {AgUiInputError} from "./ag-ui-input";
@@ -9,6 +12,14 @@ import {approvedLanModelBase} from "./user-model-transport";
 type Record={view:SavedModelProfile;owner:string;allowedLocal:boolean;encrypted?:string};
 const ownerHash=(owner:string)=>createHash("sha256").update(owner).digest("hex");
 export const validModelProfileOwner=(v:unknown):v is string=>typeof v==="string"&&/^[a-f\d]{64}$/u.test(v);
+
+export function modelProfileOwner(req:Request,res:Response){
+ const original=req.get(modelProfileAccessHeader);
+ if(!validModelProfileOwner(original))return;
+ const key=workspaceKey(res);
+ if(key)return ownerHash("profile:"+key+":"+original);
+ return process.env.ONEEARTH_ACCOUNTS_ENABLED==="1"?undefined:original;
+}
 
 function privateFile(file:string):Buffer {
  const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -19,7 +30,7 @@ function privateFile(file:string):Buffer {
  }finally{closeSync(fd);}
 }
 export function userModelProfiles(stateDir:string){
- const root=join(stateDir,"user-model-profiles"),secret=join(root,"key");
+ const root=join(stateDir,process.env.ONEEARTH_ACCOUNTS_ENABLED==="1"?"workspace-model-profiles":"user-model-profiles"),secret=join(root,"key");
  function checkDirectory(){
   const stat=lstatSync(root);
   if(!stat.isDirectory()||stat.uid!==process.getuid?.()||stat.mode&0o077)throw Error("Invalid model profile directory.");

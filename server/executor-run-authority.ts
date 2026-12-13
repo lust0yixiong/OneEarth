@@ -1,4 +1,5 @@
 import {verifiedWebEvidenceOrigin} from "./research-handoff-evidence";
+import {accountAccessHash} from "./account-ownership";
 import type {StoredResearchEvidenceUse} from "./research-summary";
 import {latestDeliveredExcerpt,matchDeliveredWorkPlan} from "./research-work-plan";
 import {AgUiInputError} from "./ag-ui-input";
@@ -31,7 +32,7 @@ export const executorAuthoritySchema=`
   run_id uuid PRIMARY KEY,conversation_id uuid NOT NULL,turn_id uuid NOT NULL,
   access_hash text NOT NULL,source_bindings jsonb NOT NULL,parent_run_id uuid
  );`;
-export const executorAccessHash=(key:string)=>createHash("sha256").update(key).digest("hex");
+export const executorAccessHash=accountAccessHash;
 export function equalExecutorKey(hash:unknown,key:unknown){
  return typeof hash==="string"&&validWorkspaceDiscoveryKey(hash)&&validWorkspaceDiscoveryKey(key)&&
   timingSafeEqual(Buffer.from(hash,"hex"),Buffer.from(executorAccessHash(key),"hex"));

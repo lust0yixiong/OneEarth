@@ -1,3 +1,4 @@
+import {describeComposerContext} from "./composer-context";
 import {readAnswerSelection} from "../src/domain/answer-selection";
 import type {ToolMessage} from "@ag-ui/core";
 import type {TaskStore,Task} from "./task-store";
@@ -23,6 +24,7 @@ type ContextRecord={taskId:string;turnId?:string;submittedAt?:number;question:st
   batch?:ResultBatch;referenceKeys?:string[];observationFacts?:"separate-authority"};
 export type RuntimeTurnContext={version:1;current:{taskId:string;turnId:string;conversationId:string;question:string};
   history:ContextRecord[];workspaceToolResults?:{source:"native-admission-frozen-result";taskId:string;message:ToolMessage}[];conversation?:ConversationProjection;unavailableRelations:{taskId:string;reason:"unavailable"|"foreign-conversation"|"turn-mismatch"|"limit"}[];
+  composer?:ReturnType<typeof import("./composer-context").describeComposerContext>;
   hourlyRain?:ReturnType<typeof import("../src/domain/hourly-rain").describeHourlySelection>;
   selectedAnswer?:{taskId:string;source:"prior-answer"|"unavailable";data?:string[][]};
   frozenView?:WorkspaceViewContext;browserObservations?:RuntimeTurnInput["context"]["browserTurnFrame"];
@@ -145,6 +147,7 @@ export async function runtimeTurnContext(tasks:ContextStore,taskId:string,body:R
   const workspaceToolResults=await tasks.chat?.agUiWorkspaceResults?.(taskId,body.conversationId);
   return modelSafeValue({version:1,...(workspaceToolResults?.length?{workspaceToolResults:workspaceToolResults.map(row=>({...row,source:"native-admission-frozen-result" as const}))}:{}),current:{taskId,turnId:body.turnId,conversationId:body.conversationId,question:body.query},
     ...(hourlyRain?{hourlyRain}:{}),
+    ...(frame?.composer?{composer:describeComposerContext(frame.composer)}:{}),
     ...(selection?{selectedAnswer:{taskId:selection.taskId,source:data?"prior-answer" as const:"unavailable" as const,...(data?{data}:{})}}:{}),
     ...(recentOutcome?{recentOutcome}:{}),
     history:[...loaded.values()].map(value=>value.record),unavailableRelations:unavailable.slice(0,12),

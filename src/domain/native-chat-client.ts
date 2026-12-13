@@ -1,3 +1,4 @@
+import type {HistoryReply} from "./history-reply";
 import {readResearchFocus,researchFocusEventName,type ResearchFocus} from "./research-region";
 import {modelProfileAccessHeader} from "./user-model-profile";
 import {chatModelProfileOwner} from "./user-model-profile-client";
@@ -12,7 +13,7 @@ import type {RuntimePhase} from "./runtime-status";
 import {nativeAgUiPath, nativeAgUiProtocolVersion, oneEarthAgUiVersion, readOneEarthAgUiInterruptRecord, readOneEarthAgUiResult,readOneEarthAgUiEnding,
   type OneEarthAgUiForwardedProps, type OneEarthAgUiInterruptRecord} from "./native-ag-ui";
 import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
-import {loadResearchRecord,readRecordWorkspaceReceipt,researchRecordId,type ResearchRecord} from "./runtime-client";
+import {parseResearchRecord,loadResearchRecord,readRecordWorkspaceReceipt,researchRecordId,type ResearchRecord} from "./runtime-client";
 import {matchesWorkspaceToolCall,nativeWorkspaceTool,nativeWorkspaceToolName,readPendingWorkspaceTools,readWorkspaceToolRecord,
   unverifiedWorkspaceToolResult,workspaceToolCall,workspaceToolCallId,workspaceToolCallsPath,workspaceToolResult} from "./native-workspace-tool";
 import {workspaceObservationTarget} from "./workspace-published-layer";
@@ -342,9 +343,9 @@ function waitForTaskRead(delay: number, signal: AbortSignal) {
 
 const identityOf = ({threadId,runId,turnId}:ChatRun)=>({id:runId,conversationId:threadId,turnId});
 
-async function readNativeTask(runId:string,signal:AbortSignal,workspacePageToken?:string) {
+async function readNativeTask(runId:string,signal:AbortSignal,workspacePageToken?:string,historyKey?:string) {
   if(!researchRecordId.test(runId))return;
-  const accessKey=await readChatArchiveAccessKey(runId);
+  const accessKey=historyKey ?? await readChatArchiveAccessKey(runId);
   const response=await fetch("/api/tasks/"+runId,{signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
     cache:"no-store",redirect:"error",headers:{
       ...(workspacePageToken?{[workspacePageHeader]:workspacePageToken}:{}),
@@ -354,8 +355,11 @@ async function readNativeTask(runId:string,signal:AbortSignal,workspacePageToken
   return response.json().catch(()=>undefined);
 }
 
-async function readNativeArchive(run:ChatRun,signal:AbortSignal):Promise<CompletedChat|undefined> {
-  const record=await loadResearchRecord(run.runId,signal).catch(()=>undefined);
+async function readNativeArchive(run:ChatRun,signal:AbortSignal,history?:HistoryReply):Promise<CompletedChat|undefined> {
+  const record=history ? await parseResearchRecord(await fetch("/api/tasks/"+run.runId+"/record",{
+    headers:{[workspaceDiscoveryAccessHeader]:history.check(run)},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),
+    mode:"same-origin",cache:"no-store",redirect:"error",
+  }),run.runId) : await loadResearchRecord(run.runId,signal).catch(()=>undefined);
   signal.throwIfAborted();
   if(!record)return;
   if(!matchesTaskIdentity(record,identityOf(run)))throw Error("归档与原问题的会话或轮次不匹配。");
@@ -398,15 +402,17 @@ export async function loadNativeWorkspaceMessages(threadId:string,anchors:(strin
 }
 
 export async function readNativeInterrupt(run:ChatRun,signal:AbortSignal,expectedKind?:OneEarthAgUiInterruptRecord["kind"],
-  onRecord?:(record:ResearchRecord)=>void) {
-  const task=await readNativeTask(run.runId,signal);
+  onRecord?:(record:ResearchRecord)=>void,history?:HistoryReply) {
+  const task=await readNativeTask(run.runId,signal,undefined,history?.begin(run));
   if(!matchesTaskIdentity(task,identityOf(run)) || task.status!=="complete")
     throw Error("暂时无法核对原追问状态。");
-  const archive=await readNativeArchive(run,signal);
+  if(history && (task.workspaceEffect || task.workspaceEffects?.length || task.waitingForOriginalPage))
+    throw Error("原页面操作仅供查看。");
+  const archive=await readNativeArchive(run,signal,history);
   const interrupt=archive?.interrupt;
   if(!interrupt || (interrupt.kind==="question-check")!==(expectedKind==="question-check"))
     throw Error("原任务没有可核验的原生追问。");
-  if(archive?.record)onRecord?.(archive.record);
+  if(archive?.record) { history?.validate(run,archive.record,interrupt); onRecord?.(archive.record); }
   return interrupt;
 }
 

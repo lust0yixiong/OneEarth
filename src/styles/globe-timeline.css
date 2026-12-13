@@ -185,3 +185,18 @@
 @media (max-width: 360px) {
   .forest-timeline :is(.time-caption, .forest-time-caption) { display: none; }
 }
+
+.cp-layer-time summary {
+  color: #087376;
+  cursor: pointer;
+  font-size: 12px;
+  padding-block: 6px;
+}
+.cp-layer-time .globe-timeline { flex-wrap: wrap; }
+.cp-layer-time .time-range-panel {
+  position: static;
+  flex: 1 0 100%;
+  width: 100%;
+  box-shadow: none;
+}
+.cp-layer-time .time-rail input[type="range"] { padding: 0; height: 100%; }

@@ -1,3 +1,4 @@
+import { accountTab } from "../domain/account-runtime";
 import {useId,useLayoutEffect,useRef,useState} from "react";
 import {Check, Pencil} from "lucide-react";
 import {clarificationAnswerText,type ClarificationAnswer,type ClarificationKind,type ClarificationPrompt} from "../domain/clarification";
@@ -14,7 +15,7 @@ const drafts=new Map<string,Draft>();
 function readDraft(key:string,prompt:ClarificationPrompt,seed?:Draft):Draft {
   let draft=seed ?? drafts.get(key);
   if (!draft) {
-    try { draft=JSON.parse(sessionStorage.getItem(key) || "null") ?? undefined; }
+    try { draft=JSON.parse(accountTab().getItem(key) || "null") ?? undefined; }
     catch { /* Drafts remain available in this tab when storage is unavailable. */ }
   }
   return {
@@ -27,8 +28,8 @@ function saveDraft(key:string,draft?:Draft) {
   if (draft) drafts.set(key,draft);
   else drafts.delete(key);
   try {
-    if (draft) sessionStorage.setItem(key,JSON.stringify(draft));
-    else sessionStorage.removeItem(key);
+    if (draft) accountTab().setItem(key,JSON.stringify(draft));
+    else accountTab().removeItem(key);
   } catch { /* The in-memory draft still supports closing and reopening. */ }
 }
 

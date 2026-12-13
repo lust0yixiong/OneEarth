@@ -1,4 +1,8 @@
+import {accountHistory} from "./account-history";
+import {inviteAdmin} from "./invite-admin";
+import {accountHistoryPath} from "../src/domain/account-history";
 import {taskObservationDeliveryView} from "./observation-delivery";
+import {createAccountAccess} from "./account-routes";
 import {authorizedFlashApi} from "./flash-api";
 import {userModelProfiles} from "./user-model-profiles";
 import {userModelProfileRoutes} from "./user-model-profile-routes";
@@ -96,10 +100,15 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     const workspaceResearch=await workspaceResearchStateStore();
     dispose.push(workspaceResearch.close);
     services.workspaceResearch=workspaceResearch;
+    const account=await createAccountAccess();
+    dispose.push(account.close);
     const snapshots = await resultSnapshots();
     dispose.push(() => snapshots.close());
 
     const business = express.Router();
+    business.use(account.router,account.privateApi);
+    if(account.store)business.use(inviteAdmin(account.store));
+    if(account.store)business.get(accountHistoryPath, accountHistory(account.store.pool));
     if(modelCatalog)business.use("/api/runtime/model-profiles",userModelProfileRoutes(modelProfiles,modelCatalog.models));
     if(runtimeActions)business.get("/api/runtime/executors",(_req,res)=>res.set("Cache-Control","no-store").json({executors:runtimeActions.executors(),models:runtimeActions.models(),profiles:runtimeActions.profiles()}));
     // Coverage and feed routes own their streaming formats and body limits.

@@ -39,7 +39,7 @@ function authorized(op:RuntimeOperation|undefined,conversationId:string,accessKe
   if(!op||op.kind!==operationKind||op.conversationId!==conversationId||!validWorkspaceDiscoveryKey(accessKey))return false;
   const hash=op.input.accessHash;
   return typeof hash==="string"&&validWorkspaceDiscoveryKey(hash)&&
-    timingSafeEqual(Buffer.from(hash,"hex"),Buffer.from(digest(accessKey),"hex"));
+    timingSafeEqual(Buffer.from(hash,"hex"),Buffer.from(executorAccessHash(accessKey),"hex"));
 }
 function publicView(op:RuntimeOperation):WorkspaceDiscoveryView {
   const result=readWorkspaceDiscoveryResult(op.result?.result);
@@ -96,13 +96,13 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
       // domain preparation and atomic admission ledger as executor proposals.
       // Saved legacy mappings above stay authoritative and are never backfilled.
       try{await admission.admit(db,"ui:"+conversationId+":"+action.actionId,{
-        operationId:accepted.operationId,stepId,actionId:action.actionId,conversationId,accessHash:digest(accessKey),
+        operationId:accepted.operationId,stepId,actionId:action.actionId,conversationId,accessHash:executorAccessHash(accessKey),
         request:action,confirmed:true,...(origin?{originRunId:origin.runId,turnId:origin.turnId}:{}),
         frozen:{researchRevision:state.revision,...(state.range?{scope:state.range.scope}:{})},
       },{capability:"find_materials",query:action.query},{...metadata,runtimeActionStepId:stepId},"explicit-ui");}catch(error){if(error instanceof TaskConflict)throw conflict();throw error;}
     }else{
     await operations.createInTransaction(db,{...origin,operationId:accepted.operationId,conversationId,kind:operationKind,
-      input:{actionId:action.actionId,accessHash:frozen?.accessHash??digest(accessKey),query:action.query,researchRevision:frozen?.revision??state.revision,
+      input:{actionId:action.actionId,accessHash:frozen?.accessHash??executorAccessHash(accessKey),query:action.query,researchRevision:frozen?.revision??state.revision,
         ...(frozen?(frozen.scope!==undefined?{scope:frozen.scope}:{}):(state.range?{scope:state.range.scope}:{})),
         ...(executorCallId!==undefined?{executorCallId}:{}),...metadata},
       checkpoint:{stepId,phase:"discover",expiresAt:now+dispatchWindow},

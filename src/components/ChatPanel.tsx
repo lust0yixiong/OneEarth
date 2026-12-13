@@ -1,3 +1,7 @@
+import {ComposerControls,ComposerRack,useComposer} from "./Composer";
+import {validComposerContext} from "../domain/composer-context";
+import {plainEnter,referenceLabel,studyLabel,clearSubmitted,question as composerQuestion,snapshot as composerSnapshot,hourSelection} from "./composer-state";
+import {Mic,Square} from "lucide-react";
 import {viewCommand} from "../shell/view-command";
 import {lazy as defer,Suspense as Pending} from "react";
 import {validHourlySelection,methodLabel,requestedRank,place,coordinates} from "../domain/hourly-selection";
@@ -298,7 +302,16 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
   const [sourcesOpenKey,setSourcesOpenKey]=useState(0);
   useEffect(()=>setComposerSources(null),[s.sessionId]);
   const questions=branch.index.owners;
-  const [text, setText] = useState("");
+  const composer=useComposer(s.sessionId);
+  const {draft,setText}=composer;
+  const {text}=draft;
+  const liveSelection=useRef(shell.selection);
+  liveSelection.current=shell.selection;
+  const liveHourly=useRef(shell.hourly);
+  liveHourly.current=shell.hourly;
+  const liveSession=useRef(s.sessionId);
+  liveSession.current=s.sessionId;
+  const composing=useRef(false);
   const [editing,edit]=useState<string>();
   function switchQuestion(id:string){
     if(s.activeChats.length)return;
@@ -414,7 +427,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
     }).catch(() => { if (active) setHistoryStatus("浏览器暂时无法读取历史会话。"); });
     return () => { active = false; };
   }, [historyOpen, sessionSummaries]);
-  const drafts=useRef(new Map<string,string>());
+
   useEffect(()=>{
     if(historyRequest)setHistoryOpen(true)
   },[historyRequest]);
@@ -423,13 +436,18 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
   },[shell]);
   useEffect(()=>{
     edit(undefined);
-    setText(drafts.current.get(s.sessionId)||"");
+    composing.current=false;
     const last=branch.tip&&branch.index.users.get(branch.tip);
-    if(last && historyIds.has(last.id) && validHourlySelection(last.browserTurnFrame?.hourly) &&
+    if(draft.active){
+      if(draft.rain.cell!==undefined&&draft.rain.day)
+        shell.setHourly(hourSelection(draft.rain.cell,draft.hour,draft.duration));
+      return;
+    }
+    if(!shell.hourly && last && historyIds.has(last.id) && validHourlySelection(last.browserTurnFrame?.hourly) &&
       !s.inspector && !s.evidence && !s.researchRange && !s.caseId && !s.selection)
       shell.setHourly(last.browserTurnFrame.hourly);
   },[s.sessionId]);
-  useEffect(()=>()=>{drafts.current.set(s.sessionId,text)},[s.sessionId,text]);
+
   async function chooseSession(id?: string) {
     if (!await switchSession(id)) return;
     shell.citeRows(null);shell.setHourly(null);shell.closeStudy();shell.show("");shell.layoutTo("both");
@@ -524,6 +542,11 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
                   )}
                 </div>
               )}
+              {m.role==="user" && validComposerContext(m.browserTurnFrame?.composer) &&
+                <div className="cp-history">
+                  {m.browserTurnFrame.composer.study&&<small>研究范围 · {studyLabel(m.browserTurnFrame.composer.study)}</small>}
+                  {m.browserTurnFrame.composer.references.map((ref,i)=><small key={i}>引用 · {referenceLabel(ref)}</small>)}
+                </div>}
               {m.role==="user" && validHourlySelection(m.browserTurnFrame?.hourly)&&
                 <button className="hourly-restore" title="恢复此轮的范围和方法" onClick={()=>restoreSlice(m)}>{place(m.browserTurnFrame.hourly.cell)} · {methodLabel(m.browserTurnFrame.hourly)} ↗</button>}
               {m.role==="user" && <>{m.browserTurnFrame?.answerSelection&&<small>引用回答 · 表 {m.browserTurnFrame.answerSelection.table+1} · 第 {m.browserTurnFrame.answerSelection.rows.map(i=>i+1).join("、")} 行</small>}<p>{m.text}</p><QuestionScope items={m.attachedScope || []}/>
@@ -570,7 +593,9 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
                     {m.nativeInterrupt.status==="resolved" && replyTerminal && (
                       replyTerminal==="failed" ? " · 续答失败" : " · 续答已取消"
                     )}
-                  </p> : replyTargets.has(m.id) && <button type="button" className="activity-link"
+                  </p> : m.nativeInterrupt && !replyTargets.has(m.id) ?
+                    <p className="answer-reply-context" role="status">尚未确认此追问可以回复，当前只读。</p>
+                  : replyTargets.has(m.id) && <button type="button" className="activity-link"
                   aria-expanded={activeClarification?.message.id===m.id}
                   aria-controls={activeClarification?.message.id===m.id ? clarificationCardId : undefined}
                   onClick={event=>activeClarification?.message.id===m.id ? closeClarification() :
@@ -701,6 +726,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
             </article>
           );}),[branch,editing,selectVersion,send,chatMessages,s.messages,recoverableClarifications,claimedReplyTerminals,verifiedInterrupts,s.sessionId,s.unansweredQuestionId,s.activeChats,s.camera,s.gridSystem,shell.layout,historyIds,questions,patch,confirmQuestion,attachScope,retry,inspectAsset,answerReady,regionsByQuestion,flyToResearchRegion,locateQuestion,replyTargets,openClarification,activeClarification,closeClarification]);
   if (!s.chatOpen && !shell.composer) return null;
+  const running=s.activeChats.filter(chat=>chat.phase==="foreground").at(-1);
   const topLevel:ReactElement[]=[];
   // A live reply and its archived result share a key and a position below their original question.
   const replies=new Map<string,ReactElement[]>(chatMessages.filter(m=>m.role==="user").map(m=>[m.id,[]]));
@@ -943,7 +969,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           <button title={coordinates(shell.hourly.cell)} onClick={()=>{shell.show("");shell.layoutTo("both");document.querySelector('.oe-hour-chart')?.scrollIntoView({block:'center'})}}>
             <MapPin size={14}/>{place(shell.hourly.cell)} · {methodLabel(shell.hourly)}
           </button>
-          <button aria-label="退出逐时降水研究" onClick={()=>{shell.show("");shell.setHourly(null)}}><X size={14}/></button>
+          <button aria-label="退出逐时降水研究" onClick={()=>{shell.show("");shell.setHourly(null);composer.update(v=>({...v,rain:{}}));}}><X size={14}/></button>
         </div>}
         {shell.selection&&<div className="oe-selection-ref">
           <button title="定位原回答" onClick={()=>document.getElementById("message-"+shell.selection!.taskId)?.scrollIntoView({block:"center"})}>
@@ -994,12 +1020,15 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           </div>
         )}
         </div>}
+        <ComposerRack key={composer.key} control={composer}/>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!text.trim() || s.attachingMapScope || (editing && s.activeChats.length)) return;
-            const submitted=text;
-            if(!editing&&!s.draftScope?.length&&!shell.selection&&!s.citation){
+            if (composing.current || running || !text.trim() || s.attachingMapScope || (editing && s.activeChats.length)) return;
+            const submitted=composerQuestion(draft);
+            if(submitted.length>4000){patch({error:"问题与附件合计不能超过 4000 字符。"});return;}
+            const context=composerSnapshot(draft);
+            if(!editing&&!context?.references.length&&!draft.files.length&&!s.draftScope?.length&&!shell.selection&&!s.citation){
               const action=viewCommand(shell,submitted);
               if(action==="changed"){setText("");patch({error:undefined});return}
               if(action!=="pass"){
@@ -1009,7 +1038,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
             }
             let hours: number[]|undefined;
             let rows=shell.selection;
-            if(!rows && !s.citation && !s.draftScope?.length && /(?:选中|勾选)(?:的|了)?(?:这)?[一二两三四五六七八九十几0-9]*行|这[一二两三四五六七八九十几0-9]+行|筛选后(?:的)?(?:结果|数据|记录)/.test(submitted)) {
+            if(!rows && !draft.files.length && !s.citation && !s.draftScope?.length && /(?:选中|勾选)(?:的|了)?(?:这)?[一二两三四五六七八九十几0-9]*行|这[一二两三四五六七八九十几0-9]+行|筛选后(?:的)?(?:结果|数据|记录)/.test(submitted)) {
               const candidates=Array.from(shell.rowScopes.values(),read=>read()).filter(v=>v!==undefined);
               const temporal=shell.analysisHours;
               const hourlyView=document.querySelector(".result-frame .oe-hour-chart");
@@ -1028,15 +1057,16 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               }
               rows=candidates[0]??null;
             }
-            const requested=!rows && shell.hourly ? hours?
+            const requested=!rows && shell.hourly && (!context || context.browse.axis==="calendar" && context.focus) ? hours?
               {...changeMethod(shell.hourly,"manual"),hours}:requestedRank(shell.hourly,submitted) : undefined;
             void send(submitted,()=>{
-              if(!hours && requested && requested!==shell.hourly)shell.setHourly(requested);
-              setText(current=>current===submitted ? "" : current);
-              edit(undefined);if(shell.selection)shell.citeRows(null);
+              composer.update(current=>clearSubmitted(current,draft));
+              if(liveSession.current!==s.sessionId)return;
+              if(!hours && requested && requested!==shell.hourly && liveHourly.current===shell.hourly)shell.setHourly(requested);
+              edit(undefined);if(shell.selection && liveSelection.current===shell.selection)shell.citeRows(null);
               setSelectedDiscovery(current=>current===discoveryReference ? undefined : current);
               setSelectedRun(current=>current===runReference?undefined:current);
-            },discoveryReference?.reference,runReference?.reference,rows??undefined,requested,editing);
+            },discoveryReference?.reference,runReference?.reference,rows??undefined,requested,editing,false,context);
           }}
         >
           {shell.layout==="canvas" && <button type="button" className="oe-return-chat"
@@ -1044,8 +1074,11 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               shell.layoutTo("both");
               requestAnimationFrame(()=>{returnToLatest();input.current?.focus({preventScroll:true})});
             }}><MessageSquare size={17}/><span aria-live="polite">{s.activeChats.length?"回答中":latest?.role==="assistant"?"查看回答":"对话"}</span></button>}
+          <button className="cp-icon cp-plus" type="button" aria-label="添加引用或附件" aria-expanded={composer.menu} onClick={composer.toggle}><Plus size={20}/></button>
           <textarea
             id="chat-question-input"
+            onCompositionStart={()=>{composing.current=true;}}
+            onCompositionEnd={()=>{composing.current=false;}}
             ref={input}
             aria-label="向 OneEarth 提问"
             rows={1}
@@ -1053,28 +1086,23 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !isImeKey(e.nativeEvent)
-              ) {
+              if (plainEnter(e.nativeEvent,matchMedia("(pointer: coarse)").matches,composing.current)) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }
             }}
           />
+          <button type="button" disabled className="cp-icon cp-mic" aria-label="语音输入尚未接入" title="语音输入尚未接入"><Mic size={18}/></button>
           <div className="compose-bottom">
-            <small>Enter 发送 · Shift + Enter 换行</small>
-            <button
-              disabled={!text.trim() || s.attachingMapScope}
-              type="submit"
-              aria-label="发送消息"
-            >
-              <ArrowUp size={18} />
-            </button>
+            {running?<button type="button" key="stop" aria-label="停止回答"
+              disabled={!running.accepted || running.cancelling || running.taskLifecycle?.runtimePhase?.phase==="cancel-pending"}
+              onClick={()=>void cancelChat(running.id)}><Square size={14} fill="currentColor"/></button>:
+              <button key="send" disabled={!text.trim() || s.attachingMapScope} type="submit" aria-label="发送消息"><ArrowUp size={18}/></button>}
           </div>
         </form>
         </div>
+        <ComposerControls key={composer.key} control={composer} input={input} host={shell.composer}
+          hourly={shell.hourly} setHourly={shell.setHourly}/>
         </div>
       </div>,shell.composer)}
       {composerSources && <SourceDrawer key={sourcesOpenKey} rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}

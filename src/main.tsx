@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import { AccountGate } from "./components/AccountGate";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import "./styles/app.css";
 import "./styles/answer-map.css";
@@ -13,5 +13,6 @@ import "./shell/geoview.css";
 import "./shell/start.css";
 import "./shell/workspace.css";
 import "./shell/detail.css";
-createRoot(document.getElementById("root")!).render(<AppErrorBoundary><App /></AppErrorBoundary>);
+createRoot(document.getElementById("root")!).render(<AppErrorBoundary><AccountGate /></AppErrorBoundary>);
 import "./shell/objects.css";
+import "./styles/account.css";

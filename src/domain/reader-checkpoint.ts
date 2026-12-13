@@ -1,3 +1,4 @@
+import { accountTab } from "./account-runtime";
 import type { EvidenceDocument } from "./types";
 
 type Position = { tab: number; page: number } | null;
@@ -11,13 +12,13 @@ function documentKey(doc: EvidenceDocument) {
 // This tab-local record only restores the same session and material.
 export function saveReaderCheckpoint(sessionId: string, doc: EvidenceDocument | null, position: Position) {
   const checkpoint = { sessionId, document: doc ? documentKey(doc) : null, position };
-  sessionStorage.setItem(key, JSON.stringify(checkpoint));
+  accountTab().setItem(key, JSON.stringify(checkpoint));
 }
 
 export function restoreReaderCheckpoint(sessionId: string, doc: EvidenceDocument | null, saved: Position) {
   let checkpoint;
   try {
-    checkpoint = JSON.parse(sessionStorage.getItem(key) || "null");
+    checkpoint = JSON.parse(accountTab().getItem(key) || "null");
   } catch {
     return saved;
   }

@@ -1,0 +1,124 @@
+.oe-shell:is([data-layout],.oe-shell) #oe-composer {
+  width:min(744px,calc(100% - 20px));
+  bottom:max(4px,env(safe-area-inset-bottom));
+}
+.oe-shell #oe-composer .chat-compose {
+  background:transparent;
+  padding:6px 2px 3px;
+}
+.oe-shell #oe-composer .chat-composer-input {
+  padding:11px;
+  border:1px solid #c7dce3;
+  border-radius:24px;
+  background:linear-gradient(160deg,#fffffff7,#f7fbfcdf);
+  backdrop-filter:blur(22px);
+  box-shadow:0 4px 13px #13335412,inset 0 1px 2px white;
+}
+.oe-shell #oe-composer .chat-composer-input:focus-within {
+  border-color:#318789;
+  box-shadow:0 3px 14px #08737618;
+}
+.oe-shell #oe-composer .chat-composer-input form {
+  background:none;
+  align-items:flex-end;
+  min-height:36px;
+  gap:6px;
+}
+.oe-shell #oe-composer .chat-composer-input textarea {
+  min-height:36px;
+  max-height:clamp(61px,20dvh,161px);
+  padding:5px 2px 6px;
+  font-size:16px;
+  line-height:25px;
+  color:#133354;
+  overflow-y:auto;
+}
+#oe-composer .chat-composer-input .cp-icon,
+.oe-shell #oe-composer .compose-bottom button {
+  display:grid;place-items:center;flex:none;
+  width:36px;height:36px;border:0;border-radius:50%;padding:0;
+}
+#oe-composer .cp-icon {color:#426075;background:transparent}
+#oe-composer .cp-plus {background:#eff5f7}
+.oe-shell #oe-composer .compose-bottom button:disabled {background:#e1eeef;color:#087376;opacity:1}
+.cp-switches,.cp-row,.cp-float header,.cp-float footer,.cp-rack {
+  display:flex;align-items:center;gap:6px;min-width:0;
+}
+#oe-composer .cp-switches {height:37px;justify-content:center;padding-top:5px}
+#oe-composer .cp-switches button,.cp-float button,.cp-rack button,.cp-rack summary {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  font:inherit;font-size:12.5px;line-height:18px;min-height:30px;padding:5px 9px;
+  border:0;border-radius:11px;background:transparent;color:#275069;cursor:pointer;
+}
+#oe-composer .cp-switches button {
+  background:#ffffffed;max-width:65%;white-space:nowrap;overflow:hidden;
+}
+#oe-composer .cp-switches button[aria-expanded=true],#oe-composer .cp-plus[aria-expanded=true],
+.cp-float button:is(:hover,[aria-pressed=true]):not(:disabled),#oe-composer .cp-rack button {
+  color:#086668;background:#e1f3ef;
+}
+.cp-float {
+  position:fixed;left:50%;transform:translateX(-50%);z-index:65;
+  display:flex;align-items:flex-end;justify-content:center;gap:14px;
+  width:min(998px,calc(100vw - 24px));pointer-events:none;
+  color:#133354;font-size:12.5px;line-height:1.5;font-variant-numeric:tabular-nums;
+}
+.cp-float section,.cp-notice {
+  box-sizing:border-box;max-width:100%;max-height:inherit;overflow:auto;overscroll-behavior:contain;
+  background:linear-gradient(140deg,#fffffff2,#f4fafcdb);border:1px solid #c8dde4;
+  box-shadow:0 5px 18px #13335414;border-radius:20px;padding:12px;
+  backdrop-filter:blur(22px);pointer-events:auto;
+}
+.cp-space,.cp-menu {width:324px}
+.cp-time {width:660px;min-width:0}
+.cp-float header {font-weight:600;margin-bottom:6px}
+.cp-float header button:last-child,.cp-float header strong {margin-right:auto}
+.cp-float header button:last-child {margin:0 0 0 auto}
+.cp-float header strong+select+button:last-child {margin-left:0}
+.cp-float :is(input,select) {
+  font:inherit;color:#133354;background:#edf5f7;border:1px solid transparent;border-radius:10px;
+  min-width:0;max-width:100%;padding:5px 7px;height:31px;
+}
+.cp-space input {width:100%}
+.cp-float input[type=number] {width:80px}
+.cp-float input[type=range] {flex:1;width:70px;accent-color:#087376;padding:0}
+.cp-row {margin:4px 0}
+.cp-float small {display:block;color:#506779;font-size:11.5px}
+.cp-float footer {margin-top:6px;flex-wrap:wrap}
+.cp-float button.cp-apply {margin-left:auto;background:#087376;color:white;min-height:32px;flex:none}
+.cp-float button:disabled {opacity:.48;cursor:default}
+.cp-sites {display:flex;flex-wrap:wrap;max-height:96px;overflow:auto;margin:6px 0}
+.cp-float .cp-sites button {min-height:28px}
+.cp-rack {flex-wrap:wrap;max-height:18dvh;overflow:auto;padding-bottom:6px}
+.cp-rack button,.cp-rack details {min-width:0;max-width:100%}
+.cp-rack span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.cp-rack summary {background:#edf3f8;overflow-wrap:anywhere}
+.cp-rack pre,.cp-menu pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:110px;overflow:auto}
+.cp-notice {position:absolute;top:0;right:0;padding:4px 8px}
+@media(max-width:820px){
+  .cp-float {width:min(540px,calc(100vw - 24px));flex-direction:column;gap:9px}
+  .cp-float section {width:100%;border-radius:17px;padding:9px;min-height:0}
+  .cp-float button,.cp-float select {font-size:12px;padding:4px 6px}
+  .cp-row {gap:3px}
+  .oe-shell #oe-composer .chat-composer-input {padding:8px}
+  .oe-shell #oe-composer .chat-composer-input form {gap:4px;min-height:34px}
+  .oe-shell #oe-composer .chat-composer-input textarea {min-height:34px;max-height:clamp(59px,17dvh,109px);padding:4px 1px 5px}
+  #oe-composer .chat-composer-input .cp-icon,.oe-shell #oe-composer .compose-bottom button {width:34px;height:34px}
+  #oe-composer .chat-composer-input .cp-mic {width:28px}
+  #oe-composer .oe-return-chat span {display:none}
+  #oe-composer .cp-switches button {font-size:12px;padding:5px 7px}
+}
+.cp-history {display:grid;gap:3px;color:#096467;overflow-wrap:anywhere}
+.cp-history:empty {display:none}
+.cp-float .cp-notice {pointer-events:none}
+.cp-time {container-type:inline-size}
+@container (width < 380px) {
+  .cp-time .cp-row {flex-wrap:wrap}
+  .cp-time .cp-row :is(button,select) {font-size:11.5px;padding-inline:5px}
+}
+
+/* Keep layer settings mounted while a spatial or time panel covers the footer. */
+.oe-shell:has(.cp-switches button[aria-expanded="true"]) .catalog-distribution .map-footer {
+  visibility: hidden;
+  pointer-events: none;
+}

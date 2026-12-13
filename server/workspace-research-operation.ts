@@ -1,4 +1,5 @@
 import {assertRuntimeFreshAdmissionOpen} from "./runtime-fresh-admission";
+import {accountAccessHash} from "./account-ownership";
 import {createHash,randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {PoolClient} from "pg";
@@ -149,7 +150,7 @@ export async function runWorkspaceResearchOperation(operations:RuntimeOperations
 export function workspaceResearchActionHandlers(operations:RuntimeOperationsStore,
  admission:ReturnType<typeof import("./runtime-action-admission").runtimeActionAdmission>,waitMs=1200,coverage=spatialCoverageClient()):import("./workspace-research-state").WorkspaceResearchActionHandlers{
  const identity=(conversationId:string,actionId:string)=>"ui:"+conversationId+":"+actionId;
- const hash=(key:string)=>createHash("sha256").update(key).digest("hex");
+ const hash=accountAccessHash;
  async function view(op:RuntimeOperation):Promise<import("../src/domain/workspace-research-state").WorkspaceResearchOperationView|undefined>{
   const input=inputFor(op);if(!input)return;
   const base={conversationId:op.conversationId,actionId:input.workspaceResearchAction.actionId,operationId:op.operationId,stepId:input.stepId};

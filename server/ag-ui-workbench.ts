@@ -26,7 +26,8 @@ import {modelExecutionContext} from "./model-execution-context";
 import {requestPerformance,type ExecutorTiming} from "./request-performance";
 import {publicAnswerContext} from "./public-answer-stream";
 import {workspaceDiscoveryReply} from "./ag-ui-persistence";
-import {modelProfileAccessHeader,userModelServiceId} from "../src/domain/user-model-profile";
+import {modelProfileOwner} from "./user-model-profiles";
+import {userModelServiceId} from "../src/domain/user-model-profile";
 import {allowsPersonalModelRequest} from "./access";
 import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
 import {WorkspaceDiscoveryConflict,type WorkspaceDiscovery} from "./workspace-discovery-operations";
@@ -148,7 +149,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
     if(!configForSelection)throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
     if(userModelServiceId(decoded.executorSelection.modelServiceId)&&!allowsPersonalModelRequest(req))
      throw new AgUiInputError("请通过 HTTPS 或在服务器本机使用个人模型服务。",403,"MODEL_SETTINGS_SECURE_ACCESS");
-    decoded.body.config=configForSelection(decoded.executorSelection,req.get(modelProfileAccessHeader));
+    decoded.body.config=configForSelection(decoded.executorSelection,modelProfileOwner(req,res));
    }
    if(!resume&&decoded.body.previousTaskId){
     const parent=await tasks.get(decoded.body.previousTaskId),parentBody=parent?JSON.parse(parent.body) as RuntimeTurnInput:undefined;

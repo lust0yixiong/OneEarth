@@ -1,3 +1,4 @@
+import {AccountButton} from "../components/AccountGate";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUp, ArrowUpRight, Earth, History, X } from "lucide-react";
 import {useChatHome,reloadChatHome} from "../components/use-chat-home";
@@ -112,6 +113,7 @@ export function Start({
           <img src="/atlas/OneEarth.png" alt="OneEarth" />
         </button>
         <nav>
+          <AccountButton compact />
           {resume && (
             <button onClick={() => enter({ kind: "resume" })}>
               继续研究 <ArrowRight />
