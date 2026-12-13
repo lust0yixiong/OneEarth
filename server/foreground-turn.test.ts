@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
@@ -147,7 +148,8 @@ test("only a current explicit catalogue instruction carries the exact new batch 
   ctx.selection=selection;
   ctx.attachedScope=[{kind:"grid",place:"原选网格",selection,coverageScope:{id:scopeId,revision}}];
   ctx.workspaceView!.operations!.push("present-catalogue");
-  f.services.coverage=async()=>({status:"ready",scopeId,revision,cellId,gridKey:grid.key,count:1,members:[datasetId],sourceIds:[datasetId],
+  let watermark:ReturnType<typeof coverageWatermarkFixture>|undefined=coverageWatermarkFixture(revision);
+  f.services.coverage=async()=>({status:"ready",scopeId,revision,watermark,cellId,gridKey:grid.key,count:1,members:[datasetId],sourceIds:[datasetId],
     summary:{selection,filters:{...emptyFilters(),source:"haina"},caseId:null,layer:"all",metric:"products",candidateCount:null,candidateIdentity:null}});
   const conversationId=randomUUID(),parentId=randomUUID();
   f.tasks.submit(parentId,{conversationId});f.tasks.claim();
@@ -199,6 +201,11 @@ test("only a current explicit catalogue instruction carries the exact new batch 
   unavailable.workspaceView!.operations=[];
   const run=await f.run(body(quote,unavailable),decision("workspace",action(quote),{gridIntent:"catalogue"}));
   assert.equal(run.result?.workspaceOperation,undefined);
+  for (watermark of [undefined,coverageWatermarkFixture(revision,"lagging_published")]) {
+    const blocked=await f.run(body(compound),decision("workspace",action(compound),{gridIntent:"catalogue"}));
+    assert.equal(blocked.result?.workspaceOperation,undefined);
+    assert.equal(blocked.result?.resultBatch,undefined);
+  }
   assert.equal(f.requests.length,0);
 });
 

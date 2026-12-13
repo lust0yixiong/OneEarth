@@ -9,6 +9,7 @@ import type { CandidateSet } from "../domain/types";
 import {assetById,loadRemoteAssetIds,type Asset} from "../domain/datasets";
 import {products} from "../domain/product-distribution";
 import {gridDataScopes,groupGridData,type GridDataScope} from "../domain/grid-data-groups";
+import {GridWatermark} from "./GridWatermark";
 import {useGridMembership} from "./use-grid-membership";
 import {useCatalogRevision} from "./use-catalog-revision";
 import {paperId,paperRecords} from "../domain/paper-record";
@@ -212,6 +213,7 @@ export function GridDataPopover({
           </button>)}
         </div>
         <div className="grid-data-scope-summary" aria-live="polite">
+          <GridWatermark watermark={membership.watermark} historical={!!coverageBatch} />
           {membership.error ? <span>{membership.error} <button onClick={membership.retry}>重试</button></span> : waiting ? <span>正在读取格内定位关系…</span> : <>
             <strong>{locationScope==="local" && indexedCount!==undefined && indexedCount!==products(scoped).size ?
               "空间索引 "+indexedCount+" 种 · 已载入 "+products(scoped).size+" 种" :
@@ -321,7 +323,7 @@ export function GridDataPopover({
           ))
         )}
         {!waiting && !loading && !error && !referenceError && (!simulation || page) && !length && (
-          <p>{grouped&&locationScope==="local"&&category==="全部"?"本格没有可定位数据集，可切换到全球覆盖或范围说明查看关联资料。":"当前网格和筛选条件下没有匹配的数据。"}</p>
+          <p>{grouped&&membership.notice?"本地目录未找到匹配资料。":grouped&&locationScope==="local"&&category==="全部"?"本格没有可定位数据集，可切换到全球覆盖或范围说明查看关联资料。":"当前网格和筛选条件下没有匹配的数据。"}</p>
         )}
       </div>
       {length > pageSize && (

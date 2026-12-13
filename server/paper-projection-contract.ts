@@ -1,4 +1,6 @@
 import type { Coordinate, SourceProfile } from "../src/domain/types";
+import type { PaperProjectionHead } from "../src/domain/paper-projection-watermark";
+export type { PaperProjectionHead } from "../src/domain/paper-projection-watermark";
 
 export const paperProjectionQueryKind = "oneearth.paper.projection.query.v1";
 export const paperProjectionResultKind = "oneearth.paper.projection.result.v1";
@@ -16,13 +18,6 @@ export interface PaperMapEntry {
   points: Coordinate[];
   profile: PaperMapProfile;
   published: boolean;
-}
-
-export interface PaperProjectionHead {
-  revision: string;
-  generation: string;
-  publishedCount: number;
-  versionCount: number;
 }
 
 export type PaperProjectionQuery =

@@ -16,6 +16,7 @@ type AtlasCoverage = {
   values: ReadonlyMap<string, number>;
   revision?: string;
   error: string;
+  notice: string;
 };
 
 export function observeAtlasCoverage(
@@ -40,7 +41,7 @@ export function observeAtlasCoverage(
         if (Number.isSafeInteger(count) && count >= 0) values.set(id, count);
       }
     }
-    update({ values, revision: frame.revision, error: frame.error });
+    update({ values, revision: frame.revision, error: frame.error, notice: frame.notice });
   }
   return {
     setVisible(next: boolean) {

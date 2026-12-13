@@ -8,8 +8,9 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
 import { coverageIndex } from "./coverage-index";
-import { coveragePublication, projectedCoverageRecords } from "./coverage-publication";
+import { coveragePublication, projectedCoverageRecords, synchronizeSpatialPaperPublication } from "./coverage-publication";
 import { coverageRouter } from "./coverage-router";
+import { readPaperProjectionWatermark } from "./paper-projection-watermark";
 import { assetById, assets, registerCoverageOnlyPapers } from "../src/domain/datasets";
 import type { PaperMapEntry } from "./paper-projection-contract";
 import { validPaperRecord } from "../src/domain/paper-record";
@@ -162,12 +163,14 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     assert.deepEqual(legacy.body, {
       revision: legacyScope.revision, cells: [[publicCell, 2]], ready: [publicCell], pending: 0,
       members: [[publicCell, [anchor.dsKey, moving.dsKey]]],
+      watermark: publication.watermark(),
     });
     const differentCell = cellAt([140,36], grid);
     const legacyBatch = await request("cells", { id: legacyScope.id, grid, cells: [publicCell, differentCell], requireSelection: false });
     assert.equal(legacyBatch.status, 200);
     assert.deepEqual(legacyBatch.body, {
       revision: legacyScope.revision, cells: [[publicCell, 2]], ready: [publicCell, differentCell], pending: 0,
+      watermark: publication.watermark(),
     });
     const cellsRequest = {id: legacyScope.id, grid, cells: Array(512).fill(publicCell)};
     const limit = await request("cells", cellsRequest);
@@ -269,6 +272,189 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     if (!indexClosed) await index.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("coverage router returns versioned watermark on revision, scopes and cells, keeps no /watermark route, and aligns data with local generation", async () => {
+  const grid = gridSpec("h3", 7);
+  const point: [number, number] = [121.47, 31.23];
+  const cell = cellAt(point, grid);
+  const selection = { id: cell, grid, point };
+  const filters = { ...emptyFilters(), type: "p8-watermark-http-fixture", period: [2004, 2004] as [number, number] };
+  const anchor = record("wm-anchor", filters.type, point);
+  const moving = record("wm-moving", filters.type, point);
+  const moved = { ...record("wm-moved", filters.type, [140, 36]), dsKey: moving.dsKey };
+  const historical = record("wm-historical", filters.type, point);
+
+  let tick = 0;
+  const publication = coveragePublication(() => `2026-12-13T12:00:${String(tick++).padStart(2, "0")}.000Z`);
+  let persisted: { generation: string; revision: string; publishedCount: number; versionCount: number; entries: PaperMapEntry[] } | null = null;
+  const store = {
+    async readCurrent() { return persisted ? structuredClone(persisted) : null; },
+    async publish(update: { generation: string; revision: string; publishedCount: number; versionCount: number; entries: PaperMapEntry[]; baseGeneration?: string }, expected: string | null) {
+      if ((persisted?.generation ?? null) !== expected) return false;
+      const byId = new Map<string, PaperMapEntry>(update.baseGeneration === undefined ? [] : (persisted?.entries ?? []).map(e => [e.id, e]));
+      for (const entry of update.entries) byId.set(entry.id, entry);
+      persisted = { generation: update.generation, revision: update.revision, publishedCount: update.publishedCount, versionCount: update.versionCount, entries: [...byId.values()] };
+      return true;
+    },
+  };
+
+  let onCandidates: (() => void) | undefined;
+  const directory = await mkdtemp(path.join(tmpdir(), "oneearth-coverage-wm-"));
+  const index = coverageIndex(path.join(directory, "coverage.sqlite"));
+  const app = express();
+  app.use(express.json());
+  app.use("/api/coverage", coverageRouter(index, {
+    ...publication,
+    async paperCandidates() {
+      onCandidates?.();
+      return [anchor.id, moving.id, moved.id, historical.id];
+    },
+  }));
+  // Legacy router without watermark callback must omit watermark for backward compatibility.
+  app.use("/legacy/coverage", coverageRouter(index, { revision: () => publication.revision() }));
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  const call = async (route: string, body?: object, prefix = "/api/coverage/") => {
+    const response = await fetch(origin + prefix + route, body === undefined
+      ? { method: "GET" }
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const text = await response.text();
+    let json: any;
+    try { json = JSON.parse(text); } catch { json = text; }
+    return { status: response.status, cacheControl: response.headers.get("cache-control"), body: json };
+  };
+  const signal = AbortSignal.timeout(5000);
+
+  const sorted = (entries: PaperMapEntry[]) => [...entries].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  try {
+    // Q2 / AC-01: No /api/coverage/watermark endpoint; cold-start revision/scopes/cells return 503 with watermark.
+    assert.equal((await call("watermark")).status, 404);
+    for (const [route, body] of [
+      ["revision", undefined],
+      ["scopes", { filters, selection }],
+      ["cells", { id: "missing", grid, cells: [cell] }],
+    ] as const) {
+      const res = await call(route, body);
+      assert.equal(res.status, 503);
+      assert.equal(res.cacheControl, "no-store");
+      assert.equal(res.body.code, "coverage_unavailable");
+      const wm = readPaperProjectionWatermark(res.body.watermark);
+      assert.ok(wm);
+      assert.equal(wm.syncState, "uninitialized");
+      assert.equal(wm.freshness, "unknown");
+      assert.equal(wm.coverageRevision, null);
+    }
+
+    // AC-02: G0 synced -> current across revision, scopes, cells; legacy router omits watermark.
+    const headG0 = { generation: "http-g0", revision: "http-rev-0", publishedCount: 2, versionCount: 2 };
+    await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
+      ? { ...headG0, operation: "head" }
+      : { ...headG0, operation: "page", entries: sorted([anchor, moving]), nextCursor: null }, signal);
+
+    const revG0 = await call("revision");
+    assert.equal(revG0.status, 200);
+    assert.equal(readPaperProjectionWatermark(revG0.body.watermark)?.freshness, "current");
+    assert.equal(revG0.body.watermark.coverageRevision, revG0.body.revision);
+
+    const legacyRev = await call("revision", undefined, "/legacy/coverage/");
+    assert.equal(legacyRev.status, 200);
+    assert.equal("watermark" in legacyRev.body, false);
+
+    const scopeG0 = await call("scopes", { filters, selection, revision: revG0.body.revision });
+    assert.equal(scopeG0.status, 200);
+    assert.equal(scopeG0.body.watermark.local.generation, "http-g0");
+    assert.equal(scopeG0.body.watermark.freshness, "current");
+
+    // AC-03: G1 page failure -> G0 retained, read-only scopes still allowed, watermark reports lagging_published.
+    const headG1 = { generation: "http-g1", revision: "http-rev-1", publishedCount: 2, versionCount: 3 };
+    await assert.rejects(synchronizeSpatialPaperPublication(store, publication, async input => {
+      if (input.operation === "head") return { ...headG1, operation: "head" };
+      throw Error("page 2 timeout");
+    }, signal));
+
+    const readOnlyWhileLagging = await call("scopes", { filters, selection: null });
+    assert.equal(readOnlyWhileLagging.status, 200);
+    assert.equal(readOnlyWhileLagging.body.revision, revG0.body.revision);
+    assert.equal(readOnlyWhileLagging.body.watermark.syncState, "lagging");
+    assert.equal(readOnlyWhileLagging.body.watermark.lagKind, "published_changed");
+    assert.equal(readOnlyWhileLagging.body.watermark.freshness, "lagging_published");
+    assert.equal(readOnlyWhileLagging.body.watermark.local.generation, "http-g0");
+    assert.equal(readOnlyWhileLagging.body.watermark.upstream.generation, "http-g1");
+    assert.equal("message" in readOnlyWhileLagging.body.watermark.lastError, false);
+
+    const cellsWhileLagging = await call("cells", { id: scopeG0.body.id, revision: revG0.body.revision, grid, cells: [cell], requireSelection: true });
+    assert.equal(cellsWhileLagging.status, 200);
+    assert.equal(cellsWhileLagging.body.watermark.freshness, "lagging_published");
+    assert.equal(cellsWhileLagging.body.watermark.local.generation, "http-g0");
+
+    // AC-05: Catch up to G1 -> old scope 410 and old-revision scope 409 both carry G1 watermark.
+    await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
+      ? { ...headG1, operation: "head" }
+      : { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: sorted([{ ...moving, published: false }, moved]), nextCursor: null }, signal);
+
+    const expiredG0 = await call("cells", { id: scopeG0.body.id, revision: revG0.body.revision, grid, cells: [cell], requireSelection: true });
+    assert.equal(expiredG0.status, 410);
+    assert.equal(expiredG0.body.watermark.freshness, "current");
+    assert.equal(expiredG0.body.watermark.local.generation, "http-g1");
+
+    const staleRevScope = await call("scopes", { filters, selection, revision: revG0.body.revision });
+    assert.equal(staleRevScope.status, 409);
+    assert.equal(staleRevScope.body.watermark.freshness, "current");
+    assert.equal(staleRevScope.body.watermark.local.generation, "http-g1");
+
+    const scopeG1 = await call("scopes", { filters, selection });
+    assert.equal(scopeG1.status, 200);
+    const revG1 = scopeG1.body.revision;
+
+    // AC-06: History-only G1 -> G2: coverageRevision unchanged, batch missing new historical ID returns 503 with lagging_history, then 200 after catch-up.
+    const headG2 = { generation: "http-g2-history", revision: "http-rev-1", publishedCount: 2, versionCount: 4 };
+    await assert.rejects(synchronizeSpatialPaperPublication(store, publication, async input => {
+      if (input.operation === "head") return { ...headG2, operation: "head" };
+      throw Error("history page failed");
+    }, signal));
+
+    const missingHistBatch = await call("scopes", { filters, batch: { ids: [historical.id], caseId: null, layer: "all", selection } });
+    assert.equal(missingHistBatch.status, 503);
+    assert.equal(missingHistBatch.body.code, "coverage_inputs_unavailable");
+    assert.equal(missingHistBatch.body.watermark.lagKind, "history_only");
+    assert.equal(missingHistBatch.body.watermark.freshness, "lagging_history");
+
+    await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
+      ? { ...headG2, operation: "head" }
+      : { ...headG2, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...historical, published: false }], nextCursor: null }, signal);
+
+    // Existing G1 scope stays valid (200) and reports G2 current watermark; historical batch now succeeds (200).
+    const g1ScopeOnG2 = await call("cells", { id: scopeG1.body.id, revision: revG1, grid, cells: [cell], requireSelection: true });
+    assert.equal(g1ScopeOnG2.status, 200);
+    assert.equal(g1ScopeOnG2.body.revision, revG1);
+    assert.equal(g1ScopeOnG2.body.watermark.local.generation, "http-g2-history");
+    assert.equal(g1ScopeOnG2.body.watermark.freshness, "current");
+
+    const presentHistBatch = await call("scopes", { filters, batch: { ids: [historical.id], caseId: null, layer: "all", selection } });
+    assert.equal(presentHistBatch.status, 200);
+    assert.equal(presentHistBatch.body.watermark.freshness, "current");
+
+    // Q2 atomicity: if local generation advances mid-cells read, return 410 instead of mixing old data with new watermark.
+    onCandidates = () => {
+      onCandidates = undefined;
+      publication.activate({
+        generation: "http-g3-midflight", revision: "http-rev-1", publishedCount: 2, versionCount: 4,
+        baseGeneration: "http-g2-history", entries: [],
+      });
+    };
+    const midflight = await call("cells", { id: scopeG1.body.id, revision: revG1, grid, cells: [cell], requireSelection: true });
+    assert.equal(midflight.status, 410);
+    assert.equal(midflight.body.code, "coverage_scope_expired");
+    assert.equal(midflight.body.watermark.local.generation, "http-g3-midflight");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await index.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

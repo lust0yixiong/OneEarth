@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -39,7 +40,7 @@ test("natural catalogue follow-up reads only the latest authorized and delivered
   source:"River Survey",version:"edition-2",license:"Public",access:"Public",labels:[],card:{tags:[]}};
  const second={...record,id:90032,name:"Floodplain surface survey",version:"edition-7"};
  const records=[record,second],itemIds=records.map(item=>"haina:"+item.id);
- const coverage=async():Promise<GridCoverageEvidence>=>({status:"ready",scopeId:coverageScope.id,revision:coverageScope.revision,
+ const coverage=async():Promise<GridCoverageEvidence>=>({status:"ready",scopeId:coverageScope.id,revision:coverageScope.revision,watermark:coverageWatermarkFixture(coverageScope.revision),
   cellId:selection.id,gridKey:grid.key,summary,count:records.length,members:itemIds,sourceIds:itemIds});
  const research=await workspaceResearchStateStore(new Pool({connectionString:fixture}),coverage);
  t.after(async()=>{

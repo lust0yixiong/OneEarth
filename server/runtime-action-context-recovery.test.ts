@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -45,7 +46,7 @@ test("synthetic historical phase-1 planning recovery rederives original range/qu
   const source=await tasks.operations.transaction(tx=>admission.admit(tx,"executor:"+id+":0:flash.0.0",{...sourceContext,request:proposal},resolveRuntimeAction(proposal,context),{executorSessionId:id,executorCycle:0,executorCallOrder:0,executorCompletion:"await-result",runtimeActionStepId:sourceContext.stepId}));
   const task=await tasks.claim();assert.equal(task?.id,source.operationId);assert.ok(task?.lease);
   await runtimeTaskLease.run(task!.lease,async()=>{
-   if(kind==="range")await runWorkspaceResearchOperation(tasks.operations,source,new AbortController().signal,lockVerifiedActionInTransaction,async()=>({status:"ready",revision:scope.coverageScope.revision,scopeId:scope.coverageScope.id,summary,count:1,members:[],sourceIds:["haina:1"]}) as any);
+   if(kind==="range")await runWorkspaceResearchOperation(tasks.operations,source,new AbortController().signal,lockVerifiedActionInTransaction,async()=>({status:"ready",revision:scope.coverageScope.revision,watermark:coverageWatermarkFixture(scope.coverageScope.revision),scopeId:scope.coverageScope.id,summary,count:1,members:[],sourceIds:["haina:1"]}) as any);
    else{
     // Controlled service sample through the real fenced original receipt API.
     const dispatch=(await tasks.operations.prepareDispatch(source.operationId,source.currentStepId!))!;

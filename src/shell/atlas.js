@@ -331,6 +331,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
   const describeCount = (cell) => {
     const count = coverage.values.get(cell.id);
     if (count === undefined) return coverage.error ? "空间索引暂不可用" : "正在核对格内数据…";
+    if (coverage.notice) return coverage.notice + " · 本地格内可定位 " + count + " 种数据集";
     return count === 0 ? "格内暂无可定位数据集" : "格内可定位 " + count + " 种数据集";
   };
   const owned = (i) => !!holdings[i];

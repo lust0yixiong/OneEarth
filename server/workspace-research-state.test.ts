@@ -1,4 +1,5 @@
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {mkdtemp,rm,writeFile} from "node:fs/promises";
@@ -65,7 +66,7 @@ test("workspace actions and native runs bind the submitted range despite concurr
     if(!attachment||req.body.revision!==revision){res.sendStatus(410);return;}
     const {summary}=attachment;
     assert.deepEqual(cells,[summary.selection.id]);
-    res.json({revision,ready:cells,scope:summary,cells:[[cells[0],0]],members:[[cells[0],[]]]});
+    res.json({revision,watermark:coverageWatermarkFixture(revision),ready:cells,scope:summary,cells:[[cells[0],0]],members:[[cells[0],[]]]});
   });
   const server=app.listen(0,"127.0.0.1");
   await once(server,"listening");

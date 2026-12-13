@@ -5,6 +5,7 @@ import type {Asset} from "../src/domain/datasets";
 import {referenceChannel} from "../src/domain/citation-types";
 import {gridCoverageSummary} from "./question-grid";
 import {parseSynthesis} from "./scientific-answer";
+import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 
 export type GridCatalogueQuestion="count"|"catalogue";
 export const gridCatalogueLimit=20;
@@ -18,13 +19,14 @@ export function gridQueryLimits(question:string){
 }
 
 export function gridCataloguePaperIds(evidence:GridCoverageEvidence):string[]{
-  return evidence.status==="ready"&&evidence.summary&&evidence.count>0
+  return evidence.status==="ready"&&coverageAllowsNewDirectoryAction(evidence)&&evidence.summary&&evidence.count>0
     ?[...new Set(evidence.sourceIds)].filter(paperId).slice(0,gridCatalogueLimit):[];
 }
 
 /** The spatial service proves membership; exact records supply only identities.
  * No generated scientific prose is promoted to a verified catalogue fact. */
 export function gridCatalogueAnswer(evidence:GridCoverageEvidence,mode:GridCatalogueQuestion,papers:PaperRecord[],assets:Asset[]=[],archivedIds:readonly string[]=[]):DiscoveryResponse{
+  evidence=coverageForNewDirectoryAction(evidence);
   if(evidence.status!=="ready"||!evidence.summary)return {
     message:evidence.status==="ready"?"覆盖未知。暂时无法核实所引网格的权威范围，请重新选用范围。":gridCoverageSummary(evidence),
     clarification:true,gridCoverage:evidence,

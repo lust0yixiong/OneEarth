@@ -11,6 +11,7 @@ import type {RuntimeActionContext,RuntimeActionDomain} from "./runtime-action-do
 import type {RuntimeOperation,RuntimeOperationsStore} from "./runtime-operations";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {spatialCoverageClient} from "./spatial-coverage-client";
+import {coverageAllowsNewDirectoryAction} from "./coverage-freshness";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {TaskConflict,TaskParked,type Payload} from "./task-store";
 import {applyWorkspaceResearchActionInTransaction,lockWorkspaceResearchState,previousWorkspaceResearchAction,
@@ -59,7 +60,7 @@ export async function preflightWorkspaceRangeAction(action:RuntimeAction,coverag
  if(action.capability!=="adopt_research_range")return;
  const checked=await readWorkspaceResearchCoverage(action.range.scope,coverage,signal);
  if(checked.status==="unknown"&&checked.reason==="expired")throw new WorkspaceResearchCoverageStale();
- if(checked.status!=="ready"||!checked.summary)throw Object.assign(Error("时空服务未确认原范围覆盖。"),{code:"WORKSPACE_COVERAGE_UNAVAILABLE"});
+ if(!coverageAllowsNewDirectoryAction(checked)||!checked.summary)throw Object.assign(Error("时空服务未确认当前发布目录的新鲜度。"),{code:"WORKSPACE_COVERAGE_UNAVAILABLE"});
 }
 function rangeLabel(range:ResearchRangeInput|null){
  if(!range)return "尚未采用研究范围";

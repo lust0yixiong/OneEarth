@@ -6,6 +6,7 @@ import type {Router} from "express";
 import type {Pool,PoolClient} from "pg";
 import {productDatabase} from "./product-database";
 import {spatialCoverageClient} from "./spatial-coverage-client";
+import {coverageAllowsNewDirectoryAction} from "./coverage-freshness";
 import {workspaceDiscoveryAccessHeader,validWorkspaceDiscoveryKey} from "../src/domain/workspace-discovery";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
 import {normalizeResearchCoverage,readWorkspaceResearchAction,readWorkspaceResearchObservation,workspaceIdPattern,
@@ -159,7 +160,7 @@ export async function applyWorkspaceResearchActionInTransaction(db:PoolClient,co
   let decision:WorkspaceResearchDecision;
   if(state.revision!==action.expectedRevision){
     decision=workspaceResearchRejected(409,"WORKSPACE_REVISION_CONFLICT",state);
-  }else if(action.kind==="adopt-research-range"&&(checked?.status!=="ready"||!checked.summary)){
+  }else if(action.kind==="adopt-research-range"&&(!checked||!coverageAllowsNewDirectoryAction(checked)||!checked.summary)){
     decision=checked?.status==="unknown"&&checked.reason==="expired"?workspaceResearchRejected(409,"WORKSPACE_COVERAGE_STALE"):workspaceResearchRejected(503,"WORKSPACE_COVERAGE_UNAVAILABLE");
   }else{
     const revision=state.revision+1;

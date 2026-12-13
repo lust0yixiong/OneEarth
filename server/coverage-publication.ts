@@ -6,8 +6,15 @@ import { paperId, type CoverageOnlyPaperRecord } from "../src/domain/paper-recor
 import { getModel } from "../src/domain/spatial";
 import { windManifest } from "../src/domain/wind";
 import type { PaperMapEntry, PaperProjectionHead } from "./paper-projection-contract";
+import {
+  derivePaperProjectionWatermark, samePaperProjectionHead,
+  type PaperProjectionSyncError, type PaperProjectionSyncErrorCode, type PaperProjectionSyncErrorStage,
+  type PaperProjectionUpstreamWatermark, type PaperProjectionWatermark,
+} from "./paper-projection-watermark";
 import type { SpatialPaperSnapshot, SpatialPaperUpdate, spatialPaperStore } from "./spatial-paper-store";
-import { discoveryPaperProjection, fetchSpatialPaperUpdate, type ProjectionQuery } from "./spatial-paper-sync";
+import {
+  discoveryPaperProjection, fetchSpatialPaperUpdate, SpatialPaperSyncError, type ProjectionQuery,
+} from "./spatial-paper-sync";
 
 function digest(input: unknown) {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -29,7 +36,7 @@ export function registerPublishedPaperProjection(entries: PaperMapEntry[]) {
   registerCoverageOnlyPapers(projectedCoverageRecords(entries.filter(entry => entry.published)), true);
 }
 
-export function coveragePublication() {
+export function coveragePublication(now: () => string = () => new Date().toISOString()) {
   // Keep the existing revision identity for the same current heads and bundled inputs.
   const bundled = digest([
     "oneearth.coverage.v1",
@@ -41,13 +48,31 @@ export function coveragePublication() {
     windManifest.frames.map(frame => frame.validTime),
   ]);
   let current: PaperProjectionHead | null = null;
+  let localCommittedAt: string | null = null;
+  let upstream: PaperProjectionUpstreamWatermark | null = null;
+  let upstreamReachable: boolean | null = null;
+  let inFlight = false;
+  let lastAttemptAt: string | null = null;
+  let lastVerifiedAt: string | null = null;
+  let lastSyncedAt: string | null = null;
+  let lastError: PaperProjectionSyncError | null = null;
   let rows = new Map<string, PaperMapEntry>();
   let published = new Map<string, PaperMapEntry>();
   let paperIdentity = "";
   let lastYear: number | undefined;
   let revision = "";
 
-  function activate(update: SpatialPaperUpdate) {
+  function currentRevision() {
+    if (!current) return null;
+    const year = new Date().getUTCFullYear();
+    if (lastYear !== year) {
+      revision = digest([bundled, year, paperIdentity]);
+      lastYear = year;
+    }
+    return revision;
+  }
+
+  function activate(update: SpatialPaperUpdate, committedAt: string | null = null) {
     const oldIds = update.baseGeneration === undefined ? undefined : new Set<string>();
     if (update.baseGeneration === undefined) {
       rows = new Map();
@@ -79,21 +104,104 @@ export function coveragePublication() {
     }
     const { generation, revision, publishedCount, versionCount } = update;
     current = { generation, revision, publishedCount, versionCount };
+    localCommittedAt = committedAt;
+    // Invalidate an older upstream head if local generation changed outside a matching verification.
+    if (upstream && !samePaperProjectionHead(current, upstream)) {
+      upstream = null;
+      upstreamReachable = null;
+    }
+  }
+
+  function beginSync() {
+    inFlight = true;
+    lastAttemptAt = now();
+  }
+
+  function endSync() {
+    inFlight = false;
+  }
+
+  function recordObserved(observed: PaperProjectionHead): string {
+    const at = now();
+    if (
+      lastError &&
+      (lastError.stage === "head" ||
+        lastError.code === "CATALOG_GENERATION_CHANGED" ||
+        lastError.code === "GENERATION_HEAD_MISMATCH" ||
+        (upstream && !samePaperProjectionHead(upstream, observed)))
+    ) {
+      lastError = null;
+    }
+    upstream = { ...observed, observedAt: at };
+    upstreamReachable = true;
+    return at;
+  }
+
+  function recordVerified(
+    observed: PaperProjectionHead,
+    synced: boolean,
+    observedAt?: string,
+    syncedAt?: string,
+  ) {
+    const verifiedAt = observedAt ??
+      (upstream && samePaperProjectionHead(upstream, observed) ? upstream.observedAt : now());
+    upstream = { ...observed, observedAt: verifiedAt };
+    upstreamReachable = true;
+    lastVerifiedAt = verifiedAt;
+    if (synced) lastSyncedAt = syncedAt ?? now();
+    lastError = null;
+  }
+
+  function recordSyncFailure(failure: {
+    code: PaperProjectionSyncErrorCode;
+    stage: PaperProjectionSyncErrorStage;
+    observedHead: PaperProjectionHead | null;
+    observedAt?: string | null;
+  }) {
+    const at = now();
+    lastError = { code: failure.code, stage: failure.stage, at };
+    if (
+      failure.stage === "head" ||
+      failure.code === "CATALOG_GENERATION_CHANGED" ||
+      failure.code === "GENERATION_HEAD_MISMATCH" ||
+      !failure.observedHead
+    ) {
+      upstream = null;
+      upstreamReachable = false;
+    } else {
+      const preservedAt = failure.observedAt ??
+        (upstream && samePaperProjectionHead(upstream, failure.observedHead) ? upstream.observedAt : at);
+      upstream = { ...failure.observedHead, observedAt: preservedAt };
+      upstreamReachable = true;
+    }
+  }
+
+  function watermark(): PaperProjectionWatermark {
+    return derivePaperProjectionWatermark({
+      local: current ? { ...current, committedAt: localCommittedAt } : null,
+      upstream,
+      upstreamReachable,
+      inFlight,
+      coverageRevision: currentRevision(),
+      lastAttemptAt,
+      lastVerifiedAt,
+      lastSyncedAt,
+      lastError,
+    });
   }
 
   return {
     activate,
     head: () => current,
     generation: () => current?.generation,
-    revision() {
-      if (!current) return null;
-      const year = new Date().getUTCFullYear();
-      if (lastYear !== year) {
-        revision = digest([bundled, year, paperIdentity]);
-        lastYear = year;
-      }
-      return revision;
-    },
+    revision: currentRevision,
+    watermark,
+    beginSync,
+    endSync,
+    recordObserved,
+    recordVerified,
+    recordSyncFailure,
+    now,
     batchAvailable(ids: string[]) {
       return ids.every(id => !paperId(id) || rows.has(id));
     },
@@ -111,23 +219,70 @@ type Publication = ReturnType<typeof coveragePublication>;
 
 export async function loadSpatialPaperPublication(store: Store, publication: Publication) {
   const snapshot: SpatialPaperSnapshot | null = await store.readCurrent();
-  if (snapshot) publication.activate(snapshot);
+  if (snapshot) publication.activate(snapshot, null);
 }
 
 export async function synchronizeSpatialPaperPublication(
   store: Store, publication: Publication, query: ProjectionQuery, signal: AbortSignal,
 ) {
   const current = publication.head();
-  const update = await fetchSpatialPaperUpdate(query, current, signal);
-  if (!update) return false;
-  signal.throwIfAborted();
-  if (await store.publish(update, current?.generation ?? null)) {
-    // Apply synchronously after commit so a request sees either whole generation.
-    publication.activate(update);
-  } else {
-    await loadSpatialPaperPublication(store, publication);
+  let observedHead: PaperProjectionHead | null = null;
+  let observedAt: string | null = null;
+  publication.beginSync();
+  try {
+    const update = await fetchSpatialPaperUpdate(query, current, signal, {
+      onHead(head) {
+        observedHead = head;
+        observedAt = publication.recordObserved(head);
+      },
+    });
+    if (!update) {
+      if (observedHead) publication.recordVerified(observedHead, false, observedAt ?? undefined);
+      return false;
+    }
+    signal.throwIfAborted();
+    const committed = await store.publish(update, current?.generation ?? null);
+    if (committed) {
+      // Apply synchronously after commit so a request sees either whole generation.
+      const committedAt = publication.now();
+      publication.activate(update, committedAt);
+      publication.recordVerified(observedHead ?? update, true, observedAt ?? undefined, committedAt);
+    } else {
+      await loadSpatialPaperPublication(store, publication);
+      const reloaded = publication.head();
+      if (observedHead && reloaded && samePaperProjectionHead(reloaded, observedHead)) {
+        publication.recordVerified(observedHead, false, observedAt ?? undefined);
+      }
+    }
+    return true;
+  } catch (error) {
+    if (!signal.aborted) {
+      if (error instanceof SpatialPaperSyncError) {
+        publication.recordSyncFailure({
+          code: error.code,
+          stage: error.stage,
+          observedHead: error.observedHead,
+          observedAt,
+        });
+      } else if (observedHead) {
+        publication.recordSyncFailure({
+          code: "STORE_COMMIT_FAILED",
+          stage: "commit",
+          observedHead,
+          observedAt,
+        });
+      } else {
+        publication.recordSyncFailure({
+          code: "DISCOVERY_UNREACHABLE",
+          stage: "head",
+          observedHead: null,
+        });
+      }
+    }
+    throw error;
+  } finally {
+    publication.endSync();
   }
-  return true;
 }
 
 /** Poll head on its own timer. Request handlers never call discovery. */

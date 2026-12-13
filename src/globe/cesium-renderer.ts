@@ -464,13 +464,13 @@ export function createCesiumRenderer(
       visibleCells: activeWind && state.visualization && getWindData()
         ? windManifest.width*windManifest.height : distributionFrame.visibleCells || (selection ? 1 : 0),
       anchor: anchor ? {x:anchor[0],y:anchor[1]} : null,
-      loading: index.pending ? (index.error || "正在读取所选网格计数…") : distributionFrame.loading,
+      loading: index.pending ? (index.error || "正在读取所选网格计数…") : index.notice || distributionFrame.loading,
       answerPins: answerPins(state),
       emptyCoveragePeriod: distributionFrame.emptyPeriod ? state.filters : undefined,
       ...(selection ? {
         coloredSelection: selection.grid.key + "/" + selection.id,
         coloredProducts: index.ready.has(selection.id) ? index.cells.get(selection.id) ?? 0 : undefined,
-        coverageSelection: index.revision ? {selection, filters: state.filters, batch: state.mapResult, revision: index.revision} : undefined,
+        coverageSelection: index.revision ? {selection, filters: state.filters, batch: state.mapResult, revision: index.revision, notice: index.notice} : undefined,
       } : {}),
     };
     const stamp = JSON.stringify([level, result.coloredSelection, result.coloredProducts, result.loading, distributionFrame.emptyPeriod,

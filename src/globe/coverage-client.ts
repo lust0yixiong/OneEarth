@@ -1,3 +1,4 @@
+import {coverageEpoch,coverageStatus,readCoverageBody,subscribeCoverageChecks} from "../domain/coverage-freshness";
 import {sameOriginRequest} from "../domain/same-origin-request";
 import type { CoverageResponse } from "../domain/coverage";
 import {coverageBatchKey} from "../domain/coverage";
@@ -8,6 +9,8 @@ type Scope={
   id?:string;
   revision?:string;
   checkedHint?:number|string;
+  checkedEpoch?:number;
+  status?:ReturnType<typeof coverageStatus>;
   filters:Filters;
   batch:CandidateSet|null;
   grids:Map<string,GridCache>;
@@ -30,23 +33,25 @@ export function createCoverageClient(changed:()=>void,fetcher:typeof fetch=fetch
     if(disposed || deferred || running || timer)return;
     timer=setTimeout(()=>{timer=undefined;void work();},delay);
   }
+  function refresh() {
+    if (wanted?.cells.length) schedule(0);
+  }
+  const unsubscribe=subscribeCoverageChecks(refresh);
   async function post(path:string,body:unknown) {
     const response=await sameOriginRequest("/api/coverage/"+path,{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify(body),signal:controller.signal},fetcher);
-    if (!response.ok) {
-      if (path === "cells" && [404, 410].includes(response.status)) throw new ExpiredCoverageScope();
-      throw Error("覆盖未知，暂时无法读取网格分布。");
-    }
-    return response.json();
+    if (path === "cells" && [404, 410].includes(response.status)) throw new ExpiredCoverageScope();
+    return readCoverageBody(response);
   }
   async function verifyRevision(target:Scope) {
     const response=await sameOriginRequest("/api/coverage/revision",{cache:"no-store",signal:controller.signal},fetcher);
-    if(!response.ok)throw Error("暂时无法核对覆盖数据修订。");
-    const {revision}=await response.json();
+    const body=await readCoverageBody(response);
+    const {revision}=body;
     if(typeof revision!=="string")throw Error("覆盖数据修订返回格式有误。");
     if(revision!==target.revision)throw new ExpiredCoverageScope();
+    target.status=coverageStatus(body);
   }
-  const needsRevisionCheck=(target:Scope)=>!!target.id&&target.checkedHint!==publicationHint;
+  const needsRevisionCheck=(target:Scope)=>!!target.id&&(target.checkedHint!==publicationHint || target.checkedEpoch!==coverageEpoch());
   const missing=({cache,cells}:ViewRequest)=>cells.filter(cell=>!cache.ready.has(cell)).slice(0,512);
   async function work() {
     if(!wanted?.cells.length || disposed || deferred)return;
@@ -59,19 +64,24 @@ export function createCoverageClient(changed:()=>void,fetcher:typeof fetch=fetch
       if (!target.id) {
         const issued=await post("scopes",{filters:target.filters,batch:target.batch});
         if(typeof issued.id!=="string"||!issued.id)throw Error("覆盖查询范围返回格式有误。");
+        target.status=coverageStatus(issued);
         target.id=issued.id;
         target.revision=typeof issued.revision==="string"?issued.revision:undefined;
         target.checkedHint=hint;
       }
       if(disposed || deferred || wanted?.scope!==target || !wanted.cells.length)return;
       // If the camera changed during scope admission, read the latest view.
-      const request=wanted,requestHint=publicationHint;
+      const request=wanted,requestHint=publicationHint,requestEpoch=coverageEpoch();
       cells=missing(request);
       if(cells.length){
         const result:CoverageResponse=await post("cells",{id:target.id,revision:target.revision,grid:request.cache.grid,cells});
         if (target.revision && result.revision !== target.revision) throw new ExpiredCoverageScope();
         if(!Array.isArray(result.ready) || !Array.isArray(result.cells) || !Number.isSafeInteger(result.pending))throw Error("网格分布返回格式有误。");
-        for(const cell of result.ready)request.cache.ready.add(cell);
+        target.status=coverageStatus(result);
+        const ready=new Set(result.ready);
+        if(result.cells.some(([cell,count])=>!ready.has(cell)||!Number.isSafeInteger(count)||count<0))
+          throw Error("覆盖未知，格内计数尚未核实。");
+        for(const cell of ready)request.cache.ready.add(cell);
         for(const [cell,count] of result.cells)request.cache.counts.set(cell,count);
         // Bound memory per layer; persistent server entries survive client eviction.
         while(request.cache.ready.size>30000) {
@@ -83,18 +93,21 @@ export function createCoverageClient(changed:()=>void,fetcher:typeof fetch=fetch
         await verifyRevision(target);
       }
       target.checkedHint=requestHint;
+      target.checkedEpoch=requestEpoch;
       if(wanted?.scope===target)error="";
     } catch(cause) {
+      target.status=undefined;
+      for (const cache of target.grids.values()) {
+        cache.ready.clear();
+        cache.counts.clear();
+      }
       if (cause instanceof ExpiredCoverageScope) {
         target.id=undefined;
         target.revision=undefined;
-        for (const cache of target.grids.values()) {
-          cache.ready.clear();
-          cache.counts.clear();
-        }
         if (!disposed && wanted?.scope===target) error="覆盖数据已更新，正在重新读取…";
         delay=120;
       } else {
+        target.checkedHint=undefined;
         if(!disposed && wanted?.scope===target) error=cause instanceof Error?cause.message:"覆盖未知，暂时无法读取网格分布。";
         delay=2500;
       }
@@ -122,7 +135,10 @@ export function createCoverageClient(changed:()=>void,fetcher:typeof fetch=fetch
       const pending=cells.some(cell=>!cache!.ready.has(cell));
       if(defer && timer){clearTimeout(timer);timer=undefined;}
       else if(cells.length&&(pending||needsRevisionCheck(scope)))schedule(scope.id ? 80 : 0);
-      return {cells:new Map(cells.flatMap(cell=>cache!.counts.has(cell)?[[cell,cache!.counts.get(cell)!] as const]:[])),ready:cache.ready,pending,error,revision:scope.revision};
+      const notice=error || (cells.length && !scope.batch ? scope.status?.notice ?? "" : "");
+      const canReportEmpty=!error && (!!scope.batch || scope.status?.current===true);
+      const ready=error ? new Set<string>() : cache.ready;
+      return {notice,canReportEmpty,cells:new Map(cells.flatMap(cell=>ready.has(cell)&&cache!.counts.has(cell)?[[cell,cache!.counts.get(cell)!] as const]:[])),ready,pending,error,revision:scope.revision};
     },
     invalidate() {
       scopes.clear();
@@ -131,6 +147,6 @@ export function createCoverageClient(changed:()=>void,fetcher:typeof fetch=fetch
       error="覆盖数据已更新，正在重新读取…";
       changed();
     },
-    dispose(){disposed=true;clearTimeout(timer);controller.abort();scopes.clear();},
+    dispose(){unsubscribe();disposed=true;clearTimeout(timer);controller.abort();scopes.clear();},
   };
 }

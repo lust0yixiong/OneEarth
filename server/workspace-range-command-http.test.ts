@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -26,7 +27,7 @@ test("normal Flash API cannot turn explanatory or conditional range text into a 
  const coverageScope={id:randomUUID(),revision:"d".repeat(64),summary:{selection,filters:emptyFilters(),caseId:null,layer:"all",metric:"products",candidateCount:null,candidateIdentity:null}};
  const range={scope:{kind:"grid",place:"固定范围",selection,coverageScope}},modelCalls:any[]=[];
  const upstream=express();upstream.use(express.json({limit:"1mb"}));
- upstream.post("/api/coverage/cells",(req,res)=>{assert.equal(req.body.id,coverageScope.id);assert.equal(req.body.revision,coverageScope.revision);res.json({revision:coverageScope.revision,ready:[selection.id],scope:coverageScope.summary,cells:[[selection.id,0]],members:[[selection.id,[]]]});});
+ upstream.post("/api/coverage/cells",(req,res)=>{assert.equal(req.body.id,coverageScope.id);assert.equal(req.body.revision,coverageScope.revision);res.json({revision:coverageScope.revision,watermark:coverageWatermarkFixture(coverageScope.revision),ready:[selection.id],scope:coverageScope.summary,cells:[[selection.id,0]],members:[[selection.id,[]]]});});
  upstream.post("/model",(req,res)=>{
   assert.equal(req.get("authorization"),"Bearer RANGE_GRANT_FIXTURE_ONLY");const input=JSON.parse(req.body.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n")[1]);modelCalls.push(input);
   let decision:any;

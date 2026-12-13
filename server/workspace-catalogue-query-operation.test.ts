@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
 import {gridSpec,cellAt,emptyFilters} from "../src/domain/spatial";
@@ -46,7 +47,7 @@ test("a true zero catalogue remains a complete original query receipt with no fa
   readInTransaction:async()=>op,readStepInTransaction:async()=>({...prepared.wait,state:"waiting",requestId:context.stepId}),transaction:async(fn:any)=>fn(db),
   receiptInTransaction:async(_db:any,receipt:any)=>{saved=receipt;return {status:"accepted"};},
   finishInTransaction:async(_db:any,_id:string,status:string,result:any)=>{finished++;op.status=status as any;op.result=result;return true;}} as unknown as RuntimeOperationsStore;
- const coverage=async()=>({status:"ready",scopeId:action.scope.coverageScope.id,revision:action.scope.coverageScope.revision,
+ const coverage=async()=>({status:"ready",watermark:coverageWatermarkFixture(action.scope.coverageScope.revision),scopeId:action.scope.coverageScope.id,revision:action.scope.coverageScope.revision,
   cellId:summary.selection.id,gridKey:summary.selection.grid.key,summary,count:0,members:[],sourceIds:[]});
  await runWorkspaceCatalogueQueryOperation({coverage} as any,store,op,new AbortController().signal,async()=>true);
  assert.equal(finished,1);assert.equal(op.status,"complete");
@@ -57,7 +58,7 @@ test("a true zero catalogue remains a complete original query receipt with no fa
  assert.deepEqual(await buildCatalogueTargetsFromOperation(db as any,op),{});
 });
 
-for(const scenario of ["same publication","new publication","changed filters","candidate batch"] as const){
+for(const scenario of ["same publication","new publication","changed filters","candidate batch","lagging_history","lagging_published","unknown","missing watermark","incompatible watermark"] as const){
  test("an expired catalogue handle respects its original authority when there is "+scenario,async t=>{
   const {context,action,summary}=fixture();
   summary.filters.source="haina";
@@ -93,7 +94,9 @@ for(const scenario of ["same publication","new publication","changed filters","c
     assert.equal(input.revision,revision);
     assert.deepEqual(input.cells,[summary.selection.id]);
     reads.push(input.id);
-    return input.id===id?Response.json({}, {status:410}):Response.json({revision,scope:summary,ready:[summary.selection.id],
+    const watermark=scenario==="missing watermark"?undefined:scenario==="incompatible watermark"?{...coverageWatermarkFixture(revision),version:2}:
+     coverageWatermarkFixture(revision,scenario==="lagging_history"||scenario==="lagging_published"||scenario==="unknown"?scenario:"current");
+    return input.id===id?Response.json({}, {status:410}):Response.json({revision,watermark,scope:summary,ready:[summary.selection.id],
      cells:[[summary.selection.id,1]],members:[[summary.selection.id,["fixture-product"]]],sourceIds:[[summary.selection.id,[recordId]]]});
    }
    if(url.pathname==="/api/coverage/scopes"){
@@ -118,7 +121,7 @@ for(const scenario of ["same publication","new publication","changed filters","c
   assert.equal(catalogue.resultBatch?.turnId,context.turnId);
   assert.equal(catalogue.resultBatch?.conversationId,context.conversationId);
   const fromReceipt=await buildCatalogueTargetsFromOperation(db as any,op);
-  if(scenario==="same publication"){
+  if(scenario==="same publication"||scenario==="lagging_history"){
    assert.deepEqual(requests,["/api/coverage/cells","/api/coverage/scopes","/api/coverage/cells","/message:send"]);
    assert.deepEqual(reads,[id,newScopeId]);
    assert.equal(op.status,"complete");
@@ -131,8 +134,10 @@ for(const scenario of ["same publication","new publication","changed filters","c
    assert.deepEqual(cataloguePresentationTarget(target.result,{runId:target.sourceRunId,conversationId:op.conversationId,turnId:target.sourceTurnId})?.items,
     [{datasetId:recordId,version:record.version}]);
   }else{
-   assert.deepEqual(requests,scenario==="candidate batch"?["/api/coverage/cells"]:["/api/coverage/cells","/api/coverage/scopes"]);
-   assert.deepEqual(reads,[id]);
+   const watermarked=scenario==="lagging_published"||scenario==="unknown"||scenario==="missing watermark"||scenario==="incompatible watermark";
+   assert.deepEqual(requests,scenario==="candidate batch"?["/api/coverage/cells"]:watermarked?["/api/coverage/cells","/api/coverage/scopes","/api/coverage/cells"]:["/api/coverage/cells","/api/coverage/scopes"]);
+   assert.deepEqual(reads,watermarked?[id,newScopeId]:[id]);
+   if(watermarked){assert.equal(catalogue.gridCoverage?.status,"unknown");assert.equal(catalogue.resultBatch?.status,"partial");}
    assert.equal(op.status,"failed");
    assert.deepEqual(fromReceipt,{});
   }

@@ -1,3 +1,4 @@
+import {readCoverageBody, requirePublishedCoverage} from "./coverage-freshness";
 import {sameOriginRequest} from "./same-origin-request";
 import type {GridCoverageScope} from "./grid-coverage";
 import type {CoverageScopeSummary} from "./coverage";
@@ -43,8 +44,7 @@ export async function attachCoverageScope(
   if ([409, 410].includes(response.status)) {
     throw new CoverageScopeChanged("覆盖数据已更新。地图正在重新读取，请再次选择是否附加此范围。");
   }
-  if (!response.ok) throw Error("覆盖未知，暂时无法附加范围。请稍后重试。");
-  const payload = await response.json().catch(() => null);
+  const payload = await readCoverageBody(response);
   const {id, revision: actual, scope} = payload ?? {};
   if (typeof actual!=="string" || !/^[0-9a-f]{64}$/.test(actual)) {
     throw Error("覆盖未知，时空服务未确认此范围。");
@@ -52,6 +52,7 @@ export async function attachCoverageScope(
   if (actual !== revision) {
     throw new CoverageScopeChanged("覆盖数据已更新。地图正在重新读取，请再次选择是否附加此范围。");
   }
+  if (!batch) requirePublishedCoverage(payload);
   const expectedCount = batch ? new Set(batch.ids).size : null;
   if (typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ||
       !isBoundCoverageSummary(scope, selection.id, selection.grid.key) ||
@@ -72,10 +73,11 @@ export async function waitForBoundCoverage(scope:CoverageAttachment,selection:Co
   for(;;){
     signal.throwIfAborted();
     const response=await sameOriginRequest("/api/coverage/cells",{method:"POST",headers:{"Content-Type":"application/json"},signal,body});
-    if(!response.ok)throw Error("原地面范围的覆盖修订已不可查。");
-    const result=await response.json();
+    const result=await readCoverageBody(response);
+    requirePublishedCoverage(result);
     if(result.revision!==scope.revision || !isBoundCoverageSummary(result.scope,selection.id,selection.grid.key) ||
-      !Array.isArray(result.ready))throw Error("时空服务未确认原地面范围。");
+      result.scope.candidateCount!==null || result.scope.selection.point[0]!==selection.point[0] ||
+      result.scope.selection.point[1]!==selection.point[1] || !Array.isArray(result.ready))throw Error("时空服务未确认原地面范围。");
     if(result.ready.includes(selection.id))return;
     if(!result.pending)throw Error("时空服务未返回原地面网格的覆盖。");
     await new Promise<void>(resolve=>setTimeout(resolve,150));

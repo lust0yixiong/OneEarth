@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomBytes,randomUUID} from "node:crypto";
@@ -91,7 +92,7 @@ test("unified delivery shares the accepted step and version across PostgreSQL, A
     assert.deepEqual(req.body.cells,[selection.id]);
     coverageRequests.push(req.body.id);
     if(matched.status==="failed"){res.sendStatus(503);return;}
-    res.json({revision:matched.scope.coverageScope.revision,scope:summary,ready:[selection.id],
+    res.json({revision:matched.scope.coverageScope.revision,watermark:coverageWatermarkFixture(matched.scope.coverageScope.revision),scope:summary,ready:[selection.id],
       cells:[[selection.id,1]],members:[[selection.id,[assetId]]],sourceIds:[[selection.id,[assetId]]]});
   });
   app.post("/message:send",(req,res)=>{

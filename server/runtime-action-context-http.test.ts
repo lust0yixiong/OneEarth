@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import assert from "node:assert/strict";
@@ -20,7 +21,7 @@ test("normal API operation child claim rolls back on killed API and committed ch
  const summary={selection,filters,caseId:null,layer:"all",metric:"products",candidateCount:null,candidateIdentity:null};
  const coverageScope={id:randomUUID(),revision:"d".repeat(64),summary},range={scope:{kind:"grid",place:"正常入口固定范围",selection,coverageScope}};
  const upstream=express();upstream.use(express.json({limit:"2mb",type:["application/json","application/a2a+json"]}));
- upstream.post("/api/coverage/cells",(req,res)=>{assert.equal(req.body.id,coverageScope.id);res.json({revision:coverageScope.revision,ready:[selection.id],scope:summary,cells:[[selection.id,1]],members:[[selection.id,["haina:1"]]],sourceIds:[[selection.id,["haina:1"]]]});});
+ upstream.post("/api/coverage/cells",(req,res)=>{assert.equal(req.body.id,coverageScope.id);res.json({revision:coverageScope.revision,watermark:coverageWatermarkFixture(coverageScope.revision),ready:[selection.id],scope:summary,cells:[[selection.id,1]],members:[[selection.id,["haina:1"]]],sourceIds:[[selection.id,["haina:1"]]]});});
  upstream.post("/message:send",(req,res)=>{const {kind,input}=req.body.message.parts[0].data;if(kind==="oneearth.paper.query.v1"){res.json({message:{messageId:randomUUID(),contextId:randomUUID(),role:"ROLE_AGENT",parts:[{data:{kind:"oneearth.paper.result.v1",operation:input.operation,value:{records:[],total:0,nextCursor:null,cached:true,catalog:{complete:true,revision:"fixed",source:"fixture",sourceTotal:0,filteredOut:0,updatedAt:null}}}}]}});return;}assert.equal(kind,"oneearth.haina.catalog.query.v1");res.json({message:{messageId:randomUUID(),contextId:randomUUID(),role:"ROLE_AGENT",parts:[{data:{kind:"oneearth.haina.catalog.result.v1",value:{records:[{id:1,name:"原目录条目",description:"固定元数据",provider:"test",source:"test",version:"original-1",license:"Public",access:"Public",labels:[],card:{tags:[]}}],total:1,nextCursor:null,complete:true,refreshing:false,warning:"",areaId:"fixed",synced:"2026-11-29T00:00:00Z",endpoint:"https://example.test/catalogue"}}}]}});});
  upstream.post("/model",(req,res)=>{
   assert.equal(req.get("authorization"),"Bearer CONTEXT_FIXTURE_ONLY");const input=JSON.parse(req.body.input[1].content[0].text.split("ONEEARTH_EXECUTOR_INPUT\n")[1]);modelCalls.push(input);

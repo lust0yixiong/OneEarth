@@ -1,3 +1,4 @@
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {createHash,randomBytes,randomUUID} from "node:crypto";
@@ -30,7 +31,7 @@ test("executor tools share workspace admission and queue the original run from i
     const coverageScope={id:randomUUID(),revision:"a".repeat(64),summary:{selection,filters:emptyFilters(),caseId:null,
       layer:"all" as const,metric:"products" as const,candidateCount:null,candidateIdentity:null}};
     const state=await workspaceResearchStateStore(new Pool({connectionString:fixture}),async()=>({
-      status:"ready",scopeId:coverageScope.id,revision:coverageScope.revision,summary:coverageScope.summary,
+      status:"ready",scopeId:coverageScope.id,revision:coverageScope.revision,watermark:coverageWatermarkFixture(coverageScope.revision),summary:coverageScope.summary,
       cellId:selection.id,gridKey:grid.key,count:1,members:[],sourceIds:[],
     }));
     t.after(async()=>{
