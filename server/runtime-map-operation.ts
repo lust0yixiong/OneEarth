@@ -192,7 +192,7 @@ export function runtimeMapOperations(operations:RuntimeOperationsStore){
         const application=await readMapApplicationInTransaction(db,operationId,stepId);
         if(receipt.kind==="catalogue-presentation"&&receipt.application&&(!application||receipt.application.state!==application.state))return {status:409 as const};
         if(receipt.kind==="catalogue-presentation"&&receipt.resultingView&&!validCatalogueViewReceipt(op,step,command,receipt,application,Date.now()))return {status:409 as const};
-        if(op.input.navigation&&receipt.kind==="flight"&&receipt.flight.state==="arrived"&&(command.kind!=="flight"||!validNavigationViewReceipt(command,receipt,startedAt,step.expiresAt!)))return {status:409 as const};
+        if(op.input.navigation&&receipt.kind==="flight"&&receipt.flight.state==="arrived"&&(command.kind!=="flight"||!validNavigationViewReceipt(command,receipt,startedAt,effect.expiresAt)))return {status:409 as const};
         if(receipt.kind==="workspace-collection"&&(!op.input.collection||command.kind!=="workspace-collection"||
           !workspaceCollectionReceiptMatches(command,receipt,operationId)))return {status:409 as const};
         if(receipt.kind==="workspace-control"){
@@ -201,9 +201,8 @@ export function runtimeMapOperations(operations:RuntimeOperationsStore){
           if(!saved||saved.state!==receipt.state||saved.observedAt>receipt.observedAt||
             receipt.rendering&&receipt.rendering.observedAt<saved.observedAt)return {status:409 as const};
         }
-        const expiresAt=step.expiresAt;
-        if(!step.receipt&&receipt.kind==="catalogue-presentation"&&expiresAt!==undefined&&
-          receipt.presentation.items.some(item=>item.observedAt>expiresAt))return {status:409 as const};
+        if(!step.receipt&&receipt.kind==="catalogue-presentation"&&
+          receipt.presentation.items.some(item=>item.observedAt>effect.expiresAt))return {status:409 as const};
         const canonicalReceipt=receipt.kind==="catalogue-presentation"?{kind:receipt.kind,presentation:receipt.presentation,...(receipt.resultingView?{resultingView:receipt.resultingView}:{})}:receipt;
         const fact=mergeWorkspaceEffectReceipt({...effect,command:adjusted},canonicalReceipt,startedAt,Date.now());
         if(!fact||fact.kind==="catalogue-presentation"&&(command.kind!=="catalogue-presentation"||

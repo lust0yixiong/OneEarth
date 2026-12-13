@@ -10,7 +10,7 @@ import express from "express";
 import { coverageIndex } from "./coverage-index";
 import { coveragePublication, projectedCoverageRecords } from "./coverage-publication";
 import { coverageRouter } from "./coverage-router";
-import { assetById, assets } from "../src/domain/datasets";
+import { assetById, assets, registerCoverageOnlyPapers } from "../src/domain/datasets";
 import type { PaperMapEntry } from "./paper-projection-contract";
 import { validPaperRecord } from "../src/domain/paper-record";
 import { cellAt, cellShape, emptyFilters, gridSpec } from "../src/domain/spatial";
@@ -53,7 +53,7 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     publication.activate({generation, revision:generation, entries, publishedCount, versionCount, baseGeneration});
   }
   const app = express();
-  app.use(express.json());
+  app.use(express.json({limit:"2mb"}));
   app.use("/api/coverage", coverageRouter(index, publication));
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -169,6 +169,38 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     assert.deepEqual(legacyBatch.body, {
       revision: legacyScope.revision, cells: [[publicCell, 2]], ready: [publicCell, differentCell], pending: 0,
     });
+    const cellsRequest = {id: legacyScope.id, grid, cells: Array(512).fill(publicCell)};
+    const limit = await request("cells", cellsRequest);
+    assert.equal(limit.status, 200);
+    assert.deepEqual(limit.body.ready, [publicCell]);
+    for (const cells of [[], Array(513).fill(publicCell)]) {
+      assert.equal((await request("cells", {...cellsRequest, cells})).status, 400);
+    }
+    assert.equal((await request("cells", {...cellsRequest, includeProducts:true})).status, 400);
+    assert.equal((await request("cells", {...cellsRequest, cells:[publicCell], includeReferences:true})).status, 400);
+    const atLimit = await scope({batch:{...batch, ids:Array(10000).fill(moving.id)}});
+    assert.equal(atLimit.scope.candidateCount, 1);
+    assert.equal((await request("scopes", {filters, batch:{...batch, ids:Array(10001).fill(moving.id)}})).status, 400);
+    assert.equal((await request("scopes", {filters, revision:"A".repeat(64)})).status, 400);
+
+    for (const invalid of ["bad-cell", cellAt(point, gridSpec("h3", 6)), cellAt(point, gridSpec("s2", 7))]) {
+      const mixed = await request("cells", {...cellsRequest, cells: [publicCell, invalid]});
+      assert.equal(mixed.status, 400, "reject mixed cell IDs before counting");
+    }
+    const unavailableBatch = await request("scopes", {
+      filters, batch: {...batch, ids: [moving.id, historical.id]},
+    });
+    assert.equal(unavailableBatch.status, 503);
+    assert.equal(unavailableBatch.body.code, "coverage_inputs_unavailable");
+    assert.equal("id" in unavailableBatch.body, false);
+
+    const stale = record("orphaned-cache", filters.type, point);
+    registerCoverageOnlyPapers(projectedCoverageRecords([stale]));
+    assert.ok(assetById.has(stale.id));
+    const unowned = await request("scopes", {filters, batch:{...batch, ids:[stale.id]}});
+    assert.equal(unowned.status, 503, "process cache alone cannot establish a publication");
+    assert.equal(unowned.body.code, "coverage_inputs_unavailable");
+
     const outOfScope = await request("cells", {id: frozen.id, revision: frozen.revision, grid, cells: [differentCell]});
     assert.equal(outOfScope.status, 400);
     const unbound = await read(legacyScope);
@@ -197,6 +229,11 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     const next = await scope();
     assert.notEqual(next.id, original.id);
     assert.deepEqual((await ready(next)).members, [[publicCell, [anchor.dsKey]]]);
+    assert.equal(assetById.has(historical.id), false);
+    const restored = await scope({batch:{...batch, ids:[historical.id]}});
+    assert.equal(restored.scope.candidateCount, 1);
+    assert.ok(assetById.has(historical.id));
+    assert.ok(!assets.some(asset => asset.id === historical.id), "restoring a saved input never publishes it");
     const saved = await scope({batch:{...batch,ids:[moving.id]}});
     assert.deepEqual((await ready(saved)).sourceIds,[[publicCell,[moving.id]]]);
     assert.deepEqual(assets.filter(asset=>asset.datasetId===moving.dsKey).map(asset=>asset.id),[moved.id]);
@@ -209,6 +246,19 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     assert.notEqual((await request("revision")).body.revision, next.revision);
     assert.ok(!assets.some(asset => asset.id === moved.id));
     assert.ok(assetById.has(moving.id), "historical cited records remain addressable");
+    // A repeat registration refreshes the retained scope before the 33rd distinct registration.
+    const byYear = (year: number) => scope({filters:{...filters, period:[year,year]}});
+    const first = await byYear(1960);
+    const oldest = await byYear(1961);
+    for (let year=1962; year<1992; year++) await byYear(year);
+    assert.equal((await byYear(1960)).id, first.id);
+    assert.equal((await read(oldest)).status, 200);
+    await byYear(1992);
+    assert.equal((await read(first)).status, 200);
+    const evicted = await read(oldest);
+    assert.equal(evicted.status, 410);
+    assert.equal(evicted.body.code, "coverage_scope_expired");
+
     const beforeUnavailable = await scope();
     await index.close();
     indexClosed = true;

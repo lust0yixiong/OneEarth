@@ -63,6 +63,9 @@ jobs:
       - name: Type check
         run: npm run check 2>&1 | tee "$ONEEARTH_CI_EVIDENCE/check.log"
 
+      - name: Verify repository boundaries and launch isolation
+        run: node --test scripts/launch-isolation.test.mjs scripts/repository-boundaries.test.mjs
+
       - name: Run the default test suite
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
