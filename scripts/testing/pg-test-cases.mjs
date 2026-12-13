@@ -22,6 +22,7 @@ export const pgTestCases = {
   "server/literature-topic-search.test.ts": ["ONEEARTH_A2A_TEST_PG_BIN", "ONEEARTH_SERIAL_LITERATURE_TEST_DATABASE_URL"],
   "server/model-request-delivery.test.ts": ["ONEEARTH_MODEL_REQUEST_DELIVERY_TEST_DATABASE_URL"],
   "server/observation-delivery.test.ts": ["ONEEARTH_OBSERVATION_DELIVERY_TEST_DATABASE_URL"],
+  "server/p9-app-bidirectional.test.ts": ["ONEEARTH_A2A_TEST_PG_BIN"],
   "server/p9-discovery-bidirectional.test.ts": ["ONEEARTH_A2A_TEST_PG_BIN"],
   "server/postgres-conversation-history.test.ts": ["ONEEARTH_HISTORY_TEST_DATABASE_URL"],
   "server/postgres-paper-catalog.test.ts": ["ONEEARTH_A2A_TEST_PG_BIN"],
