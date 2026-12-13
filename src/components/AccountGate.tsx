@@ -1,3 +1,4 @@
+import { OneEarthLogo } from "./OneEarthLogo";
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { randomId } from "../domain/id";
 import { CircleUserRound } from "lucide-react";
@@ -222,7 +223,7 @@ export function AccountGate() {
     </AccountMenuContext.Provider>;
   }
   return <main className="account-entry"><section className="account-card">
-    <img width="128" src="/atlas/OneEarth.png" alt="OneEarth"/>
+    <OneEarthLogo width="128" />
     {session?.backupCodes?.length ? <>
       <h1>保存备用码</h1>
       <p>仅显示这一次。请离线妥善保存，每枚可登录一次。</p>

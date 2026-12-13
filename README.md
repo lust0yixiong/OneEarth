@@ -7,7 +7,9 @@
 
 OneEarth 是地球科学研究工作台。你可以围绕一个地点和时段提问，查找数据与文献，在三维地球上查看已发布的图层，再带着来源继续追问。
 
-**[v0.4.1 已发布](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.4.1)** · [文档导航](docs/README.md) · [版本与验证](docs/releases/README.md) · [参与开发](CONTRIBUTING.md)
+**[v0.4.1 已发布](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.4.1)** · **[设计体系 V1.6](docs/design-system/OneEarth-Design-System-1.6/)** · [文档导航](docs/README.md) · [版本与验证](docs/releases/README.md) · [参与开发](CONTRIBUTING.md)
+
+浏览设计规范和交互示例时，请下载并解压仓库，在设计体系目录中打开 `index.html`。GitHub 文件页只展示源码，离线示例使用合成数据。
 
 ## 第一次提问
 

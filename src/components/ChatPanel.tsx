@@ -121,7 +121,7 @@ function AnswerAuthor({message}:{message?:Message}) {
   const region=intent?.region?.trim() || message?.researchRegion?.label || "";
   const time=(intent?.time?.trim() || "")
     .replace(/^(\d{4})\s*年?\s*[—–\-~～至到]\s*(\d{4})\s*年?$/, "$1年-$2年");
-  return <><img className="chat-author-mark" src="/brand/OneEarth-wordmark-black-red.svg" alt="OneEarth" />
+  return <><img className="chat-author-mark" src="/brand/OneEarth-wordmark-navy-red.svg?v=1.6" alt="OneEarth" />
     {message && (region||time) && !hasObservation(message) &&
       <span className="chat-answer-scope" aria-label="本轮研究范围" title={[region,time].filter(Boolean).join(" / ")}>{region&&<span aria-label="空间位置">{region}</span>}{region&&time&&<span aria-hidden="true">/</span>}{time&&<span aria-label="时间范围">{time}</span>}</span>}
   </>;

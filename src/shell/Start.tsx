@@ -1,3 +1,4 @@
+import { OneEarthLogo } from "../components/OneEarthLogo";
 import {AccountButton} from "../components/AccountGate";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUp, ArrowUpRight, Earth, History, X } from "lucide-react";
@@ -110,7 +111,7 @@ export function Start({
     <div ref={root} className="oe-start" hidden={!visible} inert={busy} aria-busy={busy}>
       <header>
         <button id="replay" aria-label="重播地球开屏动画">
-          <img src="/atlas/OneEarth.png" alt="OneEarth" />
+          <OneEarthLogo />
         </button>
         <nav>
           <AccountButton compact />
