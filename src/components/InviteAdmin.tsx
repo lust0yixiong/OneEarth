@@ -1,3 +1,4 @@
+import { OneEarthLogo } from "./OneEarthLogo";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, KeyRound, LogOut, Plus, RefreshCw, ShieldCheck, Ticket, X } from "lucide-react";
 import { inviteApi, inviteHours, inviteNumber, type InviteRow, type InviteState } from "../domain/invite-admin";
@@ -68,7 +69,7 @@ export default function InviteAdmin({logout}:{logout:()=>void}){
   const alert=error&&<p role="alert">{error}</p>;
   return <main className="invite-admin">
     <header><div className="ia-frame ia-bar">
-      <a href="/"><img src="/atlas/OneEarth.png" alt="OneEarth"/></a>
+      <a href="/"><OneEarthLogo /></a>
       <span><ShieldCheck size={16}/>本机管理员</span>
       <button onClick={logout}><LogOut size={16}/>退出</button>
     </div></header>

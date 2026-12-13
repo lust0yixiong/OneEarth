@@ -1,3 +1,4 @@
+import { OneEarthLogo } from "./components/OneEarthLogo";
 import {AccountButton} from "./components/AccountGate";
 import {usePresentation} from "./shell/use-presentation";
 import {Start} from './shell/Start';
@@ -165,12 +166,7 @@ function Workspace() {
           onClick={shell.home}
           aria-label="OneEarth 首页"
         >
-          <img
-            src="/atlas/OneEarth.png"
-            alt="OneEarth"
-            width="853"
-            height="244"
-          />
+          <OneEarthLogo width="853" height="244" />
         </button>
         <div className="header-actions">
           {<button className="workbench-menu-toggle" type="button" aria-label="工作台菜单"
@@ -273,11 +269,7 @@ function Workspace() {
             <X size={14} />
           </button>
           <header className="about-heading">
-            <img
-              className="about-brand"
-              src="/atlas/OneEarth.png"
-              alt="OneEarth"
-            />
+            <OneEarthLogo className="about-brand" />
           </header>
           <div className="about-story">
             <p>OneEarth 持续推动多源开放数据的时空对齐与关联，并为异构数据构建统一表征。</p>

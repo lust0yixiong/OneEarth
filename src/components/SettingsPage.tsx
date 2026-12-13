@@ -1,3 +1,4 @@
+import { OneEarthLogo } from "./OneEarthLogo";
 import { useMemo, useState } from "react";
 import { ArrowLeft, Database, Globe } from "lucide-react";
 import { useWorkspace } from "../domain/store";
@@ -20,7 +21,7 @@ export function SettingsPage({onBack,resetLayout}:{onBack:()=>void;resetLayout:(
   const [windTheme,setWindTheme] = useWindTheme();
   const [notice,setNotice] = useState("");
   return <main className="settings-page" aria-labelledby="settings-heading">
-    <header><img src="/atlas/OneEarth.png" alt="OneEarth"/>
+    <header><OneEarthLogo />
       <button onClick={onBack}><ArrowLeft size={16}/>返回工作区</button></header>
     <div className="settings-content">
       <h1 id="settings-heading">设置</h1>

@@ -1,15 +1,13 @@
 # OneEarth 品牌素材
 
-本仓库使用设计主目录 `OneEarth/素材/视觉VI/` 中的正式包 `OneEarth-A02-VI-System-v1.4-2026-12-02`。横排组合内的字标比 v1.3 等比放大 35%，沿用 A02 图形、字形和配色。下表中的组合、字标、线稿和 ICO 均已和母版逐字节核对。GitHub 深色与浅色主题分别使用对应的官方透明底主组合。
+当前主线使用 [OneEarth 品牌与产品设计体系 V1.6 公开版 R2](../../docs/design-system/OneEarth-Design-System-1.6/)。横排组合采用 A 精修图形与 T0 原字标，图形高度为字标可见高度的两倍。颜色、间距与留白见[母版说明](../../docs/design-system/OneEarth-Design-System-1.6/02-Brand-Assets/README.txt)。已发布的 [v0.4.1 标签](https://github.com/lust0yixiong/OneEarth/tree/v0.4.1/public/brand)保留原版素材。
 
-| 场景 | 仓库资源 | 母版内位置 |
+| 使用场景 | 主线资源 | R2 中的来源 |
 | --- | --- | --- |
-| 浅色页头、关于、设置及 README | [浅色主组合](OneEarth-lockup-light-transparent@1x.png) | `02-Brand-Assets/02-Lockups/PNG/` |
-| GitHub 深色主题 | [深色主组合](OneEarth-lockup-dark-transparent@1x.png) | 同上 |
-| Chat 答复署名 | [黑字红笔字标](OneEarth-wordmark-black-red.svg) | `02-Brand-Assets/03-Wordmarks/SVG/` |
-| 小尺寸应用图标 | [OneEarth.ico](OneEarth.ico)、[网站 ICO](../favicon.ico)、[16 px](OneEarth-favicon-16.png)、[32 px](OneEarth-favicon-32.png)、[触屏图标](../apple-touch-icon.png) | `02-Brand-Assets/04-App-Icons/OneEarth.ico` |
-| 缺图的数据卡片、大尺寸线稿展示 | [512 px 黑线稿](OneEarth-A02-line-refine-v15-black-512.png)、[横排线稿](OneEarth-v15-horizontal-light.svg) | `02-Brand-Assets/06-Line-Art-v15/{PNG,Lockups}/` |
+| 首页、工作台、关于、设置、登录和邀请管理 | [浅底透明 SVG](OneEarth-lockup-light-transparent.svg) | `02-Lockups/SVG` |
+| 仓库首页和兼容位图 | [浅底](OneEarth-lockup-light-transparent@1x.png)、[深底](OneEarth-lockup-dark-transparent@1x.png)、[旧路径 2×](../atlas/OneEarth.png) | `02-Lockups/PNG` |
+| 对话署名字标 | [深蓝红笔](OneEarth-wordmark-navy-red.svg)、[旧路径](OneEarth-wordmark-black-red.svg) | `03-Wordmarks/SVG` |
+| 站点与触屏图标 | [原件](OneEarth.ico)、[站点 ICO](../favicon.ico)、[16 px](OneEarth-favicon-16.png)、[32 px](OneEarth-favicon-32.png)、[256 px](../apple-touch-icon.png) | `04-App-Icons/OneEarth.ico`，PNG 直接取对应帧 |
+| 无封面的数据卡片和辅助线稿 | [黑线稿](OneEarth-A02-line-refine-v15-black-512.png)、[横排线稿](OneEarth-v15-horizontal-light.svg) | `06-Line-Art-v15`，v15 为独立方案编号 |
 
-使用原比例与配套背景。小图标使用实心 A02，v15 线稿独立图形用于 128 px 及以上场景。产品标语为「让地球成为一个整体，可被理解，可被计算」。目录中的历史动效文件不作为静态标识母版。
-
-品牌升级时，在同一 PR 提供正式包名称、版本、使用场景以及新旧视觉对照，更新引用及[校验清单](SHA256SUMS)。
+在仓库根目录执行 `shasum -a 256 -c public/brand/SHA256SUMS` 核对[文件摘要](SHA256SUMS)，执行 `node --test scripts/brand.test.mjs` 比对母版和图标帧。历史动效原件保留。

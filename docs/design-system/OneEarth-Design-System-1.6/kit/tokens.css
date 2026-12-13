@@ -1,0 +1,75 @@
+:root {
+  --oe-ink: #133354;
+  --oe-copy: #304C63;
+  --oe-muted: #506779;
+  --oe-paper: #FFFFFF;
+  --oe-canvas: #F5F9FB;
+  --oe-rule: #DBE5EB;
+  --oe-control: #7A92A6;
+  --oe-primary: #087376;
+  --oe-hover: #08686E;
+  --oe-pressed: #075660;
+  --oe-link: #10547A;
+  --oe-selected: #EAF3FA;
+  --oe-focus: #126F91;
+  --oe-gold: #D68A2F;
+  --oe-arc: #C48236;
+  --oe-halo: #FEF0D9;
+  --oe-verified: #176A50;
+  --oe-verified-bg: #E9F6F0;
+  --oe-pending: #715319;
+  --oe-pending-bg: #FCF5E7;
+  --oe-error: #A13D45;
+  --oe-error-bg: #FFF0F1;
+  --oe-unlocated: #506779;
+  --oe-unlocated-bg: #EEF3F6;
+  --oe-uncertain: #507A92;
+  --oe-coast: #3F5F76;
+  --oe-grid-selected: #114186;
+  --oe-gradient: linear-gradient(105deg,#115077 0%,#09677B 55%,#087964 100%);
+  --oe-ease: cubic-bezier(.25,.6,.3,1);
+  --oe-coverage-1: #D8EDEC;
+  --oe-coverage-2: #A8DEC9;
+  --oe-coverage-3: #5FC0A2;
+  --oe-coverage-4: #1F9A80;
+  --oe-coverage-5: #087376;
+  --oe-coverage-6: #135B81;
+  --oe-coverage-7: #0D3388;
+  --oe-space-4: 4px;
+  --oe-space-8: 8px;
+  --oe-space-12: 12px;
+  --oe-space-16: 16px;
+  --oe-space-20: 20px;
+  --oe-space-24: 24px;
+  --oe-space-32: 32px;
+  --oe-space-40: 40px;
+  --oe-space-48: 48px;
+  --oe-space-64: 64px;
+  --oe-radius-small: 8px;
+  --oe-radius-button: 10px;
+  --oe-radius-card: 14px;
+  --oe-radius-input: 20px;
+  --oe-radius-round: 999px;
+  --oe-height-compact: 32px;
+  --oe-height-regular: 40px;
+  --oe-height-touch: 44px;
+  --oe-duration-fast: 160ms;
+  --oe-duration-control: 200ms;
+  --oe-duration-enter: 300ms;
+  --oe-duration-caption: 580ms;
+  --oe-duration-reveal: 4470ms;
+  --oe-stroke-icon: 1.7;
+  --oe-stroke-rule: 1px;
+  --oe-stroke-focus: 2px;
+  --oe-breakpoint-type: 780px;
+  --oe-breakpoint-workspace: 850px;
+}
+
+:root{--oe-wordmark:var(--oe-ink);--oe-brand-stroke-light:#E71F19;--oe-brand-stroke-dark:#E86B63;--oe-brand-stroke-reverse:#ED7D31;--oe-brand-stop-1:#143B7E;--oe-brand-stop-2:#135B81;--oe-brand-stop-3:#087376;--oe-brand-stop-4:#209452;--oe-brand-stop-5:#37A339;}
+
+:root {
+  --oe-logo-symbol-height-h: 2;
+  --oe-logo-gap-h: .28;
+  --oe-logo-safe-h: calc(1 / 3);
+  --oe-logo-clear-h: calc(2 / 3);
+}

@@ -1,6 +1,8 @@
 # OneEarth 文档
 
-[回到首页](../README.md) · [v0.4.1 发布与验证](releases/README.md) · [开发协作](../CONTRIBUTING.md)
+[回到首页](../README.md) · [v0.4.1 发布与验证](releases/README.md) · [设计体系 V1.6](design-system/OneEarth-Design-System-1.6/) · [开发协作](../CONTRIBUTING.md)
+
+[设计包使用说明](design-system/OneEarth-Design-System-1.6/README-使用说明.txt)涵盖标志、字体、界面和动效。下载并解压仓库后，保留设计目录结构，在本地打开其中的 `index.html`。产品所用素材见[品牌清单](../public/brand/README.md)。
 
 ## 使用工作台
 
