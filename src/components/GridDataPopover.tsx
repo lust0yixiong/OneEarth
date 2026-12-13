@@ -1,3 +1,5 @@
+import {useSurface} from "../shell/context";
+import {datasetScope} from "../domain/question-scope";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { gridData, dataForTopic, sciencePaths } from "../domain/grid-science-topics";
@@ -24,10 +26,12 @@ export function GridDataPopover({
   batch,
   source,
   onClose,
+  indexedCount,
   organizeByLocation=false,
   coverageBatch,
   coverageRevision,
 }: {
+  indexedCount?:number;
   batch: CandidateSet;
   source: number;
   onClose: () => void;
@@ -35,7 +39,8 @@ export function GridDataPopover({
   coverageBatch?:CandidateSet|null;
   coverageRevision?:string;
 }) {
-  const { inspectAsset, patch } = useWorkspace();
+  const shell=useSurface();
+  const { inspectAsset, patch, attachScope } = useWorkspace();
   const [category, setCategory] = useState("全部");
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -54,17 +59,26 @@ export function GridDataPopover({
   const [referenceError,setReferenceError]=useState("");
   const revision=useCatalogRevision();
   const paperReferences=useMemo(()=>membership.referenceIds?.filter(paperId)??[],[membership.referenceIds]);
-  const requestedReferences=useMemo(()=>paperReferences.slice(0,referenceLimit),[paperReferences,referenceLimit]);
+  const requestedReferences=useMemo(()=>[
+    ...(membership.referenceIds??[]).filter(id=>!paperId(id) && (assetById.has(id)||/^haina:\d+$/.test(id))),
+    ...paperReferences.slice(0,referenceLimit),
+  ],[paperReferences,referenceLimit,membership.referenceIds]);
   const resolvedReferences=requestedReferences.filter(id=>assetById.has(id)).length;
+  function openAsset(asset:Asset) {
+    const sourceBatch=batch.ids.includes(asset.id)?batch:{...batch,ids:[...new Set([...batch.ids,...requestedReferences.filter(id=>assetById.has(id))])]};
+    inspectAsset(asset.id, batch.filters, selection, sourceBatch);
+    if(!grouped)onClose();
+  }
+  const resolvedPapers=requestedReferences.filter(id=>paperId(id)&&assetById.has(id)).length;
   useEffect(()=>{
     const controller=new AbortController();
     setReferenceError("");
     const missing=requestedReferences.filter(id=>!assetById.has(id));
     if(missing.length)void loadRemoteAssetIds(missing,controller.signal).then(()=>{
       if(!controller.signal.aborted&&missing.some(id=>!assetById.has(id)))
-        throw Error("部分格内文献资料未能读取。");
+        throw Error("部分格内资料未能读取。");
     }).catch(()=>{
-      if(!controller.signal.aborted)setReferenceError("部分格内文献资料未能读取。");
+      if(!controller.signal.aborted)setReferenceError("部分格内资料未能读取。");
     });
     return ()=>controller.abort();
   },[requestedReferences,referenceRetry]);
@@ -179,6 +193,9 @@ export function GridDataPopover({
     <section
       className={"grid-data-popover" + (simulation ? " simulated-list" : "")+(grouped?" grouped-list":"")}
       id="grid-data-popover"
+      data-grid={selection.id}
+      data-revision={coverageRevision}
+      data-indexed-count={indexedCount}
       aria-label="格内数据列表"
     >
       <header className="popover-heading">
@@ -196,11 +213,13 @@ export function GridDataPopover({
         </div>
         <div className="grid-data-scope-summary" aria-live="polite">
           {membership.error ? <span>{membership.error} <button onClick={membership.retry}>重试</button></span> : waiting ? <span>正在读取格内定位关系…</span> : <>
-            <strong>{products(scoped).size} 种数据集 · {scoped.length} 条资料</strong><span>{scopeInfo.description}</span>
-            <small>种数按数据集去重，资料保留来源与版本。</small>
+            <strong>{locationScope==="local" && indexedCount!==undefined && indexedCount!==products(scoped).size ?
+              "空间索引 "+indexedCount+" 种 · 已载入 "+products(scoped).size+" 种" :
+              products(scoped).size+" 种数据集 · "+scoped.length+" 条资料"}</strong><details><summary>{scopeInfo.description}</summary>
+            <small>种数按数据集去重，资料保留来源与版本。</small></details>
             {includeReferences&&locationScope!=="local"&&<small>此处列出已载入的覆盖和范围说明。</small>}
           </>}
-          {paperReferences.length>0&&<small>已读取 {resolvedReferences.toLocaleString()} / {paperReferences.length.toLocaleString()} 条格内文献来源。
+          {(paperReferences.length>0||referenceError)&&<small>{!!paperReferences.length&&<>已读取 {resolvedPapers.toLocaleString()} / {paperReferences.length.toLocaleString()} 条格内文献来源。</>}
             {referenceError&&<> {referenceError}<button onClick={()=>retryReferences(n=>n+1)}>重试</button></>}
             {!referencePending&&!referenceError&&referenceLimit<paperReferences.length&&
               <button onClick={()=>setReferenceLimit(n=>n+referencePageSize)}>读取更多格内来源</button>}
@@ -280,11 +299,9 @@ export function GridDataPopover({
             <button
               className="grid-data-row"
               key={asset.id}
-              onClick={() => {
-                const sourceBatch=batch.ids.includes(asset.id)?batch:{...batch,ids:[...new Set([...batch.ids,...requestedReferences.filter(id=>assetById.has(id))])]};
-                inspectAsset(asset.id, batch.filters, selection, sourceBatch);
-                onClose();
-              }}
+              data-asset-id={asset.id}
+              {...(grouped && shell? shell.drag({open:()=>openAsset(asset),cite:()=>attachScope(datasetScope(asset))}):{})}
+              onClick={()=>openAsset(asset)}
             >
               <span>
                 <strong>{asset.title}</strong>

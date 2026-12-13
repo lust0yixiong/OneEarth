@@ -1,6 +1,6 @@
 export const researchProgressAreas = {
   catalog: {label:"OneEarth 数据目录",unit:"项候选"},
-  haina: {label:"海纳专区",unit:"项候选"},
+  haina: {label:"海纳数据枢纽",unit:"项候选"},
   web: {label:"公开网络检索",unit:"条结果"},
   literature: {label:"文献资料检索",unit:"条线索"},
   reading: {label:"读取来源",unit:"份已读取"},

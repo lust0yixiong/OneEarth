@@ -20,7 +20,7 @@ export function SettingsPage({onBack,resetLayout}:{onBack:()=>void;resetLayout:(
   const [windTheme,setWindTheme] = useWindTheme();
   const [notice,setNotice] = useState("");
   return <main className="settings-page" aria-labelledby="settings-heading">
-    <header><img src="/brand/OneEarth-lockup-light-transparent@1x.png" alt="OneEarth"/>
+    <header><img src="/atlas/OneEarth.png" alt="OneEarth"/>
       <button onClick={onBack}><ArrowLeft size={16}/>返回工作区</button></header>
     <div className="settings-content">
       <h1 id="settings-heading">设置</h1>
@@ -36,7 +36,7 @@ export function SettingsPage({onBack,resetLayout}:{onBack:()=>void;resetLayout:(
           <option value="h3">H3</option><option value="s2">S2</option></select></label>
         <label>显示网格线<input type="checkbox" checked={state.mesh} onChange={e=>patch({mesh:e.target.checked})}/></label>
         <label>全球风场底图<select value={windTheme} onChange={e=>setWindTheme(e.target.value==="dark"?"dark":"light")}><option value="light">浅色</option><option value="dark">深色</option></select></label>
-        <div className="settings-row"><span>对话窗口布局</span><button onClick={()=>{resetLayout();setNotice("已恢复对话窗口的默认大小和位置。");}}>恢复默认布局</button></div>
+        <div className="settings-row"><span>工作台布局</span><button onClick={()=>{resetLayout();setNotice("已恢复对话和画布的默认布局。");}}>恢复默认布局</button></div>
       </section>
       <section aria-labelledby="catalog-settings-heading"><h2 id="catalog-settings-heading"><Database size={19}/>数据目录与分布</h2>
         <dl className="settings-catalog-stats">
@@ -48,7 +48,7 @@ export function SettingsPage({onBack,resetLayout}:{onBack:()=>void;resetLayout:(
         {paperFeed?.revision && <small title={paperFeed.revision}>目录版本 {paperFeed.revision.slice(0,12)}</small>}
         {paperFeed?.updatedAt && <small>最近发布 {new Date(paperFeed.updatedAt).toLocaleString()}</small>}
         {paperFeed?.error && <small role="status">{paperFeed.error}{paperFeed.revision?" · 已保留上次读取的版本":""}</small>}
-        {state.hainaFeed && <small>海纳地学专区接口：{state.hainaFeed.total.toLocaleString()} 条；最近同步 {state.hainaFeed.synced?new Date(state.hainaFeed.synced).toLocaleString():"尚未完成"}。</small>}
+        {state.hainaFeed && <small>海纳数据枢纽 · {state.hainaFeed.total.toLocaleString()} 条；最近同步 {state.hainaFeed.synced?new Date(state.hainaFeed.synced).toLocaleString():"尚未完成"}。</small>}
         {state.hainaFeed?.warning && <small role="status">{state.hainaFeed.warning}</small>}
         <p className="settings-distribution-note">网格分布以绿色深浅表示格内可定位数据集数；热力图和等值线使用同一份网格计数。全球覆盖与目录外包框等元数据范围另行关联，不计入格内精确数量。</p>
         <small>三体星座的蓝色轮廓表示已上报观测的实际足迹。</small>

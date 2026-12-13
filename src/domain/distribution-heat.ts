@@ -1,6 +1,6 @@
 // One fixed mapping across sources and camera positions. Heat is a smoothed
 // display of counts; it never participates in membership, picking or exports.
-const palette = [[255,255,178],[254,217,118],[254,178,76],[253,141,60],[240,59,32],[189,0,38]];
+const palette = [[216, 237, 236], [168, 222, 201], [95, 192, 162], [31, 154, 128], [8, 115, 118], [19, 91, 129], [13, 51, 136]];
 export const heatGradient = `linear-gradient(to right, ${palette.map(rgb=>`rgb(${rgb.join(",")})`).join(",")})`;
 export function heatIntensity(count:number) {
   return Number.isFinite(count) && count>0 ? Math.min(1,Math.log1p(count)/Math.log1p(50)) : 0;
@@ -10,7 +10,7 @@ export function heatColor(strength:number) {
   const a=palette[low],b=palette[Math.min(low+1,palette.length-1)];
   return a.map((v,i)=>Math.round(v+(b[i]-v)*(position-low)));
 }
-const gridColors=["#cfe6d8","#a8cfb7","#7fb696","#529875","#2b7656","#145137"];
+const gridColors=["#D8EDEC", "#A8DEC9", "#5FC0A2", "#1F9A80", "#135B81", "#0D3388"];
 export const countBands = [
   {min:1,label:"1"},{min:2,label:"2–4"},{min:5,label:"5–9"},
   {min:10,label:"10–19"},{min:20,label:"20–49"},{min:50,label:"50+"},

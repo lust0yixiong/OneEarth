@@ -15,6 +15,9 @@ import type {AnswerReferenceFact} from "../src/domain/types";
 
 /** Public model context. Coverage handles are internal authorization, never model input. */
 export type RuntimeExecutorSelectedContext={
+ presentation?:import("../src/domain/research-surface").ResearchSurface;
+ hourlyRain?:ReturnType<typeof import("../src/domain/hourly-rain").describeHourlySelection>;
+ selectedAnswer?:ReturnType<typeof import("./runtime-answer-selection").bindAnswerSelection>;
  selectedScope?:{source:"server-frozen-research"|"server-verified-explicit";selection:ResearchRangeScope["selection"];place:string;researchRevision:number;coverageRevision:string;summary:ResearchRangeScope["coverageScope"]["summary"]};
  answerReferences?:AnswerReferenceFact[];
  datasets?:RuntimeDatasetFact[];
@@ -91,12 +94,12 @@ export async function verifyRuntimeExecutorSelectedContext(body:RuntimeTurnInput
 
 export function runtimeExecutorInputKinds(body:RuntimeTurnInput):RuntimeExecutorInputKind[]{
  const kinds=new Set<RuntimeExecutorInputKind>(["query"]),input=body.serverExecutorInput,selected=input?.selectedContext;
- if(input?.history?.length||input?.workspaceHistory?.length||input?.priorCatalogueSources?.length||input?.materials.length||selected?.answerReferences?.length||selected?.observationHistory?.length)kinds.add("authorized-history");
+ if(selected?.selectedAnswer||input?.history?.length||input?.workspaceHistory?.length||input?.priorCatalogueSources?.length||input?.materials.length||selected?.answerReferences?.length||selected?.observationHistory?.length)kinds.add("authorized-history");
  if(body.serverRuntimeAction?.humanAnswer!==undefined||body.clarificationAnswer!==undefined)kinds.add("human-answer");
  if(selected?.selectedScope||input?.scope)kinds.add("selected-scope");
  if(selected?.caseObservation||body.context.caseObservationRef!==undefined)kinds.add("case-observation");
  if(selected?.layerObservation||body.context.layerObservationRef!==undefined)kinds.add("layer-observation");
- if(selected?.datasets?.length||body.context.attachedScope?.some(item=>item.kind!=="grid"&&item.kind!=="reference"))kinds.add("attachments");
+ if(selected?.hourlyRain||selected?.datasets?.length||body.context.attachedScope?.some(item=>item.kind!=="grid"&&item.kind!=="reference"))kinds.add("attachments");
  return [...kinds];
 }
 export function validateRuntimeExecutorInputs(body:RuntimeTurnInput,capabilities:Pick<RuntimeExecutorCapabilities,"inputs">):void{

@@ -1,3 +1,5 @@
+import {useSurface} from "../shell/context";
+import {Resources} from "../shell/Resources";
 import {useResearchRegionView} from "./use-research-region-view";
 import {literatureDisplay} from "../domain/literature-label";
 import {answerLimitations} from "../domain/answer-limitations";
@@ -11,8 +13,8 @@ import {gridSpec} from "../domain/spatial";
 const unselected={id:"",grid:gridSpec("h3",2),point:[0,0] as [number,number]};
 import { regionalForDataset } from "../domain/regional-cases";
 import { useCallback, useMemo, useState } from "react";
-import {readCaseObservation} from "../domain/case-observations";
-import {readLayerObservation} from "../domain/layer-observations";
+import {CaseObservationEvidence, LayerObservationEvidence} from "../shell/ObservationEvidence";
+
 import {RunDetails} from "./RunDetails";
 import {SourceDrawer} from "./SourceDrawer";
 import {AnswerFooter} from "./AnswerFooter";
@@ -72,65 +74,12 @@ function RetainedResearch({message,open}:{message:Message;open:(ref:AnswerRefere
   </section>;
 }
 
-function CaseObservationEvidence({value}:{value:Message["caseObservation"]}) {
-  const observation=readCaseObservation(value);
-  if(!observation)return null;
-  const utc=new Date(observation.observedAt).toISOString();
-  const time=utc.replace("T"," ").replace(/(?:\.000)?Z$/u," UTC");
-  const usgs=observation.kind==="usgs-earthquake";
-  const field=(name:string,value:number|null,unit="")=>name+" "+(value===null?"原记录未提供":value+unit);
-  return <details className="chat-role" data-case-observation={observation.id} data-observation-utc={utc}>
-    <summary>原观测依据 · {usgs?"USGS":"AWC METAR"} · {observation.id}<ChevronDown size={12}/></summary>
-    <div className="chat-role-body">
-      <p>{usgs?observation.place:observation.stationName} · <time dateTime={utc}>{time}</time></p>
-      <p>{usgs
-        ? [field("震级",observation.magnitude),field("深度",observation.depthKm," km")].join(" · ")
-        : [field("气温",observation.temperatureC," °C"),field("风速",observation.windKnots," kt"),
-          observation.weather || "原记录未提供天气现象"].join(" · ")}</p>
-      <a href={observation.sourceUrl} target="_blank" rel="noreferrer">
-        {usgs?"USGS 事件页":"AWC METAR 来源入口"} <ArrowUpRight size={12} aria-hidden="true"/>
-      </a>
-    </div>
-  </details>;
-}
-
-function LayerObservationEvidence({value}:{value:Message["layerObservation"]}) {
-  const observation=readLayerObservation(value);
-  if(!observation)return null;
-  const measurement=(value:number|null,unit:string)=>value===null ? "原记录缺测" : value+" "+unit;
-  let title:string, identity:string, detail:ReactNode, reading:ReactNode;
-  if(observation.kind==="imerg-cell"){
-    title="月降水";
-    identity=observation.month;
-    const product=observation.run==="Derived" ? "NASA POWER 派生" : "GPM IMERG "+observation.run;
-    detail=<><time dateTime={identity}>{identity}</time> · 原生网格第 {observation.row} 行、第 {observation.column} 列</>;
-    reading=<>{measurement(observation.value,observation.unit)} · {product} {observation.productVersion}
-      {!observation.complete && (observation.through ? " · 截至 "+observation.through : " · 未覆盖整月")}</>;
-  }else if(observation.kind==="ctd"){
-    title="CTD 剖面";
-    identity=observation.stationId;
-    detail=<>{identity} · <time dateTime={observation.sampledAt}>{observation.sampledAt}</time> · 采样深度 {observation.depthM} m</>;
-    reading=<>{observation.variable==="temperature"?"水温":"盐度"} {measurement(observation.value,observation.unit)}</>;
-  }else{
-    title="冰川前缘";
-    identity=observation.objectId;
-    detail=<>{observation.label} · <time dateTime={observation.observedOn}>{observation.observedOn}</time></>;
-  }
-  return <details className="chat-role" data-layer-observation={observation.kind} data-observation-id={identity}>
-    <summary>原图层依据 · {title} · {identity}<ChevronDown size={12}/></summary>
-    <div className="chat-role-body">
-      <p>{detail}</p>
-      {reading && <p>{reading}</p>}
-      <a href={observation.sourceUrl} target="_blank" rel="noreferrer">
-        查看原数据来源 <ArrowUpRight size={12} aria-hidden="true"/>
-      </a>
-    </div>
-  </details>;
-}
 
 export function AnswerBody({message,question,animate,archived,children,clarificationAction,onQuote,onReady,initiallyOpenProcess,showLiveMembership=true}:{message:Message;question:string;animate:boolean;archived:boolean;children?:ReactNode;clarificationAction?:ReactNode;onQuote?:(reference:AnswerReference,number:number)=>void;onReady?:(id:string)=>void;initiallyOpenProcess?:boolean;showLiveMembership?:boolean}){
+  const shell=useSurface();
   const m=useMemo(()=>literatureDisplay(message),[message]);
-  const {state:s,inspectAsset,openVisualization,patch,focusAnswerEvidence}=useWorkspace();
+  const {state:s,branch,inspectAsset,openVisualization,patch,focusAnswerEvidence}=useWorkspace();
+  const hourly=branch.index.owners.get(message.id)?.browserTurnFrame?.hourly;
   const flyToResearchRegion=useResearchRegionView();
   const revision=useCatalogRevision();
   const [ready,setReady]=useState(true);
@@ -201,13 +150,13 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
   ]);
   const remaining=batch?.ids.filter(id=>!shown.has(id)) || [];
   if(m.clarification)return <div role="region" aria-label="补充关键信息">
-    <RunDetails initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} openFinding={inspect}/>
+    <RunDetails notes={notes} hourly={hourly} initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} openFinding={inspect}/>
     <AnswerContent text={m.text} references={[]} inspect={inspect} animate={animate} onComplete={finish}/>
     {clarificationAction}
   </div>;
   return <>
-    <RunDetails initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} runs={notes?.searches} stage={notes?.paperTrace || notes?.basis} failed={m.failed} openFinding={inspect}/>
-    <AnswerContent text={m.text} quote={onQuote?(ref,number)=>onQuote(message.answerNotes?.references?.[number-1]??ref,number):undefined} selectedReferenceNumbers={new Set(s.draftScope?.flatMap(i=>i.kind==="reference"&&i.messageId===m.id?[i.number]:[]))} references={inlineRefs} details={referenceDetails} inspect={inspect} hover={hover} inCell={active?inCell:undefined} focused={active?s.mapFocus?.assetId:undefined}
+    <RunDetails notes={notes} hourly={hourly} initiallyOpen={initiallyOpenProcess} trace={m.runTrace} researchProgress={m.researchProgress} runs={notes?.searches} stage={notes?.paperTrace || notes?.basis} failed={m.failed} openFinding={inspect}/>
+    <AnswerContent question={question} taskId={m.id} text={m.text} quote={onQuote?(ref,number)=>onQuote(message.answerNotes?.references?.[number-1]??ref,number):undefined} selectedReferenceNumbers={new Set(s.draftScope?.flatMap(i=>i.kind==="reference"&&i.messageId===m.id?[i.number]:[]))} references={inlineRefs} details={referenceDetails} inspect={inspect} hover={hover} inCell={active?inCell:undefined} focused={active?s.mapFocus?.assetId:undefined}
       limitation={m.answerDelivery?undefined:limitation} onComplete={finish} animate={animate && !m.failed} open={refs=>openDrawer({rows:sourceRows(m,refs),title:"本段来源与依据"})}
       savedActions={savedActions} catalogueActions={catalogueActions}/>
     <RetainedResearch message={m} open={ref=>{
@@ -223,9 +172,9 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
       <summary>适用范围与限制</summary>
       <p>{limitation}</p>
     </details>}
-    {ready && <><CaseObservationEvidence value={m.caseObservation}/><LayerObservationEvidence value={m.layerObservation}/>
+    {ready && <><CaseObservationEvidence origin={m.id} value={m.caseObservation}/><LayerObservationEvidence origin={m.id} value={m.layerObservation}/>
     <AnswerMapContext message={m} locations={locations} cellCount={inCell.size} loading={!membership.members} error={membership.error} showCellRelation={showLiveMembership}/>
-    {notes?.followUp && <p className="answer-question">{notes.followUp}</p>}
+    {notes?.followUp && <button type="button" className="answer-question" onClick={()=>shell.draft(notes.followUp!)}>{notes.followUp} ↗</button>}
     {batch && remaining.length>0 && <details className="chat-role" onToggle={e=>setExpanded(e.currentTarget.open)}>
       <summary>{references.length ? "其他候选资料" : "本轮候选资料"}（{remaining.length}）<ChevronDown size={12}/></summary>
       {expanded && <div className="chat-role-body">{remaining.slice(0,limit).map(id=>{
@@ -236,6 +185,17 @@ export function AnswerBody({message,question,animate,archived,children,clarifica
       })}{limit<remaining.length && <button onClick={()=>setLimit(n=>n+20)}>显示更多资料</button>}</div>}
     </details>}
     {children}
+    {!m.failed && !!allSourceRows.length && <Resources message={m} rows={allSourceRows}
+      trace={()=>openDrawer({rows:allSourceRows,title:"本条回答的来源与依据"})}
+      quote={onQuote?(row)=>onQuote(m.answerNotes?.references?.[row.number!-1]??row.reference,row.number!):undefined}
+      open={row=>{
+        const {reference:ref,number,catalogue}=row;
+        if(catalogue){patch({evidence:literatureDisplay(savedDiscoveryCatalogueDocument(catalogue)),previewKind:"table",inspector:null});return;}
+        const action=number&&(catalogueActions.get(number)||savedActions.get(number));
+        if(action){action();return;}
+        if(ref.kind==="asset"){void inspect(ref.id,number);return;}
+        openDrawer({rows:[row],title:"本条资料的来源与依据"});
+      }}/>}
     {m.activity && <button className="activity-link" onClick={()=>patch({evidence:m.activity!,previewKind:"trace"})}>查看完整执行记录 <ArrowUpRight size={12}/></button>}
     {!m.failed && <AnswerFooter message={m} question={question} refs={references} sourceCount={allSourceRows.length}
       locate={m.researchRegion?()=>flyToResearchRegion(m.researchRegion!,m.replyTo||m.id):undefined}

@@ -1,3 +1,8 @@
+/** Local to a single answer and original URL. Never sent with a chat submission. */
+export type ReadingPosition = {
+  pdf?: { file: string; page: number; zoom: number; x: number; y: number };
+  markdownSource?: boolean;
+};
 export type SourceQuote={body:string;label:string;url:string;page?:number};
 type PreviewBase={originalUrl:string;url:string;title:string;fetchedAt:string;bytes:number};
 export type SourcePreview =

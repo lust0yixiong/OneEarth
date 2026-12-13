@@ -123,6 +123,18 @@ try {
   assert.match(await page.locator(".chat-compose .question-scope .scope-chip").innerText(), /大兴安岭森林时空嵌入数据集/);
   assert.equal(errors.length, 0, errors.join("；"));
 
+  // The citation chip changes the shared Composer height. Use the settled rail.
+  await slider.scrollIntoViewIfNeeded();
+  await slider.evaluate(async el=>{
+    const raf=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    for(let i=0;i<12;i++){
+      const box=el.getBoundingClientRect();
+      await raf();await raf();
+      const after=el.getBoundingClientRect();
+      if(box.y===after.y && box.x===after.x && box.width===after.width)return;
+    }
+    throw Error("Time rail failed to settle");
+  });
   const railBox = await slider.boundingBox();
   const startX = railBox.x + 6;
   const nextX = startX + (railBox.width - 12) * (defaultIndex + 1) / (frames.length - 1);
@@ -137,7 +149,7 @@ try {
 
   const published = new Set(frames.map(frame => frame.date));
   const datedMissing = "2021-12-25";
-  const missing = !published.has(datedMissing) && datedMissing < frames.at(-1).date
+  const missing = !published.has(datedMissing) && datedMissing > frames[0].date && datedMissing < frames.at(-1).date
     ? datedMissing
     : frames.slice(0, -1).map(({date}) => new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10))
       .find(date => !published.has(date) && date < frames.at(-1).date);
@@ -303,7 +315,7 @@ try {
   if (evidence) await mobile.screenshot({path:join(evidence,"mobile-date-picker.png")});
   await mobilePanel.getByLabel("森林图层日期", { exact: true }).press("Escape");
   await mobile.getByRole("button", { name: "数据速览", exact: true }).click();
-  await mobile.locator(".map-tools-dock .forest-timeline").waitFor();
+  await mobile.locator('.oe-shell[data-paired="true"] .forest-timeline').waitFor();
   await geometry(mobilePicker,390);
   const [dockedPanel, preview] = await Promise.all([
     mobilePanel.boundingBox(), mobile.locator(".data-inspector").boundingBox(),
@@ -349,7 +361,7 @@ try {
   await mobilePanel.getByLabel("森林图层日期", { exact: true }).press("Escape");
 
   await mobile.setViewportSize({ width: 980, height: 790 });
-  const openChat = mobile.getByRole("button", {name:"打开 Chat",exact:true});
+  const openChat = mobile.getByRole("button", {name:"显示对话",exact:true});
   if (await openChat.isVisible()) await openChat.click();
   await mobile.getByLabel("向 OneEarth 提问", { exact: true }).waitFor();
   await geometry(mobilePicker, 980);
@@ -358,9 +370,9 @@ try {
 
   const observation = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   observation.on("pageerror", error => errors.push(error.message));
-  await observation.goto(base + "/", { waitUntil: "domcontentloaded" });
+  await observation.goto(base + "/?view=earth", { waitUntil: "domcontentloaded" });
   const axis = observation.getByRole("group", { name: "观测时间轴", exact: true });
-  const axisPicker = axis.getByRole("button", { name: /^时间轴/ });
+  const axisPicker = axis.getByRole("button", { name: /^研究时段/ });
   await axisPicker.click();
   await axis.getByLabel("起始时段", { exact: true }).fill("2020-01");
   await axis.getByLabel("结束时段", { exact: true }).fill("2023-12");

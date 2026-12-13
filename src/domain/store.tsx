@@ -1,3 +1,8 @@
+import {versionIndex} from "./conversation-versions";
+import {validResearchSurface,type ResearchSurface} from "./research-surface";
+import {duringRangeSubmission,isRangeSubmitting} from "./workspace-research-client";
+import type {HourlySelection} from "./hourly-selection";
+import type {AnswerSelection} from "./answer-selection";
 import {observationRestrictedMessage} from "./observation-delivery";
 import {workspaceCollectionRevision} from "./workspace-collection-action";
 import {inheritOwnResearchInvalidations,sameMapRangeGuardRead,type ResearchRevisionIdentity,type RangePresentationInvalidation} from "./map-range-inheritance";
@@ -853,6 +858,16 @@ function useWorkspaceValue(initialState: State) {
   const historyIds=useMemo(()=>new Set(state.messages.map(m=>m.id)),[state.sessionId]);
   const latest = useRef(state);
   latest.current = state;
+  const [version,setVersion]=useState<{session:string;question:string;at?:string}>();
+  const index=useMemo(()=>versionIndex(state.messages),[state.messages]);
+  const tip=index.end(version?.session===state.sessionId&&version.at===index.last?version.question:undefined);
+  const branch=useMemo(()=>({index,tip,messages:index.path(tip)}),[index,tip]);
+  const branchRef=useRef(branch);
+  branchRef.current=branch;
+  const selectVersion=useCallback((question:string)=>{
+    if(!latest.current.activeChats.length && branchRef.current.index.users.has(question))
+      setVersion({session:latest.current.sessionId,question,at:branchRef.current.index.last});
+  },[]);
   const mapEffectRevisions=useRef<MapEffectRevisions>({navigation:0,presentation:0});
   const presentationInvalidations=useRef<RangePresentationInvalidation[]>([]);
   const activeMapEffect=useRef<ActiveMapEffect|undefined>(undefined);
@@ -891,6 +906,11 @@ function useWorkspaceValue(initialState: State) {
     return () => { if (surfaceReading.current === read) surfaceReading.current = null; };
   }, []);
   const panelReading = useRef(new Map<keyof WorkspacePanelReading, WorkspacePanelReading>());
+  const readPresentation=useRef<(()=>ResearchSurface)|null>(null);
+  const registerPresentation=useCallback((read:()=>ResearchSurface)=>{
+    readPresentation.current=read;
+    return ()=>{if(readPresentation.current===read)readPresentation.current=null;};
+  },[]);
   const registerWorkspacePanel = useCallback((key:keyof WorkspacePanelReading,reading:WorkspacePanelReading) => {
     panelReading.current.set(key,reading);
     return () => { if(panelReading.current.get(key)===reading)panelReading.current.delete(key); };
@@ -926,7 +946,8 @@ function useWorkspaceValue(initialState: State) {
     }
     const browserFrame=browserTurnFrame(s,reading,presented,expanded,localBatchId);
     const related=browserTurnRelations(s,presented,parentId,[...requests.current.values()].map(({progress})=>progress));
-    const browserTurn={...browserFrame,...(related.length ? {related} : {})};
+    const presentation=readPresentation.current?.();
+    const browserTurn={...browserFrame,...(validResearchSurface(presentation)?{presentation}:{}),...(related.length ? {related} : {})};
     return {workspaceView:{...workspaceView,publishedLayerActions:true as const},browserTurnFrame:browserTurn,
       workspaceKey:frozenWorkspaceKey(s,reading),researchRangeRevision:s.researchRangeRevision,
       workspaceCandidateKey:workspaceView.candidateItems?.length ? chatCandidateKey(batch) : undefined,
@@ -1986,7 +2007,7 @@ function useWorkspaceValue(initialState: State) {
       for(const handle of handles){
         if(disposed)return;
         if(handle.capability==="adopt_research_range"||handle.capability==="clear_research_range"){
-          if(handle.status==="submitted"||handle.status==="accepted")await refreshWorkspaceAction(handle);
+          if(!isRangeSubmitting(handle.actionId)&&(handle.status==="submitted"||handle.status==="accepted"))await refreshWorkspaceAction(handle);
         }
       }
     };
@@ -2016,13 +2037,15 @@ function useWorkspaceValue(initialState: State) {
       const handle:WorkspaceActionHandle={conversationId:session,actionId,accessKey:newWorkspaceOperationAccessKey(),
         capability:range?"adopt_research_range":"clear_research_range",request:action,created:Date.now(),status:"submitted"};
       // Durability precedes the one POST. Unknown responses are recovered by GET only.
-      await saveWorkspaceActionHandle(handle);
-      let accepted;
-      try{accepted=await submitWorkspaceResearchOperation(session,action,handle.accessKey);}
-      catch(error){
-        accepted=await refreshWorkspaceAction(handle);
-        if(!accepted)throw error;
-      }
+      const accepted=await duringRangeSubmission(actionId,async()=>{
+        await saveWorkspaceActionHandle(handle);
+        try{return await submitWorkspaceResearchOperation(session,action,handle.accessKey);}
+        catch(error){
+          const recovered=await refreshWorkspaceAction(handle);
+          if(!recovered)throw error;
+          return recovered;
+        }
+      });
       if(accepted){
         await saveWorkspaceActionHandle({...handle,status:accepted.status,operationId:accepted.operationId,stepId:accepted.stepId});
         if(accepted.status==="applied"&&accepted.state){
@@ -2385,7 +2408,8 @@ function useWorkspaceValue(initialState: State) {
       const q = attempt.query;
       const current = latest.current;
       const until = current.messages.findIndex(m => m.id === attempt.userMessageId);
-      const preceding = until < 0 ? current.messages : current.messages.slice(0,until);
+      const history = until < 0 ? current.messages : current.messages.slice(0,until);
+      const preceding = attempt.versionParent===undefined?history:versionIndex(history).path(attempt.versionParent??undefined);
       const previousTaskId=attempt.context.flightParentRunId??(attempt.context.browserTurnFrame
         ? attempt.context.browserTurnFrame.related?.find(entry=>entry.relation==="reply")?.taskId
         : previousChatAnswer(preceding)?.id);
@@ -2665,8 +2689,9 @@ function useWorkspaceValue(initialState: State) {
           },
         };
         const readWorkspaceInputs=async (pendingRuns:string[]=[])=>{
-          const anchors=[parentRun?.runId,previousTaskId,workspaceAnchors.current.get(session),
-            previousChatAnswer(current.messages)?.id,...pendingRuns];
+          const anchors=[parentRun?.runId,previousTaskId,
+            ...(attempt.versionParent===undefined ? [workspaceAnchors.current.get(session),previousChatAnswer(current.messages)?.id] : []),
+            ...pendingRuns];
           const prepared=await loadNativeWorkspaceMessages(session,anchors,controller.signal);
           if(prepared.anchor && isCurrent()){
             workspaceAnchors.current.set(session,prepared.anchor);
@@ -3452,6 +3477,8 @@ function useWorkspaceValue(initialState: State) {
             ? error.message : "这次资料请求没有完成。可以核对资料和研究状态后再提交。"
           : clarificationAttempt
           ? (keepDelivery ? "与原追问的回复暂时断开，可以重新连接。" : "这次追问的回复未能完成。")
+          : error instanceof ChatResponseError && error.code==="EXECUTOR_DECISION_INVALID"
+            ? "模型返回的操作指令格式有误，本轮未生成回答。可按原条件重试。"
           : error instanceof ChatResponseError && error.code==="invalid_answer_references"
             ? "这次回答的资料引用未通过核对，可按原条件重试。"
             : error instanceof ChatResponseError && error.code==="answer_prefix_mismatch"
@@ -3682,8 +3709,25 @@ function useWorkspaceValue(initialState: State) {
   },[chatRequestSnapshot,executeDiscovery,publishInterrupt,publishResearchRange,recoverClaimed,verifiedInterrupts]);
 
   const preparingResearchTurn=useRef(new Set<string>());
-  const send = useCallback(async (query:string,onPrepared?:()=>void,discoveryReference?:WorkspaceDiscoveryReference,discoveryRunReference?:WorkspaceDiscoveryRunReference) => {
-    const q = query.trim(), s = latest.current;
+  const send = useCallback(async (query:string,onPrepared?:()=>void,discoveryReference?:WorkspaceDiscoveryReference,discoveryRunReference?:WorkspaceDiscoveryRunReference,answerSelection?:AnswerSelection,hourly?:HourlySelection,revisionOf?:string,replay=false) => {
+    const q=query.trim(), base=latest.current;
+    const {index,tip,messages}=branchRef.current;
+    const original=revisionOf?index.users.get(revisionOf):undefined;
+    if(revisionOf&&!original){patch({error:"找不到这版问题，请重新选择。"});return;}
+    const path=original?index.before(original.id):messages;
+    const forked=!!original || path!==base.messages;
+    const s:State={...base,messages:path,...(replay&&original?{
+      draftScope:original.attachedScope??null,citation:original.citation??null,
+    }:{})};
+    if(replay&&original){
+      if(authorizesResearchRangeAdoption(q)||authorizesResearchRangeClear(q)||original.clarificationAnswer||
+         original.questionDecision||original.clarificationReply||/(?:保存到|加入清单|删除|存入|收藏|移除图层)/u.test(q)){
+        patch({error:"这轮包含操作或确认，请编辑问题后重新提交。"});return;
+      }
+      if(base.researchRange && !hasExplicitTurnRange(s.draftScope??[])){
+        patch({error:"会话已有研究范围。请先核对范围，再编辑问题提交。"});return;
+      }
+    }
     if (!q || s.attachingMapScope || preparingResearchTurn.current.has(s.sessionId)) return;
     const discoveryIntent=workspaceDiscoveryIntent(q);
     if(discoveryIntent && (discoveryReference||discoveryRunReference)){patch({error:"发起新查找前，请移除已选资料引用。"});return;}
@@ -3691,7 +3735,22 @@ function useWorkspaceValue(initialState: State) {
     const switchId=switchVersion.current;
     const mapEffectSubmission={sessionId:s.sessionId,collectionCitation:s.citation,...mapEffectRevisions.current};
     const batch=chatCandidateBatch(s);
-    const {workspaceView,browserTurnFrame,...snapshot}=chatRequestSnapshot(s,batch);
+    const {workspaceView,browserTurnFrame:frame,...snapshot}=chatRequestSnapshot(s,batch);
+    if(forked){
+      const visible=new Set(path.map(m=>m.id));
+      if(frame.related)frame.related=frame.related.filter(r=>visible.has(r.taskId));
+      if(!frame.related?.length)delete frame.related;
+      if(frame.presentation){
+        const views=frame.presentation.views.filter(v=>!v.answerId||visible.has(v.answerId));
+        if(views.length)frame.presentation={...frame.presentation,views};
+        else delete frame.presentation;
+      }
+    }
+    if(answerSelection&&discoveryTurn){patch({error:"发起资料查找前，请移除回答选区。"});return;}
+    if(hourly&&(discoveryTurn||s.researchRange||s.draftScope?.length||s.citation)){
+      patch({error:"当前还显示逐时降水，请先退出该切片或移除其他范围与引用。"});return;
+    }
+    const browserTurnFrame=answerSelection?{...frame,answerSelection}:hourly?{...frame,hourly}:frame;
     const visibleCase=workspaceView.surface==="cases" && workspaceView.case &&
       ["earthquakes","live-lightning"].includes(workspaceView.case.id) ? workspaceView.case : undefined;
     const observationReading=readWorkspaceSurface();
@@ -3773,6 +3832,7 @@ function useWorkspaceValue(initialState: State) {
       }catch{ /* An unavailable candidate snapshot does not grant a workspace action. */ }
     }
     const attempt:DiscoveryAttempt = {query:q,userMessageId:turnId,
+      ...(forked?{versionParent:path.filter(m=>m.role==="user").at(-1)?.id??null}:{}),
       view:s.view,context:structuredClone({...context,workspaceView,browserTurnFrame,...(workspaceCollection?{workspaceCollection}:{}),
         ...(caseObservationRef ? {caseObservationRef} : {}),
         ...(layerObservationRef ? {layerObservationRef} : {})}),...snapshot,
@@ -3782,12 +3842,13 @@ function useWorkspaceValue(initialState: State) {
       }} : {})};
     const range=items.map(readResearchRangeScope).find(Boolean);
     void add("user",q,{id:turnId,attachedScope:items,browserTurnFrame,
+      ...(original?{revisionOf:index.roots.get(original.id)}:tip&&tip!==index.last?{continuesFrom:tip}:{}),
       context:(visibleCase ? [visibleCase.title,caseObservationRef?.id] : range ? [range.place,range.selection.grid.label] :
         [caseById(s.caseId)?.title,s.filters.place,s.selection?.grid.label]).filter(Boolean).join(" · ") || "全球视图",
       ...(!discoveryTurn && s.citation?{citation:s.citation}:{})});
     const now=latest.current;
-    patch({...(!discoveryTurn && now.draftScope===s.draftScope ? {draftScope:null} : {}),
-      ...(!discoveryTurn && now.citation===s.citation ? {citation:null} : {}),unansweredQuestionId:null,error:null});
+    patch({...(!replay && !discoveryTurn && now.draftScope===s.draftScope ? {draftScope:null} : {}),
+      ...(!replay && !discoveryTurn && now.citation===s.citation ? {citation:null} : {}),unansweredQuestionId:null,error:null});
     const discoveryInput:ChatDiscoveryInput|undefined=discoveryIntent
       ? {discoveryAction:{...newWorkspaceDiscoveryHandle(),expectedRevision:authority.researchRangeRevision}}
       : discoveryReference ? {discoveryReference} : discoveryRunReference?{discoveryRunReference}:undefined;
@@ -3829,7 +3890,7 @@ function useWorkspaceValue(initialState: State) {
   );
   const resultLink = useResultLink(state, patch);
   return {
-    state,
+    state,branch,selectVersion,
     historyIds,
     switchSession,
     retrySessionSave,
@@ -3840,7 +3901,7 @@ function useWorkspaceValue(initialState: State) {
     add,
     send,
     attachScope,adoptCurrentResearchRange,clearResearchRange,adoptLegacyResearchRange,adoptArchivedResearchRange,confirmQuestion,answerClarification,abandonClarification:(parentTaskId:string)=>answerClarification({parentTaskId},true),cancelChat,
-    registerWorkspaceSurface, registerWorkspacePanel, noteManualNavigation, reportGlobeCamera, observePublishedRasters, observeCatalogueFrame, settleCatalogueFlight,cancelCatalogueFlight,
+    registerPresentation, registerWorkspaceSurface, registerWorkspacePanel, noteManualNavigation, reportGlobeCamera, observePublishedRasters, observeCatalogueFrame, settleCatalogueFlight,cancelCatalogueFlight,
     retry,recoverableClarifications,verifiedInterrupts,claimedReplyTerminals,
     openCase,
     inspectAsset,

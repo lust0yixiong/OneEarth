@@ -3,7 +3,7 @@ import {workspaceDiscoveryAccessHeader} from "../domain/workspace-discovery";
 import {useEffect,useState} from "react";
 import {saveWorkspaceActionHandle,savedWorkspaceActionHandles,workspaceActionsChanged,type WorkspaceActionHandle} from "../domain/session-storage";
 import {catalogueWorkspaceAction,type CatalogueActionView} from "../domain/workspace-action-effect-client";
-import {readWorkspaceResearchOperation,cancelWorkspaceResearchOperation} from "../domain/workspace-research-client";
+import {isRangeSubmitting,readWorkspaceResearchOperation,cancelWorkspaceResearchOperation} from "../domain/workspace-research-client";
 
 type ActionRow={handle:WorkspaceActionHandle;status:string;effects?:CatalogueActionView["effects"]};
 const runningStatuses=new Set(["submitted","planning","accepted","queued","running","waiting"]);
@@ -35,6 +35,7 @@ export function WorkspaceActionHistoryPanel({conversationId}:{conversationId:str
     if(request.signal.aborted)return;
     const next=await Promise.all(handles.map(async (handle):Promise<ActionRow>=>{
      const prior=cache.get(handle.actionId);
+     if(isRangeSubmitting(handle.actionId))return {handle,status:handle.status};
      if(!refreshAll && prior && !isPending(prior))return prior;
      if(handle.capability==="present_catalogue"){
       const saved=await catalogueWorkspaceAction(conversationId,handle.actionId,handle.accessKey,undefined,request.signal).catch(()=>undefined);

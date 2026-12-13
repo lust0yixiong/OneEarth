@@ -17,7 +17,7 @@ export const distributionModes = {
   },
   heatmap: {
     label:"热力图",description:"平滑展示资料聚集程度，点选查看精确数量",
-    caption:"黄至红表示资料聚集热度；元数据覆盖另列",legendTitle:"资料聚集热度",
+    caption:"浅青至深蓝表示资料聚集热度；元数据覆盖另列",legendTitle:"资料聚集热度",
     smoothed:true,contexts:["catalog"],
   },
   contours: {

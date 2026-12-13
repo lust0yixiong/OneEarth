@@ -10,12 +10,20 @@ export function catalogQueryUrl(address, query) {
 
 export async function openDataAccessNavigation(page) {
   const nav = page.getByRole("navigation", { name: "主导航" });
+  async function showNavigation() {
+    if(await nav.isVisible())return;
+    const menu=page.getByRole("button",{name:"工作台菜单",exact:true});
+    if(await menu.isVisible())await menu.click();
+    await nav.waitFor();
+  }
+  await showNavigation();
   const entry = nav.getByRole("button", { name: "数据触达", exact: true });
   if (!(await entry.count())) {
     await nav.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByRole("checkbox", { name: "在主导航显示「数据触达」", exact: true }).check();
     await page.getByRole("button", { name: "返回工作区", exact: true }).click();
   }
+  await showNavigation();
   await entry.click();
 }
 

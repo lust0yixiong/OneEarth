@@ -48,8 +48,12 @@ try {
   assert.match(await dock.innerText(), /WPS/);
   await p.setViewportSize({ width: 390, height: 844 });
   await p.reload();
-  const closeChat = p.getByRole("button", { name: "收起 Chat", exact: true });
-  if (await closeChat.isVisible()) await closeChat.click();
+  // Shell restores the previously inspected batch on reload. Close the
+  // restored panel before testing the globe entry again on the narrow view.
+  const closePanel=dock.getByRole("button",{name:"关闭数据速览",exact:true});
+  await p.locator(".oe-shell").waitFor();
+  await p.getByRole("button", { name: "查看研究所需资料" }).or(closePanel).first().waitFor();
+  if(await closePanel.isVisible())await closePanel.click();
   await p.getByRole("button", { name: "查看研究所需资料" }).click();
   assert.ok(await dock.getByRole("button", { name: "数据上球", exact: true }).isDisabled());
   assert.equal(

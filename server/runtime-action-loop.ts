@@ -1,3 +1,4 @@
+import {bindAnswerSelection} from "./runtime-answer-selection";
 import {discoverySourceAuthority} from "./discovery-source-authority";
 import {canPrepareReadinessFromCatalogue,candidatePlanCanAcquire,candidatePlanCatalogueFacts,isReadinessPreparation,permittedCandidatePlanAcquisition,readinessPlanCatalogueFacts,requestsCandidateMaterialPlan,validateCandidatePlanRequest} from "./research-candidate-route";
 import {readCandidateMaterialPlan,readReadinessPreparationPlan} from "./research-candidate-materials";
@@ -773,6 +774,23 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const observationHistory=adapter.capabilities.actions.includes("read_observation")?await bindObservationHistory(operations,tasks,body,sources?.discoveryRunReference):[];
   body.serverExecutorInput.selectedContext=await verifyRuntimeExecutorSelectedContext(body,{...selected,observationAuthorized,datasets,answerReferences:answerReferences.map(binding=>binding.fact),researchRevision:state.revision,frozenScope:body.serverWorkspaceResearch?state.range?.scope:undefined,coverage:spatialCoverageClient()});
   const parent=sources?.discoveryRunReference,range=body.serverWorkspaceResearch;
+  // Presentation only resolves positional language. It does not extend the
+  // authorized history, allow document reads or authorize a calculation.
+  const presentation=body.context.browserTurnFrame?.presentation;
+  if(presentation)body.serverExecutorInput.selectedContext.presentation=presentation;
+  const rain=body.context.browserTurnFrame?.hourly;
+  if(rain){
+    if(state.range||body.context.attachedScope?.length||body.context.citation||actionObservation)
+      throw new AgUiInputError("请只保留一个研究范围，移除其他引用后再提交。",422,"CONFLICTING_RAIN_SCOPE");
+    const {describeHourlySelection}=await import("../src/domain/hourly-rain");
+    body.serverExecutorInput.selectedContext.hourlyRain=describeHourlySelection(rain);
+  }
+  const ref=body.context.browserTurnFrame?.answerSelection;
+  if(ref){
+   const selected=bindAnswerSelection(ref,authorized,body.previousTaskId,parent?.runId);
+   if(!selected)throw new AgUiInputError("此选区无法在本轮可读的回答中核对，请移除选区后粘贴所需行。",422,"ANSWER_SELECTION_UNAVAILABLE");
+   body.serverExecutorInput.selectedContext.selectedAnswer=selected;
+  }
   const scope=body.serverExecutorInput.selectedContext.selectedScope;
   if(parent&&parent.runId===body.previousTaskId&&range&&scope?.source==="server-frozen-research"&&
    !authorized.protectedObservationParent&&!sources?.discoveryReference&&!body.context.citation&&

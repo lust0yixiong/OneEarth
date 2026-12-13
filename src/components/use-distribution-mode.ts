@@ -1,8 +1,8 @@
 import {useSyncExternalStore} from "react";
 import {defaultDistributionMode,distributionPreferenceKey,parseDistributionMode,type DistributionMode} from "../domain/distribution-modes";
-let memory:DistributionMode=defaultDistributionMode;
+let memory:DistributionMode|undefined;
 function read() {
-  try{return parseDistributionMode(localStorage.getItem(distributionPreferenceKey));}
+  try{const raw=localStorage.getItem(distributionPreferenceKey);return raw===null?undefined:parseDistributionMode(raw);}
   catch{return memory;}
 }
 function subscribe(update:()=>void) {
@@ -15,6 +15,6 @@ function set(mode:DistributionMode) {
   try{localStorage.setItem(distributionPreferenceKey,mode);}catch{/* Retain the preference for this session. */}
   window.dispatchEvent(new Event(distributionPreferenceKey));
 }
-export function useDistributionMode() {
-  return [useSyncExternalStore(subscribe,read),set] as const;
+export function useDistributionMode(fallback:DistributionMode=defaultDistributionMode) {
+  return [useSyncExternalStore(subscribe,read)??fallback,set] as const;
 }
