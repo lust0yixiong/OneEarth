@@ -1,6 +1,6 @@
 # 运行时与数据发现服务
 
-本文是 Mac mini OneEarth rc.10 的发现服务现行接口契约。运行时持有研究记录、轮次、引用和研究者确认，发现服务持有一次受托任务及渠道检索过程。网页使用同源运行时任务接口，不直接调用发现端。当前常驻版本和部署地址见[架构与接口现状](架构与接口现状.md)。
+运行时持有研究记录、轮次、引用和研究者确认，发现服务持有一次受托任务及渠道检索过程。网页使用同源运行时任务接口，不直接调用发现端。服务关系与端口示例见[架构与接口现状](架构与接口现状.md)。
 
 ## 委托与取回材料
 
@@ -184,7 +184,7 @@
 
 运行时在发出委托前建立能力记录，通过委托的内部字段 `runtimeWebToolGrant` 传递本轮临时凭据。收到有效 A2A 受理后绑定实际 Task。补查及确认续行使用本次消息自己的授权。凭据不进入规划输入、公开任务事件或研究引用。
 
-工具入口与工作台共用端口，常驻地址为 `127.0.0.1:5474` 上的 `POST /internal/discovery-web-tool/v1`。局域网或浏览器请求该路径返回 404。发现服务使用 `Authorization: Bearer <runtimeWebToolGrant>`，发送 JSON `{taskId,messageId,callId,operation}`。例如一笔关键词查找的 `operation` 是 `{"kind":"search","provider":"Bing","query":"NASA IMERG Final Run"}`。取回正文时，`operation` 使用 `kind:"fetch"`，带提供方、所选 `url` 和来源标识 `hit`。历史原生搜索保留 `kind:"native-search"` 和 `queries` 的回执识别；该能力尚未接入受控原生适配器，返回 `WEB_NATIVE_UNAVAILABLE`。Bing、DuckDuckGo、DataCite、DeepSeek Search 及 Fetch 继续通过运行时获准工具执行。
+工具入口与工作台共用端口，以 Mac mini 常驻配置为例，地址为 `127.0.0.1:5474` 上的 `POST /internal/discovery-web-tool/v1`。局域网或浏览器请求该路径返回 404。发现服务使用 `Authorization: Bearer <runtimeWebToolGrant>`，发送 JSON `{taskId,messageId,callId,operation}`。例如一笔关键词查找的 `operation` 是 `{"kind":"search","provider":"Bing","query":"NASA IMERG Final Run"}`。取回正文时，`operation` 使用 `kind:"fetch"`，带提供方、所选 `url` 和来源标识 `hit`。历史原生搜索保留 `kind:"native-search"` 和 `queries` 的回执识别；该能力尚未接入受控原生适配器，返回 `WEB_NATIVE_UNAVAILABLE`。Bing、DuckDuckGo、DataCite、DeepSeek Search 及 Fetch 继续通过运行时获准工具执行。
 
 运行时先检查授权仍有效、父研究仍在运行，再按相同授权和原 `callId`、原输入读回结果。排队和回执由运行时 API 自己的执行队列管理。发现服务在 202、425 或部分网络中断时，使用同一授权和逐字相同的请求重试。已保存的调用复用原回执。执行中断且结果未知时，恢复同一调用可在授权有效期间读回失败回执，避免重复调用上游。
 
@@ -270,62 +270,7 @@
 
 ### 只读观测核对与机器续接
 
-Mac mini 隔离候选 `287b8dd` 接受显式能力输入 `POST /api/tasks` 的 `input.observationCheck`。普通研究问答继续使用原委托。观测核对需要运行时的授权注册表，按文件身份、指定版本和变量授权。运行时 API 在首次合法提交时从操作者注册表取得 SHA-256，和研究请求及执行检查点在同一事务固定。相同 UUID 和相同请求复用原检查点。浏览器无法指定该摘要。执行器收到发现需求后只接受已固定且仍获准的 SHA-256。登记改指或撤权时明确未启动，归档保留原身份。通过校验后只有执行器的读子进程打开文件。文件以 `oneearth.observations.v1` 存放变量单位和含 `at`、`value` 的 UTC 日期记录。核对结论仅覆盖单位和非空记录的起止边界。
-
-运行时向发现方发送 `POST /message:send`，使用 `A2A-Version: 1.0`、`Content-Type: application/a2a+json` 和配置在服务侧的 bearer 凭据。下面是脱敏的请求体，`researchTaskId` 属于运行时，发现方签发自己的 Task。
-
-```json
-{
-  "message": {
-    "messageId": "bcea1854-ec8a-48d5-afe7-e2e274bf459b",
-    "role": "ROLE_USER",
-    "parts": [{
-      "data": {
-        "kind": "oneearth.skill.observation-check.request.v1",
-        "input": {
-          "researchTaskId": "6c60c94f-0869-4646-bf7b-78639e9273fa",
-          "check": {
-            "skill": "oneearth.observation-check@1",
-            "artifactId": "mac-mini-observation",
-            "version": "controlled-a",
-            "variable": "temperature",
-            "unit": "K",
-            "start": "2020-12-28",
-            "end": "2021-01-05"
-          }
-        }
-      }
-    }]
-  },
-  "configuration": { "returnImmediately": true }
-}
-```
-
-受理返回 `{task}`。发现方的首个作业保存 `skillDemand` 及事件序号，归还作业名额。原 Task 保持 `TASK_STATE_WORKING`，经授权的 `GET /tasks/{id}` 返回任务和已归档产物。运行时接回需求后核对本研究身份、版本、能力和等待序号。它通过同一接口发送 `oneearth.skill.observation-check.result.v1`，带新 `messageId`、原 `message.taskId` 和 `message.contextId`，业务输入为 `{requestId, afterSeq, result}`。发现方在同一事务核对等待点并登记后续作业。重复的同编号同内容回执复用原任务，冲突内容、过期序号、取消后才到达的回执均会拒绝。人工确认仍使用现有的 `TASK_STATE_INPUT_REQUIRED` 语义。
-
-以下为来自 Task 归档的能力请求字段示例。事件中的 `seq` 用作回送时的 `afterSeq`。
-
-```json
-{
-  "kind": "oneearth.discovery.event.v1",
-  "event": {
-    "seq": 88,
-    "skillDemand": {
-      "requestId": "aa252bb5-7c23-4379-b931-42c6bb103766",
-      "researchTaskId": "6c60c94f-0869-4646-bf7b-78639e9273fa",
-      "check": {
-        "skill": "oneearth.observation-check@1",
-        "artifactId": "mac-mini-observation",
-        "version": "controlled-a",
-        "variable": "temperature",
-        "unit": "K",
-        "start": "2020-12-28",
-        "end": "2021-01-05"
-      }
-    }
-  }
-}
-```
+早期候选的 `POST /api/tasks` 已退役。显式核对通过 [AG-UI](工作台-AG-UI.md) 的 `forwardedProps.oneearth.submission.observationCheck` 提交。已有匿名观测资料不会自动获得账号工作区授权。[原候选的嵌套委托和续接样例](archive/观测委托.md)
 
 启用时，运行时 API、worker 和发现服务从各自的部署环境取得同一 `ONEEARTH_SKILL_SERVICE_TOKEN`。注册表路径 `ONEEARTH_SKILL_REGISTRY` 只用于运行时 API 和 worker。配置中设置 `ONEEARTH_SKILL_MODE=suspend` 使用可让出的步骤。`retained` 启用保留父名额的路径，并按 `ONEEARTH_SKILL_CAPACITY`、`ONEEARTH_SKILL_CHILD_CAPACITY` 分配本地执行资源。首例是登记的固定只读方法，回执不包含本机路径、凭据或原始文件下载链接。执行器不在该委托中接受自由命令或供应商配置。
 
