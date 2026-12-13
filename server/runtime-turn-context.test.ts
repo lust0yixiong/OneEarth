@@ -93,3 +93,22 @@ test("old observation facts are not a bypass around their dedicated current auth
   const body=input("解释一下",previous.conversationId);body.previousTaskId=id;const ctx=await runtimeTurnContext(tasks,randomUUID(),body);
   assert.ok(!JSON.stringify(ctx).includes("PRIVATE_OBSERVATION_FACT"));assert.equal(ctx.history[0].observationFacts,"separate-authority");tasks.close();
 });
+
+test("answer selection resolves sorted row ordinals from the original same-conversation result only",async()=>{
+  const tasks=openTaskStore(":memory:"),previous=input();
+  try{
+    const taskId=archived(tasks,previous,{message:"|时长|降水|备注|\n|---|---|---|\n|1|2|A|\n|3|6|B|\n|6|12|C|"});
+    const next=input("这两行的差值是多少",previous.conversationId);
+    const selection={taskId,table:0,rows:[2,0],column:1};
+    next.context.browserTurnFrame={version:1,answerSelection:selection};
+    const ctx=await runtimeTurnContext(tasks,randomUUID(),next);
+    assert.deepEqual(modelTurnContext(ctx)?.selectedAnswer,{taskId,source:"prior-answer",data:[["时长","降水"],["6","12"],["1","2"]]});
+    selection.rows=[6];
+    assert.equal((await runtimeTurnContext(tasks,randomUUID(),next)).selectedAnswer?.source,"unavailable");
+    selection.rows=[0];
+    next.conversationId=randomUUID();
+    const other=await runtimeTurnContext(tasks,randomUUID(),next);
+    assert.deepEqual(other.selectedAnswer,{taskId,source:"unavailable"});
+    assert.equal(other.history.length,0);
+  }finally{tasks.close()}
+});

@@ -1,0 +1,122 @@
+[
+  {
+    "endUTC": "2024-09-15T17:00:00Z",
+    "key": "total_precipitation/1093169.0.0",
+    "sha256": "bbe12907500d795a18e3ac888f248daa8fa31a3273c3de268ea2dd8f77c012f8"
+  },
+  {
+    "endUTC": "2024-09-15T18:00:00Z",
+    "key": "total_precipitation/1093170.0.0",
+    "sha256": "5a40df31c9828b6a9ae239e99b361cf0f18438b77be726dd70caac0b2593067a"
+  },
+  {
+    "endUTC": "2024-09-15T19:00:00Z",
+    "key": "total_precipitation/1093171.0.0",
+    "sha256": "51bfdcef63711d93cbb28db4c4b38ee83a960fc77e0f1711870495e668e497b3"
+  },
+  {
+    "endUTC": "2024-09-15T20:00:00Z",
+    "key": "total_precipitation/1093172.0.0",
+    "sha256": "626711249dfa9a7e95ba378803920942f7e34947cd86878f43d8ea97470e9115"
+  },
+  {
+    "endUTC": "2024-09-15T21:00:00Z",
+    "key": "total_precipitation/1093173.0.0",
+    "sha256": "c9e8b32afcc1ca89e413240da8d6a12dff47b55138b0d047c5d76b51bd1533fd"
+  },
+  {
+    "endUTC": "2024-09-15T22:00:00Z",
+    "key": "total_precipitation/1093174.0.0",
+    "sha256": "ebcf9e53ba3cc435bdabbfb42e542ba570e47ccbb81144df9569c143058a129e"
+  },
+  {
+    "endUTC": "2024-09-15T23:00:00Z",
+    "key": "total_precipitation/1093175.0.0",
+    "sha256": "27a6562cc5480d2f49c82dfe2fb06ea4e679d372432a60be9acd7e055ea56015"
+  },
+  {
+    "endUTC": "2024-09-16T00:00:00Z",
+    "key": "total_precipitation/1093176.0.0",
+    "sha256": "b5ddc63b9c0b6a54a04265458d7bbee63b92c86e7ec05f762c11ddd6352e1e31"
+  },
+  {
+    "endUTC": "2024-09-16T01:00:00Z",
+    "key": "total_precipitation/1093177.0.0",
+    "sha256": "a1735f5c5f60559e09d664f2d1856dfe5fbd57bef626739538227e96234f5b40"
+  },
+  {
+    "endUTC": "2024-09-16T02:00:00Z",
+    "key": "total_precipitation/1093178.0.0",
+    "sha256": "07cbdbeab7f648c51e5fe24c819cef6784aaac6753bdeac109586098fee78a0d"
+  },
+  {
+    "endUTC": "2024-09-16T03:00:00Z",
+    "key": "total_precipitation/1093179.0.0",
+    "sha256": "ed8587fb853c87261aaf19314c1c253e2ff1fc1e030b21de1b6ece0c81692df2"
+  },
+  {
+    "endUTC": "2024-09-16T04:00:00Z",
+    "key": "total_precipitation/1093180.0.0",
+    "sha256": "6f28f0a35d4b984c9436e33a83196e174952c846f1c13c905e90fae4f40e207e"
+  },
+  {
+    "endUTC": "2024-09-16T05:00:00Z",
+    "key": "total_precipitation/1093181.0.0",
+    "sha256": "46a971946b601bce0ff07e814440d7dbced0dabe7b7229474b0421f42782fc04"
+  },
+  {
+    "endUTC": "2024-09-16T06:00:00Z",
+    "key": "total_precipitation/1093182.0.0",
+    "sha256": "ef577ef76e2d92d5fbf6d9bf397e86a9ed9e9b62f25868d1ca2ca53a7622878f"
+  },
+  {
+    "endUTC": "2024-09-16T07:00:00Z",
+    "key": "total_precipitation/1093183.0.0",
+    "sha256": "d1bffabf3bc9f14422976c6d4612e6ac80894886b88ce0b6b1695e34f5db3a82"
+  },
+  {
+    "endUTC": "2024-09-16T08:00:00Z",
+    "key": "total_precipitation/1093184.0.0",
+    "sha256": "10e5bc7be3d026e0c42ca927983e8b9f95695c4da6be7b5ec3e8c9263b4655ae"
+  },
+  {
+    "endUTC": "2024-09-16T09:00:00Z",
+    "key": "total_precipitation/1093185.0.0",
+    "sha256": "f5aaf1c1fb1300905e689d716540bcbef596c69b4780c88c30fce1a0d5940341"
+  },
+  {
+    "endUTC": "2024-09-16T10:00:00Z",
+    "key": "total_precipitation/1093186.0.0",
+    "sha256": "8b1c2b5d64a421d7ba6956289a735a6bf62525288eecc465768a1e5757ea0d1c"
+  },
+  {
+    "endUTC": "2024-09-16T11:00:00Z",
+    "key": "total_precipitation/1093187.0.0",
+    "sha256": "a0a21908cc808224ea22eec61b8de9c11223657adf5aad53e4745312f7b853a1"
+  },
+  {
+    "endUTC": "2024-09-16T12:00:00Z",
+    "key": "total_precipitation/1093188.0.0",
+    "sha256": "b4e7b1a301e697de6066c0f32c59d045e6a5c1e4502a2d317ec7b9c47fce7787"
+  },
+  {
+    "endUTC": "2024-09-16T13:00:00Z",
+    "key": "total_precipitation/1093189.0.0",
+    "sha256": "937614f26bd7ab885717af0e2ae9d7cf4fb9a47e2d12a00c31a8124d35cda487"
+  },
+  {
+    "endUTC": "2024-09-16T14:00:00Z",
+    "key": "total_precipitation/1093190.0.0",
+    "sha256": "5161a5af54230bf6989e44031442ef86c777cbd5ed9597ab386fa0160545c68b"
+  },
+  {
+    "endUTC": "2024-09-16T15:00:00Z",
+    "key": "total_precipitation/1093191.0.0",
+    "sha256": "e5d185bdd012653695d4564f2854e655c6099283503ecefe9dab266725df828c"
+  },
+  {
+    "endUTC": "2024-09-16T16:00:00Z",
+    "key": "total_precipitation/1093192.0.0",
+    "sha256": "bf579c2274ee20c59f0f623765eb42f7bb5cd2d3757c554ccbc78a7d1653dfa3"
+  }
+]

@@ -1,0 +1,60 @@
+// Optional paid smoke test. Runs one fresh prompt, never reuses a user session.
+import assert from "node:assert/strict";
+import {chromium} from "playwright-core";
+import {mkdir} from "node:fs/promises";
+import {hourlyResult} from "../src/domain/hourly-rain.ts";
+import {initialSelection} from "../src/domain/hourly-selection.ts";
+import {isNativeChatSubmission} from "./read-native-chat.mjs";
+
+const url=new URL(process.env.ONEEARTH_URL || "http://127.0.0.1:5894/");
+assert.equal(url.hostname,"127.0.0.1");
+assert.ok(url.port&&url.port!=="5174");
+assert.ok(process.argv.includes("--with-model"),"Requires --with-model and an isolated instance");
+const dir=".local/shell-check";
+await mkdir(dir,{recursive:true});
+const browser=await chromium.launch(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{channel:"chrome"});
+try{
+ const p=await browser.newPage({viewport:{width:1440,height:900}});
+ const errors=[];
+ let requests=0;
+ p.on("pageerror",e=>errors.push(e.message));
+ p.on("request",r=>{if(isNativeChatSubmission(r))requests++});
+ const snap=async name=>{
+   await p.evaluate(()=>document.fonts.ready);
+   await p.waitForTimeout(480);
+   await p.screenshot({path:dir+"/"+name+"-"+p.viewportSize().width+".png"});
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ };
+ await p.goto(url.href);
+ await p.locator(".oe-examples button").first().click();
+ await p.locator(".oe-hour-chart").waitFor();
+ const input=p.locator("#chat-question-input");
+ await input.fill("用当前 ERA5 框选区的逐小时区域均值，先画折线图，再列数据表。取北京时间 12 到 18 时起的七个小时，每行一个小时，按开始时间排序。数值保留两位小数，单位放表头。再用一句话说明峰值。");
+ await input.press("Enter");
+ const answer=p.locator(".message.assistant").last();
+ await answer.locator(".oe-turn-actions").waitFor({timeout:180000});
+ const cards=answer.locator(".result-frame");
+ await p.waitForTimeout(600);
+ await snap("series-answer");
+ assert.equal(await answer.locator("pre:visible").count(),0,"avoid drawing an ASCII plot alongside the chart");
+ await cards.first().locator(".result-chart svg").waitFor({timeout:5000});
+ await cards.first().locator('[aria-label="在画布中打开"]').click();
+ await cards.nth(1).locator('[aria-label="与画布结果对照"]').click();
+ assert.equal(await p.locator(".oe-shell").getAttribute("data-layout"),"canvas");
+ const stage=p.locator("#oe-stage");
+ const cells=stage.locator("tbody tr td:last-child");
+ await cells.first().waitFor({timeout:6000});
+ const expected=hourlyResult(initialSelection).values.slice(12,19).map(x=>+x.toFixed(2));
+ assert.deepEqual((await cells.allInnerTexts()).map(Number),expected);
+ await stage.locator(".result-chart g[tabindex]").nth(3).hover();
+ await snap("series");
+ await p.setViewportSize({width:390,height:844});
+ const toggle=stage.locator('[aria-label="切换对照结果"]:visible');
+ await toggle.waitFor();
+ await snap("series-narrow");
+ await toggle.click();
+ await snap("series-switched");
+ assert.equal(requests,1);
+ assert.deepEqual(errors,[]);
+ console.log("PASS matched seven ERA5 hourly values, dual canvas, one live request, narrow switch");
+}finally{await browser.close()}

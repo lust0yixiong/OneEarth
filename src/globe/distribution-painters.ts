@@ -14,7 +14,7 @@ export function createDistributionPainters():Record<DistributionMode,(request:Di
       for(const [id,count] of counts){
         const color=catalogCellColor(count,scenes);if(!color)continue;
         ctx.beginPath();path(cellShape(id,grid).geometry);ctx.fillStyle=color;ctx.fill();
-        ctx.strokeStyle=scenes&&mesh?"#256781":color;ctx.lineWidth=.65;ctx.stroke();
+        ctx.strokeStyle=mesh?(scenes?"#256781":"#ffffffb8"):color;ctx.lineWidth=.65;ctx.stroke();
       }
     },
     heatmap:heat,

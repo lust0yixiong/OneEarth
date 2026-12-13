@@ -41,9 +41,8 @@ try {
     return page;
   };
   let page = await setup();
-  await page.goto(origin.href);
-  await page.getByRole("button", { name: /^(?:打开|收起) Chat$/u }).waitFor();
-  if (await page.getByLabel("打开 Chat", { exact: true }).isVisible()) await page.getByLabel("打开 Chat", { exact: true }).click();
+  await page.goto(new URL("/?view=earth",origin).href);
+  await page.locator("#chat-question-input").waitFor();
   await page.getByLabel("向 OneEarth 提问", { exact: true }).fill(question);
   await page.getByLabel("发送消息", { exact: true }).click();
   let row = page.locator('.message.assistant');

@@ -1,0 +1,241 @@
+.oe-shell[data-paired=true] > .chat-panel {
+  visibility:hidden;
+  pointer-events:none;
+}
+.oe-shell[data-paired=true] > #workbench-preview.workbench-preview {
+  inset:var(--header-height) auto var(--dock) 0;
+  width:var(--split);
+  height:auto;
+  padding:0 16px 0 var(--gutter);
+}
+.oe-shell .workbench-preview > .overview-inspector[data-single=true] {
+  color:var(--oe-copy);
+  border:0;
+  border-radius:0;
+  padding:0;
+  min-width:0;
+  gap:0;
+  container:detail / inline-size;
+}
+.oe-shell .overview-inspector[data-single=true] .data-inspector-heading {
+  height:48px;
+  min-height:48px;
+  padding-inline:4px;
+  border-bottom:1px solid var(--oe-rule);
+  display:flex;
+  gap:4px;
+  flex-wrap:nowrap;
+  justify-content:space-between;
+}
+.oe-shell .overview-inspector[data-single=true] .preview-heading-group {
+  flex:1;
+  min-width:0;
+  overflow:hidden;
+}
+.oe-shell .overview-inspector[data-single=true] .eyebrow {
+  font:var(--oe-action);
+  color:var(--oe-ink);
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.oe-shell .overview-inspector[data-single=true] .icon-actions {
+  display:flex;
+  flex-wrap:nowrap;
+  gap:2px;
+}
+.oe-shell .overview-inspector[data-single=true] .icon-actions button {
+  min-width:32px;
+  height:32px;
+  padding:0 6px;
+  border:0;
+  border-radius:var(--oe-radius-small);
+  background:transparent;
+  color:var(--oe-primary);
+  font:var(--oe-meta);
+  white-space:nowrap;
+  justify-content:center;
+}
+.oe-shell .overview-inspector[data-single=true] .icon-actions button:hover {background:var(--oe-selected)}
+.oe-shell .overview-inspector[data-single=true] .icon-actions svg {width:16px;height:16px}
+.oe-shell .overview-inspector[data-single=true] .icon-actions small:empty {display:none}
+.oe-shell .overview-inspector[data-single=true] .dataset-nav {
+  position:static;
+  display:flex;
+  align-items:stretch;
+  flex:0 0 44px;
+  padding-inline:8px;
+  gap:24px;
+  overflow-x:auto;
+  background:white;
+  border-bottom:1px solid var(--oe-rule);
+  scrollbar-width:none;
+}
+.oe-shell .overview-inspector .dataset-nav button {
+  display:block;
+  background:transparent;
+  border-radius:0;
+  padding:0;
+  font:var(--oe-meta);
+  color:var(--oe-muted);
+  border:0;
+  border-bottom:2px solid transparent;
+  white-space:nowrap;
+}
+.oe-shell .overview-inspector .dataset-nav button[aria-current] {
+  border-color:var(--oe-primary);
+  color:var(--oe-primary);
+  font-weight:500;
+}
+.oe-shell .workbench-preview .overview-inspector[data-single=true] .overview-body {
+  padding:20px 12px 28px 8px;
+  font:var(--oe-body);
+  overflow:auto;
+  scrollbar-width:thin;
+  width:100%;
+  max-width:920px;
+  margin-inline:auto;
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body[hidden] {display:none}
+.oe-shell .overview-inspector[data-single=true] .overview-body h2 {
+  font:var(--oe-heading);
+  font-size:18px;
+  line-height:1.5;
+  margin:0 0 6px;
+  color:var(--oe-ink);
+  overflow:visible;
+  display:block;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.oe-shell .overview-inspector[data-single=true] .dataset-section {
+  padding:18px 0 8px;
+  margin-top:14px;
+  border-top:1px solid var(--oe-rule);
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body .dataset-section > h3:first-child {
+  color:var(--oe-ink);
+  font:var(--oe-heading);
+  margin:0 0 12px;
+}
+.oe-shell .oe-dataset-provider,
+.oe-shell .overview-inspector[data-single=true] .dataset-meta {
+  font:var(--oe-meta);
+  color:var(--oe-muted);
+  overflow-wrap:anywhere;
+}
+.oe-shell .oe-dataset-summary .brief {
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.oe-shell .oe-dataset-summary p,
+.oe-shell .overview-inspector[data-single=true] .overview-body p {margin:12px 0;color:var(--oe-copy);line-height:1.7}
+.oe-shell .overview-inspector[data-single=true] .overview-body .inspector-links {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  margin:14px 0;
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body :is(a,button) {
+  background:var(--oe-canvas);
+  border-radius:var(--oe-radius-small);
+  border:0;
+  font:var(--oe-meta);
+  min-height:32px;
+  color:var(--oe-primary);
+  padding:6px 10px;
+  overflow-wrap:anywhere;
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body :is(a,button):hover {background:var(--oe-selected)}
+.oe-shell .overview-inspector[data-single=true] .overview-body button.data-globe-button:enabled {
+  color:white;
+  background:var(--oe-primary);
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body button:disabled {opacity:.65;cursor:not-allowed}
+.oe-shell .overview-inspector[data-single=true] .overview-body dl {
+  grid-template-columns:minmax(5.2em,20%) minmax(0,1fr);
+  gap:10px 16px;
+  margin-block:14px;
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body :is(dt,dd) {line-height:1.6;min-width:0;overflow-wrap:anywhere}
+.oe-shell .overview-inspector[data-single=true] .overview-body .material-row {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  border-color:var(--oe-rule);
+  padding-block:10px;
+}
+.oe-shell .overview-inspector[data-single=true] .overview-body .material-row > span {flex:1 1 170px}
+@container detail (max-width:510px) {
+  .oe-shell .overview-inspector[data-single=true] .dataset-nav {gap:14px;justify-content:space-between}
+  .oe-shell .overview-inspector[data-single=true] .dataset-nav button {font-size:12px}
+  .oe-shell .overview-inspector[data-single=true] .data-inspector-heading .icon-actions button {padding-inline:3px;min-width:29px;font-size:12px}
+  .oe-shell .overview-inspector[data-single=true] .data-inspector-heading .eyebrow svg {display:none}
+  .oe-shell .overview-inspector[data-single=true] .overview-body h2 {font-size:16px}
+  .oe-shell .workbench-preview .overview-inspector[data-single=true] .overview-body {padding:12px 6px 18px}
+}
+@media(max-width:900px) {
+  .oe-shell[data-paired=true][data-layout=both] > #workbench-preview.workbench-preview {
+    width:100%;
+    inset:calc(var(--header-height) + var(--map-h) + 6px) 0 var(--dock);
+    height:auto;
+    padding:0 var(--gutter);
+  }
+}
+.oe-shell .oe-calculation-total {display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font:var(--oe-action)}
+.oe-shell .oe-calculation-total strong {font:var(--oe-title);color:var(--oe-primary)}
+.oe-shell .oe-calculation .oe-check-table {max-height:36dvh;overflow:auto;margin:10px 0}
+.oe-shell .oe-check-table caption {color:var(--oe-muted);text-align:left;font:var(--oe-meta);padding:6px}
+.oe-shell .result-frame .oe-calculation .result-table :is(th,td) {min-width:0;font-variant-numeric:tabular-nums;padding:7px;font-size:13px}
+.oe-shell .oe-calculation tr[data-counted=false] {color:var(--oe-muted);background:var(--oe-canvas)}
+.oe-shell .oe-calculation button {color:var(--oe-primary);min-height:32px;font:var(--oe-meta)}
+.oe-shell .oe-calculation .reading-actions {margin:12px 0 0}
+.oe-shell .oe-calculation h3 {margin:18px 0 6px}
+.oe-shell .oe-calculation .oe-check-table table {width:100%}
+.oe-shell .chat-panel .need-section {color:var(--oe-copy);font:var(--oe-body)}
+.oe-shell .chat-panel .need-section .need-card {border-color:var(--oe-rule);color:var(--oe-copy)}
+.oe-shell .chat-panel .need-section :is(.resource-title,strong) {color:var(--oe-ink);font:var(--oe-action)}
+.oe-shell .chat-panel .need-section :is(select,button) {color:var(--oe-primary);font:var(--oe-meta);background:var(--oe-canvas);border:0;border-radius:var(--oe-radius-small);min-height:32px}
+.oe-shell .chat-panel .need-section :is(small,.need-meta) {color:var(--oe-muted);font:var(--oe-meta)}
+.oe-shell .chat-panel .need-section :is(select,button):hover {background:var(--oe-selected)}
+.oe-shell .chat-panel .need-section .compact-filters {display:flex;flex-wrap:wrap;gap:6px}
+.oe-shell .chat-panel .need-section .compact-filters select {flex:1;min-width:72px}
+.oe-shell .result-frame .oe-calculation .result-table :is(td,th):first-child {
+  min-width:106px;
+  width:42%;
+  text-align:left;
+  white-space:nowrap;
+}
+.oe-shell .oe-calculation .oe-check-table table {border-spacing:0}
+.oe-shell .oe-calculation .oe-check-table td {white-space:nowrap}
+.oe-shell .overview-inspector .icon-actions button.dataset-back {display:inline-flex;align-items:center;gap:4px}
+.oe-shell .overview-inspector .icon-actions button.dataset-back span {font:inherit}
+@container detail (max-width:510px) {
+  .oe-shell .overview-inspector .icon-actions button.dataset-back span {display:none}
+}
+/* The shell has already allocated a separate column to the inspector.
+   Legacy 0.3.7 also reserved this width inside GeoView, hiding its controls. */
+.app.oe-shell[data-paired=true]:not(.workbench-stacked) .earth-view .earth-side-controls {right:16px}
+.app.oe-shell[data-paired=true]:not(.workbench-stacked) .earth-view .map-footer {
+  left:16px;
+  right:16px;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.app.oe-shell[data-paired=true]:not(.workbench-stacked) .earth-view .globe-layer-menu {
+  right:calc(var(--map-toolbar-width,40px) + 24px);
+  width:min(310px,calc(100% - var(--map-toolbar-width,40px) - 40px));
+}
+.app.oe-shell .wind-mode .map-legend {font:var(--oe-meta);flex-wrap:wrap}
+.app.oe-shell .wind-mode .map-legend > :is(span,small) {white-space:nowrap}
+.app.oe-shell .wind-mode .map-legend small {font:var(--oe-meta)}
+@media(max-width:900px){
+  .app.oe-shell .wind-mode .map-legend {font-size:11px}
+}
+
+.oe-files { margin-block:12px; font:var(--oe-meta); }
+.oe-files summary { cursor:pointer; color:var(--oe-primary); }
+.oe-files a { display:block; margin-block:8px; overflow-wrap:anywhere; }

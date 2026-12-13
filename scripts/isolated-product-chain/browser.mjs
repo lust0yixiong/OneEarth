@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {mkdir,writeFile} from "node:fs/promises";
 import {chromium} from "playwright-core";
+import {openQuestion,questionControls} from "./browser-entry.mjs";
 
 if (process.argv.includes("--disconnect")) {
   const {runBrowserDisconnect} = await import("./browser-disconnect.mjs");
@@ -28,15 +29,20 @@ page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url())
 const counters=async()=>fetch("http://127.0.0.1:11905/control/state").then(r=>r.json());
 const brief=s=>({model:s.modelCount,discovery:s.discoveryCount});
 const protectedGet=async(run,path="")=>{const r=await page.request.get(base.origin+"/api/tasks/"+run.input.runId+path,{headers:{"X-OneEarth-Operation-Key":run.key}});assert.equal(r.status(),200);return r.json();};
-async function ask(query){const n=submissions.length;await page.getByLabel("向 OneEarth 提问",{exact:true}).fill(query);
-  await page.getByLabel("发送消息",{exact:true}).click();
+async function ask(query,form){const n=submissions.length;await form.input.fill(query);
+  assert.equal(submissions.length,n);
+  // A rapid second click must not create a second run for the same first turn.
+  if(n===0)await form.send.dblclick();
+  else await form.send.click();
   await page.waitForFunction(expected=>document.querySelectorAll(".message.assistant[data-runtime-phase=complete]").length>=expected,n+1,{timeout:120000});
   assert.equal(submissions.length,n+1);const run=submissions[n];
+  assert.equal(run.input.messages.at(-1).content,query);
   await page.locator("#message-"+run.input.runId+"[data-runtime-phase=complete]").waitFor();return run;
 }
 try{
-  const before=brief(await counters());await page.goto(base.href);await page.getByLabel("向 OneEarth 提问",{exact:true}).waitFor({timeout:30000});
-  const first=await ask("开发浏览器：为地表温度研究整理两批数据资料，解释各自原出处。");
+  const before=brief(await counters());const form=await openQuestion(page,base);
+  assert.equal(submissions.length,0);
+  const first=await ask("开发浏览器：为地表温度研究整理两批数据资料，解释各自原出处。",form);
   const record=await protectedGet(first,"/record"),inventory=await protectedGet(first,"/operations");
   assert.equal(inventory.operations.length,2);assert.equal(record.result.workspaceDiscoveries.length,2);
   const message=page.locator("#message-"+first.input.runId);
@@ -48,7 +54,7 @@ try{
   await page.reload();await page.locator("#message-"+first.input.runId+"[data-runtime-phase=complete]").waitFor({timeout:30000});
   await page.waitForTimeout(1600);assert.deepEqual(brief(await counters()),afterFirst);assert.equal(submissions.length,1);
   assert.equal(await page.locator("#message-"+first.input.runId+" details[data-batch-id]").count(),2);
-  const follow=await ask("第二批用了什么数据？");
+  const follow=await ask("第二批用了什么数据？",questionControls(page,"chat"));
   assert.equal(follow.input.threadId,first.input.threadId);
   const submission=follow.input.forwardedProps.oneearth.submission;
   assert.equal(submission.previousTaskId,first.input.runId);assert.equal(submission.discoveryRunReference.runId,first.input.runId);
@@ -60,8 +66,15 @@ try{
   await page.reload();await page.locator("#message-"+follow.input.runId+"[data-runtime-phase=complete]").waitFor({timeout:30000});
   await page.waitForTimeout(1600);assert.deepEqual(brief(await counters()),afterFollow);assert.equal(submissions.length,2);
   await page.screenshot({path:output+"/restored.png"});
+  // Open the saved link in this context without a remembered navigation entry.
+  await openQuestion(page,new URL("/?research="+first.input.runId,base));
+  await message.waitFor();
+  assert.equal(await page.evaluate(()=>history.state?.oneearthSession),first.input.threadId);
+  assert.equal(await message.count(),1);
+  assert.equal(await message.locator("details[data-batch-id]").count(),2);
+  await page.waitForTimeout(1600);assert.deepEqual(brief(await counters()),afterFollow);assert.equal(submissions.length,2);
   await writeFile(output+"/result.json",JSON.stringify({purpose:"development product check, independent acceptance recorded separately",base:base.origin,browser:browser.version(),runs:[first.input.runId,follow.input.runId],
-    conversationId:first.input.threadId,identities,counters:{before,afterFirst,afterFollow},submissions:submissions.length,errors,blockedExternalRequests:blocked},null,2)+"\n");
+    entry:form.entry,firstAction:"dblclick",reopenedRun:first.input.runId,conversationId:first.input.threadId,identities,counters:{before,afterFirst,afterFollow},submissions:submissions.length,errors,blockedExternalRequests:blocked},null,2)+"\n");
   assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,output,runs:[first.input.runId,follow.input.runId]}));
 }catch(error){await page.screenshot({path:output+"/failure.png"}).catch(()=>{});await writeFile(output+"/failure.json",JSON.stringify({error:error.stack,errors,blocked,submissions:submissions.map(x=>({runId:x.input.runId,submission:x.input.forwardedProps.oneearth.submission?Object.keys(x.input.forwardedProps.oneearth.submission):[]}))},null,2)+"\n");throw error;}
 finally{await browser.close();}
