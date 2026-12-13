@@ -1,0 +1,39 @@
+@import "../kit/type.css";
+@import "../kit/tokens.css";
+/* OneEarth A02 VI 1.6 - semantic tokens */
+:root,[data-theme="light"]{
+  --oe-background: #F5F9FB;
+  --oe-surface: #FFFFFF;
+  --oe-text: #133354;
+  --oe-muted: #506779;
+  --oe-border: #DBE5EB;
+  --oe-controlBorder: #7A92A6;
+  --oe-primary: #087376;
+  --oe-onPrimary: #FFFFFF;
+  --oe-focus: #135B81;
+  --oe-danger: #B42318;
+}
+[data-theme="dark"]{
+  --oe-background: #0D2439;
+  --oe-surface: #133354;
+  --oe-text: #F5F9FB;
+  --oe-muted: #ACC6D3;
+  --oe-border: #3E5E76;
+  --oe-controlBorder: #829C90;
+  --oe-primary: #7DD7A2;
+  --oe-onPrimary: #0D2439;
+  --oe-focus: #89BFFF;
+  --oe-danger: #FFB4A9;
+}
+:root{--oe-brand-green:#087376;--oe-brand-red:#E71F19;--oe-brand-red-on-dark:#E86B63;--oe-special-wordmark-on-dark:#7DD7A2;--oe-radius:10px;--oe-panel-radius:14px;--oe-font:Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;--oe-motion:160ms;}
+@media(prefers-reduced-motion:reduce){:root{--oe-motion:0ms;}}
+
+/* Logo accents: light color symbol = red, dark color symbol = coral; white symbol/white wordmark = orange. */
+:root{--oe-brand-coral:#E86B63;--oe-brand-orange:#ED7D31;--oe-logo-color-accent:#E71F19;--oe-logo-reverse-accent:#ED7D31;}
+
+:root{--oe-logo-light-accent:#E71F19;--oe-logo-dark-accent:#E86B63;}
+
+/* VI 1.6: display line-art palette; preserve SVG opacity masks. */
+:root { --oe-line-art-ink: #313333; --oe-line-art-reverse: #FFFFFF; --oe-line-art-accent-light: #E71F19; --oe-line-art-accent-dark: #ED7D31; }
+
+:root { --oe-logo-symbol-height-h: 2; --oe-logo-gap-h: .28; --oe-logo-lockup-width: 852.75; --oe-logo-lockup-height: 244; }

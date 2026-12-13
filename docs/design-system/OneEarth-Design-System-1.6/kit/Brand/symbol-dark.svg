@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img"><title>OneEarth · A · dark</title>
+<defs>
+<linearGradient id="A-west" gradientUnits="userSpaceOnUse" x1="139" y1="884" x2="454" y2="190"><stop offset="0.0000" stop-color="#5597b1"/><stop offset="0.3333" stop-color="#4795a7"/><stop offset="0.6667" stop-color="#379b9a"/><stop offset="1.0000" stop-color="#35a182"/></linearGradient>
+<linearGradient id="A-crown" gradientUnits="userSpaceOnUse" x1="363" y1="88" x2="876" y2="599"><stop offset="0.0000" stop-color="#3c9b88"/><stop offset="0.5000" stop-color="#38a670"/><stop offset="1.0000" stop-color="#44ad51"/></linearGradient>
+<linearGradient id="A-tide" gradientUnits="userSpaceOnUse" x1="346" y1="608" x2="519" y2="337"><stop offset="0.0000" stop-color="#76c1ac"/><stop offset="1.0000" stop-color="#86cec2"/></linearGradient>
+<linearGradient id="A-core" gradientUnits="userSpaceOnUse" x1="647" y1="318" x2="581" y2="682"><stop offset="0.0000" stop-color="#8fd2c3"/><stop offset="0.3333" stop-color="#61b57c"/><stop offset="0.6667" stop-color="#3fad60"/><stop offset="1.0000" stop-color="#37aa6b"/></linearGradient>
+<linearGradient id="A-flow" gradientUnits="userSpaceOnUse" x1="382" y1="607" x2="929" y2="810"><stop offset="0.0000" stop-color="#45ae6c"/><stop offset="0.5000" stop-color="#5bba85"/><stop offset="1.0000" stop-color="#7ac7ba"/></linearGradient>
+</defs>
+<path fill="url(#A-west)" d="M540 965 C291 1005 43 796 43 520 C43 351 165 127 350 127 C474 127 591 202 651 319 C447 200 224 351 224 589 C224 767 355 925 540 965Z"/>
+<path fill="url(#A-crown)" d="M383 90 C611 -14 915 127 915 391 C915 498 856 598 746 657 C834 405 640 124 383 90Z"/>
+<path fill="url(#A-tide)" d="M274 647 C226 515 332 351 456 351 C536 351 604 417 603 504 C543 406 334 467 274 647Z"/>
+<path fill="url(#A-core)" d="M528 325 C642 312 742 421 742 539 C742 632 673 706 582 706 C499 706 439 635 455 559 C504 675 630 607 630 496 C630 418 589 356 528 325Z"/>
+<path fill="url(#A-flow)" d="M443 504 C375 650 474 742 595 742 C674 742 729 692 794 703 C863 715 831 778 932 799 Q963 805 943 828 C827 958 577 1015 396 858 C263 743 281 572 443 504Z"/>
+<g id="data">
+<circle cx="886" cy="726" r="27" fill="#55b59d"/>
+<circle cx="876" cy="660" r="19" fill="#37a784"/>
+<circle cx="948" cy="680" r="20" fill="#58bba7"/>
+<circle cx="940" cy="755" r="15" fill="#40a791"/>
+<circle cx="987" cy="727" r="22" fill="#6dc4b4"/>
+</g>
+</svg>

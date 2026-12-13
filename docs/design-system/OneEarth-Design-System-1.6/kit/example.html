@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OneEarth · 组件示例</title><link rel="stylesheet" href="./oneearth.css">
+<style>
+body{margin:0 auto;padding:32px 18px;max-width:740px;background:var(--oe-canvas);font:var(--oe-body);color:var(--oe-ink)}
+img{width:146px}h1{margin:26px 0 20px}h2{margin:0 0 20px}.oe-panel{margin-bottom:16px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}p{color:var(--oe-muted)}.oe-field{margin:10px 0 16px}
+</style>
+<img src="./OneEarth.png" alt="OneEarth"><h1 class="oe-title">研究问题草稿</h1>
+<form class="oe-panel"><label class="oe-heading" for="research">你想研究什么？</label>
+<input class="oe-field" id="research" value="土温和气温能预测森林何时返青吗？" required>
+<div class="row">
+<button class="oe-btn oe-primary" type="submit"><svg class="oe-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg>保存草稿</button>
+<button class="oe-btn" type="reset">还原示例</button>
+<button class="oe-btn oe-text" id="clear" type="button">清空</button>
+</div><p role="status" class="oe-meta">示例草稿仅在当前页面有效。</p>
+</form>
+<div class="oe-panel"><h2 class="oe-heading">已保存的研究问题</h2><ul></ul><div class="row"><span class="oe-status">暂无草稿</span><button type="button" id="remove" disabled class="oe-btn oe-danger oe-compact">删除最新草稿</button></div></div>
+<script>
+const $=s=>document.querySelector(s),field=$('input'),save=$('[type=submit]'),del=$('#remove'),list=$('ul'),msg=$('p');
+function update(){save.disabled=!field.value.trim();del.disabled=!list.childElementCount;$('.oe-status').textContent=del.disabled?'暂无草稿':list.childElementCount+' 条草稿'}
+field.oninput=update;$('form').onreset=()=>requestAnimationFrame(update)
+$('#clear').onclick=()=>{field.value='';update();field.focus()}
+$('form').onsubmit=e=>{e.preventDefault();if(!field.value.trim())return;const li=document.createElement('li');li.className='oe-id';li.textContent=field.value.trim();list.append(li);field.value='';msg.textContent='已保存至本页。';update()}
+del.onclick=()=>{list.lastElementChild?.remove();msg.textContent='已删除最新草稿。';update()}
+</script></html>

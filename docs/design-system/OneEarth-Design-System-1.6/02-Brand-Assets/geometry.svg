@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-55 -36 984 331" role="img"><title>OneEarth 横排标志比例与留白</title><rect x="-55" y="-36" width="984" height="331" fill="white"/><svg width="852.75" height="244" x="0" y="0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852.75 244" role="img"><title>OneEarth · A · light</title>
+<g transform="translate(5.551993 0) translate(213.5684 122.1369) scale(0.9060268759730681) translate(-213.5684 -122.1369) translate(33.25 30.5) scale(.17871)"><defs>
+<linearGradient id="A-west" gradientUnits="userSpaceOnUse" x1="139" y1="884" x2="454" y2="190"><stop offset="0.0000" stop-color="#143B7E"/><stop offset="0.3333" stop-color="#135B81"/><stop offset="0.6667" stop-color="#087376"/><stop offset="1.0000" stop-color="#168962"/></linearGradient>
+<linearGradient id="A-crown" gradientUnits="userSpaceOnUse" x1="363" y1="88" x2="876" y2="599"><stop offset="0.0000" stop-color="#12755D"/><stop offset="0.5000" stop-color="#209452"/><stop offset="1.0000" stop-color="#37A339"/></linearGradient>
+<linearGradient id="A-tide" gradientUnits="userSpaceOnUse" x1="346" y1="608" x2="519" y2="337"><stop offset="0.0000" stop-color="#76C1AC"/><stop offset="1.0000" stop-color="#86CEC2"/></linearGradient>
+<linearGradient id="A-core" gradientUnits="userSpaceOnUse" x1="647" y1="318" x2="581" y2="682"><stop offset="0.0000" stop-color="#8FD2C3"/><stop offset="0.3333" stop-color="#60B47A"/><stop offset="0.6667" stop-color="#32A44B"/><stop offset="1.0000" stop-color="#239C51"/></linearGradient>
+<linearGradient id="A-flow" gradientUnits="userSpaceOnUse" x1="382" y1="607" x2="929" y2="810"><stop offset="0.0000" stop-color="#3BA75D"/><stop offset="0.5000" stop-color="#5BBA85"/><stop offset="1.0000" stop-color="#7AC7BA"/></linearGradient>
+</defs>
+<path fill="url(#A-west)" d="M540 965 C291 1005 43 796 43 520 C43 351 165 127 350 127 C474 127 591 202 651 319 C447 200 224 351 224 589 C224 767 355 925 540 965Z"/>
+<path fill="url(#A-crown)" d="M383 90 C611 -14 915 127 915 391 C915 498 856 598 746 657 C834 405 640 124 383 90Z"/>
+<path fill="url(#A-tide)" d="M274 647 C226 515 332 351 456 351 C536 351 604 417 603 504 C543 406 334 467 274 647Z"/>
+<path fill="url(#A-core)" d="M528 325 C642 312 742 421 742 539 C742 632 673 706 582 706 C499 706 439 635 455 559 C504 675 630 607 630 496 C630 418 589 356 528 325Z"/>
+<path fill="url(#A-flow)" d="M443 504 C375 650 474 742 595 742 C674 742 729 692 794 703 C863 715 831 778 932 799 Q963 805 943 828 C827 958 577 1015 396 858 C263 743 281 572 443 504Z"/>
+<g id="data">
+<circle cx="886" cy="726" r="27" fill="#54B49C"/>
+<circle cx="876" cy="660" r="19" fill="#23986F"/>
+<circle cx="948" cy="680" r="20" fill="#58BBA7"/>
+<circle cx="940" cy="755" r="15" fill="#329B83"/>
+<circle cx="987" cy="727" r="22" fill="#6DC4B4"/>
+</g></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="55.5996 18.9388 127.3004 17.2256" x="238" y="83.1875" width="573.75" height="77.625" id="oneearth-original-wordmark"><title>OneEarth</title>
+
+<path d="M56,27.56a9.09,9.09,0,0,1,1-4.23,7.24,7.24,0,0,1,2.71-2.93,7.38,7.38,0,0,1,3.94-1.06,7.56,7.56,0,0,1,4,1.06,7.11,7.11,0,0,1,2.67,2.92,9.4,9.4,0,0,1,.93,4.24,8.92,8.92,0,0,1-1,4.21,7.21,7.21,0,0,1-2.7,2.93,7.36,7.36,0,0,1-3.9,1.06,7.77,7.77,0,0,1-4.08-1A7.13,7.13,0,0,1,57,31.79,9.33,9.33,0,0,1,56,27.56Zm14.08,0a8.39,8.39,0,0,0-.86-3.91,6,6,0,0,0-2.32-2.51,6.61,6.61,0,0,0-6.52,0,6,6,0,0,0-2.33,2.51,8.26,8.26,0,0,0-.86,3.91,8.33,8.33,0,0,0,.87,3.94A6,6,0,0,0,60.43,34a6.58,6.58,0,0,0,3.3.84A6.32,6.32,0,0,0,67,34a6,6,0,0,0,2.3-2.47A8.45,8.45,0,0,0,70.11,27.56Z" fill="#133354" />
+<path d="M76.23,19.66,83.8,29.6,87,33.87h.08a46.35,46.35,0,0,1-.18-4.9V19.66H88v15.8H87l-7.6-10-3.14-4.18h0c.1,1,.15,2.84.15,5.54v8.69H75.27V19.66Z" fill="#133354" />
+<path d="M92.46,19.66h9.59v.94H93.57v6.29h7.77v.95H93.57v6.68h9v.94H92.46Z" fill="#133354" />
+<path d="M109.14,33h8.28v2.42H106.06V19.64H117v2.43h-7.83v4.09h6.72v2.42h-6.72Z" fill="#133354" />
+<path d="M130.34,31.43H124l-1.65,4h-3.29l6.68-15.82h2.82l6.69,15.82H132Zm-3.2-8c-.59,1.66-1.11,3-1.57,4.15L125,29h4.35l-.57-1.41c-.46-1.12-1-2.5-1.58-4.15Z" fill="#133354" />
+<path d="M160.71,35.46h-3.08V22.07h-5.44V19.64h13.95v2.43h-5.43Z" fill="#133354" />
+<path d="M171.61,26.16h7.81V19.64h3.08V35.46h-3.08V28.58h-7.81v6.88h-3.08V19.64h3.08Z" fill="#133354" />
+<rect x="137.64" y="19.64" width="3.08" height="15.82" fill="#E71F19" />
+<path d="M146.11,29v-.05a5.88,5.88,0,0,0,3-1.71,4.17,4.17,0,0,0,1-2.8,4.2,4.2,0,0,0-.8-2.63,4.87,4.87,0,0,0-2.3-1.58,9.17,9.17,0,0,0-1.87-.41,18.19,18.19,0,0,0-2.28-.13v2.42h.08a12.49,12.49,0,0,1,1.64.09,4.51,4.51,0,0,1,1.11.27,1.9,1.9,0,0,1,1,.78,2.31,2.31,0,0,1,.28,1.13,2.47,2.47,0,0,1-.36,1.32,2.41,2.41,0,0,1-1.29.9,5.91,5.91,0,0,1-1.24.27c-.34,0-.75.06-1.19.07v2.45l4.57,6.11h3.7Z" fill="#133354" />
+</svg>
+</svg>
+
+<g stroke-width="1.6" fill="none">
+<rect x="38.04" y="23.4" width="796.53" height="197.4" stroke="#9BB8C5" stroke-dasharray="6 5"/>
+<path stroke="#8EB2BB" stroke-dasharray="4 4" d="M17 48H127 M17 196H127 M809.9 85H860 M809.9 159H860 M219.12 157V246 M239.85 123V246"/>
+<path stroke="#087376" d="M17 48V196 M11 48H23 M11 196H23 M860 85V159 M854 85H866 M854 159H866 M219.12 239H239.85 M219.12 232V246 M239.85 232V246 M154 196V220.67 M148 196H160 M148 220.67H160"/>
+</g>
+<g fill="#087376" font-family="Arial, PingFang SC, sans-serif" text-anchor="middle" font-weight="500" font-size="23">
+<text x="-16" y="130">2H</text><text x="884" y="130">H</text><text x="229.48" y="273">0.28H</text>
+<text x="109" y="216" font-size="19">H / 3</text></g></svg>
