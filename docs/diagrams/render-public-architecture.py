@@ -7,15 +7,15 @@ TARGET = Path(__file__).with_name("oneearth-unified-executor-target.svg")
 LIVE_LABELS = {
     "OneEarth 目标架构": "OneEarth 架构",
     "目标架构": "架构",
-    "目标链路": "在运链路",
+    "目标链路": "已实现链路",
     "OneEarth 运行时": "OneEarth 运行时 · 5474",
-    "统一能力调用与回执": "默认 Flash v4 · 原回执",
+    "统一能力调用与回执": "默认 Flash v12 · 原回执",
     "Codex / Claude Code / …": "OneEarth 内置执行器",
     "推理与生成": "默认 DeepSeek Flash",
     "时空数据服务": "时空数据服务 · 5476",
     "目录、论文线索与材料出处": "目录、论文线索与出处 · 5475",
     "目标设计  ·  已在隔离环境验证单个资料操作的受理和原轮续接":
-        "现行逻辑架构  ·  正式在运版本与验收见发布记录",
+        "v0.4.1 逻辑架构  ·  端口以 Mac mini 常驻配置为例",
 }
 # The deployed worker can resume the original executor from a saved checkpoint.
 WORKER_RESUME = (
