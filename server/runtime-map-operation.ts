@@ -201,6 +201,9 @@ export function runtimeMapOperations(operations:RuntimeOperationsStore){
           if(!saved||saved.state!==receipt.state||saved.observedAt>receipt.observedAt||
             receipt.rendering&&receipt.rendering.observedAt<saved.observedAt)return {status:409 as const};
         }
+        const expiresAt=step.expiresAt;
+        if(!step.receipt&&receipt.kind==="catalogue-presentation"&&expiresAt!==undefined&&
+          receipt.presentation.items.some(item=>item.observedAt>expiresAt))return {status:409 as const};
         const canonicalReceipt=receipt.kind==="catalogue-presentation"?{kind:receipt.kind,presentation:receipt.presentation,...(receipt.resultingView?{resultingView:receipt.resultingView}:{})}:receipt;
         const fact=mergeWorkspaceEffectReceipt({...effect,command:adjusted},canonicalReceipt,startedAt,Date.now());
         if(!fact||fact.kind==="catalogue-presentation"&&(command.kind!=="catalogue-presentation"||
