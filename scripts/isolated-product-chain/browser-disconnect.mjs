@@ -4,6 +4,7 @@ import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium, webkit} from "playwright-core";
 import {startDisconnectRelay} from "./browser-disconnect-relay.mjs";
+import {openQuestion, questionControls} from "./browser-entry.mjs";
 import {compareRawRequests, rawRequestSnapshot} from "./browser-request-snapshots.mjs";
 
 const normal = {name: "normal", query: "开发浏览器：为地表温度研究整理两批数据资料，解释各自原出处。", count: 2};
@@ -104,6 +105,25 @@ async function checkVisibleBatches(message, batches) {
   }
 }
 
+async function reopenFromHistory(page, identity, message) {
+  const button = name => page.getByRole("button", {name, exact: true});
+  await button("开始新对话").click();
+  await message.waitFor({state: "detached"});
+  const other = await page.evaluate(() => history.state?.oneearthSession);
+  assert.ok(other && other !== identity.threadId);
+  await button("OneEarth 首页").click();
+  await questionControls(page, "home").input.waitFor();
+  await button("历史会话").click();
+  const list = page.getByRole("region", {name: "历史会话列表", exact: true});
+  await list.locator(`button[data-session-id="${identity.threadId}"]`).click();
+  await list.waitFor({state: "hidden"});
+  await message.waitFor();
+  const restored = await page.evaluate(() => history.state?.oneearthSession);
+  assert.equal(restored, identity.threadId);
+  assert.equal(await page.locator(`#message-${identity.runId}`).count(), 1);
+  return {other, restored};
+}
+
 async function checkBrowser(engine, target, output, {name, query, count}) {
   const disconnect = name === "disconnect";
   const report = {engine: engine.name(), scenario: name, upstream: target.origin, query, browserReads: [], rawSnapshots: {}};
@@ -148,12 +168,14 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
       }
     });
 
-    stage = "receive genuine SSE";
-    await page.goto(relay.origin);
-    const composer = page.getByLabel("向 OneEarth 提问", {exact: true});
-    await composer.fill(query);
+    stage = "open the submission page";
+    const form = await openQuestion(page, relay.origin + "/" + target.search);
+    report.entry = form.entry;
+    await form.input.fill(query);
+    assert.equal(submissions.length, 0);
     report.rawSnapshots.beforeSubmit = rawRequestSnapshot(await fixture("state"));
-    await page.getByLabel("发送消息", {exact: true}).click();
+    await form.send.click();
+    stage = "receive genuine SSE";
     const original = await waitFor(() => submissions[0], "the original browser POST");
     const {identity, key} = original;
     assert.ok(key && Object.values(identity).every(id => typeof id === "string" && id));
@@ -207,6 +229,7 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
     const record = await readOriginal("/record");
     const inventory = await readOriginal("/operations");
     assert.deepEqual(identityOf(record), identity);
+    assert.equal(record.question, query);
     assert.equal(inventory.runId, identity.runId);
     assert.equal(inventory.conversationId, identity.threadId);
     const batches = record.result.workspaceDiscoveries.map(row => ({
@@ -259,6 +282,16 @@ async function checkBrowser(engine, target, output, {name, query, count}) {
       assert.ok(found);
       assert.deepEqual(batch.items, [{id: found.item, url: found.url}]);
     }
+
+    stage = "reopen the original thread through landing page history";
+    report.history = await reopenFromHistory(page, identity, message);
+    await checkVisibleBatches(message, batches);
+    await delay(1600);
+    const afterHistory = rawRequestSnapshot(await fixture("state"));
+    report.rawSnapshots.afterHistory = afterHistory;
+    assert.deepEqual(afterHistory, {...report.rawSnapshots.afterReload, at: afterHistory.at});
+    assert.equal(submissions.length, 1);
+    assert.equal(relay.submissions(), 1);
     assert.deepEqual(pageErrors, []);
     report.passed = true;
     return identity.runId;
@@ -286,6 +319,7 @@ export async function runBrowserDisconnect() {
   assert.ok(output, "Choose an evidence directory explicitly");
   const target = new URL(process.env.ONEEARTH_PRODUCT_URL ?? "http://127.0.0.1:11904");
   assert.equal(target.origin, "http://127.0.0.1:11904");
+  assert.ok(target.href === target.origin + "/" || target.href === target.origin + "/?view=chat");
   await mkdir(output, {recursive: true});
   const runIds = [];
   const errors = [];

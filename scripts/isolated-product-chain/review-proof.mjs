@@ -7,6 +7,7 @@ import {parseEnv} from "node:util";
 import {setTimeout as pause} from "node:timers/promises";
 import {Pool} from "pg";
 import {chromium} from "playwright-core";
+import {openQuestion} from "./browser-entry.mjs";
 import {emptyFilters} from "../../src/domain/spatial.ts";
 
 const base="http://127.0.0.1:11904",control="http://127.0.0.1:11905",mode=process.env.ONEEARTH_REVIEW_MODE??"partial-start",old=process.env.ONEEARTH_REVIEW_EXPECT==="rejected-43";
@@ -69,7 +70,8 @@ try{
   browser=await chromium.launch({headless:true,executablePath:"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"});const context=await browser.newContext({viewport:{width:1512,height:1000}});
   await context.route("**/*",route=>{const u=new URL(route.request().url());return u.origin===base||["blob:","data:"].includes(u.protocol)?route.continue():route.abort();});
   const page=await context.newPage();let run;let posts=0;page.on("request",req=>{if(req.method()==="POST"&&new URL(req.url()).pathname==="/api/ag-ui"){posts++;const i=req.postDataJSON();run={id:i.runId,key:req.headers()["x-oneearth-operation-key"]};}});
-  await page.goto(base);await page.getByLabel("向 OneEarth 提问",{exact:true}).fill("开发仅独立后台资料查找");await page.getByLabel("发送消息",{exact:true}).click();await waitFor(()=>run,"actual browser submission");report.runId=run.id;
+  const form=await openQuestion(page,base);
+  await form.input.fill("开发仅独立后台资料查找");await form.send.click();await waitFor(()=>run,"actual browser submission");report.runId=run.id;
   const f=await waitFor(async()=>{const x=await facts(run.id);return x.terminal.length?x:undefined;},"original independent acknowledgement");assert.equal(f.terminal.length,1);
   if(old){assert.equal(f.terminal[0].code,"EXECUTOR_INDEPENDENT_ANSWER_REQUIRED");report.reproduced={terminal:f.terminal,requests:f.requests};}
   else{assert.equal(f.terminal[0].type,"RUN_FINISHED");assert.equal(f.requests,1);const before=await protectedGet(run,"/record");assert.match(before.result.message,/已受理|后台/u);assert.equal(before.result.workspaceDiscoveries?.length??0,0);

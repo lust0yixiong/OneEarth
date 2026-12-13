@@ -6,6 +6,7 @@ import {parseEnv} from "node:util";
 import {Pool} from "pg";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
+import {openQuestion,questionControls} from "./browser-entry.mjs";
 
 const base="http://127.0.0.1:11904",control="http://127.0.0.1:11905",output=process.env.ONEEARTH_PRODUCT_BROWSER_EVIDENCE;
 assert.ok(output);await mkdir(output,{recursive:true});
@@ -23,15 +24,15 @@ page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url())
 const read=async(run,suffix="")=>{const r=await page.request.get(base+"/api/tasks/"+run.input.runId+suffix,{headers:{"X-OneEarth-Operation-Key":run.key}});assert.equal(r.status(),200);return r.json();};
 const counters=async()=>{const s=await fetch(control+"/control/state").then(r=>r.json());return {model:s.modelCount,discovery:s.discoveryCount};};
 async function until(fn){for(let i=0;i<150;i++){const v=await fn();if(v)return v;await delay(200);}throw Error("Timed out waiting for saved operation result");}
-async function submit(query){const n=runs.length;await page.getByLabel("向 OneEarth 提问",{exact:true}).fill(query);await page.getByLabel("发送消息",{exact:true}).click();await until(()=>runs[n]);return runs[n];}
+async function submit(query,form){const n=runs.length;await form.input.fill(query);await form.send.click();await until(()=>runs[n]);return runs[n];}
 async function showRun(run){const panel=page.getByRole("region",{name:"本会话资料记录",exact:true});
   const button=panel.getByRole("button",{name:"查看本会话资料记录",exact:true});if(await button.count())await button.click();
   const detail=panel.locator('details[data-run-id="'+run.input.runId+'"]');await detail.waitFor({timeout:30000});
   if(await detail.getAttribute("open")===null)await detail.locator("summary").click();return detail;
 }
 try{
-  await page.goto(base);await page.getByLabel("向 OneEarth 提问",{exact:true}).waitFor({timeout:30000});
-  const cancel=await submit("开发取消：请整理可保留部分资料的地表温度研究依据。");
+  const form=await openQuestion(page,base);
+  const cancel=await submit("开发取消：请整理可保留部分资料的地表温度研究依据。",form);
   const partial=await until(async()=>{const rows=(await db.query(`SELECT o.operation_id AS "operationId",s.checkpoint->'validatedResult' AS result FROM runtime_operations o JOIN runtime_steps s ON s.id=o.operation_id WHERE o.body->>'runId'=$1`,[cancel.input.runId])).rows;
     return rows.length===1&&rows[0].result?.items.length===1?rows[0]:undefined;});
   assert.equal(partial.result.complete,false);await page.getByRole("button",{name:"取消本轮",exact:true}).click();
@@ -47,7 +48,7 @@ try{
   const other=await page.evaluate(()=>history.state?.oneearthSession);assert.ok(other);assert.notEqual(other,cancel.input.threadId);
   // Reproduce a route entry whose history state remembers a different real local conversation.
   await page.evaluate(runId=>{const url="/?research="+runId;history.replaceState({...history.state,oneearthPath:url},"",url);},cancel.input.runId);
-  await page.reload();await page.getByLabel("向 OneEarth 提问",{exact:true}).waitFor({timeout:30000});
+  await page.reload();await questionControls(page,"chat").input.waitFor({timeout:30000});
   const restored=await showRun(cancel);await restored.getByText(partial.result.items[0].title,{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>history.state?.oneearthSession),cancel.input.threadId);
   await page.waitForTimeout(1400);assert.deepEqual(await counters(),afterCancel);assert.equal(runs.length,1);
@@ -56,7 +57,7 @@ try{
     workingCheckpoint:partial,cancelledView:cancelled,recordStatus:404,afterCancel,afterReopen:await counters(),submissions:runs.length},null,2)+"\n");
   await page.getByLabel("开始新对话",{exact:true}).click();
   await page.locator('details[data-run-id="'+cancel.input.runId+'"]').waitFor({state:"detached"});
-  const independent=await submit("开发独立：请整理一批地表温度资料，并允许后续持续查找。");
+  const independent=await submit("开发独立：请整理一批地表温度资料，并允许后续持续查找。",questionControls(page,"chat"));
   await page.locator("#message-"+independent.input.runId+"[data-runtime-phase=complete]").waitFor({timeout:120000});
   const record=await read(independent,"/record"),inventory=await until(async()=>{const saved=await read(independent,"/operations");return saved.operations.length===2&&saved.operations.some(op=>op.status==="running")?saved:undefined;});
   const pending=inventory.operations.find(op=>op.status==="running");assert.ok(pending);
