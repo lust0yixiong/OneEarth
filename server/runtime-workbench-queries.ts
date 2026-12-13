@@ -1,6 +1,7 @@
 import express from "express";
 import type {AccessCatalogues, CatalogueProjectionStatus} from "../src/domain/data-access";
 import path from "node:path";
+import {accountsEnabled} from "./account-ownership";
 import { assets, observationAssets, registerHaina, registerObservations, replacePublishedPapers } from "../src/domain/datasets";
 import { cases, resources } from "../src/domain/catalog";
 import { validHainaRecord, type HainaRecord } from "../src/domain/haina-record";
@@ -167,7 +168,7 @@ export function runtimeWorkbenchQueries(state: string, readPapers: ReadPaperPage
   router.get("/api/catalog", (_req,res)=>{
     refresh();registerObservations(observations.latest().records,true);
     const published=new Set(assets.filter(asset=>paperId(asset.id)).map(asset=>asset.id));
-    res.set("Cache-Control","no-store").json({cases,resources:[...resources.filter(resource=>!paperId(resource.id)||published.has(resource.id)),...observationAssets()],catalogues:{paper:pullPapers.status(),haina:pullHaina.status()}});
+    res.set("Cache-Control","no-store").json({cases,resources:[...resources.filter(resource=>(!paperId(resource.id)||published.has(resource.id))&&(!accountsEnabled()||!resource.id.startsWith("observation:"))),...(accountsEnabled()?[]:observationAssets())],catalogues:{paper:pullPapers.status(),haina:pullHaina.status()}});
   });
   router.get("/api/haina/catalog", async (req, res) => {
     const cursor = Number(req.query.cursor || 0);

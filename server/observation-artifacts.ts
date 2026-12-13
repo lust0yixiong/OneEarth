@@ -66,6 +66,7 @@ export async function observationArtifact(
 }
 
 export async function observationArtifactGrants(checks:readonly ObservationReadTarget[],registry=process.env.ONEEARTH_SKILL_REGISTRY,requireModelGrant=false){
+  if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return checks.map(()=>undefined);
   const current=await loadRegistry(registry);
   return checks.map(check=>{
     if(!current)return;
@@ -79,6 +80,7 @@ export async function observationArtifactGrants(checks:readonly ObservationReadT
 
 /** Title and variable names are operator-approved metadata; raw values are never opened here. */
 export async function observationModelMaterials():Promise<PinnedObservationMaterial[]>{
+  if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return [];
   if((process.env.ONEEARTH_SKILL_SERVICE_TOKEN?.length??0)<32)return [];
   const registry=await loadRegistry(process.env.ONEEARTH_SKILL_REGISTRY);
   if(!registry)return [];

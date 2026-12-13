@@ -16,7 +16,8 @@ import type {AnswerReferenceFact} from "../src/domain/types";
 /** Public model context. Coverage handles are internal authorization, never model input. */
 export type RuntimeExecutorSelectedContext={
  presentation?:import("../src/domain/research-surface").ResearchSurface;
- hourlyRain?:ReturnType<typeof import("../src/domain/hourly-rain").describeHourlySelection>;
+ composer?:ReturnType<typeof import("./composer-context").describeComposerContext>;
+  hourlyRain?:ReturnType<typeof import("../src/domain/hourly-rain").describeHourlySelection>;
  selectedAnswer?:ReturnType<typeof import("./runtime-answer-selection").bindAnswerSelection>;
  selectedScope?:{source:"server-frozen-research"|"server-verified-explicit";selection:ResearchRangeScope["selection"];place:string;researchRevision:number;coverageRevision:string;summary:ResearchRangeScope["coverageScope"]["summary"]};
  answerReferences?:AnswerReferenceFact[];
@@ -99,7 +100,7 @@ export function runtimeExecutorInputKinds(body:RuntimeTurnInput):RuntimeExecutor
  if(selected?.selectedScope||input?.scope)kinds.add("selected-scope");
  if(selected?.caseObservation||body.context.caseObservationRef!==undefined)kinds.add("case-observation");
  if(selected?.layerObservation||body.context.layerObservationRef!==undefined)kinds.add("layer-observation");
- if(selected?.hourlyRain||selected?.datasets?.length||body.context.attachedScope?.some(item=>item.kind!=="grid"&&item.kind!=="reference"))kinds.add("attachments");
+ if(selected?.composer||selected?.hourlyRain||selected?.datasets?.length||body.context.attachedScope?.some(item=>item.kind!=="grid"&&item.kind!=="reference"))kinds.add("attachments");
  return [...kinds];
 }
 export function validateRuntimeExecutorInputs(body:RuntimeTurnInput,capabilities:Pick<RuntimeExecutorCapabilities,"inputs">):void{

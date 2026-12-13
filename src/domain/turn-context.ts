@@ -1,3 +1,4 @@
+import {validComposerContext,type ComposerContext} from "./composer-context";
 import {validResearchSurface,type ResearchSurface} from "./research-surface";
 import {validHourlySelection,type HourlySelection} from "./hourly-selection";
 import {validAnswerSelection,type AnswerSelection} from "./answer-selection";
@@ -25,6 +26,7 @@ export type BrowserBatchRef = {
 export type BrowserTurnFrame = {
   presentation?:ResearchSurface;
   hourly?:HourlySelection;
+  composer?:ComposerContext;
   answerSelection?:AnswerSelection;
   version: 1;
   capturedAt?: number;
@@ -151,8 +153,9 @@ export function validWorkspaceObservation(value:unknown): value is WorkspaceObse
 }
 
 export function validBrowserTurnFrame(value: unknown): value is BrowserTurnFrame {
-  if(!object(value)||value.version!==1||!keys(value,["version","capturedAt","batch","related","globe","panels","answerSelection","hourly","presentation"])||
+  if(!object(value)||value.version!==1||!keys(value,["version","capturedAt","batch","related","globe","panels","answerSelection","hourly","presentation","composer"])||
     value.presentation!==undefined&&!validResearchSurface(value.presentation)||
+    value.composer!==undefined&&!validComposerContext(value.composer)||
     value.hourly!==undefined&&(!validHourlySelection(value.hourly)||value.answerSelection!==undefined)||
     value.answerSelection!==undefined&&!validAnswerSelection(value.answerSelection)||
     value.capturedAt!==undefined&&!timestamp(value.capturedAt))return false;

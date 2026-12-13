@@ -27,12 +27,13 @@ export function allowsPersonalModelRequest(req:Pick<Request,"secure"|"socket">){
 }
 
 /** Shared deployment settings are managed from the server's own browser. */
-export const localAdministrationOnly:RequestHandler=(req,res,next)=>{
+export function isLocalAdministration(req:Request){
  const loopback=["127.0.0.1","::1","::ffff:127.0.0.1"];
  const forwarded=["forwarded","x-forwarded-for","x-forwarded-host","x-forwarded-proto"].some(name=>req.get(name)!==undefined);
- if(!forwarded&&loopback.includes(req.socket.localAddress??"")&&loopback.includes(req.socket.remoteAddress??"")){
-  next();return;
- }
+ return !forwarded&&loopback.includes(req.socket.localAddress??"")&&loopback.includes(req.socket.remoteAddress??"");
+}
+export const localAdministrationOnly:RequestHandler=(req,res,next)=>{
+ if(isLocalAdministration(req)){next();return;}
  res.status(403).json({error:"请在服务器本机管理共享设置。"});
 };
 

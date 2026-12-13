@@ -1,3 +1,4 @@
+import { accountLocal } from "../domain/account-runtime";
 import {
   useEffect,
   useRef,
@@ -16,7 +17,7 @@ const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 function readFrame(): Frame | null {
   try {
-    const frame = JSON.parse(localStorage.getItem(storageKey) || "null");
+    const frame = JSON.parse(accountLocal().getItem(storageKey) || "null");
     return frame &&
       [frame.x, frame.y, frame.width, frame.height].every(Number.isFinite) &&
       frame.width > 0 &&
@@ -36,7 +37,7 @@ export function useChatLayout(open: boolean, maximized: boolean, previewOpen: bo
   const [custom, setCustom] = useState<Frame | null>(readFrame);
   const [oldWidth, setOldWidth] = useState(() => {
     try {
-      return Number(localStorage.getItem(oldWidthKey)) || null;
+      return Number(accountLocal().getItem(oldWidthKey)) || null;
     } catch {
       return null;
     }
@@ -135,10 +136,10 @@ export function useChatLayout(open: boolean, maximized: boolean, previewOpen: bo
   const remember = (value: Frame | null) => {
     setCustom(value);
     try {
-      if (value) localStorage.setItem(storageKey, JSON.stringify(value));
+      if (value) accountLocal().setItem(storageKey, JSON.stringify(value));
       else {
-        localStorage.removeItem(storageKey);
-        localStorage.removeItem(oldWidthKey);
+        accountLocal().removeItem(storageKey);
+        accountLocal().removeItem(oldWidthKey);
       }
     } catch {
       /* Layout still works without browser storage. */

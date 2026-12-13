@@ -1,3 +1,4 @@
+import {hasAccount} from "./account-runtime";
 import {literatureDisplay} from "./literature-label";
 import { pushId, pushPrefix, observationNeed, rememberObservation, observationURL, type Observation } from "./push-observations";
 import { inventoryId, sample } from "./earth-search";
@@ -316,6 +317,7 @@ export function observationAsset(r:Observation):Asset {
     profile:n.profile,tabs:n.tabs,card:n.card,kind:"dataset"};
 }
 export function registerObservations(records: Observation[], replaceFeed = false) {
+  if (hasAccount()) return false;
   let added=false;
   for (const r of records) {
     const id = pushId(r);
@@ -420,6 +422,7 @@ export async function loadRemoteAssetIds(ids:string[],signal?:AbortSignal){
     signal?.throwIfAborted();
     registerPapers(records,false);
   }
+  if (hasAccount()) return;
   const missing=[...new Set(ids)].filter(id=>/^constellation:[a-f0-9]{64}$/.test(id)&&!assetById.has(id));
   for(let i=0;i<missing.length;i+=8){
     await Promise.all(missing.slice(i,i+8).map(async id=>{

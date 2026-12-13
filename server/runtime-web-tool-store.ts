@@ -1,4 +1,5 @@
 import {createHash,randomBytes,randomUUID} from "node:crypto";
+import {accountTaskActive,accountTaskEnabledSql} from "./account-ownership";
 import {Pool,type PoolClient} from "pg";
 import {productDatabase} from "./product-database";
 import type {ChatModel} from "../src/domain/chat-model";
@@ -66,14 +67,14 @@ export async function runtimeWebToolStore(options:{pool?:Pool;now?:()=>number;tt
   async function discardEnded(db:PoolClient){
     await db.query(`UPDATE runtime_web_tool_calls c SET state='failed',lease=NULL,receipt=$2::jsonb
       FROM runtime_web_tool_grants g,runtime_tasks t WHERE c.grant_digest=g.digest AND t.id=g.research_id
-      AND c.state IN ('queued','running') AND (g.revoked OR g.expires<=$1 OR t.status<>'running')`,[now(),JSON.stringify(cancelled)]);
+      AND c.state IN ('queued','running') AND (g.revoked OR g.expires<=$1 OR t.status<>'running' OR NOT ${accountTaskEnabledSql("t")})`,[now(),JSON.stringify(cancelled)]);
   }
   async function activeGrant(db:PoolClient,digest:string):Promise<Grant>{
     const read=(await db.query<Grant>("SELECT * FROM runtime_web_tool_grants WHERE digest=$1",[digest])).rows[0];
     if(!read)throw new WebToolAccessError(403,"工具授权无效。");
     const root=(await db.query<{status:string}>("SELECT status FROM runtime_tasks WHERE id=$1 FOR UPDATE",[read.research_id])).rows[0];
     const current=(await db.query<Grant>("SELECT * FROM runtime_web_tool_grants WHERE digest=$1 FOR UPDATE",[digest])).rows[0];
-    if(!current||root?.status!=="running"||current.revoked||Number(current.expires)<=now())throw new WebToolAccessError(403,"本轮工具授权已结束或研究任务已停止。");
+    if(!current||root?.status!=="running"||current.revoked||Number(current.expires)<=now()||!await accountTaskActive(db,read.research_id))throw new WebToolAccessError(403,"本轮工具授权已结束或研究任务已停止。");
     return current;
   }
   return {
@@ -87,7 +88,7 @@ export async function runtimeWebToolStore(options:{pool?:Pool;now?:()=>number;tt
       const policy:Policy={allowSearch:input.allowSearch,allowFetch:input.allowFetch,deepseekSearch:input.deepseekSearch,deepseekFetch:input.deepseekFetch,
         ...(input.kind==="source-read"?{urls}:{}),...(nativeModel?{nativeModel}:{})};
       await transaction(async db=>{const root=(await db.query<{status:string}>("SELECT status FROM runtime_tasks WHERE id=$1 FOR UPDATE",[input.researchTaskId])).rows[0];
-        if(root?.status!=="running")throw new WebToolAccessError(403,"研究任务已停止，不能授予新工具许可。");
+        if(root?.status!=="running"||!await accountTaskActive(db,input.researchTaskId))throw new WebToolAccessError(403,"研究任务已停止，不能授予新工具许可。");
         await db.query("INSERT INTO runtime_web_tool_grants(digest,research_id,message_id,kind,expires,policy) VALUES($1,$2,$3,$4,$5,$6::jsonb)",[hash(token),input.researchTaskId,input.messageId,input.kind,now()+ttl,JSON.stringify(policy)]);});
       return token;
     },
@@ -102,7 +103,7 @@ export async function runtimeWebToolStore(options:{pool?:Pool;now?:()=>number;tt
       if(!webToolGrantPattern.test(token)||!uuid.test(researchTaskId)||!uuid.test(messageId))return false;
       const result=await pool.query(`SELECT 1 FROM runtime_web_tool_grants g JOIN runtime_tasks t ON t.id=g.research_id
         WHERE g.digest=$1 AND g.research_id=$2 AND g.message_id=$3 AND g.discovery_id IS NULL
-          AND NOT g.revoked AND g.expires>$4 AND t.status='running'`,[hash(token),researchTaskId,messageId,now()]);
+          AND NOT g.revoked AND g.expires>$4 AND t.status='running' AND ${accountTaskEnabledSql("t")}`,[hash(token),researchTaskId,messageId,now()]);
       return !!result.rowCount;
     },
     async request(token:string,call:WebToolCall):Promise<WebToolReceipt>{
@@ -134,6 +135,7 @@ export async function runtimeWebToolStore(options:{pool?:Pool;now?:()=>number;tt
         const row=(await db.query<{call_id:string;input:WebToolCall;policy:Policy;kind:WebGrantInput["kind"];research_id:string}>(`SELECT c.call_id,c.input,g.policy,g.kind,g.research_id FROM runtime_web_tool_calls c
         JOIN runtime_web_tool_grants g ON g.digest=c.grant_digest JOIN runtime_tasks t ON t.id=g.research_id
         WHERE c.state='queued' AND NOT g.revoked AND g.discovery_id IS NOT NULL AND g.expires>$1 AND t.status='running'
+        AND ${accountTaskEnabledSql("t")}
         ORDER BY c.created,c.call_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`,[now()])).rows[0];if(!row)return;
         const lease=randomUUID();await db.query("UPDATE runtime_web_tool_calls SET state='running',lease=$2 WHERE call_id=$1",[row.call_id,lease]);
         return {callId:row.call_id,lease,operation:row.input.operation,nativeModel:row.policy.nativeModel,
@@ -141,7 +143,7 @@ export async function runtimeWebToolStore(options:{pool?:Pool;now?:()=>number;tt
     },
     async active(call:WebToolClaim){
       available();return !!(await pool.query(`SELECT 1 FROM runtime_web_tool_calls c JOIN runtime_web_tool_grants g ON g.digest=c.grant_digest JOIN runtime_tasks t ON t.id=g.research_id
-        WHERE c.call_id=$1 AND c.lease=$2 AND c.state='running' AND NOT g.revoked AND g.expires>$3 AND t.status='running'`,[call.callId,call.lease,now()])).rowCount;
+        WHERE c.call_id=$1 AND c.lease=$2 AND c.state='running' AND NOT g.revoked AND g.expires>$3 AND t.status='running' AND ${accountTaskEnabledSql("t")}`,[call.callId,call.lease,now()])).rowCount;
     },
     async finish(call:WebToolClaim,receipt:Exclude<WebToolReceipt,{state:"pending"}>){
       available();if(Buffer.byteLength(JSON.stringify(receipt))>2*1024*1024)receipt={state:"failed",error:{message:"工具结果超过保存限制。",code:"WEB_TOOL_RESULT_LIMIT"}};

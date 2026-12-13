@@ -1,3 +1,4 @@
+import { workspaceHeaders } from "../domain/account-runtime";
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import {
   getDocument,
@@ -72,13 +73,14 @@ export default function SourcePdf({
         }
       }, 60000);
     };
+    const headers = url.startsWith("/api/source-preview/files/") ? workspaceHeaders() : {};
     const requests = new Set<AbortController>();
     const transport = rangeSize ? new PDFDataRangeTransport(rangeSize, null) : undefined;
     if (transport) {
       transport.requestDataRange = (begin, end) => {
         const controller = new AbortController();
         requests.add(controller);
-        void fetch(url, { headers: { Range: "bytes=" + begin + "-" + (end - 1) }, signal: controller.signal })
+        void fetch(url, { headers: { ...headers, Range: "bytes=" + begin + "-" + (end - 1) }, signal: controller.signal })
           .then(async (response) => {
             if (!response.ok) throw Error("PDF 分段读取失败。");
             const bytes = new Uint8Array(await response.arrayBuffer());
@@ -103,7 +105,7 @@ export default function SourcePdf({
     const task = getDocument({
       ...(transport
         ? { range: transport, disableAutoFetch: true, disableStream: true, rangeChunkSize: 65536 }
-        : { url }),
+        : { url, httpHeaders: headers }),
       withCredentials: false,
       isEvalSupported: false,
       cMapUrl: resources + "cmaps/",
@@ -136,6 +138,7 @@ export default function SourcePdf({
       });
     return () => {
       active = false;
+      transport?.abort();
       clearTimeout(timeout);
       void task.destroy().catch((reason) => console.warn("PDF 清理失败", reason));
     };

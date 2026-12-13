@@ -1,4 +1,5 @@
 import {createHash, randomUUID} from "node:crypto";
+import {bindAccountTask} from "./account-ownership";
 import {isDeepStrictEqual} from "node:util";
 import type {Pool, PoolClient} from "pg";
 import {projectAgUiOperationResearchProgress} from "./ag-ui-run-progress";
@@ -299,6 +300,7 @@ async function createInTransaction(db:PoolClient,input:OperationCreate) {
     !/^[\w.-]{1,128}$/u.test(kind)||!payload(operationInput)||!payload(checkpoint))throw Error("操作标识或输入无效。");
   const body:RuntimeOperationBody={type:"workspace-operation",operationId,kind,input:operationInput,conversationId,
     ...(runId?{runId}:{}),...(turnId?{turnId}:{})};
+  await bindAccountTask(db,operationId,body);
   // Keep operation markers out of legacy SQL which indexes run bodies by conversation.
   const marker=json({type:body.type,operationId}),fingerprint=createHash("sha256").update(marker).digest("hex"),now=Date.now();
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended(($1::uuid)::text,7142530))",[operationId]);

@@ -92,7 +92,7 @@ test("a session switch, observed claimed/cancelled card or abort during the read
 test("failed or invalid range reads never prepare a reply using stale state",async()=>{
   const original=globalThis.fetch;let publishes=0;
   try{
-    for(const response of [Response.json({error:"unavailable"},{status:503}),Response.json({conversationId,revision:1,range:null,actionId:"invalid"})]){
+    for(const response of [Response.json({error:"unknown"},{status:404}),Response.json({error:"unavailable"},{status:503}),Response.json({conversationId,revision:1,range:null,actionId:"invalid"})]){
       globalThis.fetch=async()=>response;
       await assert.rejects(refreshWorkspaceResearchForReply(conversationId,{isCurrent:()=>true,publish:()=>{publishes++;}},new AbortController().signal));
     }

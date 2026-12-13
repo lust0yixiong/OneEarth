@@ -24,6 +24,8 @@ export type SurfaceState = {
   pairDataset: (open: () => void) => void;
   unpair: () => void;
   layoutTo: (next: Layout) => void;
+  layerTimeHost: HTMLDivElement | null;
+  setLayerTimeHost: (node:HTMLDivElement|null)=>void;
   composer: HTMLDivElement | null;
   setGridHost: (el: HTMLDivElement | null) => void;
   gridHost: HTMLDivElement | null;

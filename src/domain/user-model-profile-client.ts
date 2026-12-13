@@ -1,3 +1,4 @@
+import { accountLocal } from "./account-runtime";
 import {modelProfileAccessHeader,readModelProfileDraft,userModelServiceId,type ModelProfileDraft,type SavedModelProfile} from "./user-model-profile";
 import type {ChatExecutorId} from "./chat-executor-selection";
 import {ChatResponseError} from "./chat-response";
@@ -12,10 +13,10 @@ export function allowsPersonalModelProfiles(address:Pick<Location,"protocol"|"ho
 
 export function modelProfileOwner(create=false){
  if(!allowsPersonalModelProfiles())return;
- let key=localStorage.getItem(ownerKey)??undefined;
+ let key=accountLocal().getItem(ownerKey)??undefined;
  if(!key&&create){
   key=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,"0")).join("");
-  localStorage.setItem(ownerKey,key);
+  accountLocal().setItem(ownerKey,key);
  }
  return typeof key==="string"&&/^[a-f0-9]{64}$/u.test(key)?key:undefined;
 }
@@ -29,14 +30,14 @@ export function chatModelProfileOwner(modelServiceId:unknown){
 
 export function localModelProfiles():SavedModelProfile[]{
  try {
-  const all:unknown=JSON.parse(localStorage.getItem(profilesKey)??"[]");
+  const all:unknown=JSON.parse(accountLocal().getItem(profilesKey)??"[]");
   return Array.isArray(all)?all.filter((row):row is SavedModelProfile=>!!row&&userModelServiceId(row.id)&&
    typeof row.hasKey==="boolean"&&!!readModelProfileDraft({label:row.label,baseUrl:row.baseUrl,modelId:row.modelId,protocol:row.protocol,lanAccess:row.lanAccess,messagesAuth:row.messagesAuth})).slice(0,40):[];
  }catch{return [];}
 }
 export function rememberModelProfile(profile:SavedModelProfile,previousId?:string){
  const next=[profile,...localModelProfiles().filter(row=>row.id!==profile.id&&row.id!==previousId)].slice(0,40);
- localStorage.setItem(profilesKey,JSON.stringify(next));
+ accountLocal().setItem(profilesKey,JSON.stringify(next));
  return next;
 }
 export async function submitModelProfile(action:"test"|"save",profile:ModelProfileDraft,executor:ChatExecutorId){

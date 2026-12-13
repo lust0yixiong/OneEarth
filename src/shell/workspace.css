@@ -1190,18 +1190,6 @@
   color: var(--oe-ink);
   font: var(--oe-action);
 }
-.hourly-map footer input {
-  flex: 1;
-  min-width: 36px;
-  margin-inline: 7px;
-  accent-color: var(--oe-primary);
-}
-.hourly-map footer button[aria-label] {
-  background: var(--oe-primary);
-  color: white;
-  padding: 8px;
-  border-radius: 50%;
-}
 .oe-hour-chart {
   padding: 4px 0;
   font: var(--oe-meta);
@@ -1272,9 +1260,6 @@
   }
   .hourly-map footer {
     min-height: 43px;
-  }
-  .hourly-map footer button {
-    padding-inline: 4px;
   }
   .hourly-map footer span {
     font-size: 10px;

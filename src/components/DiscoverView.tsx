@@ -1,3 +1,4 @@
+import {hasAccount} from "../domain/account-runtime";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {Bookmark,Database,ListFilter,Radio,RefreshCw,Globe} from "lucide-react";
 import {BatchContext,ResearchListLibrary,SaveResearchList} from "./ResearchLists";
@@ -17,6 +18,7 @@ import "../styles/data-access.css";
 export function DiscoverView(){
   const {state:s,patch,inspectAsset,mapCandidates,toggleSaved,leaveDetail,openCatalog,openVisualization,registerWorkspaceSurface}=useWorkspace();
   const search=s.search,section=initialAccessSection(search),scope=search.result?.filters||emptyFilters();
+  const restricted=hasAccount() && (section==="timely" || search.source==="constellation");
   const [data,setData]=useState<AccessPage|null>(null),[incoming,setIncoming]=useState<AccessPage|null>(null);
   const [loading,setLoading]=useState(true),[error,setError]=useState(""),[reload,setReload]=useState(0);
   const [expanded,setExpanded]=useState<string|null>(null),[evidenceStatus,setEvidenceStatus]=useState("");
@@ -40,10 +42,11 @@ export function DiscoverView(){
   useEffect(()=>{
     const controller=new AbortController(),version=++actionVersion.current;
     setLoading(true);setError("");setClueRefresh("");setData(null);setIncoming(null);setExpanded(null);setEvidenceStatus("");
+    if(restricted){setLoading(false);return;}
     const timer=setTimeout(()=>void readAccessPage(query,controller.signal).then(page=>{
       if(controller.signal.aborted||actionVersion.current!==version)return;
       if(!latestSearch.current.section&&!page.total){
-        const other=(Object.keys(accessSections) as AccessSection[]).find(k=>page.counts[k]>0);
+        const other=(Object.keys(accessSections) as AccessSection[]).find(k=>page.counts[k]>0 && !(hasAccount() && k==="timely"));
         if(other){patch({search:{...latestSearch.current,section:other,page:0,pageIds:undefined}});return;}
       }
       accept(page);setLoading(false);
@@ -51,7 +54,7 @@ export function DiscoverView(){
     return ()=>{clearTimeout(timer);controller.abort();actionVersion.current++;};
   },[queryKey,reload]);
   useEffect(()=>{
-    if(section!=="timely")return;
+    if(restricted || section!=="timely")return;
     const controller=new AbortController();let checking=false;
     async function check(){
       if(checking||controller.signal.aborted||!currentData.current||document.visibilityState==="hidden")return;
@@ -71,7 +74,7 @@ export function DiscoverView(){
     return ()=>{controller.abort();events.close();clearInterval(timer);document.removeEventListener("visibilitychange",visible);};
   },[section,queryKey]);
   useEffect(()=>{
-    if(section!=="clues")return;
+    if(restricted || section!=="clues")return;
     const controller=new AbortController(),version=actionVersion.current;
     let checking=false;
     async function check(){
@@ -159,7 +162,7 @@ export function DiscoverView(){
     {search.result&&<div className="result-context"><strong>{search.result.title}</strong><BatchContext batch={{...batch,ids:search.result.ids}}/>
       {s.origin?.view==="earth"&&<button onClick={leaveDetail}>返回之前的球面</button>}<button onClick={openCatalog}>浏览全部资料</button></div>}
     <nav className="access-sections" aria-label="数据触达类别" role="tablist">{(Object.entries(accessSections) as [AccessSection,string][]).map(([key,label])=>{
-      const Icon=icons[key];return <button key={key} role="tab" id={"access-tab-"+key} aria-controls="access-panel" aria-selected={section===key} onClick={()=>chooseSection(key)}><Icon size={17}/>{label}{data&&<span>{data.counts[key].toLocaleString()}</span>}</button>;
+      const Icon=icons[key];return <button key={key} role="tab" id={"access-tab-"+key} aria-controls="access-panel" aria-selected={section===key} onClick={()=>chooseSection(key)}><Icon size={17}/>{label}{data&&!(hasAccount()&&key==="timely")&&<span>{data.counts[key].toLocaleString()}</span>}</button>;
     })}</nav>
     <div className="discovery-filters">
       <select aria-label="筛选数据形态" value={search.type} onChange={e=>set({type:e.target.value})}><option value="">全部数据类型</option>
@@ -183,7 +186,8 @@ export function DiscoverView(){
         </p>}
         {clueRefresh&&data&&<p className="access-catalog-update" role="status">{clueRefresh}</p>}
       </>}
-      {section==="timely"&&<>
+      {restricted && <p role="status">当前账号暂不可查看未归属的观测记录。</p>}
+      {!restricted && section==="timely"&&<>
         <div className="access-stream-status"><span><i data-connected={connected}/>{connected?"接收更新已连接":"接收更新正在连接"}</span><span>已配置 {data?.stream?.configured??s.pushFeed?.configured??0} 个来源</span></div>
         {!!channelRows.length&&<div className="access-channels">{channelRows.map(c=><section key={c.id}><strong>{c.name}</strong><span>{c.count?.toLocaleString()||0} 条接收记录</span><small>{c.latest?"最近接收 "+accessStamp(c.latest):"等待首条观测"}</small></section>)}</div>}
         {incoming&&data&&<div className="access-incoming" role="status"><span>新接收 {incoming.total-data.total} 条记录</span><button onClick={()=>{if(query.page){patch({search:{...latestSearch.current,page:0,pageIds:undefined}});}else accept(incoming);setIncoming(null);element.current?.scrollTo({top:0});}}>查看新增</button></div>}
@@ -191,7 +195,7 @@ export function DiscoverView(){
       </>}
       {loading&&<p className="access-loading" role="status">正在检索{accessSections[section]}…</p>}
       {error&&<div className="access-error" role="alert">{error}<button onClick={()=>setReload(n=>n+1)}>重试</button></div>}
-      {!loading&&!error&&data&&<>
+      {!restricted&&!loading&&!error&&data&&<>
         <div className="result-caption access-result-caption"><span>{data.total.toLocaleString()} {section==="timely"?"条接收记录":"个数据集"}{data.total>data.limit?` · 本页 ${(data.page*data.limit+1).toLocaleString()}—${Math.min(data.total,(data.page+1)*data.limit).toLocaleString()}`:""}</span>
           {!!rows.some(r=>r.mappable)&&<button disabled={busy} onClick={()=>actions.map(ids)}><Globe size={13}/>{data.pages>1?"在球上查看本页":"在球上查看这批数据"}</button>}
           {!!selectedIds.length&&<div><button disabled={busy||selectedIds.length<2} onClick={()=>void hydrated(selectedIds,()=>patch({inspector:{comparedBatch:assessed,comparison:comparison(compared,scope,search.result?.selection)},evidence:null}))}>比较已选（{selectedIds.length}）</button><button onClick={()=>patch({search:{...search,compare:[]}})}>清除选择</button></div>}

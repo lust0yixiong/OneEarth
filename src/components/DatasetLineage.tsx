@@ -1,3 +1,4 @@
+import {canShowSource} from "../domain/account-runtime";
 import {literatureDisplay} from "../domain/literature-label";
 import {caseById} from "../domain/catalog";
 import { datasetLineage } from "../domain/lineage";
@@ -27,7 +28,7 @@ export function DatasetLineage({ asset }: { asset: Asset }) {
             )}
             <dt>来源</dt>
             <dd>
-              {r.url ? (
+              {r.url && canShowSource(r.url) ? (
                 <a href={r.url} target="_blank" rel="noreferrer">
                   {r.source}
                 </a>
@@ -49,7 +50,7 @@ export function DatasetLineage({ asset }: { asset: Asset }) {
               {r.materials.length
                 ? r.materials.map((m, i) => (
                     <div key={i}>
-                      {m.url ? (
+                      {m.url && canShowSource(m.url) ? (
                         <a href={m.url} target="_blank" rel="noreferrer">
                           {m.label}
                         </a>

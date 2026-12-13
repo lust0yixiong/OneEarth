@@ -1,4 +1,5 @@
 import {assertRuntimeFreshAdmissionOpen} from "./runtime-fresh-admission";
+import {accountsEnabled,bindAccountTask} from "./account-ownership";
 import {admitLegacyExecutorBudget,type LegacyExecutorBudgetBinding} from "./runtime-action-legacy-continuation";
 import {admitRuntimeActionSession,runtimeActionCheckpointKind} from "./runtime-action-session";
 import {executorAuthoritySchema,admitExecutorAuthority,readExecutorAuthority,type ExecutorRunAuthority} from "./executor-run-authority";
@@ -364,7 +365,8 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
         // Recovery may reconcile a saved decision, but must never dispatch the
         // original model call again. Only this API ownership window can use the
         // hash-only first-admission authority.
-        const {rows}=await pool.query<{id:string;body:string}>("SELECT id,body FROM runtime_chat_messages WHERE status='planning'");
+        const {rows}=await pool.query<{id:string;body:string}>(`SELECT id,body FROM runtime_chat_messages m WHERE status='planning'
+          ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=m.id AND a.enabled)":""}`);
         for(const {id,body} of rows){
           let retained=false;
           if(recover){
@@ -380,6 +382,7 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
       return transaction(async db => {
         await db.query("SELECT pg_advisory_xact_lock(7142532)");
         await lockRuntimeSubmission(db, id);
+        await bindAccountTask(db,id,body);
         const raw = JSON.stringify(body), fingerprint = submissionFingerprint(raw);
         const task = (await db.query<Task>(`SELECT ${columns} FROM runtime_tasks WHERE id=$1`, [id])).rows[0];
         const existing = task ?? (await find(db, id));
@@ -396,7 +399,8 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
         if(discovery){
           if(!agUi)throw Error("发现操作必须绑定原生会话运行。");
         }else{
-          const {rows} = await db.query<{active: number}>("SELECT count(*)::int AS active FROM runtime_chat_messages WHERE status='planning'");
+          const {rows} = await db.query<{active: number}>(`SELECT count(*)::int AS active FROM runtime_chat_messages m WHERE status='planning'
+            ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=m.id AND a.enabled)":""}`);
           if(rows[0].active>=limit)return;
         }
         if(research && agUi)await assertWorkspaceResearchBinding(db,agUi.threadId,research);

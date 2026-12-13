@@ -1,3 +1,4 @@
+import {AccountButton} from "./components/AccountGate";
 import {usePresentation} from "./shell/use-presentation";
 import {Start} from './shell/Start';
 import {Split,Surface,useShell} from './shell/Surface';
@@ -213,6 +214,7 @@ function Workspace() {
           </button>
         ))}
         <div className="nav-bottom">
+          <AccountButton />
           <button onClick={()=>{setCompactNavigation(false);setAbout(!about)}}><Info size={19}/><span>关于 OneEarth</span></button>
           <button className="model-settings-trigger" title="设置" aria-label="设置" onClick={()=>{setCompactNavigation(false);openSettings();}}><Settings size={19}/><span>设置</span></button>
         </div>

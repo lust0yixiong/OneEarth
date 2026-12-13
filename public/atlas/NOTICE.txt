@@ -414,3 +414,16 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
 OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
+
+OneEarth Composer — plate reconstruction excerpt
+
+src/domain/slices/reconstruction.json contains an excerpt of the ZAHIROVIC2022
+model by Zahirovic et al. (2022), reconstructed via the GPlates Web Service,
+EarthByte Group, University of Sydney. From the supplied reconstruction output
+we retained seven present-day reference points at 33 ages (0–410 Ma), omitted
+the coastline polygons and repackaged the coordinates as JSON.
+https://gwsdoc.gplates.org/models/#zahirovic2022
+https://doi.org/10.1002/gdj3.146
+https://zenodo.org/records/14188878
+Model data licensed under CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/

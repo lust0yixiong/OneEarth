@@ -1,3 +1,4 @@
+import { accountLocal, canShowSource } from "../domain/account-runtime";
 import {literatureDisplay} from "../domain/literature-label";
 import {loadRemoteAssetIds} from "../domain/datasets";
 import "../styles/research-list.css";
@@ -79,7 +80,7 @@ export function SaveResearchList({
           setBusy(true);
           try {
             await loadRemoteAssetIds(batch.ids);
-            persistResearchList(createResearchList(batch), localStorage);
+            persistResearchList(createResearchList(batch), accountLocal());
             setSaved(key);
             window.dispatchEvent(new Event("oneearth-list-changed"));
           } catch (e) {
@@ -103,10 +104,10 @@ export function ResearchListLibrary() {
   const [notice, setNotice] = useState("");
   function refresh() {
     try {
-      const next=readResearchLists(localStorage);
+      const next=readResearchLists(accountLocal());
       setLists(literatureDisplay(next));
       const missing=next.flatMap(l=>unavailableItems(l).map(i=>i.id)).filter(id=>id.startsWith("constellation:") || id.startsWith("earthnano:"));
-      if(missing.length) void loadRemoteAssetIds(missing).then(()=>setLists(literatureDisplay(readResearchLists(localStorage)))).catch(()=>{});
+      if(missing.length) void loadRemoteAssetIds(missing).then(()=>setLists(literatureDisplay(readResearchLists(accountLocal())))).catch(()=>{});
     } catch (e) {
       setNotice(errorText(e));
     }
@@ -138,7 +139,7 @@ export function ResearchListLibrary() {
                 if (file.size > 8 * 1024 * 1024)
                   throw Error("清单文件超过 8 MB。");
                 const list = parseResearchList(await file.text());
-                persistResearchList(list, localStorage);
+                persistResearchList(list, accountLocal());
                 refresh();
                 setNotice("已导入「" + list.batch.title + "」。");
               } catch (err) {
@@ -162,7 +163,7 @@ export function ResearchListLibrary() {
               <span>研究时段　{intent?.time || scopeTerms({...list.batch,selection:null,filters:{...list.batch.filters,place:""}}).join(" · ") || "未指定"}</span>
               {product.versions.length>1 && <span>资料版次　{item.version || "待核"}</span>}</div>
             <ResearchNote key={list.id+item.id+researchNote(list,item.id)} value={researchNote(list,item.id)} save={value=>{
-              try{updateResearchNote(list,item.id,value,localStorage);window.dispatchEvent(new Event("oneearth-list-changed"));}
+              try{updateResearchNote(list,item.id,value,accountLocal());window.dispatchEvent(new Event("oneearth-list-changed"));}
               catch(e){setNotice(errorText(e));}
             }}/>
             <div className="research-record-tools"><small>加入于 {new Date(list.createdAt).toLocaleString()}</small>
@@ -172,7 +173,7 @@ export function ResearchListLibrary() {
                   requestAnimationFrame(()=>document.getElementById("message-"+record.messageId)?.scrollIntoView({block:"center"}));
                 }
               }}>回到原回答</button>}
-              {item.url && <a href={item.url} target="_blank" rel="noreferrer">来源入口 ↗</a>}
+              {item.url && canShowSource(item.url) && <a href={item.url} target="_blank" rel="noreferrer">来源入口 ↗</a>}
             </div>
           </section>;
         })}
@@ -202,7 +203,7 @@ export function ResearchListLibrary() {
                     <p>
                       {i.source} · {i.access}
                     </p>
-                    {i.reference && <p>引用原件 · {i.reference.url
+                    {i.reference && <p>引用原件 · {i.reference.url && canShowSource(i.reference.url)
                       ? <a href={i.reference.url} target="_blank" rel="noreferrer">{i.reference.title}</a>
                       : i.reference.title}</p>}
                   </li>
@@ -239,7 +240,7 @@ export function ResearchListLibrary() {
               <button
                 onClick={() => {
                   try {
-                    localStorage.removeItem(listKey(list.id));
+                    accountLocal().removeItem(listKey(list.id));
                     refresh();
                   } catch (e) {
                     patch({ error: errorText(e) });

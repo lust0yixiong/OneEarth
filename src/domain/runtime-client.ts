@@ -1,3 +1,4 @@
+import {historyReply,type HistoryReply} from "./history-reply";
 import {sameOriginRequest} from "./same-origin-request";
 import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
 import {matchesTaskIdentity,readTaskLifecycle,type TaskLifecycle} from "./task-lifecycle-client";
@@ -9,7 +10,9 @@ import {samePublishedRaster} from "./published-raster-observation";
 import {archivedNativeSummaries} from "./native-summary-client";
 import {workspaceObservationTarget} from "./workspace-published-layer";
 import {readChatArchiveAccessKey} from "./session-storage";
-import {workspaceDiscoveryAccessHeader} from "./workspace-discovery";
+import {accountHistoryPath,type AccountHistory,type RunAccess} from "./account-history";
+import {hasAccount,workspaceHeaders} from "./account-runtime";
+import {validWorkspaceDiscoveryKey,workspaceDiscoveryAccessHeader} from "./workspace-discovery";
 import {readWorkspaceResearchState,workspaceIdPattern,workspaceResearchPath,
   type WorkspaceResearchAction,type WorkspaceResearchState} from "./workspace-research-state";
 
@@ -101,12 +104,55 @@ export interface ResearchRecord {
   researchRange?:Extract<import("./question-scope").ScopeItem,{kind:"grid"}>;
 }
 
-export async function loadResearchRecord(id:string,signal?:AbortSignal):Promise<ResearchRecord>{
+export async function completedResearch(signal:AbortSignal):Promise<AccountHistory["records"]>{
+  if(!hasAccount())throw Error("请先登录。");
+  const response=await sameOriginRequest(accountHistoryPath,{cache:"no-store",headers:workspaceHeaders(),signal});
+  const data:AccountHistory=response.ok && await response.json();
+  if(!Array.isArray(data?.records))throw Error("暂时无法查看已完成的研究。");
+  const seen=new Set<string>();
+  return data.records.map(row=>{
+    if(!row || typeof row.runId!=="string" || !researchRecordId.test(row.runId) || seen.has(row.runId) ||
+      !Number.isSafeInteger(row.updated) || row.updated<=0 || !Number.isFinite(new Date(row.updated).getTime()))
+      throw Error("研究列表格式无效。");
+    seen.add(row.runId);
+    return {runId:row.runId,updated:row.updated};
+  }).sort((a,b)=>b.updated-a.updated);
+}
+
+// Only an explicit archive navigation can request a single record reread.
+// Background hydration, tool recovery and other task operations never use this grant.
+export async function loadResearchRecord(id:string,signal?:AbortSignal,source?:"history-link",retain?:(reply:HistoryReply)=>void):Promise<ResearchRecord>{
   if(!researchRecordId.test(id))throw Error("研究记录编号无效。");
-  const accessKey=await readChatArchiveAccessKey(id),timeout=AbortSignal.timeout(10000);
-  const response=await fetch("/api/tasks/"+id+"/record",{cache:"no-store",redirect:"error",
-    ...(accessKey?{headers:{[workspaceDiscoveryAccessHeader]:accessKey}}:{}),
-    signal:signal ? AbortSignal.any([signal,timeout]) : timeout});
+  const historyLink=source==="history-link" && hasAccount();
+  const accessKey=await readChatArchiveAccessKey(id,historyLink),timeout=AbortSignal.timeout(10000);
+  const requestSignal=signal ? AbortSignal.any([signal,timeout]) : timeout;
+  const task="/api/tasks/"+id;
+  const read=(key?:string)=>sameOriginRequest(task+"/record",{cache:"no-store",signal:requestSignal,
+    headers:{...workspaceHeaders(),...(key?{[workspaceDiscoveryAccessHeader]:key}:{})}});
+  let restored:RunAccess|undefined;
+  let response=await read(accessKey);
+  if(historyLink && accessKey===undefined && response.status===404){
+    requestSignal.throwIfAborted();
+    const issued=await sameOriginRequest(task+"/access",{method:"POST",headers:workspaceHeaders(),
+      cache:"no-store",signal:requestSignal});
+    const grant:RunAccess=issued.ok && await issued.json();
+    requestSignal.throwIfAborted();
+    const now=Date.now();
+    if(grant?.runId!==id || !validWorkspaceDiscoveryKey(grant.accessKey) ||
+       !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt<=now || grant.expiresAt>now+15*60_000)
+      throw Error("无法读取此研究记录。");
+    response=await read(grant.accessKey);
+    restored=grant;
+  }
+  const record=await parseResearchRecord(response,id);
+  if(restored && retain && !requestSignal.aborted){
+    const reply=historyReply(record,restored);
+    if(reply)retain(reply);
+  }
+  return record;
+}
+
+export async function parseResearchRecord(response:Response,id:string):Promise<ResearchRecord>{
   if(!response.ok)throw Error("没有找到已完成的研究记录。");
   const record:ResearchRecord=await response.json();
   if(record.id!==id||typeof record.question!=="string"||typeof record.conversationId!=="string"||

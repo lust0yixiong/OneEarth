@@ -9,8 +9,7 @@ import { deepSeekKey } from "./model-service";
 import { mkdirSync } from "node:fs";
 import { accessGuard, ipv4LoopbackOnly, workbenchLan } from "./access";
 import { workbenchStatic } from "./static-assets";
-import {chatHomeSettings} from "./chat-home";
-import {sourcePreview} from "./source-preview";
+import { workspaceFiles } from "./workspace-files";
 import { simulationGrid } from "./simulation-grid";
 import { parseSources } from "./constellations";
 import { spatialProxy } from "./spatial-proxy";
@@ -62,11 +61,11 @@ app.use((_req,res,next)=>{
 app.all(webToolPath, ipv4LoopbackOnly, accessGuard(), runtime.internal);
 app.use("/internal", (_req,res)=>res.status(404).json({error:"未找到对应接口。"}));
 app.use(accessGuard(process.env.ONEEARTH_ALLOWED_HOSTS,lan));
+app.use(runtime.business);
 app.use("/api/simulation-grid", simulationGrid(path.join(dataDir,"grid-data")));
 app.use("/api/orientation",administrativeOrientation(process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(root,".local","admin-boundaries"),
   {baseUrl:process.env.ONEEARTH_ADMIN_BOUNDARIES_URL}));
 const configuredPushSources = Object.keys(parseSources(process.env.ONEEARTH_PUSH_SOURCES)).length;
-app.use(runtime.business);
 const geo = spatialProxy(process.env.ONEEARTH_SPATIAL_URL || "http://127.0.0.1:5276");
 app.use(["/precip-data","/visualizations/haina/1846764","/visualizations/haina/1846639"],geo);
 app.get([hainaPublicLayerRoute,hainaViirsRoute,hainaXuannvCoverageRoute], geo);
@@ -78,8 +77,7 @@ app.get("/api/weather/stations",weatherStations);
 
 app.use(express.json({ limit: "192kb" }));
 mkdirSync(stateDir, {recursive:true});
-app.use("/api/settings/chat-home",chatHomeSettings(path.join(stateDir,"chat-home.json")));
-app.use("/api/source-preview",sourcePreview(path.join(stateDir,"source-preview")));
+app.use(workspaceFiles(stateDir));
 app.get("/api/health", (_req, res) =>
   res.json({
     status: "ok",

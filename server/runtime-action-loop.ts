@@ -1,3 +1,4 @@
+import {describeComposerContext} from "./composer-context";
 import {bindAnswerSelection} from "./runtime-answer-selection";
 import {discoverySourceAuthority} from "./discovery-source-authority";
 import {canPrepareReadinessFromCatalogue,candidatePlanCanAcquire,candidatePlanCatalogueFacts,isReadinessPreparation,permittedCandidatePlanAcquisition,readinessPlanCatalogueFacts,requestsCandidateMaterialPlan,validateCandidatePlanRequest} from "./research-candidate-route";
@@ -778,6 +779,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   // authorized history, allow document reads or authorize a calculation.
   const presentation=body.context.browserTurnFrame?.presentation;
   if(presentation)body.serverExecutorInput.selectedContext.presentation=presentation;
+  const composer=body.context.browserTurnFrame?.composer;
+  if(composer)body.serverExecutorInput.selectedContext.composer=describeComposerContext(composer);
   const rain=body.context.browserTurnFrame?.hourly;
   if(rain){
     if(state.range||body.context.attachedScope?.length||body.context.citation||actionObservation)

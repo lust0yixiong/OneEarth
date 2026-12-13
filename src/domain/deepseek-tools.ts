@@ -1,3 +1,4 @@
+import { accountLocal } from "./account-runtime";
 export interface DeepSeekTools {
   search: boolean;
   fetch: boolean;
@@ -14,7 +15,7 @@ export function validDeepSeekTools(value: unknown): value is DeepSeekTools {
 
 export function readDeepSeekTools(defaults: DeepSeekTools = toolsOff): DeepSeekTools {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+    const saved = JSON.parse(accountLocal().getItem(storageKey) || "null");
     if (validDeepSeekTools(saved)) return saved;
   } catch { /* Older sessions and restricted storage use the defaults. */ }
   return defaults;
@@ -22,7 +23,7 @@ export function readDeepSeekTools(defaults: DeepSeekTools = toolsOff): DeepSeekT
 
 export async function loadDeepSeekTools(signal: AbortSignal): Promise<DeepSeekTools> {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) || "null");
+    const saved = JSON.parse(accountLocal().getItem(storageKey) || "null");
     if (validDeepSeekTools(saved)) return saved;
   } catch { /* Read deployment defaults when browser preferences are unavailable. */ }
   try {
@@ -38,5 +39,5 @@ export async function loadDeepSeekTools(signal: AbortSignal): Promise<DeepSeekTo
 }
 
 export function saveDeepSeekTools(tools: DeepSeekTools) {
-  localStorage.setItem(storageKey, JSON.stringify(tools));
+  accountLocal().setItem(storageKey, JSON.stringify(tools));
 }

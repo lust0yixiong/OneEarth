@@ -1,3 +1,4 @@
+import { accountLocal, hasAccount } from "../domain/account-runtime";
 import {GridResult} from "../shell/GridResult";
 import {FocusView} from "../shell/FocusView";
 import {useSurface} from "../shell/context";
@@ -35,6 +36,7 @@ import {GridHoverOverview} from "./GridHoverOverview";
 import {indexGridAccess} from "../domain/grid-hover-summary";
 import type {GridHover} from "../globe/grid-hover";
 import {productKey,checkedScenes,observationUnit,products,backgroundCoverageProduct,globalProduct} from "../domain/product-distribution";
+import {LayerTime} from "../shell/LayerTimeHost";
 import {GlobeTimeline} from "./GlobeTimeline";
 import {ForestTimeline} from "./ForestTimeline";
 import {observationBatchCamera,observationById,observationStamp} from "../domain/push-observations";
@@ -345,7 +347,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const fieldImage=forest.image ?? c40.image;
   const probe=layer && fieldData.field && (fieldData.field.rain || fieldData.field.data) && s.selection ? sampleField(layer.id,layer.frame,fieldData.field,s.selection.point,s.camera.zoom):null;
   const [basemapId,setBasemapId]=useState<BasemapId|null>(()=>{
-    try{const stored=localStorage.getItem("oneearth.basemap.v1");return BASEMAPS.some(style=>style.id===stored)?stored as BasemapId:null;}catch{return null;}
+    try{const stored=accountLocal().getItem("oneearth.basemap.v1");return BASEMAPS.some(style=>style.id===stored)?stored as BasemapId:null;}catch{return null;}
   });
   const [basemapFrame,setBasemapFrame]=useState<GeoImageFrame|null>(null);
   const [basemapOpen,setBasemapOpen]=useState(false);
@@ -363,7 +365,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     return ()=>window.removeEventListener("resize",onResize);
   },[]);
   useEffect(()=>{
-    try{basemapId?localStorage.setItem("oneearth.basemap.v1",basemapId):localStorage.removeItem("oneearth.basemap.v1");}catch{/* Private mode */}
+    try{basemapId?accountLocal().setItem("oneearth.basemap.v1",basemapId):accountLocal().removeItem("oneearth.basemap.v1");}catch{/* Private mode */}
   },[basemapId]);
   useEffect(()=>{
     if(!basemapId){setBasemapFrame(null);setBasemapError("");setBasemapLoading(false);renderer.current?.render();return;}
@@ -1294,7 +1296,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             {forest.catalogError ? <button onClick={forest.retryCatalog}>日期目录载入失败 · 重试</button>
               : <small role="status">正在加载森林日期目录…</small>}
           </div> :
-          (catalogMode||c) && !s.visualization && !s.dataView && <GlobeTimeline onAskTime={()=>attachScope(...timeScope(s.filters))} key={pushMode?"scene":c?.id||"catalog"} filters={s.filters} years={years} mode={pushMode?"scene":c?"year":"month"} records={axisRecords} onChange={changes=>setFilters(changes)}/>}
+          (catalogMode||c) && !s.visualization && !s.dataView && <LayerTime label={pushMode?"观测场景时间筛选":c?"案例年份筛选":"数据目录月份筛选"}><GlobeTimeline onAskTime={()=>attachScope(...timeScope(s.filters))} key={pushMode?"scene":c?.id||"catalog"} filters={s.filters} years={years} mode={pushMode?"scene":c?"year":"month"} records={axisRecords} onChange={changes=>setFilters(changes)}/></LayerTime>}
         {layer?.id==="rain" && (rain ? <RainfallControls grid={rain} month={layer.frame} playing={animate} chooseYear={chooseRainYear} point={s.selection?.point}
           toggle={()=>setAnimate(!animate)} choose={chooseRainFrame}/> :
           <div className="field-controls">
@@ -1426,9 +1428,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               <option value="">全部来源</option>
               {s.filters.source==="expert" && <option value="expert" hidden>科学家推荐</option>}
               <option value="public">开放触达</option><option value="haina">海纳数据枢纽</option>
-              <option value="constellation" disabled={strictCesiumMode}>
+              {!hasAccount() && <option value="constellation" disabled={strictCesiumMode}>
                 {strictCesiumMode ? "三体星座（当前地图暂不支持）" : "三体星座"}
-              </option><option value="paper">论文研究数据</option>
+              </option>}<option value="paper">论文研究数据</option>
             </select>
           </label> : <button className="distribution-source-picker" onClick={()=>openVisualization("catalog",null)}><Layers size={14}/>返回数据分布</button>}
           {catalogMode && (!cesiumProof || strictCesiumMode) && <DistributionModePicker

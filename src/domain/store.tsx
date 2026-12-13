@@ -1,3 +1,6 @@
+import {validComposerContext,type ComposerContext} from "./composer-context";
+import type {HistoryReply} from "./history-reply";
+import { accountSignal, accountLocal, accountKey, hasAccount } from "./account-runtime";
 import {readCoverageRevision, refreshCoverageClients} from "./coverage-freshness";
 import {versionIndex} from "./conversation-versions";
 import {validResearchSurface,type ResearchSurface} from "./research-surface";
@@ -653,15 +656,15 @@ function archivedChatMessages(saved:ResearchRecord,runTrace?:Message["runTrace"]
   ];
 }
 
-async function loadInitialSession(): Promise<State> {
+async function loadInitialSession(retain:(reply:HistoryReply)=>void): Promise<State> {
   const url = new URL(location.href);
   const layerLink=readWorkspaceLayerLink(url);
   const entry = history.state;
-  const remembered = entry?.oneearthPath === url.pathname + url.search ? entry.oneearthSession : null;
+  const remembered = (entry?.oneearthOwner ?? "") === accountKey("") && entry?.oneearthPath === url.pathname + url.search ? entry.oneearthSession : null;
   let state = initial(remembered || randomId(), url,{},layerLink);
   try {
     let raw: string | null = null;
-    try { raw = localStorage.getItem(storageKey); } catch { /* IndexedDB may still be available. */ }
+    try { raw = accountLocal().getItem(storageKey); } catch { /* IndexedDB may still be available. */ }
     let migrated: State | null = null;
     let firstMigration = false;
     if (raw) {
@@ -673,7 +676,7 @@ async function loadInitialSession(): Promise<State> {
         if (validVisualization(legacy.visualization)) oldUrl.searchParams.set("viz", "gfs-wind");
         migrated = initial(legacySession, oldUrl, legacy);
         firstMigration = await writeSession(legacySession, sessionTitle(migrated), captureWorkspace(migrated), migrated.messages, true);
-        try { localStorage.removeItem(storageKey); } catch { /* Migration is idempotent. */ }
+        try { accountLocal().removeItem(storageKey); } catch { /* Migration is idempotent. */ }
       }
     }
     const matchesLegacy = migrated && (!url.search || (
@@ -709,9 +712,10 @@ async function loadInitialSession(): Promise<State> {
     const needsReceipt=!!cachedResearch?.workspaceEffect && (!cachedReceipt || cachedReceipt.observation?.state==="loading");
     const needsDelivery=!!cachedResearch&&!cachedResearch.answerDelivery&&cachedResearch.text.startsWith("回答整理未能完成。");
     const needsCataloguePresentation=cachedResearch?.candidates?.resultBatch?.kind==="catalogue";
-    if(researchId&&(!cachedResearch||needsArchivedCatalogue||needsArchivedDiscovery||needsReceipt||needsDelivery||needsCataloguePresentation)){
+    const pendingLink=hasAccount() && cachedResearch?.nativeInterrupt?.status==="pending";
+    if(researchId&&(pendingLink||!cachedResearch||needsArchivedCatalogue||needsArchivedDiscovery||needsReceipt||needsDelivery||needsCataloguePresentation)){
       try{
-        const saved=await loadResearchRecord(researchId);
+        const saved=await loadResearchRecord(researchId,undefined,"history-link",retain);
         const reply=saved.result;
         if(reply.paperRecords)registerPapers(reply.paperRecords,false);
         if(reply.hainaRecords?.length&&reply.hainaCatalog)
@@ -729,6 +733,10 @@ async function loadInitialSession(): Promise<State> {
           await writeSession(state.sessionId,saved.question,captureWorkspace(state),state.messages);
         }else if(saved.conversationId===state.sessionId && saved.turnId===cachedResearch.replyTo && saved.id===cachedResearch.id){
           let updated=needsArchivedDiscovery?recoverDiscoveryArchive(cachedResearch,saved,state.sessionId):cachedResearch;
+          if(pendingLink){
+            const claim=readOneEarthAgUiInterruptRecord(saved.interrupt,saved.id);
+            if(claim && claim.status!=="pending")updated={...updated,nativeInterrupt:claim};
+          }
           if(needsDelivery && cachedResearch.text===reply.message){
             const [,message]=archivedChatMessages(saved);
             if(message.answerDelivery)updated={...updated,answerDelivery:message.answerDelivery,
@@ -849,7 +857,7 @@ type MapEffectPage={
 const Context = createContext<ReturnType<typeof useWorkspaceValue> | null>(
   null,
 );
-function useWorkspaceValue(initialState: State) {
+function useWorkspaceValue(initialState: State, linked?:HistoryReply) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const historyIds=useMemo(()=>new Set(state.messages.map(m=>m.id)),[state.sessionId]);
   const latest = useRef(state);
@@ -1052,6 +1060,7 @@ function useWorkspaceValue(initialState: State) {
   },[invalidateMapEffect]);
   const reportGlobeCamera=useCallback((camera:Camera)=>patch({camera},"renderer-camera"),[patch]);
   useEffect(() => {
+    if (hasAccount()) return;
     const dayMs = 24 * 60 * 60 * 1000;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -1276,7 +1285,7 @@ function useWorkspaceValue(initialState: State) {
       void sessionMessages(sessionId).then(messages => dispatch({ type: "messages", sessionId, messages })).catch(() => {});
     };
     if (typeof BroadcastChannel !== "undefined") {
-      channel.current = new BroadcastChannel("oneearth.session-messages.v1");
+      channel.current = new BroadcastChannel(accountKey("oneearth.session-messages.v1"));
       channel.current.onmessage = event => {
         const {sessionId, id, researchRange} = event.data || {};
         if (sessionId !== latest.current.sessionId) return;
@@ -1334,6 +1343,8 @@ function useWorkspaceValue(initialState: State) {
       next.saved = await readFavorites();
       if (!id) await writeSession(next.sessionId, sessionTitle(next), { ...captureWorkspace(next), resultId: null });
       if (switchVersion.current !== switchId || s.sessionId !== latest.current.sessionId) return false;
+      linked?.close();
+      setVerifiedInterrupts(new Set());
       invalidateMapEffect();
       for (const entry of requests.current.values()) entry.controller.abort();
       requests.current.clear();
@@ -1342,7 +1353,7 @@ function useWorkspaceValue(initialState: State) {
       const url = new URL(location.href);
       for (const k of ["result", "research", "case", "topic"]) url.searchParams.delete(k);
       if (url.hash.startsWith("#snapshot=")) url.hash = "";
-      history.replaceState({...history.state,oneearthSession:next.sessionId,oneearthPath:url.pathname+url.search}, "", url);
+      history.replaceState({...history.state,oneearthOwner: accountKey(""), oneearthSession:next.sessionId,oneearthPath:url.pathname+url.search}, "", url);
       try { saveReaderCheckpoint(next.sessionId, next.evidence, next.readerPosition); }
       catch { next.sessionError = sessionFailure; }
       latest.current = next;
@@ -1404,7 +1415,7 @@ function useWorkspaceValue(initialState: State) {
     if(state.globeLayers.length>1 || state.globeLayers.some(item=>!item.visible) || (state.globeLayers.length && !state.globeLayerFocus))
       url.searchParams.set("globeLayers",encodeGlobeLayers(state.globeLayers,state.globeLayerFocus,state.camera));
     else url.searchParams.delete("globeLayers");
-    history.replaceState({ ...history.state, oneearthSession: state.sessionId, oneearthPath: url.pathname + url.search }, "", url);
+    history.replaceState({ ...history.state, oneearthOwner: accountKey(""), oneearthSession: state.sessionId, oneearthPath: url.pathname + url.search }, "", url);
   }, [state.globeLayers,state.globeLayerFocus,state.globeLayers.length>1 ? state.camera : null,state.linkStatus, state.sessionId, state.caseId, state.view, state.search.source,state.search.section,state.search.page,state.search.query,state.search.type,state.search.capability,state.search.savedOnly, state.filters.source, state.mapResult, state.dataView, state.visualization,state.fieldLayer?.id,state.fieldLayer?.year,state.fieldLayer?.frame,state.fieldLayer?.city,state.fieldLayer?.date,state.publicLayer?.id,state.publicLayer?.view,state.publicLayer?.month]);
   useEffect(() => () => {
     for (const entry of requests.current.values()) entry.controller.abort();
@@ -1934,14 +1945,25 @@ function useWorkspaceValue(initialState: State) {
       return next;
     });
   },[]);
+  useEffect(()=>{
+    if(!linked)return;
+    const close=()=>{
+      linked.close();
+      markInterrupt(linked.conversationId,linked.id,false);
+    };
+    const timer=setTimeout(close,Math.max(0,linked.expiresAt-Date.now()));
+    accountSignal.addEventListener("abort",close,{once:true});
+    return ()=>{clearTimeout(timer);accountSignal.removeEventListener("abort",close);linked.close();};
+  },[linked,markInterrupt]);
   const publishInterrupt=useCallback(async (parent:ChatRun,claim:OneEarthAgUiInterruptRecord)=>{
     if(latest.current.sessionId!==parent.threadId)return;
+    if(linked?.id===parent.runId && claim.status!=="pending")linked.close();
     markInterrupt(parent.threadId,parent.runId,claim.status==="pending");
     const message=latest.current.messages.find(m=>m.id===parent.runId && m.replyTo===parent.turnId);
     if(message && (message.nativeInterrupt?.status!==claim.status || message.nativeInterrupt?.resumedBy!==claim.resumedBy))
       await add("assistant",message.text,{...message,nativeInterrupt:claim,
         ...(claim.kind==="question-check" ? {} : {clarificationPrompt:claim.prompt})});
-  },[add,markInterrupt]);
+  },[add,markInterrupt,linked]);
   const [claimedReplyTerminals,setClaimedReplyTerminals]=useState<ReadonlyMap<string,"failed"|"cancelled">>(()=>new Map());
   const recoverClaimed=useCallback(async (parent:ChatRun,claim:OneEarthAgUiInterruptRecord,signal:AbortSignal,
     attempted?:ChatRun,locationId?:string)=>{
@@ -2186,7 +2208,7 @@ function useWorkspaceValue(initialState: State) {
             leaveDetail();
             applied=true;
           }else if(target.kind.startsWith("save-")&&task.operationId){
-            const fact=saveWorkspaceCollectionTarget(task.operationId,target,now,batch,localStorage,submission.collectionCitation??null,labels);
+            const fact=saveWorkspaceCollectionTarget(task.operationId,target,now,batch,accountLocal(),submission.collectionCitation??null,labels);
             saved={listId:fact.listId,count:fact.items.length,itemsRevision:workspaceCollectionRevision(fact.items)};
             window.dispatchEvent(new Event("oneearth-list-changed"));
             applied=true;
@@ -2462,7 +2484,8 @@ function useWorkspaceValue(initialState: State) {
         mapEffectPages.current.set(run.runId,{token:createWorkspacePageToken(),submission:mapEffectSubmission,started:new Set(),
           ...(current.researchRangeActionId!==undefined?{research:{revision:current.researchRangeRevision,actionId:current.researchRangeActionId}}:{})});
       }
-      if(resume&&parentRun){
+      const historyParent=resume && parentRun && linked?.id===parentRun.runId ? linked : undefined;
+      if(resume&&parentRun&&!historyParent){
         const originalPage=mapEffectPages.current.get(parentRun.runId);
         if(originalPage)mapEffectPages.current.set(run.runId,originalPage);
       }
@@ -2715,8 +2738,7 @@ function useWorkspaceValue(initialState: State) {
           else if(materialInput&&"discoveryReference" in materialInput)submission.previousTaskId=undefined;
           // This capability authorizes only the persisted parent card. The
           // child keeps its fresh delivery key and its own source permissions.
-          const parentAccessKey=resume&&parentRun&&(!parentInterrupt?.operation||parentInterrupt.runtimeAction)?await readChatArchiveAccessKey(parentRun.runId):undefined;
-          const clarificationReference=parentAccessKey&&parentRun?{runId:parentRun.runId,accessKey:parentAccessKey}:undefined;
+          const parentAccessKey=!historyParent&&resume&&parentRun&&(!parentInterrupt?.operation||parentInterrupt.runtimeAction)?await readChatArchiveAccessKey(parentRun.runId):undefined;
           // Source keys travel only with this new POST. Keep them out of the
           // persisted attempt and the submission shown in the saved message.
           const answerReferenceSources=resume?[]:await Promise.all([...new Set(
@@ -2730,6 +2752,11 @@ function useWorkspaceValue(initialState: State) {
             throw new ChatResponseError("浏览器无法保存本轮编号。","local_storage_unavailable");
           });
           if(!isCurrent())return;
+          let clarificationReference=parentAccessKey&&parentRun?{runId:parentRun.runId,accessKey:parentAccessKey}:undefined;
+          if(historyParent && parentRun && parentInterrupt){
+            try { clarificationReference=historyParent.reference(parentRun,parentInterrupt); }
+            catch { throw new ChatResponseError("原追问授权已失效，请重新打开历史。","submission_rejected"); }
+          }
           try {
             liveResult=await submitNativeChat(run,q,{...submission,deepseekTools,...materialInput,...(clarificationReference?{clarificationReference}:{}),
               ...(answerReferenceSources.length?{answerReferenceSources}:{})},transport,progress,accessKey,resume,toolMessages,pageToken);
@@ -2744,7 +2771,7 @@ function useWorkspaceValue(initialState: State) {
         const conflict=liveResult && "conflict" in liveResult ? liveResult : undefined;
         if(parentRun && (!liveResult || conflict) && isCurrent() && !entry.progress.cancelling){
           updateProgress({stage:"正在核对原追问的回复"});
-          const claim=await readNativeInterrupt(parentRun,controller.signal,parentInterrupt?.kind).catch(error=>{
+          const claim=await readNativeInterrupt(parentRun,controller.signal,parentInterrupt?.kind,undefined,historyParent).catch(error=>{
             if(conflict)throw error;
             return undefined;
           });
@@ -2752,6 +2779,7 @@ function useWorkspaceValue(initialState: State) {
           if(claim){
             await publishInterrupt(parentRun,claim);
             const claimed=claim.status==="resolved" || (claim.status==="cancelled" && claim.resumedBy);
+            if(historyParent)return;
             if(claimed && (conflict || claim.resumedBy!==run.runId)){
               if(await recoverClaimed(parentRun,claim,controller.signal,run,conflict?.locationId))onResumeAccepted?.();
               return;
@@ -2998,7 +3026,7 @@ function useWorkspaceValue(initialState: State) {
                 applied=true;
                 message="已返回进入前的视图并恢复原筛选。";
               } else if (target.save) {
-                message=saveChatResearchList(delivery.id,target.save,localStorage);
+                message=saveChatResearchList(delivery.id,target.save,accountLocal());
                 applied=true;
                 window.dispatchEvent(new Event("oneearth-list-changed"));
               }
@@ -3497,6 +3525,10 @@ function useWorkspaceValue(initialState: State) {
           id:delivery.id,failed:true,...(mayRetry?{retry:attempt}:{}),replyTo:attempt.userMessageId,
         });
       } finally {
+        if(historyParent){
+          historyParent.close();
+          markInterrupt(session,historyParent.id,false);
+        }
         if (isCurrent()) {
           closeProgress();
           if(!keepDelivery&&!preserveMapPage)mapEffectPages.current.delete(run.runId);
@@ -3508,7 +3540,7 @@ function useWorkspaceValue(initialState: State) {
         }
       }
     },
-    [add, activateAnswer, catalogueObserver, executePageMapEffect, inspectAsset, leaveDetail, patch, publishChatProgress,publishResearchRange,readWorkspaceSurface,uploadReceipt,rememberClarificationDelivery,openFieldLayer,chatRequestSnapshot,persistReceiptUpdate,publishInterrupt,recoverClaimed,markInterrupt,hydrateRunProcess],
+    [linked,add, activateAnswer, catalogueObserver, executePageMapEffect, inspectAsset, leaveDetail, patch, publishChatProgress,publishResearchRange,readWorkspaceSurface,uploadReceipt,rememberClarificationDelivery,openFieldLayer,chatRequestSnapshot,persistReceiptUpdate,publishInterrupt,recoverClaimed,markInterrupt,hydrateRunProcess],
   );
   const attachScope=(...items:ScopeItem[])=>{
     const current=latest.current;
@@ -3595,14 +3627,20 @@ function useWorkspaceValue(initialState: State) {
         if(interrupt.status!=="pending" && !missingReply)continue;
         const parent={threadId,runId:message.id,turnId:message.replyTo};
         refreshing.add(message.id);
+        const history=linked?.id===message.id?linked:undefined;
+        if(history && (!history.matches(interrupt) || interrupt.status!=="pending" || answeringClarifications.current.has(threadId+"/"+message.id)))continue;
+        const version=switchVersion.current;
         void readNativeInterrupt(parent,controller.signal,interrupt.kind,record=>{
           if(needsArchivedRunProcess(message.id,message.runTrace) && message.taskLifecycle?.runtimePhase?.phase==="complete")
             void hydrateRunProcess(parent,message.text,record);
-        }).then(async claim=>{
-          if(controller.signal.aborted || latest.current.sessionId!==threadId)return;
+        },history).then(async claim=>{
+          if(controller.signal.aborted || latest.current.sessionId!==threadId || switchVersion.current!==version)return;
+          if(history && claim.status==="pending")history.check(parent);
           await publishInterrupt(parent,claim);
-          if(claim.status==="resolved")await recoverClaimed(parent,claim,controller.signal);
-        }).catch(()=>{/* The next reconnect can recheck the archived card. */});
+          if(!history && claim.status==="resolved")await recoverClaimed(parent,claim,controller.signal);
+        }).catch(()=>{
+          if(!controller.signal.aborted && switchVersion.current===version)markInterrupt(threadId,message.id,false);
+        });
       }
       return refreshing;
     };
@@ -3617,7 +3655,7 @@ function useWorkspaceValue(initialState: State) {
       window.removeEventListener("online",refreshInterrupts);
       controller.abort();
     };
-  },[state.sessionId,publishInterrupt,recoverClaimed,hydrateRunProcess]);
+  },[state.sessionId,publishInterrupt,recoverClaimed,hydrateRunProcess,linked,markInterrupt]);
   const openPublicLayer = useCallback((id:PublicLayerId) => {
     const current=latest.current;
     const existing=current.globeLayers.find(layer=>layer.kind==="public"&&layer.selection.id===id);
@@ -3678,10 +3716,14 @@ function useWorkspaceValue(initialState: State) {
     const run={threadId:s.sessionId,runId:parent.id,turnId:parent.replyTo};
     const signal=AbortSignal.timeout(15000);
     try{
-      const claim=await readNativeInterrupt(run,signal);
-      if(latest.current.sessionId!==run.threadId || claim.kind==="question-check")return false;
+      const history=linked?.id===parent.id?linked:undefined;
+      const claim=await readNativeInterrupt(run,signal,undefined,undefined,history);
+      if(latest.current.sessionId!==run.threadId || switchVersion.current!==switchId || claim.kind==="question-check")return false;
+      const card=latest.current.messages.find(m=>m.id===parent.id && m.replyTo===run.turnId);
+      if(!card?.nativeInterrupt || card.nativeInterrupt.status!=="pending" ||
+        card.taskLifecycle?.runtimePhase?.phase==="cancelled" || (history && !history.matches(card.nativeInterrupt)))return false;
       await publishInterrupt(run,claim);
-      if(claim.status!=="pending")return await recoverClaimed(run,claim,signal);
+      if(claim.status!=="pending")return history ? false : await recoverClaimed(run,claim,signal);
       const reply={...draft,...(draft.text?{text:draft.text.trim()}:{})};
       const query=abandon?"放弃回答原问题。":clarificationAnswerText(claim.prompt,reply,{allowConfirmationNote:!!claim.runtimeAction});
       if(!query)return false;
@@ -3708,14 +3750,15 @@ function useWorkspaceValue(initialState: State) {
         void executeDiscovery(attempt,false,undefined,false,()=>resolve(true),undefined,claim).then(()=>resolve(false),()=>resolve(false));
       });
     }catch{
+      if(switchVersion.current===switchId)markInterrupt(run.threadId,run.runId,false);
       return false;
     }finally{
       answeringClarifications.current.delete(key);
     }
-  },[chatRequestSnapshot,executeDiscovery,publishInterrupt,publishResearchRange,recoverClaimed,verifiedInterrupts]);
+  },[chatRequestSnapshot,executeDiscovery,publishInterrupt,publishResearchRange,recoverClaimed,verifiedInterrupts,linked,markInterrupt]);
 
   const preparingResearchTurn=useRef(new Set<string>());
-  const send = useCallback(async (query:string,onPrepared?:()=>void,discoveryReference?:WorkspaceDiscoveryReference,discoveryRunReference?:WorkspaceDiscoveryRunReference,answerSelection?:AnswerSelection,hourly?:HourlySelection,revisionOf?:string,replay=false) => {
+  const send = useCallback(async (query:string,onPrepared?:()=>void,discoveryReference?:WorkspaceDiscoveryReference,discoveryRunReference?:WorkspaceDiscoveryRunReference,answerSelection?:AnswerSelection,hourly?:HourlySelection,revisionOf?:string,replay=false,composer?:ComposerContext) => {
     const q=query.trim(), base=latest.current;
     const {index,tip,messages}=branchRef.current;
     const original=revisionOf?index.users.get(revisionOf):undefined;
@@ -3755,6 +3798,13 @@ function useWorkspaceValue(initialState: State) {
     if(answerSelection&&discoveryTurn){patch({error:"发起资料查找前，请移除回答选区。"});return;}
     if(hourly&&(discoveryTurn||s.researchRange||s.draftScope?.length||s.citation)){
       patch({error:"当前还显示逐时降水，请先退出该切片或移除其他范围与引用。"});return;
+    }
+    const chosen=replay ? original?.browserTurnFrame?.composer : composer;
+    if(chosen){
+      if(!validComposerContext(chosen)){
+        patch({error:"时间、位置或引用已不可用，请重新选择。"});return;
+      }
+      frame.composer=structuredClone(chosen);
     }
     const browserTurnFrame=answerSelection?{...frame,answerSelection}:hourly?{...frame,hourly}:frame;
     const visibleCase=workspaceView.surface==="cases" && workspaceView.case &&
@@ -3929,15 +3979,16 @@ function useWorkspaceValue(initialState: State) {
 }
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState<State | null>(null);
+  const linked=useRef<HistoryReply|undefined>(undefined);
   useEffect(() => {
     let active = true;
-    void loadInitialSession().then(state => { if (active) setReady(state); });
+    void loadInitialSession(reply=>{if(active)linked.current=reply;else reply.close();}).then(state => { if (active) setReady(state); });
     return () => { active = false; };
   }, []);
-  return ready ? <ReadyWorkspace initialState={ready}>{children}</ReadyWorkspace> : <div className="loading-surface">正在恢复工作区…</div>;
+  return ready ? <ReadyWorkspace initialState={ready} linked={linked.current}>{children}</ReadyWorkspace> : <div className="loading-surface">正在恢复工作区…</div>;
 }
-function ReadyWorkspace({ children, initialState }: { children: ReactNode; initialState: State }) {
-  const value = useWorkspaceValue(initialState);
+function ReadyWorkspace({ children, initialState, linked }: { children: ReactNode; initialState: State; linked?:HistoryReply }) {
+  const value = useWorkspaceValue(initialState,linked);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export function useWorkspace() {

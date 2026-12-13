@@ -1,3 +1,4 @@
+import { accountLocal } from "./account-runtime";
 import {validModelServiceId, readChatExecutorSelection, type ChatExecutorSelection} from "./chat-executor-selection";
 
 export interface ChatModel {
@@ -36,7 +37,7 @@ export function validChatModel(value: unknown): value is ChatModel {
 }
 const key = "oneearth.chat-model.v1";
 function readStoredChatConfig(): unknown {
-  try { return JSON.parse(localStorage.getItem(key) || "null"); }
+  try { return JSON.parse(accountLocal().getItem(key) || "null"); }
   catch { return null; }
 }
 
@@ -62,19 +63,19 @@ export function chatExecutorSubmission(resume: boolean): {config: ChatModel} | {
 
 export function rememberedModel(executor: ChatModel["executor"]): string {
   try {
-    const stored = localStorage.getItem(key+"."+executor);
+    const stored = accountLocal().getItem(key+"."+executor);
     return resolvedChatModel({executor,model:validChatModel({executor,model:stored}) ? stored! : ""}).model;
   } catch { return resolvedChatModel({executor,model:""}).model; }
 }
 export function saveChatModel(value: ChatModel, models: Record<ChatModel["executor"],string>, selection?: ChatExecutorSelection) {
-  if(!value.provider || value.provider==="native")localStorage.setItem(key+"."+value.executor,models[value.executor]);
-  localStorage.setItem(key+"."+value.executor+"."+(value.provider || "native"),JSON.stringify(value));
-  localStorage.setItem(key, JSON.stringify(selection ? {...value, executorSelection: selection} : value));
+  if(!value.provider || value.provider==="native")accountLocal().setItem(key+"."+value.executor,models[value.executor]);
+  accountLocal().setItem(key+"."+value.executor+"."+(value.provider || "native"),JSON.stringify(value));
+  accountLocal().setItem(key, JSON.stringify(selection ? {...value, executorSelection: selection} : value));
 }
 
 export function rememberedService(executor:ChatModel["executor"],provider:ChatModel["provider"]):ChatModel {
   try {
-    const saved=JSON.parse(localStorage.getItem(key+"."+executor+"."+provider)||"null");
+    const saved=JSON.parse(accountLocal().getItem(key+"."+executor+"."+provider)||"null");
     if(validChatModel(saved))return resolvedChatModel(saved);
   } catch { /* Use defaults for a new configuration. */ }
   return {executor,provider,model:provider==="deepseek"?"deepseek-flash":provider==="native"?rememberedModel(executor):""};

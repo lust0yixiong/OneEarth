@@ -1,0 +1,32 @@
+html[data-account-locked] body { visibility: hidden; }
+.account-entry {
+  display: grid; min-height: 100dvh; place-items: center;
+  background: radial-gradient(ellipse at 50% 0%, #d9eee6, #f5f8f6 65%);
+}
+.account-card {
+  box-sizing: border-box; margin: auto; width: min(390px, 92vw); max-height: 90dvh;
+  overflow: auto; padding: clamp(20px, 5vw, 32px); color: #193b36; background: white;
+  border: 1px solid #dbe6e1; border-radius: 18px; box-shadow: 0 14px 50px #173e3314;
+  text-align: left; overflow-wrap: anywhere;
+}
+.account-card::backdrop { background: #0b251e66; }
+.account-card :is(h1,h2) { margin: 16px 0 8px; font-size: 21px; }
+.account-card p { margin: 8px 0 14px; font-size: 14px; line-height: 1.6; color: #49635f; }
+.account-card p[role=alert] { color: #a4341a; }
+.account-card :is(input,button,code) {
+  display: block; box-sizing: border-box; width: 100%; padding: 12px; margin-top: 10px;
+  border-radius: 9px; background: #f2f7f5; color: inherit; font-size: 16px;
+}
+.account-card input { border: 1px solid #9ab9b0; background: white; }
+.account-card code { white-space: pre-wrap; user-select: all; line-height: 1.6; }
+.account-entry .account-card button, .account-card button:first-of-type { background: #116450; color: white; }
+.account-card button:disabled { opacity: .65; cursor: wait; }
+
+.account-card summary { cursor: pointer; padding: 8px 0; }
+.account-card ul { list-style: none; padding: 0; margin: 0; max-height: 32dvh; overflow: auto; }
+.account-card li a {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 4px; font-size: 14px; color: #116450; border-bottom: 1px solid #dbe6e1;
+}
+.account-card li a:hover { background: #f2f7f5; }
+.account-card li span { color: #49635f; font: 12px monospace; }

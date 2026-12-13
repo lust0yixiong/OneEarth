@@ -1,3 +1,4 @@
+import { accountKey, accountSignal } from "./account-runtime";
 import {observationRestrictedMessage,observationRestrictedQuestion} from "./observation-delivery";
 import {readOneEarthAgUiInterruptRecord} from "./native-ag-ui";
 import {loadResearchRecord,readArchivedChatTrace} from "./runtime-client";
@@ -31,7 +32,7 @@ let connection: Promise<IDBDatabase> | undefined;
 function database() {
   if (!connection) {
     connection = new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(databaseName, 1);
+      const open = indexedDB.open(accountKey(databaseName), 1);
       open.onupgradeneeded = () => {
         const db = open.result;
         db.createObjectStore("sessions", { keyPath: "id" });
@@ -42,6 +43,8 @@ function database() {
       };
       open.onsuccess = () => {
         open.result.onversionchange = () => { open.result.close(); connection = undefined; };
+        if (accountSignal.aborted) { open.result.close(); reject(accountSignal.reason); return; }
+        accountSignal.addEventListener("abort", () => open.result.close(), {once:true});
         resolve(open.result);
       };
       open.onerror = () => reject(open.error);
@@ -425,12 +428,16 @@ export async function savedChatOperationRuns(session:string,knownRuns:string[]=[
   return handles.filter((row):row is ChatOperationRunHandle=>!!row).sort((a,b)=>b.created-a.created);
 }
 
-export async function readChatArchiveAccessKey(runId:string):Promise<string|undefined> {
+export async function readChatArchiveAccessKey(runId:string, requireKnownAbsence=false):Promise<string|undefined> {
   try {
     const db=await database();
     const accessKey=await result(db.transaction("workspaces").objectStore("workspaces").get(operationArchiveKey(runId)));
     if(validWorkspaceDiscoveryKey(accessKey))return accessKey;
-  }catch{/* Public and older records can still be read without a local key. */}
+    if(requireKnownAbsence && accessKey!==undefined)throw Error("原轮凭据格式无效。");
+  }catch{
+    if(requireKnownAbsence)throw Error("无法核对原轮凭据。");
+    // Public and older records can still be read without a local key.
+  }
 }
 
 export async function unfinishedChatDeliveries(session: string): Promise<ChatDelivery[]> {
