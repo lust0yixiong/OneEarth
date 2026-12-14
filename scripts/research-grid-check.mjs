@@ -81,6 +81,10 @@ try {
         } else assert.ok((await info.innerText()).includes("暂无可定位"));
         await shot(n ? "grid-hover" : "grid-zero");
         await page.mouse.click(x, y);
+        const preview = page.locator(".oe-home-grid");
+        await preview.waitFor();
+        assert.equal(await preview.getAttribute("data-grid"), key);
+        await preview.getByRole("button", { name: "在此范围提问" }).click();
         await page.waitForFunction(
           ([key, rev]) => {
             const g = document.querySelector("#grid-data-popover");
@@ -135,12 +139,20 @@ try {
           await page.waitForTimeout(380);
           await shot("grid-inspect");
           await page.locator('[aria-label="关闭数据速览"]').first().click();
+          const assetId = await item.getAttribute("data-asset-id");
+          const title = await item.locator("strong").first().textContent();
+          assert.ok(assetId && title);
           await item.dragTo(input, { timeout: 7000 });
-          await page.waitForFunction(
-            () => document.querySelector("#oe-composer button[aria-label*=移除]") !== null,
-            undefined,
-            { timeout: 5000 },
-          );
+          const references = page.locator('#oe-composer [data-tool="references"]');
+          await references.waitFor({ timeout: 5000 });
+          assert.equal(await references.getAttribute("aria-description"), "1 项");
+          if (await references.getAttribute("aria-expanded") !== "true") await references.click();
+          const chip = page.locator("#oe-composer .composer-references .scope-chip");
+          await chip.waitFor({ timeout: 5000 });
+          assert.equal(await chip.count(), 1);
+          assert.equal(await chip.locator("summary").getAttribute("title"), title);
+          assert.equal((await chip.locator("small").textContent()).split(" · ").at(-1), assetId);
+          assert.ok(await chip.getByRole("button", { name: "移除" + title, exact: true }).isVisible());
           assert.equal(await input.inputValue(), "保留草稿");
           assert.equal(await page.locator(".message.user").count(), 0);
           assert.equal(await page.locator("[data-oe-drop]").count(), 0);

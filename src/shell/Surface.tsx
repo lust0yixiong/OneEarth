@@ -1,6 +1,8 @@
+import {focusedSlot} from "./view-command";
+import {useHourlyTask} from "./useHourlyTask";
 import {emptySlots,placeResult} from "../domain/canvas-slots";
 import { useWorkspaceDrag } from "./drag";
-import { initialSelection, type HourlySelection } from "../domain/hourly-selection";
+import { initialSelection } from "../domain/hourly-selection";
 import type { AnswerSelection } from "../domain/answer-selection";
 import { useLayoutEffect, useEffect, useRef, useState, useReducer } from "react";
 import { useWorkspace } from "../domain/store";
@@ -9,12 +11,13 @@ import { emptyFilters, gridSpec } from "../domain/spatial";
 
 import { useSurface, type SurfaceState, type Layout } from "./context";
 export { Surface, useSurface } from "./context";
-export function useShell() {
+export function useShell(previewOpen=false) {
   const { state: s, patch, switchSession, send } = useWorkspace();
   const { drag, targets } = useWorkspaceDrag(s.sessionId);
   const [atHome, setHome] = useState(
     () => !location.search && !location.hash && !s.messages.length && !s.caseId && !s.selection,
   );
+  const [selectedRevision,setSelectedRevision]=useState<string>();
   const [fromAtlas, setFromAtlas] = useState<{
     selection: typeof s.selection;
     index: AtlasIndex;
@@ -23,23 +26,26 @@ export function useShell() {
   const [started, start] = useState(!atHome);
   const [layout, setLayout] = useState<Layout>(() =>
     !s.messages.length && (s.view==="discover" || s.view==="cases") ? "canvas" : "both");
-  const [hourly, setHourly] = useState<HourlySelection | null>(null);
+  const [slots,place]=useReducer(placeResult,emptySlots);
+  const active=slots.focus;
+  const focus=focusedSlot({layout,active,previewOpen});
+  const {hourly,setHourly,resultControls}=useHourlyTask(focus);
   const [chosen, setChosen] = useState<{ session: string; selection: AnswerSelection } | null>(null);
   const selection = chosen?.session === s.sessionId ? chosen.selection : null;
-  function citeRows(selection: AnswerSelection | null) {
+  useLayoutEffect(()=>{setChosen(old=>old?.session===s.sessionId?old:null);},[s.sessionId]);
+  function citeRows(selection: AnswerSelection | null, focus=true) {
     setChosen(selection ? { session: s.sessionId, selection } : null);
-    if (selection) requestAnimationFrame(() => composer?.querySelector("textarea")?.focus());
+    if (selection && focus) requestAnimationFrame(() => composer?.querySelector("textarea")?.focus());
   }
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const reader=useRef<import("../domain/research-surface").ViewRef|null>(null);
   const materialControls=useRef<SurfaceState["materialControls"]>(new Map());
   const chartControls=useRef<SurfaceState["chartControls"]>(new Map());
+  const [tableFilter,setTableFilter]=useState<SurfaceState["tableFilter"]>(null);
   const [analysisHours,selectHours]=useState<SurfaceState["analysisHours"]>(null);
   useLayoutEffect(()=>{selectHours(null)},[hourly?.cell,s.sessionId]);
   const rowScopes=useRef<SurfaceState["rowScopes"]>(new Map());
   const readings=useRef<SurfaceState["readings"]>(new Map());
-  const [slots,place]=useReducer(placeResult,emptySlots);
-  const active=slots.focus;
   const show=(id:string)=>place({type:"open",id});
   const [single,setSingle]=useState(false);
   useEffect(()=>{
@@ -59,6 +65,7 @@ export function useShell() {
   },[active,slots.items,stage,layout]);
   const [ratio, resize] = useState(42);
   const [layerTimeHost,setLayerTimeHost]=useState<HTMLDivElement|null>(null);
+  const [recordsHost,setRecordsHost]=useState<HTMLDivElement|null>(null);
   const [composer, setComposer] = useState<HTMLDivElement | null>(null);
   const [gridHost, setGridHost] = useState<HTMLDivElement | null>(null);
   const [study, setStudy] = useState<Study | null>(null);
@@ -107,20 +114,25 @@ export function useShell() {
   }, [s.chatOpen, s.linkStatus, patch]);
   useEffect(() => {
     if (!composer) return;
-    const measure = () => {
-      const rect = composer.getBoundingClientRect();
-      if (rect.height)
-        composer.parentElement?.style.setProperty(
-          "--dock",
-          Math.ceil(window.innerHeight - rect.top + 10) + "px",
-        );
+    // Changing the dock resizes the observed stage. Write outside the observer delivery.
+    let frame=0;
+    const measure=()=>{
+      frame=0;
+      const rect=composer.getBoundingClientRect();
+      const host=composer.parentElement;
+      if(!rect.height || !host)return;
+      const bottom=Math.ceil(window.innerHeight-rect.top+10)+"px";
+      if(host.style.getPropertyValue("--dock")!==bottom)host.style.setProperty("--dock",bottom);
     };
-    const observer = new ResizeObserver(measure);
+    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
+    const observer=new ResizeObserver(schedule);
     observer.observe(composer);
-    window.addEventListener("resize", measure);
-    return () => {
+    window.addEventListener("resize",schedule);
+    measure();
+    return ()=>{
       observer.disconnect();
-      window.removeEventListener("resize", measure);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize",schedule);
     };
   }, [composer]);
   useEffect(() => {
@@ -202,18 +214,20 @@ export function useShell() {
   }
   const value: SurfaceState = {
     drag,reader,materialControls:materialControls.current, chartControls:chartControls.current,analysisHours,selectHours,rowScopes:rowScopes.current, readings:readings.current,
+    selectedRevision,setSelectedRevision,
     atlasIndex:
       fromAtlas && fromAtlas.selection === s.selection && fromAtlas.filters === s.filters && !s.mapResult
         ? fromAtlas.index
         : undefined,
-    hourly,
+    tableFilter:tableFilter?.slot===focus?tableFilter:null,setTableFilter,
+    hourly,resultControls,
     setHourly,
     selection,
     citeRows,
-    layout,
+    layout,previewOpen,
     layoutTo,
     paired, pairDataset, pairLayerDetails:requestLayerDetails, unpair:()=>setPartner(null),
-    composer,layerTimeHost,setLayerTimeHost,
+    recordsHost,composer,layerTimeHost,setLayerTimeHost,
     setGridHost,
     gridHost,
     stage,
@@ -232,7 +246,7 @@ export function useShell() {
     value,
     targets,
     setStage,
-    setComposer,
+    setRecordsHost,setComposer,
     setGridHost,
     ratio,
     resize,

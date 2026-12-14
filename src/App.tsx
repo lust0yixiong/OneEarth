@@ -43,7 +43,16 @@ const nav: { id: View; label: string; icon: typeof Globe }[] = [
 ];
 function Workspace() {
   const { state: s, resultLink, patch, openCatalog, openEarth, openMappedCatalog } = useWorkspace();
-  const shell=useShell();
+  const [previewOverride, setPreviewOverride] = useState<{
+    sessionId:typeof s.sessionId; inspector:typeof s.inspector; evidence:typeof s.evidence; visible:boolean;
+  }>();
+  const hasPreviewContent = Boolean(s.inspector || s.evidence);
+  const previewOpen = previewOverride?.sessionId===s.sessionId &&
+    previewOverride.inspector===s.inspector && previewOverride.evidence===s.evidence
+    ? previewOverride.visible : hasPreviewContent;
+  const openSourcePreview=useCallback(()=>setPreviewOverride(undefined),[]);
+  const docked = s.chatOpen && previewOpen;
+  const shell=useShell(docked);
   const legacyHaina=useHainaPublicLayer(s.view==="earth" && !s.linkStatus && !s.globeLayers.length ? s.publicLayer : null);
   const [layerHaina,setLayerHaina]=useState<HainaPublicLayer|null>(null);
   const haina=layerHaina?.catalogue.manifest?.datasetId===s.publicLayer?.id&&layerHaina
@@ -60,9 +69,6 @@ function Workspace() {
     resize.observe(mapToolsHost);
     return () => { resize.disconnect(); app?.style.removeProperty("--map-tools-height"); };
   }, [mapToolsHost]);
-  const [previewOverride, setPreviewOverride] = useState<{
-    sessionId:typeof s.sessionId; inspector:typeof s.inspector; evidence:typeof s.evidence; visible:boolean;
-  }>();
   const [compactNavigation,setCompactNavigation]=useState(false);
   const chatMaximized = shell.value.layout==="chat";
   useEffect(()=>{
@@ -73,12 +79,6 @@ function Workspace() {
     document.addEventListener('pointerdown',dismiss)
     return ()=>document.removeEventListener('pointerdown',dismiss)
   },[compactNavigation])
-  const hasPreviewContent = Boolean(s.inspector || s.evidence);
-  const previewOpen = previewOverride?.sessionId===s.sessionId &&
-    previewOverride.inspector===s.inspector && previewOverride.evidence===s.evidence
-    ? previewOverride.visible : hasPreviewContent;
-  const openSourcePreview=useCallback(()=>setPreviewOverride(undefined),[]);
-  const docked = s.chatOpen && previewOpen;
   // A locate command must reveal GeoView even if the source drawer just
   // returned its inspector to the dock. Preserve the preview for reopening.
   const lastReveal=useRef(s.mapRevealId);
@@ -169,6 +169,7 @@ function Workspace() {
           <OneEarthLogo width="853" height="244" />
         </button>
         <div className="header-actions">
+          <div ref={shell.setRecordsHost} className="session-records-host"/>
           {<button className="workbench-menu-toggle" type="button" aria-label="工作台菜单"
             aria-expanded={compactNavigation} aria-controls="workspace-navigation"
             onKeyDown={event=>{if(event.key==="Escape")setCompactNavigation(false);}}

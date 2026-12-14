@@ -195,7 +195,13 @@ function Reader({ doc: storedDoc,docked,visible }: { doc: EvidenceDocument;docke
           </button> : <button
             ref={previewToggle}
             aria-label={inCanvas || expanded ? "缩回预览" : "放大预览"}
-            onClick={() => { if(inShell){setSummaryOnly(false);shell.layoutTo(inCanvas?"both":"canvas");}else setExpanded(!expanded); }}
+            onClick={event => {
+              if(!inShell){setExpanded(!expanded);return;}
+              // Pointer activation in WebKit can leave focus on the surrounding dialog.
+              event.currentTarget.focus({preventScroll:true});
+              setSummaryOnly(false);
+              shell.layoutTo(inCanvas?"both":"canvas");
+            }}
           >
             {inCanvas || expanded ? <Minimize2 size={16} /> : <Expand size={16} />}
           </button>}

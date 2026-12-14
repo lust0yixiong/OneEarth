@@ -1,5 +1,19 @@
 import type { SurfaceState } from "./context";
 
+type Focus = Pick<SurfaceState,"layout"|"active"|"previewOpen">;
+export function focusedSlot(shell: Focus) {
+  // Empty string permits inline results. A preview suspends all implicit targets.
+  if (shell.previewOpen) return null;
+  return shell.layout === "chat" ? "" : shell.active;
+}
+
+export function currentRowScopes(shell: Focus & Pick<SurfaceState,"rowScopes">) {
+  const id = focusedSlot(shell);
+  if (id === null) return [];
+  const readers = id ? [shell.rowScopes.get(id)] : shell.rowScopes.values();
+  return Array.from(readers, read => read?.()).filter(value => value !== undefined);
+}
+
 // Restrict local commands to reversible changes in a single displayed result.
 // Research requests, explicit scopes, quotes and edits keep the normal runtime path.
 export function viewCommand(shell: SurfaceState, text: string): "pass" | "changed" | "missing" | "ambiguous" {
@@ -14,15 +28,16 @@ export function viewCommand(shell: SurfaceState, text: string): "pass" | "change
     /^(?:请)?(?:打开|查看|看)第([1-9]\d{0,2}|[一二三四五六七八九十])(?:份|项|个)(材料|资料|数据集)?$/.exec(q);
   const back = /^(?:请)?(?:返回|回到)(?:材料|资料|数据集)?列表$/.test(q);
   if (!style && !table && !plot && !material && !back) return "pass";
-  if (document.querySelector(".workbench-preview:not([hidden])")) return "pass";
+  if (shell.previewOpen || document.querySelector(".workbench-preview:not([hidden])")) return "pass";
   const controls = material || back ? shell.materialControls : shell.chartControls;
+  const focused = focusedSlot(shell);
   const targets = [...controls.keys()].filter((id) => {
     const v = shell.readings.get(id)?.();
     if (!v || v.placement === "background") return false;
     if ((material && v.kind !== "ResourceList") || (back && v.kind === "ResourceList")) return false;
     if (!material && !back && v.kind !== (plot ? "DataTable" : "Chart")) return false;
-    if (v.placement === "canvas") return shell.active === id;
-    return !shell.active && shell.layout !== "canvas";
+    if (v.placement === "canvas") return focused === id;
+    return !focused && shell.layout !== "canvas";
   });
   if (!targets.length) return "pass";
   if (targets.length !== 1) return "ambiguous";

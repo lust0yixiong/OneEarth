@@ -3,7 +3,8 @@
 import { atlasPalette as palette, atlasBand, observeAtlasCoverage } from "./atlas-coverage";
 import * as geo from "d3-geo";
 import * as h3 from "h3-js";
-export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
+export function mountAtlas(root, { snapshot, land, stories }, enter, report, inspect) {
+  let selectedGrid = null;
   // Default study links use only the actual footprint of the shipped ERA5 slice.
   // Coverage counts always come from the current spatial service.
   const bundled = !snapshot;
@@ -1997,6 +1998,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
     cx = width * 0.5;
     cy = height * 0.5;
     radius = Math.max(10, Math.min(width * (narrow ? 0.479 : 0.481), height * 0.481));
+    camera();
     clearHover();
     if (auto) auto.labelOffset = null;
     queue();
@@ -2254,6 +2256,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
     pendingPointer = null;
   }
   $("#replay").onclick = () => {
+    closeGrid();
     question.value = "";
     question.style.removeProperty("--lines");
     erase.hidden = true;
@@ -2461,6 +2464,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
       if (!drag) paintPreview();
     }
     placeMatch();
+    if (selectedGrid && visibleDepth(selectedGrid) > 0) drawMarker(selectedGrid);
     if (hovered) drawMarker(hovered);
   }
   function drawMarker(cell) {
@@ -2639,7 +2643,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
     card.setAttribute("aria-hidden", "true");
   }
   function canRotate() {
-    return !onStory && !active && !flight && !paused && !drag && !hoverPoint && !document.hidden;
+    return !selectedGrid && !onStory && !active && !flight && !paused && !drag && !hoverPoint && !document.hidden;
   }
   function clearHover() {
     if (!hoverPoint && !hovered && !highlighted && !inspection) return;
@@ -2930,14 +2934,43 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
   function at(c) {
     return c ? [c.lon, c.lat] : [view.lon, view.lat];
   }
-  function openGrid(cell) {
+  function publishGrid() {
+    if (!selectedGrid) return;
+    const cell = selectedGrid;
     const count = coverage.values.get(cell.id);
-    enter({
-      kind: "grid",
-      center: at(cell),
-      cell: cell.id,
-      index: count !== undefined && coverage.revision ? { revision: coverage.revision, count } : undefined,
+    inspect({
+      entry: {
+        kind: "grid", cell: cell.id, center: at(cell),
+        index: count !== undefined && coverage.revision ? { revision: coverage.revision, count } : undefined,
+      },
+      name: points.get(cell.id) || "所选网格",
+      coordinates: coordinates(cell),
+      notice: coverage.notice,
+      error: coverage.error,
     });
+  }
+  function closeGrid() {
+    if (!selectedGrid) return;
+    selectedGrid = null;
+    inspect(null);
+    queue();
+  }
+  function focusGrid() {
+    if (!selectedGrid) return;
+    clearHover();
+    flight = null;
+    view.lon = selectedGrid.lon;
+    view.lat = selectedGrid.lat;
+    camera();
+    queue();
+  }
+  function openGrid(cell) {
+    clearHover();
+    resetViewLinks();
+    flight = null;
+    selectedGrid = cell;
+    publishGrid();
+    queue();
   }
   function openCatalog(title, description, ids, cell, plan, pair) {
     if (cell) return openGrid(cell);
@@ -2984,6 +3017,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
   const ids = [...byId.values()].sort((a, b) => facing(b.center) - facing(a.center)).map((c) => c.id);
   const index = observeAtlasCoverage(ids, (next) => {
     coverage = next;
+    publishGrid();
     for (const cell of byId.values()) cell.band = atlasBand(next.values.get(cell.id));
     atlas.dataset.coverageReady = String(next.values.size);
     atlas.dataset.coverageRevision = next.revision || "";
@@ -3002,10 +3036,12 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report) {
   const checkIndex = setInterval(() => index.verify(), 90000);
   return {
     verify: index.verify,
+    closeGrid,
+    focusGrid,
     submit: submitPrompt,
     active(show) {
       away = !show;
-      if (away) clearHover();
+      if (away) { clearHover(); closeGrid(); }
       index.setVisible(show && !document.hidden);
       if (show) {
         resize();

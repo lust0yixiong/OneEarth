@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {day,periods,validComposerContext} from "./composer-context";
-import {axisOf,axisHint,clearSubmitted,emptyDraft,grid,inlineText,plainEnter,question,reading,referenceLabel,snapshot,withText,type Draft} from "../components/composer-state";
+import {appliedConditions,removeCondition,changeContext,linkHourly,hourSelection,axisOf,axisHint,clearSubmitted,emptyDraft,grid,inlineText,plainEnter,question,reading,referenceLabel,snapshot,withText,type Draft} from "../components/composer-state";
 
 test("Shanghai 120 Ma stays frozen while Mumbai and 115 Ma become current",()=>{
   const start:Draft={...emptyDraft(),active:true,axis:"geo",geo:{site:"上海",period:"白垩纪",rangeMa:periods.白垩纪}};
@@ -59,4 +59,64 @@ test("time policy and IME, touch and multiline input stay independent",()=>{
     assert.ok(!plainEnter({...enter,...mod},false,false));
   assert.ok(!plainEnter(enter,true,false));
   assert.ok(!plainEnter(enter,false,true));
+});
+
+test("a background result supplies neither implicit study nor cursor, and switching back restores both",()=>{
+  const draft=linkHourly({...emptyDraft(),text:"请概括当前表中各站点的气温差异。"},hourSelection(-1,15,1));
+  const original=snapshot(draft);
+  assert.equal(original?.study?.cell,-1);
+  assert.deepEqual(original?.focus,{hour:15,duration:1});
+  assert.equal(snapshot(draft,true),undefined);
+  const moved=linkHourly(draft,hourSelection(0,16,2));
+  assert.equal(snapshot(moved,true),undefined);
+  assert.deepEqual(snapshot(draft),original);
+});
+
+test("background submission keeps only explicit references when there is no independent context",()=>{
+  const draft=linkHourly(emptyDraft(),hourSelection(-1,15,1));
+  const ref=reading(draft)!;
+  const paleo=reading({...emptyDraft(),axis:"geo",geo:{site:"上海"}})!;
+  paleo.ref.placement="inline";
+  for(const items of [[ref],[paleo,ref]]){
+    const sent=snapshot({...draft,items},true)!;
+    assert.ok(validComposerContext(sent));
+    assert.equal(sent.study,undefined);
+    assert.equal(sent.focus,undefined);
+    assert.deepEqual(sent.references,items.map(i=>i.ref));
+    assert.equal(sent.browse.axis,items[0]===ref?"calendar":"geo");
+  }
+});
+
+test("independent choices survive a linked result and remain distinct from its updates",()=>{
+  const geo=changeContext(emptyDraft(),{axis:"geo",geo:{site:"孟买"},age:115});
+  const calendar=changeContext(emptyDraft(),{hour:8,duration:2,rain:{cell:0,day}});
+  for(const manual of [geo,calendar]){
+    const original=snapshot(manual);
+    assert.deepEqual(snapshot(manual,true),original);
+    const linked=linkHourly(manual,hourSelection(-1,15,1));
+    assert.deepEqual(snapshot(linkHourly(linked,hourSelection(5,17,1)),true),original);
+  }
+  const linked=linkHourly(emptyDraft(),hourSelection(-1,15,1));
+  const changed=changeContext(linked,{policy:"geo",geo:{site:"孟买"},age:115});
+  assert.deepEqual(snapshot(changed,true)?.focus,{ageMa:115});
+  const offDay=changeContext(linked,{date:"2024-10-12"});
+  assert.deepEqual(snapshot(offDay,true),{browse:{axis:"calendar",policy:"auto",window:"2024-10-12",cursor:"2024-10-12"},references:[]});
+});
+
+test("manual conditions clear independently without losing submitted references or leaving a cursor",()=>{
+  const original=changeContext(emptyDraft(),{axis:"geo",geo:{period:"白垩纪",rangeMa:periods.白垩纪,site:"上海"}});
+  const ref=reading(original)!;
+  const d={...original,text:"保留问题",items:[ref]};
+  assert.deepEqual(appliedConditions(d),{time:"白垩纪",space:"今上海"});
+  const placeOnly=removeCondition(d,"time");
+  assert.deepEqual(snapshot(placeOnly)?.study,{site:"上海"});
+  assert.deepEqual(snapshot(removeCondition(d,"space"))?.study,{period:"白垩纪",rangeMa:periods.白垩纪});
+  const cleared=removeCondition(placeOnly,"space");
+  assert.equal(cleared.text,d.text);
+  assert.equal(snapshot(cleared)?.focus,undefined);
+  assert.deepEqual(snapshot(cleared)?.references,[ref.ref]);
+  assert.equal(snapshot({...cleared,items:[]}),undefined);
+  const linked=linkHourly(emptyDraft(),hourSelection(0,15,1));
+  assert.deepEqual(snapshot(removeCondition(linked,"time"))?.study,{cell:0});
+  assert.deepEqual(snapshot(removeCondition(linked,"space"))?.study,{day});
 });

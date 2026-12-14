@@ -2,13 +2,25 @@
 
 [文档导航](../README.md) · [所有发布](https://github.com/lust0yixiong/OneEarth/releases) · [所有标签](https://github.com/lust0yixiong/OneEarth/tags)
 
+## v0.4.1-rc.1 预发布
+
+这是 OneEarth 工作台的预发布版。按版本号排序，`0.4.1-rc.1` 低于已发布的正式版 `0.4.1`。如需试用，请明确选择标签 `v0.4.1-rc.1`。GitHub 的 Latest 仍指向正式版 `v0.4.1`。
+
+- 桌面地图延伸至窗口底部，输入框居中。逐时降水图例显示当前时段，范围操作并入统计。
+- 手机进入工作台时默认收起时间等操作区，待确认问题仍会展开。单栏画布保留一个返回入口，横屏可以查看图表、滚动表格和勾选行。
+- 在页头查看会话资料，在回答下方核对该条回答的来源与依据。打开画布后再返回，可继续查看已选时刻和数据行。
+- 格内资料可按空间关联范围和科学主题筛选。单格关联记录不能证明数据集的完整跨格覆盖。
+- 区分打开画布、返回对话、放大、恢复、固定和定位图标。键盘操作时间轴时，焦点环跟随滑块圆点。
+
+浏览器验证覆盖 Chromium 和 WebKit 的桌面与短屏模拟视口。真机触控及系统辅助功能仍待验证。
+
 ## v0.4.1
 
 [正式发布](https://github.com/lust0yixiong/OneEarth/releases/tag/v0.4.1) · [固定源码](https://github.com/lust0yixiong/OneEarth/tree/v0.4.1) · [发布 PR #32 与验收](https://github.com/lust0yixiong/OneEarth/pull/32) · [该 PR 的 Core CI](https://github.com/lust0yixiong/OneEarth/actions/runs/49108696897) · [相对 v0.4.0 的差异](https://github.com/lust0yixiong/OneEarth/compare/v0.4.0...v0.4.1)
 
 2026-12-13 发布。首页与空白对话共用推荐问题，读取失败可重试。提问时可引用时空范围、停止回答并继续发送。可选的账号功能增加一次性邀请、私有工作区、换设备登录和备用码。
 
-[包版本](../../package.json)和[锁文件](../../package-lock.json)均为 `0.4.1`。以下两行依次是标签对应的提交和源码树。
+正式标签下的[包版本](https://github.com/lust0yixiong/OneEarth/blob/v0.4.1/package.json)和[锁文件](https://github.com/lust0yixiong/OneEarth/blob/v0.4.1/package-lock.json)均为 `0.4.1`。以下两行依次是标签对应的提交和源码树。
 
 ```text
 76efa31286c2a48fae8aa56d3c0cbacc0476ed99

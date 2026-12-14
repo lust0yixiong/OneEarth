@@ -1,3 +1,6 @@
+@import "./map-viewport.css";
+@import "./plot-height.css";
+
 .app.oe-shell {
   --nav-width: 0px !important;
   --header-height: 68px !important;
@@ -824,6 +827,10 @@
   border: 0;
   border-radius: 0;
 }
+.result-frame.in-stage[data-focused=true] > header {
+  box-shadow: inset 0 -2px #087376;
+  background: var(--oe-selected);
+}
 .result-frame.in-stage > header {
   border-bottom: 1px solid var(--oe-rule);
 }
@@ -1635,3 +1642,150 @@
 .oe-shell .cases-view .visual-case:hover {border-color:var(--oe-primary);background:var(--oe-selected)}
 .settings-page > header img { width:134px; height:auto; }
 .settings-page .settings-content section { border-color:var(--oe-rule); border-radius:var(--oe-radius-card); }
+
+/* A vertically stacked map can leave no room for the conversation in landscape. */
+@media (min-width: 540px) and (max-width: 900px) and (max-height: 500px) {
+  .oe-shell[data-layout="both"] > .error-notice {
+    inset: 4px auto auto 50%;
+    max-width: calc(100% - 288px);
+    max-height: calc(var(--header-height) - 8px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding-block: 3px;
+  }
+  .oe-shell[data-layout="both"] > .chat-panel {
+    inset: var(--header-height) auto var(--dock) 0;
+    width: 50%;
+    padding-inline: 8px;
+  }
+  .oe-shell[data-layout="both"] > :is(.main-workspace, .workbench-preview, #oe-stage):not([hidden]) {
+    inset: var(--header-height) 0 max(4px, env(safe-area-inset-bottom)) 50%;
+    width: auto;
+    height: auto;
+    padding-inline: 4px;
+  }
+}
+.result-frame .canvas-status {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font: var(--oe-meta);
+  color: var(--oe-primary);
+  background: var(--oe-selected);
+}
+.result-frame.in-stage > header:focus-visible {
+  outline: 2px solid var(--oe-focus, #087376);
+  outline-offset: -2px;
+}
+
+/* Share the short landscape viewport horizontally with the active result. */
+@media (min-width:540px) and (max-width:900px) and (max-height:500px) {
+  .oe-shell[data-layout="canvas"] > #oe-stage:not([hidden]) {
+    inset:var(--header-height) 0 max(4px, env(safe-area-inset-bottom)) 44%;
+    padding:0 4px;
+  }
+  .oe-shell[data-layout="canvas"] #oe-stage .result-frame > .oe-card-content {
+    padding-block:0;
+  }
+  .oe-shell[data-layout="canvas"] #oe-stage .result-table {
+    max-height:calc(100dvh - var(--header-height) - 104px);
+  }
+  .oe-shell[data-layout="canvas"] #oe-stage .result-table :is(th,td) {
+    white-space:nowrap;
+    padding-block:7px;
+  }
+  .oe-shell[data-layout="canvas"] #oe-stage .result-table tbody th {
+    position:static;
+  }
+  .oe-shell[data-layout="canvas"] #oe-stage .result-chart > div {
+    max-height:3em;
+    overflow:auto;
+    overflow-wrap:anywhere;
+  }
+}
+
+/* The map fills the desktop. Only overlays and the last scroll position
+   reserve the measured input height. Results and readers keep their own bounds. */
+@media (min-width:901px) {
+  .app.oe-shell:is([data-layout="both"],[data-layout="canvas"]) > .main-workspace:not([inert]):has(.map-viewport,.earth-view:not(.wind-mode)) {
+    bottom:0;
+    padding-bottom:0;
+  }
+  .app.oe-shell .earth-view:not(.wind-mode) {--map-footer-offset:var(--dock)}
+  .app.oe-shell[data-layout="both"] > .chat-panel:not(:has(#oe-grid:not(:empty))) {
+    bottom:0;
+    & .chat-scroll {
+      scroll-padding-bottom:var(--dock);
+      padding-bottom:var(--dock);
+      mask-image:linear-gradient(black calc(100% - var(--dock)),transparent calc(100% - var(--dock) + 52px));
+    }
+  }
+  .app.oe-shell .hourly-map {margin-right:0}
+  .app.oe-shell .map-viewport {border-bottom-right-radius:0;border-bottom-left-radius:0}
+}
+@media(max-width:900px) {
+  .oe-shell #oe-stage .oe-focus-view,
+  .oe-shell:has(> #oe-stage:not([hidden])) #oe-composer .oe-return-chat {display:none}
+}
+
+.session-records-host:empty {display:none}
+.oe-shell .session-records {padding:0}
+.oe-shell .session-records-toggle {
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  background:transparent;color:var(--oe-muted);font:var(--oe-meta);
+  border:0;border-radius:10px;min-width:44px;min-height:44px;
+}
+.oe-shell .session-records-toggle:is(:hover,[aria-expanded=true]) {color:var(--oe-primary);background:var(--oe-selected)}
+.oe-shell .session-records-list {
+  position:absolute;right:var(--gutter);top:100%;width:min(420px,100% - 2 * var(--gutter));
+  max-height:calc(100dvh - var(--header-height) - 12px);overflow:auto;overscroll-behavior:contain;
+  color:var(--oe-ink);background:white;font:var(--oe-meta);white-space:normal;
+  padding:14px;border:1px solid var(--oe-rule);border-radius:14px;box-shadow:0 10px 36px #13335420;
+}
+.oe-shell .session-records-list > p {color:var(--oe-muted);margin:6px 0 12px}
+.oe-shell .session-records-list summary {cursor:pointer;overflow-wrap:anywhere;padding:6px 0}
+@media(max-width:600px) {
+  .session-records-toggle span {display:none}
+}
+@media(max-width:900px),(pointer:coarse) {
+  .oe-shell #oe-stage .result-frame.in-stage > header {
+    min-height:48px;padding-block:1px;
+    & button {min-width:44px;min-height:44px;flex-shrink:0;justify-content:center}
+  }
+}
+
+.oe-grid-content .grid-filter-pair {
+  display:grid;grid-template-columns:1.16fr 1fr;gap:6px;flex:none;
+  padding-block:4px;border-top:1px solid var(--oe-rule);
+}
+.oe-grid-content .grid-filter-pair select {
+  width:100%;min-width:0;min-height:36px;padding-inline:6px;
+  background:var(--oe-selected);color:var(--oe-ink);font:var(--oe-meta);
+  border:1px solid var(--oe-rule);border-radius:9px;text-overflow:ellipsis;
+}
+.oe-shell .oe-grid-content .grid-data-scope-summary {
+  display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;padding:3px 0 6px;
+}
+.oe-shell .oe-grid-content .grid-data-scope-summary strong {order:-1}
+@media(max-width:900px) {
+  .oe-shell[data-layout="both"]:has(#oe-grid .grid-filter-pair) {--map-h:clamp(186px,26dvh,290px)}
+  .oe-shell .oe-grid-content .grid-filter-pair select {min-height:44px;font-size:12px;padding-inline:2px}
+}
+.oe-shell :is(.session-records,.oe-grid-content,#oe-stage) :is(button,select,summary):focus-visible,
+.oe-shell .message:focus-visible {outline:2px solid var(--oe-primary);outline-offset:-2px}
+@media(prefers-reduced-motion:reduce) {
+  .app.oe-shell * {scroll-behavior:auto!important}
+}
+
+.oe-shell .oe-grid-content:has(.grid-filter-pair) .map-popover .picked-location {
+  grid-area:1/1;overflow-wrap:anywhere
+}
+.oe-shell .oe-grid-content:has(.grid-filter-pair) .map-popover .fly-to-grid {
+  grid-area:1/2;justify-self:end
+}
+@media(max-width:900px) {
+  .oe-shell .oe-grid-content:has(.grid-filter-pair) .map-popover {padding-bottom:3px;row-gap:0}
+  .oe-shell .oe-grid-content:has(.grid-filter-pair) .map-popover :is(.fly-to-grid,.popover-actions button,.grid-method summary) {
+    min-height:44px;align-content:center
+  }
+}

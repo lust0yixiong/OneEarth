@@ -352,3 +352,53 @@
 #oe-home-questions { max-height:min(32svh,320px);overflow:auto;overscroll-behavior:contain; }
 #oe-home-questions button { display:block; width:100%; padding:10px 4px; text-align:left; line-height:1.6; border-top:1px solid var(--oe-rule); }
 @media(max-width:700px){.oe-more{margin:4px 0 0}}
+
+.oe-home-grid {
+  width: min(100%, 520px);
+  min-width: 0;
+  margin-inline: auto;
+  padding-inline: min(2vw, 24px);
+  overflow-wrap: anywhere;
+  z-index: 2;
+}
+.oe-home-grid :is(.hg-actions, .hg-meta, .hg-facets) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.oe-home-grid .hg-actions { justify-content: space-between; }
+.oe-home-grid button { min-height: 44px; border-radius: 12px; padding: 0 10px; }
+.oe-home-grid button:hover, .oe-home-grid button[aria-expanded=true] { background: var(--oe-selected); }
+.oe-home-grid .hg-ask, .oe-home-grid button[aria-pressed=true] {
+  color: white;
+  background: var(--oe-primary);
+}
+.oe-home-grid svg { width: 17px; height: 17px; flex: none; }
+.oe-home-grid h2 { margin: 18px 0 0; font-size: clamp(23px, 2vw, 34px); }
+.oe-home-grid h2:focus { outline: none; }
+.oe-home-grid small { display: block; font: var(--oe-meta); color: var(--oe-muted); }
+.oe-home-grid .hg-meta { font-variant-numeric: tabular-nums; }
+.oe-home-grid .hg-meta button { width: 44px; justify-content: center; color: var(--oe-primary); }
+.oe-home-grid .hg-facets { margin: 14px 0 6px; font: var(--oe-meta); }
+.oe-home-grid .hg-list {
+  max-height: min(38svh, 390px);
+  overflow: auto;
+  border-top: 1px solid var(--oe-rule);
+}
+.oe-home-grid .hg-list button {
+  width: 100%;
+  padding: 11px 8px;
+  gap: 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--oe-rule);
+}
+.oe-home-grid .hg-list svg { color: var(--oe-primary); }
+@media(max-width:840px){
+  .oe-home-grid { padding: 0; }
+  .oe-home-grid h2 { margin-top: 8px; }
+  .oe-home-grid .hg-facets { gap: 2px; }
+  .oe-home-grid .hg-facets button { padding: 0 6px; }
+  .oe-home-grid .hg-list { max-height: 23svh; }
+  .oe-start main:has(.oe-home-grid) .globe-stage { height: min(85vw, 40svh); }
+}

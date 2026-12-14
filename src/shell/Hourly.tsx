@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import {createPortal} from "react-dom";
-import { Pause, Play, Globe2 } from "lucide-react";
+import { useMemo, useCallback } from "react";
+import { Globe2 } from "lucide-react";
 import { TableResult } from "./Table";
 import { useSurface } from "./context";
+import { MapTools, useMapViewport } from "./MapViewport";
 import { FocusView } from "./FocusView";
 import {
   clock,
@@ -42,17 +42,8 @@ const cities: [string, number, number][] = [
   ["台州", 121.42, 28.66],
 ];
 export function HourlyMap() {
-  const { hourly, setHourly, layerTimeHost } = useSurface();
+  const { hourly, setHourly, resultControls } = useSurface();
   const s = hourly!;
-  const [playing, play] = useState(false);
-  const [pending, setPending] = useState<{ from: HourlySelection; cell: number } | null>(null);
-  const target = pending?.from === s ? pending.cell : null;
-  useEffect(() => {
-    if (!layerTimeHost) { play(false); return; }
-    if (!playing) return;
-    const timer = setTimeout(() => setHourly({ ...s, hour: (s.hour + 1) % 24 }), 1150);
-    return () => clearTimeout(timer);
-  }, [playing, s, layerTimeHost, setHourly]);
   const frame = frames[s.hour];
   const tiles = useMemo(
     () =>
@@ -73,28 +64,19 @@ export function HourlyMap() {
     [frame],
   );
   const [x, y] = pixel(s.cell);
+  const viewport=useMapViewport(588,630,s.cell<0?{x:306,y:259}:{x,y});
   function choose(cell: number) {
-    play(false);
-    if (s.method === "manual" && s.hours.length > 0 && s.cell !== cell) {
-      setPending({ from: s, cell });
-      return;
-    }
-    setPending(null);
-    setHourly({ ...s, cell });
+    resultControls?.chooseLocation(String(cell));
   }
   return (
     <section className="hourly-map" aria-label="长三角降水空间分布">
       <header>
         <b>长三角逐时降水</b>
         <span>ERA5 · 0.25°</span>
-        <FocusView label="地图" />
-        <button aria-label="返回数据地球" title="返回数据地球" onClick={() => setHourly(null)}>
-          <Globe2 />
-        </button>
       </header>
-      <div className="rain-field">
+      <div className="rain-field map-viewport" data-playback-for={resultControls?.id}>
         <svg
-          viewBox="0 0 588 630"
+          {...viewport.image}
           preserveAspectRatio="xMidYMid slice"
           role="application"
           aria-label="点击查看格点，方向键移动，Esc 恢复框选区"
@@ -166,54 +148,21 @@ export function HourlyMap() {
             上海附近
           </button>
         </div>
+        <MapTools controls={viewport.controls} title="图例" legend={
+          <div className="rain-key">
+            <span>小时降水量 · mm<small>09 月 16 日 · 北京时间 {clock(s.hour)}–{clock(s.hour + 1)}</small></span>
+            {bands.map((b,i)=><span key={b} style={{borderTopColor:colors[i]}}>
+              {i===bands.length-1?b+"+":b}
+            </span>)}
+          </div>
+        }>
+          <FocusView label="地图" />
+          <button aria-label="返回数据地球" title="返回数据地球" onClick={() => setHourly(null)}>
+            <Globe2 />
+          </button>
+        </MapTools>
       </div>
-      {target !== null ? (
-        <div className="rain-decision" role="group" aria-label="切换地点后的计算方式">
-          <span aria-live="polite">
-            换到{target === -1 ? "框选区" : target === shanghai ? "上海附近" : coordinates(target)}
-            后，怎么算？
-          </span>
-          <button
-            onClick={() => {
-              setPending(null);
-              setHourly({ ...s, cell: target });
-            }}
-          >
-            沿用这 {s.hours.length} 个时段
-          </button>
-          <button
-            onClick={() => {
-              setPending(null);
-              setHourly({ ...changeMethod(s, "top"), cell: target, count: s.hours.length });
-            }}
-          >
-            重新取前 {s.hours.length}
-          </button>
-          <button onClick={() => setPending(null)}>取消</button>
-        </div>
-      ) : (
-        <div className="rain-key">
-          <span>小时降水量 · mm</span>
-          {bands.map((b, i) => (
-            <span key={b} style={{ borderTopColor: colors[i] }}>
-              {b === 20 ? "20+" : b}
-            </span>
-          ))}
-        </div>
-      )}
-      <footer>
-        <span>
-          09 月 16 日 · 北京时间
-          <b>
-            {clock(s.hour)}–{clock(s.hour + 1)}
-          </b>
-        </span>
-        {layerTimeHost && createPortal(
-          <button type="button" aria-pressed={playing} onClick={()=>play(!playing)}>
-            {playing ? <Pause size={14}/> : <Play size={14}/>}
-            {playing ? "暂停" : "播放"}逐时降水
-          </button>,layerTimeHost)}
-      </footer>
+
     </section>
   );
 }
@@ -221,8 +170,10 @@ export function HourlyMap() {
 export function HourlyChart() {
   const { hourly, setHourly, draft } = useSurface(),
     s = hourly!;
+  const applyRows=useCallback((rows:number[])=>{
+    if(rows.length)setHourly({...changeMethod(s,"manual"),hours:[...rows].sort((a,b)=>a-b)});
+  },[s,setHourly]);
   const r = hourlyResult(s);
-  const useMethod = (method: HourlySelection["method"]) => setHourly(changeMethod(s, method));
   const total = r.values.reduce((a, b) => a + b, 0);
   const rows = [
     ["北京时间", "降水量 (mm)", "全天占比 (%)"],
@@ -243,6 +194,7 @@ export function HourlyChart() {
         hour: s.hour,
         included: r.selected,
         manual: s.method === "manual",
+        applyRows,
         choose: (h) => setHourly({ ...s, hour: h }),
         change: (h, checked) =>
           setHourly({
@@ -260,36 +212,7 @@ export function HourlyChart() {
         ),
         footer: (showTable) => (
           <>
-            <div className="rain-label">
-              <select
-                value={s.method}
-                aria-label="计算方法"
-                onChange={(e) => {
-                  useMethod(e.target.value as HourlySelection["method"]);
-                  if (e.target.value === "manual") showTable();
-                }}
-              >
-                {Object.entries(methods).map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {id === "top" ? "雨量最大" : label}
-                  </option>
-                ))}
-              </select>
-              {s.method === "top" && (
-                <select
-                  aria-label="雨量最大小时数"
-                  value={s.count ?? 3}
-                  onChange={(e) => setHourly({ ...s, count: Number(e.target.value) })}
-                >
-                  {hours.map((h) => (
-                    <option key={h} value={h + 1}>
-                      {h + 1} 小时
-                    </option>
-                  ))}
-                </select>
-              )}
-              <b>{r.sum === null ? "请在表内选择时段" : r.sum + " mm"}</b>
-            </div>
+            <Calculation selection={s} showTable={showTable}/>
             <details>
               <summary>数据和计算方法</summary>
               <p>
@@ -318,4 +241,62 @@ export function HourlyChart() {
       }}
     />
   );
+}
+
+function Calculation({selection:s,showTable}:{selection:HourlySelection;showTable?:()=>void}){
+  const {setHourly}=useSurface();
+  const r=hourlyResult(s);
+  const useMethod=(method:HourlySelection["method"])=>setHourly(changeMethod(s,method));
+  return (
+    <div className="rain-label">
+      <select
+        value={s.method}
+        aria-label={showTable?"计算方法":"统计计算方法"}
+        onChange={(e) => {
+          useMethod(e.target.value as HourlySelection["method"]);
+          if (e.target.value === "manual") showTable?.();
+        }}
+      >
+        {Object.entries(methods).map(([id, label]) => (
+          <option key={id} value={id}>
+            {id === "top" ? "雨量最大" : label}
+          </option>
+        ))}
+      </select>
+      {s.method === "top" && (
+        <select
+          aria-label={showTable?"雨量最大小时数":"统计雨量最大小时数"}
+          value={s.count ?? 3}
+          onChange={(e) => setHourly({ ...s, count: Number(e.target.value) })}
+        >
+          {hours.map((h) => (
+            <option key={h} value={h + 1}>
+              {h + 1} 小时
+            </option>
+          ))}
+        </select>
+      )}
+      <b>{r.sum === null ? "请选择时段" : r.sum + " mm"}</b>
+    </div>
+  );
+}
+
+export function HourlyStats(){
+  const {hourly:s,setHourly}=useSurface();
+  if(!s)return null;
+  const result=hourlyResult(s);
+  return <section className="wb-result-stats" aria-label="逐时降水统计">
+    <Calculation selection={s}/>
+    <small>{coordinates(s.cell)} · {s.cell===-1?"纬度加权区域均值":"单格点"} · 北京时间</small>
+    <div role="group" aria-label="计入统计的起始小时">
+      {hours.map(h=>{
+        const included=result.selected.includes(h);
+        return <button type="button" key={h} aria-pressed={included} aria-label={clock(h)+" 起一小时"}
+          title={result.values[h].toFixed(2)+" mm"}
+          onClick={()=>setHourly({...changeMethod(s,"manual"),hour:h,
+            hours:included?result.selected.filter(i=>i!==h):[...result.selected,h].sort((a,b)=>a-b)})}>
+          {String(h).padStart(2,"0")}</button>;
+      })}
+    </div>
+  </section>;
 }
