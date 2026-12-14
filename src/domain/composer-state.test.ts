@@ -120,3 +120,27 @@ test("manual conditions clear independently without losing submitted references 
   assert.deepEqual(snapshot(removeCondition(linked,"time"))?.study,{cell:0});
   assert.deepEqual(snapshot(removeCondition(linked,"space"))?.study,{day});
 });
+
+test("ordinary calendar and place requests carry no sample identity or implied reading",()=>{
+  const blank={...emptyDraft(),active:true,text:"研究北京夏季气温"};
+  assert.equal(snapshot(blank),undefined);
+  for(const location of ["上海","北京","-3.7,40.4"]){
+    const onlyPlace=changeContext(blank,{calendar:{location}});
+    const sent=snapshot(onlyPlace)!;
+    assert.ok(validComposerContext(sent));
+    assert.deepEqual(sent.study,{location});
+    assert.equal(sent.browse.cursor,"");
+    assert.equal(sent.focus,undefined);
+    for(const date of ["2025-06-20",day]){
+      const generic=changeContext(onlyPlace,{calendar:{location,date}});
+      assert.equal(reading(generic),undefined);
+      assert.equal(snapshot(generic)?.focus,undefined);
+      assert.deepEqual(appliedConditions(generic),{space:location,time:date});
+      assert.deepEqual(snapshot(removeCondition(generic,"space"))?.study,{date});
+      assert.deepEqual(snapshot(removeCondition(generic,"time"))?.study,{location});
+      const linked=linkHourly(generic,hourSelection(0,8,2));
+      assert.deepEqual(snapshot(linked,true),snapshot(generic));
+      assert.deepEqual(snapshot(linked)?.focus,{hour:8,duration:2});
+    }
+  }
+});

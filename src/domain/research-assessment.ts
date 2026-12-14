@@ -441,7 +441,7 @@ function versionFinding(selected: Asset[], taskId: string): AssessmentFinding {
 export function evaluateBatch(batch: CandidateSet): BatchAssessment {
   const raw = [...new Set(batch.ids)].flatMap((id) => assetById.get(id) || []);
   const cases = [...new Set(raw.map((a) => a.caseId))];
-  const caseId = batch.caseId ?? (cases.length === 1 ? cases[0] : null);
+  const caseId = batch.caseId;
   if (raw.length && raw.every(a => observationById(a.id))) {
     return {caseId:null,status:"已接收观测产品",summary:"按采集时刻、观测足迹和产品版次核对适用范围。",
       findings:raw.map(a=>({id:a.id,title:a.title,status:a.status,detail:a.profile!.coverage+"。"+a.profile!.access,evidenceIds:[a.id]})),
@@ -466,7 +466,9 @@ export function evaluateBatch(batch: CandidateSet): BatchAssessment {
   if (!c || !spec) {
     const summary = c
       ? c.gap
-      : "这批资料涉及多个研究问题。需确定共同用途、对象与时段后再判断是否能联合使用。";
+      : cases.length > 1
+        ? "这批资料涉及多个研究问题。需确定共同用途、对象与时段后再判断是否能联合使用。"
+        : "尚未指定研究任务。请结合研究对象、范围和时段核对资料适用性。";
     const evidence = raw.map(sourceEvidence);
     const refs = raw.map((a) => a.id);
     const local = raw.filter((a) =>

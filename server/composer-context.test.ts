@@ -65,3 +65,15 @@ test("only covered source locators travel in references, with bounded study and 
   assert.ok(accepts({...draft,references:[{type:"study",study:{day,cell:100},placement:"inline"}]}));
   assert.ok(validBrowserTurnFrame({version:1}));
 });
+
+test("requested coordinates and dates never assert a covered hourly locator",()=>{
+  const draft:ComposerContext={browse:{axis:"calendar",policy:"auto",cursor:day,window:day},
+    study:{date:day,location:"北京"},references:[]};
+  assert.ok(accepts(draft));
+  assert.deepEqual(describeComposerContext(draft).study,{requestedDate:day,requestedLocation:"北京"});
+  assert.equal(describeComposerContext(draft).focus,null);
+  assert.ok(!accepts({...draft,focus:{hour:0,duration:1}}));
+  for(const study of [{location:"181,31"},{date:"2025-02-29"},{location:"北京",cell:0},{date:day,site:"上海"},{location:" "}]){
+    assert.ok(!accepts({...draft,study}));
+  }
+});

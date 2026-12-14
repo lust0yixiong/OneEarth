@@ -158,7 +158,11 @@ export function findOpticalData(q: string): DiscoveryResponse | undefined {
     window=[Date.UTC(+start[1],+start[2]-1,1),Date.UTC(+end[1],+end[2],1)];
     if(window[1]<=window[0]) return {message:"结束月份早于起始月份。"};
   }
-  const samplePlace = q.includes(sample.label) && !/坐标|coordinates?/i.test(q);
+  // Accept a single affirmative inventory scope only. Any unparsed geographic
+  // qualifier (including a second place or exclusion) needs a fresh lookup.
+  const scope = q.replace(/(?:19|20)\d{2}(?:\s*年)?(?:[- ]?\d{1,2}月)?/g, "")
+    .replace(/(?:请|帮我|查询|查找|查|找|检索|推荐|获取|需要|有没有|有哪些|可用|可查|哪里|的|光学|历史|卫星|影像|图像|数据|Landsat|[\s？?！!。])/gi, "");
+  const samplePlace = scope === sample.label;
   const ids: string[] = [],
     notes: string[] = [],
     rejected: { title: string; url: string }[] = [];

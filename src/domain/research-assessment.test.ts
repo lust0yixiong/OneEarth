@@ -149,3 +149,18 @@ test("published 79 North altimetry epochs do not overlap the archived CTD cruise
    assert.deepEqual(result.evidenceIds,["Q19-4",material]);
  }
 });
+
+test("catalog provenance is not a task binding, including saved assessments", async () => {
+  const {createResearchList}=await import("./research-list");
+  for(const [id,asset] of [["Q02","Q02-1"],["Q10","Q10-3"],["Q08","Q08-0"]]){
+    const explicit=batch(id,[asset]);
+    const free={...explicit,caseId:null,originKind:"catalog" as const};
+    for(const result of [evaluateBatch(free),createResearchList(free).assessment]){
+      assert.equal(result.caseId,null);
+      assert.deepEqual(result.roles,[]);
+      assert.doesNotMatch(result.summary,/多个研究问题/);
+      assert.ok(result.evidence.every(e=>e.id===asset));
+    }
+    assert.ok(evaluateBatch(explicit).roles.length);
+  }
+});

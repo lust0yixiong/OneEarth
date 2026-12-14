@@ -8,13 +8,15 @@ import {
   assessFit,
   asksAboutFit,
   identifyCase,
+  explicitCaseId,
+  withinStudy,
   matchRoles,
   researchAnswer,
 } from "./research-chat";
 export { identifyCase } from "./research-chat";
 import { discoverWind } from "./wind-discovery";
 import { dataCamera, eligibleStations } from "./visualization";
-import { cases, caseById } from "./catalog";
+import { caseById } from "./catalog";
 import {
   fitCamera,
   emptyFilters,
@@ -91,16 +93,14 @@ export function discover(
   const q = query.trim();
   const gap = capabilityGap(q);
   if (gap) return gap;
-  const key = identifyCase(q);
-  if (!key && !context.citation) {
+  const explicitCase = explicitCaseId(q);
+  if (!explicitCase && !context.citation) {
     const optical = findOpticalData(q);
     if (optical) return optical;
   }
+  const key = explicitCase || identifyCase(q);
   const c = caseById(context.caseId);
   const filters = structuredClone(context.filters);
-  const explicitCase =
-    cases.some((item) => item.question === q || item.title === q) ||
-    /(?:^|\b)Q\s*\d{1,2}(?!\d)/i.test(q);
   const activeRoles = c ? matchRoles(c, q) : [];
   const scopedQuestion =
     activeRoles.length > 0 &&
@@ -356,7 +356,11 @@ export function discover(
         "已更新 " + next.glacier + " 的实际前缘显示，日期与球面图层同步。",
     };
   }
+  const unbound = { message: "当前问题尚无匹配的研究任务，请核对研究区域和观测对象。" };
+  const sameStudy = (operation?: RegExp) =>
+    key === c.id || withinStudy(c, operation ? q.replace(operation, "") : q);
   if (asksAboutFit(q) && !/同地|同一处|选级规则/.test(q)) {
+    if (!sameStudy()) return unbound;
     const bound = q.match(demLimitPattern);
     if (c.id === "Q02" && bound) {
       const metres = +bound[1];
@@ -382,13 +386,12 @@ export function discover(
       message:
         "两处实读 DEM 像元均位于对应 RGI 轮廓内。已在球面高亮这两处空间核验结果。气象序列与研究期的配对仍待核查。",
     };
-  if (/缺口|缺项|还缺|还差|够不够|缺少|不足|缺什么|还要补|还需要补/.test(q))
-    return researchAnswer(
-      c,
-      context,
-      "gap",
-      activeRoles.length ? activeRoles : undefined,
-    );
+  const respond = (intent: Parameters<typeof researchAnswer>[2], operation: RegExp) =>
+    sameStudy(operation)
+      ? researchAnswer(c, context, intent, activeRoles.length ? activeRoles : undefined)
+      : unbound;
+  const gapRequest = /缺口|缺项|还缺|还差|够不够|缺少|不足|缺什么|还要补|还需要补/;
+  if (gapRequest.test(q)) return respond("gap", gapRequest);
   if (/清除筛选|全部需求/.test(q))
     return {
       filters: emptyFilters(),
@@ -401,41 +404,12 @@ export function discover(
       clearSelection: true,
       message: "已清除网格选区，保留当前任务和筛选。",
     };
-  if (
-    /覆盖范围|覆盖如何|覆盖哪些|时空覆盖|什么地方|能用在哪|空间范围|时间范围|什么区域|哪些年份|怎么看覆盖|查看覆盖|覆盖情况/.test(
-      q,
-    )
-  ) {
-    return researchAnswer(
-      c,
-      context,
-      "coverage",
-      activeRoles.length ? activeRoles : undefined,
-    );
-  }
-  if (
-    /获取|下载|申请|哪里找|哪里有|怎么拿|从哪|开放吗|访问方式|数据源|什么来源|发布方/.test(
-      q,
-    )
-  ) {
-    return researchAnswer(
-      c,
-      context,
-      "access",
-      activeRoles.length ? activeRoles : undefined,
-    );
-  }
-  if (
-    /按.{0,3}(?:需求|角色)|需要什么数据|需要哪些|有哪些资料|哪些数据|候选资料|列出.*数据|推荐.*资料/.test(
-      q,
-    )
-  )
-    return researchAnswer(
-      c,
-      context,
-      activeRoles.length ? "role" : "overview",
-      activeRoles.length ? activeRoles : undefined,
-    );
+  const coverage = /覆盖范围|覆盖如何|覆盖哪些|时空覆盖|什么地方|能用在哪|空间范围|时间范围|什么区域|哪些年份|怎么看覆盖|查看覆盖|覆盖情况/;
+  if (coverage.test(q)) return respond("coverage", coverage);
+  const access = /获取|下载|申请|哪里找|哪里有|怎么拿|从哪里?|开放吗|访问方式|数据源|什么来源|发布方/;
+  if (access.test(q)) return respond("access", access);
+  const overview = /按.{0,3}(?:需求|角色)|需要什么数据|需要哪些|有哪些资料|哪些数据|候选资料|列出.*数据|推荐.*资料/;
+  if (overview.test(q)) return respond(activeRoles.length ? "role" : "overview", overview);
   if (/PDF|预览|查看材料|查看证据|表格/i.test(q) && !/多少|在哪/.test(q)) {
     const kind = /PDF/i.test(q)
       ? "pdf"
@@ -621,6 +595,7 @@ export function discover(
   }
   const years = queryYears(q);
   if (years) {
+    if (!sameStudy()) return unbound;
     const scope = queryScope(c, q, filters);
     if ("error" in scope && scope.error) return { message: scope.error };
     return {
@@ -671,6 +646,7 @@ export function discover(
     activeRoles.length &&
     /只看|聚焦|查看|找|推荐|能用|有什么|有哪些|呢|资料|数据|方案/.test(q)
   ) {
+    if (!sameStudy()) return unbound;
     const next =
       activeRoles.length === 1
         ? { ...filters, need: activeRoles[0], type: "" }
@@ -713,10 +689,5 @@ export function discover(
       };
     }
   }
-  return {
-    message:
-      "当前任务为“" +
-      c.title +
-      "”。可以继续限定区域、年份、采样深度或数据类型，也可以查看资料，追问“共同使用还缺什么”。这条追问尚无对应的已核材料回答。",
-  };
+  return { message: "当前问题尚无对应的已核材料，请明确研究对象或选择任务。" };
 }

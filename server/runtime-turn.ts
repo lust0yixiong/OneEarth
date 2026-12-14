@@ -948,7 +948,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
     if(retrieved&&readRuns.length)retrieved={...retrieved,searches:[...retrieved.searches,...readRuns]};
     if(retrieved?.papers.length)cachedPapers.remember(retrieved.papers);
     // Auxiliary data framing must not replace the user's operation or scope.
-    const lookupQuery=[decision?.dataQuestion || query,retrieved?.plan.conversationContext].filter(Boolean).join("\n");
+    const lookupQuery=decision?.dataQuestion || query;
     const catalogCall={id:"catalog",kind:"tool" as const,name:"OneEarth 数据目录",input:lookupQuery};
     report({...catalogCall,status:"running"});
     const scopedContext=gridCoverage?{...context}:conversationScope(context,retrieved?.plan);
