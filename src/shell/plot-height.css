@@ -1,0 +1,83 @@
+/* Canvas plot container adaptation for normal and temporal charts inside #oe-stage. */
+.oe-shell .result-frame.in-stage > .oe-card-content:has(.result-chart) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.oe-shell .result-frame.in-stage :is(.oe-series, .oe-hour-chart):has(.result-chart) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.oe-shell .result-frame.in-stage :is(.oe-series, .oe-hour-chart) > :not(.result-chart) {
+  flex: none;
+}
+
+.oe-shell .result-frame.in-stage .result-chart {
+  /* Include the SVG margins and any active reading before placing the footer. */
+  flex: 1 0 auto;
+  min-height: min-content;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0 4px;
+}
+
+.oe-shell .result-frame.in-stage .result-chart > div {
+  flex: none;
+}
+
+.oe-shell .result-frame.in-stage :is(.oe-series, .oe-hour-chart) .result-chart > svg {
+  flex: 1 1 135px;
+  min-height: 135px;
+  height: 0;
+  max-height: none;
+  width: 100%;
+  display: block;
+  margin: 8px 0 0;
+  overflow: visible;
+}
+
+@container (min-width: 850px) {
+  .oe-shell .result-frame.in-stage .result-chart svg text {
+    font-size: 11px;
+  }
+}
+
+@container (max-width: 590px) {
+  .oe-shell .result-frame.in-stage .result-chart svg text {
+    font-size: 15px;
+  }
+}
+
+@container (max-width: 425px) {
+  .oe-shell .result-frame.in-stage .result-chart svg text {
+    font-size: 19px;
+  }
+}
+
+@container (max-width: 350px) {
+  .oe-shell .result-frame.in-stage .result-chart svg text {
+    font-size: 22px;
+  }
+}
+
+/* Leave room for wrapped readings above the focused point in stacked views. */
+@media (max-width: 900px) and (max-height: 700px) {
+  .oe-shell .result-frame.in-stage > .oe-card-content:has(.oe-series .result-chart) {
+    padding-bottom: 0;
+  }
+
+  .oe-shell .result-frame.in-stage .oe-series .result-chart {
+    padding-block: 2px;
+  }
+
+  .oe-shell .result-frame.in-stage .oe-series .result-chart > svg {
+    margin-top: 2px;
+    flex-basis: 100px;
+    min-height: 100px;
+  }
+}

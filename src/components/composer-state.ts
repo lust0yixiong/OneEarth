@@ -14,6 +14,8 @@ export type Item={ref:ComposerReference;label:string;detail:string};
 export type Draft={
   text:string;policy:ComposerContext["browse"]["policy"];axis:Axis;active:boolean;
   age:number;window:string;date:string;hour:number;duration:number;
+  hourlySelection?:HourlySelection;
+  independent?:Omit<ComposerContext,"references">;
   geo:Study;rain:Study;items:Item[];files:{name:string;text:string}[];
 };
 export function emptyDraft():Draft{
@@ -42,6 +44,27 @@ export function hourSelection(cell:number,hour:number,duration:number):HourlySel
 export function studyLabel(s:Study){
   return [s.site&&"今"+s.site,s.period,s.cell!==undefined&&(s.cell===-1?"长三角框选区":coordinates(s.cell)),s.day].filter(Boolean).join(" · ");
 }
+export function appliedConditions(d:Draft){
+  const study=axisOf(d)==="geo"?d.geo:d.rain;
+  return {time:study.period??study.day,space:studyLabel({site:study.site,cell:study.cell})};
+}
+
+export function removeCondition(d:Draft,part:"time"|"space"):Draft{
+  const key=axisOf(d)==="geo"?"geo":"rain";
+  const study={...d[key]};
+  if(part==="time"){
+    delete study.period;
+    delete study.rangeMa;
+    delete study.day;
+  }else{
+    delete study.cell;
+    delete study.site;
+  }
+  const next=changeContext(d,{[key]:study});
+  if(key==="geo" && d.hourlySelection)return next;
+  return {...next,active:Object.keys(study).length>0,hourlySelection:undefined,independent:undefined};
+}
+
 export function reading(d:Draft):Item|undefined{
   if(axisOf(d)==="geo"){
     const {site}=d.geo;
@@ -65,13 +88,53 @@ export function inlineText(item:Item){
 export function withText(d:Draft,text:string):Draft{
   return {...d,text,items:d.items.filter(i=>i.ref.placement==="rack"||text.includes(inlineText(i)))};
 }
-export function snapshot(d:Draft):ComposerContext|undefined{
-  if(!d.active&&!d.items.length)return;
+function currentContext(d:Draft):Omit<ComposerContext,"references">{
   const axis=axisOf(d),geo=axis==="geo";
   const study=geo?d.geo:d.rain;
   const focus=geo?{ageMa:d.age}:d.date===day?{hour:d.hour,duration:d.duration}:undefined;
-  return structuredClone({browse:{axis,policy:d.policy,window:geo?d.window:d.date,cursor:geo?d.age:d.date},
-    ...(Object.keys(study).length?{study}:{}),...(focus?{focus}:{}),references:d.items.map(i=>i.ref)});
+  return {browse:{axis,policy:d.policy,window:geo?d.window:d.date,cursor:geo?d.age:d.date},
+    ...(Object.keys(study).length?{study}:{}),...(focus?{focus}:{})};
+}
+
+// Keep independent choices separate from the cursor that the linked view updates.
+export function linkHourly(d:Draft,hourly:HourlySelection):Draft{
+  const independent=d.hourlySelection?d.independent:d.active?currentContext(d):undefined;
+  return {...d,independent,active:true,hourlySelection:hourly,axis:"calendar",hour:hourly.hour,
+    duration:hourly.method==="manual" && hourly.hours.length && hourly.hours.every((h,i)=>h===hourly.hour+i)
+      ? hourly.hours.length : 1,
+    rain:{cell:hourly.cell,day}};
+}
+
+export function changeContext(d:Draft,delta:Partial<Draft>):Draft{
+  const next={...d,...delta,active:true};
+  if(!d.hourlySelection)return next;
+  if(axisOf(next)==="geo")return {...next,independent:currentContext(next)};
+  if(delta.date!==undefined || delta.policy!==undefined){
+    const {browse}=currentContext(next);
+    return {...next,independent:{browse}};
+  }
+  return next;
+}
+
+// The wire format requires a browse axis even when only explicit references are sent.
+function referenceBrowse(ref:ComposerReference):ComposerContext["browse"]{
+  if(ref.type==="paleo")return {axis:"geo",policy:"auto",window:"地球全史",cursor:ref.age};
+  if(ref.type==="study" && (ref.study.site || ref.study.period)){
+    const window=ref.study.period??"地球全史";
+    return {axis:"geo",policy:"auto",window,cursor:periods[window][1]};
+  }
+  return {axis:"calendar",policy:"auto",window:day,cursor:day};
+}
+
+export function snapshot(d:Draft,background=false):ComposerContext|undefined{
+  if(!d.active&&!d.items.length)return;
+  const references=d.items.map(i=>i.ref);
+  let context=!d.active?undefined:background && d.hourlySelection?d.independent:currentContext(d);
+  if(!context){
+    if(!references.length)return;
+    context={browse:referenceBrowse(references[0])};
+  }
+  return structuredClone({...context,references});
 }
 export function question(d:Draft){
   return [d.text,...d.files.map(f=>"附件《"+f.name+"》\n"+f.text)].join("\n\n");

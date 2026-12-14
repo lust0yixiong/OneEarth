@@ -1,3 +1,4 @@
+import {ActionIcon} from "./ActionIcon";
 import { InlineObject } from "./InlineObject";
 import { FocusView } from "./FocusView";
 import type { ViewRef } from "../domain/research-surface";
@@ -9,10 +10,6 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  Maximize2,
-  Minimize2,
-  Pin,
-  PinOff,
   Columns2,
   ArrowLeftRight,
   MoreHorizontal,
@@ -49,8 +46,10 @@ export function Result({
   preview,
   material,
   configure,
+  bindSlot,
   retain = false,
 }: {
+  bindSlot?: (slot:string)=>void;
   retain?: boolean;
   preview?: { label: string; summary: string; content?: ReactNode; prefix?: string };
   material?: (index: number, datasets: boolean) => boolean;
@@ -74,6 +73,11 @@ export function Result({
 }) {
   const shell = useSurface(),
     id = useId();
+  useLayoutEffect(()=>{
+    if(!bindSlot)return;
+    bindSlot(id);
+    return ()=>bindSlot("");
+  },[bindSlot,id]);
   const [expanded, toggle] = useState(initial);
   const [toolsOpen, setToolsOpen] = useState(false);
 
@@ -145,9 +149,26 @@ export function Result({
       shell.rowScopes.delete(id);
     };
   }, [shell, id, expanded, full, covered, rowScope]);
+  const returnLayout = useRef<"chat" | "both">("both");
+  // Only explicit transfers move focus. A late result must not interrupt typing.
+  function focusCanvas(target: string) {
+    const previous = document.activeElement;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== previous && document.activeElement !== document.body) return;
+      const frame = Array.from(shell.stage?.children ?? []).find(el => el.getAttribute("data-slot") === target);
+      frame?.querySelector<HTMLElement>(":scope > header")?.focus({ preventScroll: true });
+    });
+  }
+  const open = () => {
+    if (blocked) return;
+    returnLayout.current = shell.layout === "chat" ? "chat" : "both";
+    shell.show(id);
+    focusCanvas(id);
+    shell.layoutTo(innerWidth < 901 ? "canvas" : "both");
+  };
   const close = () => {
     shell.place({ type: "close", id });
-    if (shell.layout === "canvas" && !pair) shell.layoutTo("both");
+    if (!pair && shell.layout !== returnLayout.current) shell.layoutTo(returnLayout.current);
     if (pair && shell.layout === "canvas") return;
     const previous = document.activeElement;
     requestAnimationFrame(() => {
@@ -160,20 +181,24 @@ export function Result({
     });
   };
   useEffect(() => {
-    if (!full || shell.layout === "canvas" || shell.active !== id || toolsOpen) return;
+    if (!full || shell.previewOpen || shell.active !== id || toolsOpen) return;
+
     const esc = (e: KeyboardEvent) => {
       if (
         !shell.stage?.hidden &&
+        (shell.layout !== "canvas" || (!pair && innerWidth <= 900)) &&
         e.key === "Escape" &&
         !e.defaultPrevented &&
         !e.isComposing &&
-        !document.querySelector("dialog:modal")
-      )
+        !document.querySelector('dialog[open], [role="dialog"]:not([hidden]), .session-history, .app-nav[data-compact-open="true"]')
+      ) {
+        e.preventDefault();
         close();
+      }
     };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [full, shell?.layout, shell?.active, pair, toolsOpen]);
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [full, shell?.layout, shell?.active, shell?.previewOpen, pair, toolsOpen]);
   useEffect(() => {
     if (body.current) {
       body.current.scrollTop = pos.current[0];
@@ -181,14 +206,7 @@ export function Result({
     }
   }, [full, expanded]);
   function render(stage: boolean) {
-    const move =
-      stage || full
-        ? close
-        : () => {
-            if (blocked) return;
-            shell.show(id);
-            shell.layoutTo(innerWidth < 901 ? "canvas" : "both");
-          };
+    const move = stage || full ? close : open;
     const show = stage || (!full && expanded);
     return (
       <section
@@ -199,16 +217,20 @@ export function Result({
         data-form={stage ? "canvas" : show ? "expanded" : "compact"}
         data-result-origin={origin}
         data-slot={stage ? id : undefined}
+        data-focused={stage && pair && !shell.previewOpen && shell.active === id || undefined}
         data-covered={(stage && covered) || undefined}
         style={stage ? { order: position } : undefined}
+        onFocusCapture={stage && !covered ? () => shell.place({ type: "focus", id }) : undefined}
         onPointerDown={stage && !covered ? () => shell.place({ type: "focus", id }) : undefined}
       >
         <header
+          tabIndex={stage ? -1 : undefined}
+          aria-label={stage ? "画布 · " + title : undefined}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setToolsOpen(false);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && toolsOpen) {
+            if (e.key === "Escape" && !e.nativeEvent.isComposing && toolsOpen) {
               e.preventDefault();
               e.stopPropagation();
               setToolsOpen(false);
@@ -227,7 +249,8 @@ export function Result({
             {title}
           </b>
           {stage && tools}
-          {!stage && <Check aria-label="内容已加载" className="result-ready" />}
+          {!stage && full && <span className="canvas-status">画布中</span>}
+          {!stage && !full && <Check aria-label="内容已加载" className="result-ready" />}
           {stage && (extra || download || summary) && (
             <button
               className="oe-tools-toggle"
@@ -250,7 +273,11 @@ export function Result({
             <button
               title="切换对照结果"
               aria-label="切换对照结果"
-              onClick={() => shell.place({ type: "focus", id: shell.slots.items[1 - position] })}
+              onClick={() => {
+                const next = shell.slots.items[1 - position];
+                shell.place({ type: "focus", id: next });
+                focusCanvas(next);
+              }}
             >
               <ArrowLeftRight />
             </button>
@@ -262,7 +289,7 @@ export function Result({
               aria-pressed={fixed}
               onClick={() => shell.place({ type: "pin", id })}
             >
-              {fixed ? <PinOff /> : <Pin />}
+              <ActionIcon name={fixed ? "unpin-result" : "pin-result"} />
             </button>
           )}
           {!stage && !full && shell?.active && !blocked && !shell.slots.fixed.length && (
@@ -271,6 +298,7 @@ export function Result({
               aria-label="与画布结果对照"
               onClick={() => {
                 shell.place({ type: "pair", id });
+                focusCanvas(id);
                 shell.layoutTo("canvas");
               }}
             >
@@ -290,6 +318,7 @@ export function Result({
           {shell && (
             <button
               ref={stage ? undefined : anchor}
+              aria-controls={stage ? undefined : "oe-stage"}
               disabled={!!blocked}
               title={
                 blocked
@@ -303,7 +332,7 @@ export function Result({
               aria-label={stage ? "返回对话" : full ? "收回画布内容" : "在画布中打开"}
               onClick={move}
             >
-              {stage || full ? <Minimize2 /> : <Maximize2 />}
+              <ActionIcon name={stage || full ? "return-to-chat" : "open-canvas"} />
             </button>
           )}
         </header>
@@ -350,10 +379,7 @@ export function Result({
             label={preview.label}
             summary={preview.summary}
             disabled={blocked}
-            open={() => {
-              shell.show(id);
-              shell.layoutTo(innerWidth < 901 ? "canvas" : "both");
-            }}
+            open={open}
           >
             {preview.content}
           </InlineObject>
@@ -361,7 +387,7 @@ export function Result({
       )}
       {retain &&
         retained.current &&
-        createPortal(children(full, full ? close : () => shell.show(id)), retained.current)}
+        createPortal(children(full, full ? close : open), retained.current)}
       {render(false)}
       {full && createPortal(render(true), shell.stage!)}
     </>

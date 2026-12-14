@@ -6,6 +6,7 @@ import {useChatHome,reloadChatHome} from "../components/use-chat-home";
 import { isImeKey } from "../domain/ime-key";
 import type { Coordinate } from "../domain/types";
 import { AtlasMembers, type HoverGrid } from "./AtlasMembers";
+import { HomeGrid, type GridPreview } from "./HomeGrid";
 import { mountAtlas } from "./atlas.js";
 
 export type EntryMaterial = {
@@ -66,6 +67,7 @@ export function Start({
     box.setSelectionRange(question.length,question.length);
     expand(false);
   }
+  const [grid, inspect] = useState<GridPreview | null>(null);
   const [hover, report] = useState<HoverGrid | null>(null);
   const [failed, fail] = useState(false),
     [attempt, retry] = useState(0);
@@ -91,6 +93,7 @@ export function Start({
           { snapshot, land, stories },
           (e: Entry) => route.current(e),
           report,
+          inspect,
         );
         atlas.current.active(!root.current.hidden);
         ready.current = true;
@@ -129,7 +132,13 @@ export function Start({
         </nav>
       </header>
       <main>
-        <section className="oe-welcome">
+        {visible && grid && atlas.current && <HomeGrid key={grid.entry.cell} preview={grid}
+          atlas={atlas.current} enter={enter} error={error}
+          back={()=>{
+            atlas.current?.closeGrid();
+            root.current?.querySelector<HTMLCanvasElement>("#atlas")?.focus({preventScroll:true});
+          }}/>}
+        <section className="oe-welcome" hidden={!!grid}>
           <h1>
             让地球成为一个整体，<span>可被理解，可被计算。</span>
           </h1>

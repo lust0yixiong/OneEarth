@@ -1,11 +1,14 @@
-import {ComposerControls,ComposerRack,useComposer} from "./Composer";
+import {ActionIcon} from "../shell/ActionIcon";
+import {WorkbenchShelf,manualEntries,filterEntry,useWorkbenchPanel,type Entries} from "./WorkbenchShelf";
+import {ComposerSources,ComposerControls,ComposerRack,HourlySelectionChip,useComposer} from "./Composer";
 import {validComposerContext} from "../domain/composer-context";
 import {plainEnter,referenceLabel,studyLabel,clearSubmitted,question as composerQuestion,snapshot as composerSnapshot,hourSelection} from "./composer-state";
-import {Mic,Square} from "lucide-react";
-import {viewCommand} from "../shell/view-command";
+import {Square} from "lucide-react";
+import {currentRowScopes,viewCommand} from "../shell/view-command";
 import {lazy as defer,Suspense as Pending} from "react";
-import {validHourlySelection,methodLabel,requestedRank,place,coordinates} from "../domain/hourly-selection";
+import {validHourlySelection,methodLabel,requestedRank,place} from "../domain/hourly-selection";
 const EvidenceView=defer(()=>import("../shell/EvidenceView").then(m=>({default:m.EvidenceView})));
+const HourlyStats=defer(()=>import("../shell/Hourly").then(m=>({default:m.HourlyStats})));
 const HourlyChart=defer(()=>import("../shell/Hourly").then(m=>({default:m.HourlyChart})));
 import {StudyCard} from "../shell/StudyCard";
 import {changeMethod} from "../domain/hourly-selection";
@@ -30,7 +33,8 @@ import {GridCoverageRecord} from "./GridCoverageRecord";
 import type {CataloguePresentationState} from "../domain/catalogue-presentation";
 import {isWorkspaceEffect,workspaceObservationLabel} from "../domain/workspace-effect";
 import {scopeDetail,scopeKey,scopeLabel} from "../domain/question-scope";
-import {adoptCurrentSelectionQuestion,canAdoptCurrentSelection,readResearchRangeScope} from "../domain/research-range";
+import {selectionStatus} from "../shell/selection-status";
+import {adoptCurrentSelectionQuestion,readResearchRangeScope} from "../domain/research-range";
 import {useWebPreview} from "./use-web-preview";
 import {CopyButton,RunDetails} from "./RunDetails";
 import {QuestionCheck} from "./QuestionCheck";
@@ -50,11 +54,6 @@ import {
   MapPin,
 
   ChevronDown,
-  ChevronRight,
-  ListChecks,
-  Clock3,
-  Maximize2,
-  Minimize2,
   Files,
   Check,
   ExternalLink,
@@ -308,7 +307,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
   const liveSelection=useRef(shell.selection);
   liveSelection.current=shell.selection;
   const liveHourly=useRef(shell.hourly);
-  liveHourly.current=shell.hourly;
+  liveHourly.current=shell.resultControls?.background?null:shell.hourly;
   const liveSession=useRef(s.sessionId);
   liveSession.current=s.sessionId;
   const composing=useRef(false);
@@ -438,7 +437,8 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
     edit(undefined);
     composing.current=false;
     const last=branch.tip&&branch.index.users.get(branch.tip);
-    if(draft.active){
+    if(draft.active && !shell.hourly){
+      if(draft.hourlySelection){shell.setHourly(draft.hourlySelection);return;}
       if(draft.rain.cell!==undefined&&draft.rain.day)
         shell.setHourly(hourSelection(draft.rain.cell,draft.hour,draft.duration));
       return;
@@ -479,6 +479,113 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
     const preferences=liveProcessOpen.current;
     return ()=>preferences.clear();
   },[s.sessionId]);
+  const entries:Entries={};
+  const status=selectionStatus(s,shell.selectedRevision);
+  const candidate=status==="pending" || status==="unverified";
+  if(clarification && activeClarification)entries.clarify={title:"待确认",
+    summary:({chat:"追问",confirmation:"操作",research:"研究条件"})[activeClarification.prompt.kind],body:(
+    <ClarificationCard
+          key={clarification.sessionId+"/"+clarification.parentTaskId}
+          id={clarificationCardId} sessionId={clarification.sessionId} parentTaskId={clarification.parentTaskId}
+          prompt={activeClarification.prompt} seed={clarification.seed} focusOnOpen={clarification.focusOnOpen}
+          openOrigin={activeClarification.message.replyTo && questions.has(activeClarification.message.id)
+            ? ()=>locateQuestion(activeClarification.message.replyTo!) : undefined}
+          submit={async answer=>{
+            if(!await answerClarification(answer))return false;
+            closeClarification(true);
+            return true;
+          }} abandon={async ()=>{
+            if(!await abandonClarification(clarification.parentTaskId))return false;
+            closeClarification(true);
+            return true;
+          }} close={()=>closeClarification()}/>
+  )};
+  if(candidate || s.researchRange || (s.researchRangeActionId===null && s.legacyResearchRange))
+    entries.range={title:"范围",
+      summary:status==="unverified"?"已选网格，条件待核对":candidate?"已选网格，待采用":s.researchRange?"已应用 · "+scopeLabel(s.researchRange.scope):"旧浏览器范围，待采用",
+      short:status==="unverified"?"待核对":candidate?"待采用":s.researchRange?"已应用":"旧范围",body:(
+      <div className="research-range-row">
+          {candidate && <span>已选网格 · {s.selection?.id}</span>}
+          {status!=="none" && <button type="button" className="activity-link" disabled={s.attachingMapScope}
+            onClick={()=>patch({selection:null})}>取消选格</button>}
+          {s.researchRange && <span data-research-range="" role="status"
+            data-cell-id={s.researchRange.scope.selection.id}
+            data-condition-revision={s.researchRange.scope.conditionRevision}
+            data-coverage-revision={s.researchRange.scope.coverageScope.revision}
+            title={scopeDetail(s.researchRange.scope)}>当前研究范围 · {scopeLabel(s.researchRange.scope)}</span>}
+          {s.researchRange && <button type="button" className="activity-link" disabled={s.attachingMapScope}
+            onClick={()=>void clearResearchRange(s.researchRangeRevision)}>清除当前研究范围</button>}
+          {s.researchRangeActionId===null && s.legacyResearchRange && <>
+            <span title={scopeDetail(s.legacyResearchRange.scope)}>旧浏览器范围 · {scopeLabel(s.legacyResearchRange.scope)}</span>
+            <button type="button" className="activity-link" disabled={s.attachingMapScope}
+              onClick={()=>void adoptLegacyResearchRange()}>采用旧浏览器范围</button>
+          </>}
+          {candidate && <button type="button" className="activity-link"
+            disabled={s.attachingMapScope} onClick={()=>void adoptCurrentResearchRange()}>{adoptCurrentSelectionQuestion}</button>}
+        </div>
+    )};
+  if(shell.tableFilter)entries.filter=filterEntry(shell.tableFilter,()=>panel.select("stats"));
+  if(editing)entries.edit={title:"编辑问题",body:(
+    <div className="oe-selection-ref">编辑问题 · 保留原记录
+          <button type="button" aria-label="退出编辑" onClick={()=>{edit(undefined);input.current?.focus({preventScroll:true});}}><X size={14}/></button></div>
+  )};
+  if(shell.selection)entries.rows={title:"选区",summary:shell.selection.rows.length+" 行",short:String(shell.selection.rows.length),body:(
+    <div className="oe-selection-ref">
+          <button title="定位原回答" onClick={()=>{
+            const id=shell.selection!.taskId;
+            if(shell.layout==="canvas")shell.layoutTo("both");
+            panel.change("close");
+            requestAnimationFrame(()=>locateQuestion(id));
+          }}>
+            <Quote size={13}/>回答中的{shell.selection.column?"图表":"数据表"} · 第 {shell.selection.rows.map(i=>i+1).join("、")} 行
+          </button>
+          <button aria-label="移除回答选区" onClick={()=>shell.citeRows(null)}><X size={14}/></button>
+        </div>
+  )};
+  const referenceCount=(s.draftScope?.length??0)+Number(!!s.citation)+Number(!!runReference)+Number(!!discoveryReference)
+    +draft.items.filter(i=>i.ref.placement==="rack").length;
+  if(referenceCount)entries.references={title:"引用",summary:referenceCount+" 项",short:String(referenceCount),body:<>
+    {(s.citation || !!s.draftScope?.length || discoveryReference || runReference) && <div className="composer-references">
+        {runReference&&<div className="citation-attachment">
+          <Quote size={13} aria-hidden="true"/><span title={runReference.query}>本轮资料 · {runReference.query}</span>
+          <button type="button" aria-label="移除本轮资料引用" onClick={()=>{setSelectedRun(undefined);input.current?.focus({preventScroll:true});}}><X size={13}/></button>
+        </div>}
+        {discoveryReference && <div className="citation-attachment">
+          <Quote size={13} aria-hidden="true"/><span title={discoveryReference.query}>资料查找 · {discoveryReference.query}</span>
+          <button type="button" aria-label="移除资料引用" onClick={()=>{
+            setSelectedDiscovery(undefined);
+            input.current?.focus({preventScroll:true});
+          }}><X size={13}/></button>
+        </div>}
+        <QuestionScope items={s.draftScope || []} remove={key=>patch({draftScope:(s.draftScope || []).filter(i=>scopeKey(i)!==key)})}/>
+        {s.citation && (
+          <div className="citation-attachment" role="group" aria-label="本次提问引用的材料">
+            <Quote size={13} />
+            <span title={s.citation.title}>{s.citation.title}</span>
+            <button
+              aria-label="移除引用"
+              onClick={() => { patch({ citation: null }); input.current?.focus(); }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+        </div>}
+    <ComposerRack control={composer}/>
+  </>};
+  if(draft.files.length)entries.files={title:"附件",summary:draft.files[0].name,short:String(draft.files.length),body:<ComposerRack control={composer} files/>};
+  const controls=shell.resultControls;
+  if(controls){
+    entries.time={title:"时间轴",summary:controls.time+(controls.playing?" 播放中":""),short:controls.time,body:null};
+    entries.space={title:"位置",summary:controls.pending?"待确认地点":controls.location,body:null};
+  }else Object.assign(entries,manualEntries(draft));
+  if(shell.hourly)entries.stats={title:"统计",body:<><HourlySelectionChip control={composer}/><Pending fallback={null}><HourlyStats/></Pending></>};
+  const panel=useWorkbenchPanel({workspaceId:composer.key,sessionId:s.sessionId,
+    objectId:JSON.stringify([s.caseId,controls?.id,shell.selection?.taskId,shell.selection?.table,s.selection?.id])},
+    entries,input,activeClarification?clarification?.parentTaskId:undefined,
+    {active:!!controls,background:controls?.background,pending:controls?.pending,compact:shell.layout!=="both"||!!shell.active});
+  const panelOpen=panel.open;
+  const toggleCard=()=>panel.select("clarify");
   const renderedMessages=useMemo(()=>chatMessages.map((m) => {
     const initiallyOpenProcess=!m.researchProgress && m.runTrace?.providerReasoning?.length ? liveProcessOpen.current.get(m.id) : undefined;
     const parent=m.replyTo && questions.get(m.id);
@@ -502,7 +609,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               data-runtime-phase={m.taskLifecycle?.runtimePhase?.phase}
               data-reply-to={m.replyTo}
               data-interrupt-status={m.nativeInterrupt?.status}
-              tabIndex={m.role==="user"?-1:undefined}
+              tabIndex={-1}
               className={"message " + m.role + (m.failed ? " failed" : "")}
             >
               <small className={m.role==="assistant"?"answer-author":undefined}>
@@ -596,9 +703,9 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
                   </p> : m.nativeInterrupt && !replyTargets.has(m.id) ?
                     <p className="answer-reply-context" role="status">尚未确认此追问可以回复，当前只读。</p>
                   : replyTargets.has(m.id) && <button type="button" className="activity-link"
-                  aria-expanded={activeClarification?.message.id===m.id}
-                  aria-controls={activeClarification?.message.id===m.id ? clarificationCardId : undefined}
-                  onClick={event=>activeClarification?.message.id===m.id ? closeClarification() :
+                  aria-expanded={activeClarification?.message.id===m.id && panelOpen==="clarify"}
+                  aria-controls={activeClarification?.message.id===m.id && panelOpen==="clarify" ? clarificationCardId : undefined}
+                  onClick={event=>activeClarification?.message.id===m.id ? toggleCard() :
                     openClarification(m.id,undefined,event.currentTarget)}>回复此问题</button>}
                 showLiveMembership={!hasCoverageRecord(m,questions.get(m.id))}
                 question={questions.get(m.id)?.text || "OneEarth 研究记录"} onQuote={(reference,number)=>{
@@ -724,7 +831,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
                   onClick={() => void retry(retryAttempt,m.id)}>{clarificationFailure?"重新连接":"重试"}</button>
               ) : <small>{clarificationFailure?"可发送一条新问题继续。":"旧记录没有保存完整请求，可重新提问。"}</small>)}
             </article>
-          );}),[branch,editing,selectVersion,send,chatMessages,s.messages,recoverableClarifications,claimedReplyTerminals,verifiedInterrupts,s.sessionId,s.unansweredQuestionId,s.activeChats,s.camera,s.gridSystem,shell.layout,historyIds,questions,patch,confirmQuestion,attachScope,retry,inspectAsset,answerReady,regionsByQuestion,flyToResearchRegion,locateQuestion,replyTargets,openClarification,activeClarification,closeClarification]);
+          );}),[panelOpen,panel.select,branch,editing,selectVersion,send,chatMessages,s.messages,recoverableClarifications,claimedReplyTerminals,verifiedInterrupts,s.sessionId,s.unansweredQuestionId,s.activeChats,s.camera,s.gridSystem,shell.layout,historyIds,questions,patch,confirmQuestion,attachScope,retry,inspectAsset,answerReady,regionsByQuestion,flyToResearchRegion,locateQuestion,replyTargets,openClarification,activeClarification,closeClarification]);
   if (!s.chatOpen && !shell.composer) return null;
   const running=s.activeChats.filter(chat=>chat.phase==="foreground").at(-1);
   const topLevel:ReactElement[]=[];
@@ -827,7 +934,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           <button type="button" className="chat-maximize-toggle" aria-pressed={maximized}
             aria-label={maximized?"恢复研究视图":"放大对话视图"} title={maximized?"恢复研究视图":"放大对话视图"}
             onClick={onToggleMaximized}>
-            {maximized ? <Minimize2 size={17} aria-hidden="true"/> : <Maximize2 size={17} aria-hidden="true"/>}
+            <ActionIcon name={maximized?"minimize":"maximize"} size={17}/>
           </button>
         </div>
         </div>
@@ -918,116 +1025,44 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
       {!following && <div className="chat-return-latest">
         <button type="button" onClick={returnToLatest}><ArrowDown size={14} aria-hidden="true"/>回到最新位置</button>
       </div>}
-      {shell.composer && intoShell(<div className="chat-compose">
-        {s.sessionError && <p className="session-storage-error" role="alert">{s.sessionError} <button onClick={() => void retrySessionSave()}>重试保存会话</button></p>}
-        {(s.researchRange || (canAdoptCurrentSelection(s) && !shell.gridHost?.childElementCount) || (s.researchRangeActionId===null && s.legacyResearchRange)) &&
-          <div className="research-range-row">
-          {s.researchRange && <span data-research-range="" role="status"
-            data-cell-id={s.researchRange.scope.selection.id}
-            data-condition-revision={s.researchRange.scope.conditionRevision}
-            data-coverage-revision={s.researchRange.scope.coverageScope.revision}
-            title={scopeDetail(s.researchRange.scope)}>当前研究范围 · {scopeLabel(s.researchRange.scope)}</span>}
-          {s.researchRange && <button type="button" className="activity-link" disabled={s.attachingMapScope}
-            onClick={()=>void clearResearchRange(s.researchRangeRevision)}>清除当前研究范围</button>}
-          {s.researchRangeActionId===null && s.legacyResearchRange && <>
-            <span title={scopeDetail(s.legacyResearchRange.scope)}>旧浏览器范围 · {scopeLabel(s.legacyResearchRange.scope)}</span>
-            <button type="button" className="activity-link" disabled={s.attachingMapScope}
-              onClick={()=>void adoptLegacyResearchRange()}>采用旧浏览器范围</button>
-          </>}
-          {(canAdoptCurrentSelection(s) && !shell.gridHost?.childElementCount) && <button type="button" className="activity-link"
-            disabled={s.attachingMapScope} onClick={()=>void adoptCurrentResearchRange()}>{adoptCurrentSelectionQuestion}</button>}
-        </div>}
-        {clarification && activeClarification && <ClarificationCard
-          key={clarification.sessionId+"/"+clarification.parentTaskId}
-          id={clarificationCardId} sessionId={clarification.sessionId} parentTaskId={clarification.parentTaskId}
-          prompt={activeClarification.prompt} seed={clarification.seed} focusOnOpen={clarification.focusOnOpen}
-          openOrigin={activeClarification.message.replyTo && questions.has(activeClarification.message.id)
-            ? ()=>locateQuestion(activeClarification.message.replyTo!) : undefined}
-          submit={async answer=>{
-            if(!await answerClarification(answer))return false;
-            closeClarification(true);
-            return true;
-          }} abandon={async ()=>{
-            if(!await abandonClarification(clarification.parentTaskId))return false;
-            closeClarification(true);
-            return true;
-          }} close={()=>closeClarification()}/>}
-        <div className="workbench-chat-actions">
-        <WorkspaceActionHistoryPanel key={"actions-"+s.sessionId} conversationId={s.sessionId}/>
+      {shell.recordsHost && intoShell(
         <ChatRunOperationsPanel key={"runs-"+s.sessionId} conversationId={s.sessionId}
           runIds={s.messages.filter(message=>message.role==="assistant").map(message=>message.id)}
-          activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}/>
+          activeRunIds={s.activeChats.map(chat=>chat.id)} liveDiscoverySlots={liveDiscoverySlots}/>,shell.recordsHost)}
+      {shell.composer && intoShell(<div className="chat-compose">
+        {s.sessionError && <p className="session-storage-error" role="alert">{s.sessionError} <button onClick={() => void retrySessionSave()}>重试保存会话</button></p>}
+        <div className="workbench-chat-actions">
+        <WorkspaceActionHistoryPanel key={"actions-"+s.sessionId} conversationId={s.sessionId}/>
         <WorkspaceDiscoveryPanel key={s.sessionId} conversationId={s.sessionId} onReference={(reference,query)=>{
             setSelectedRun(undefined);setSelectedDiscovery({sessionId:s.sessionId,reference,query});
             input.current?.focus({preventScroll:true});
           }}/>
         </div>
         <div className="chat-composer-frame">
-        {editing&&<div className="oe-selection-ref">编辑问题 · 保留原记录
-          <button aria-label="退出编辑" onClick={()=>edit(undefined)}><X size={14}/></button></div>}
-        {shell.hourly&&!shell.selection&&<div className="oe-selection-ref">
-          <button title={coordinates(shell.hourly.cell)} onClick={()=>{shell.show("");shell.layoutTo("both");document.querySelector('.oe-hour-chart')?.scrollIntoView({block:'center'})}}>
-            <MapPin size={14}/>{place(shell.hourly.cell)} · {methodLabel(shell.hourly)}
-          </button>
-          <button aria-label="退出逐时降水研究" onClick={()=>{shell.show("");shell.setHourly(null);composer.update(v=>({...v,rain:{}}));}}><X size={14}/></button>
-        </div>}
-        {shell.selection&&<div className="oe-selection-ref">
-          <button title="定位原回答" onClick={()=>document.getElementById("message-"+shell.selection!.taskId)?.scrollIntoView({block:"center"})}>
-            <Quote size={13}/>回答中的{shell.selection.column?"图表":"数据表"} · 第 {shell.selection.rows.map(i=>i+1).join("、")} 行
-          </button>
-          <button aria-label="移除回答选区" onClick={()=>shell.citeRows(null)}><X size={14}/></button>
-        </div>}
-        {(conversationRegion || conversationPeriod || hasComposerSources) && <div className="composer-context-bar">
-          {(conversationRegion || conversationPeriod) && <div className="workbench-composer-scope" role="group" aria-label="对话研究条件">
+        {(conversationRegion || conversationPeriod) && <div className="composer-context-bar">
+          <div className="workbench-composer-scope" role="group" aria-label="对话研究条件">
             {conversationRegion ? <MapPin size={14} aria-hidden="true"/> : <CalendarDays size={14} aria-hidden="true"/>}
             {conversationRegion&&<strong title={conversationRegion}>{conversationRegion}</strong>}
             {conversationRegion&&conversationPeriod&&<span aria-hidden="true">·</span>}
             {conversationPeriod&&<span title={conversationPeriod}>{conversationPeriod}</span>}
-          </div>}
-          {hasComposerSources && <button type="button" className="composer-sources" title={questions.get(latest.id)?.text}
-            aria-haspopup="dialog" onClick={event=>{
-              event.currentTarget.focus({preventScroll:true});
-              setComposerSources(latest);
-              setSourcesOpenKey(key=>key+1);
-            }}>
-            <span className="composer-sources-icon" aria-hidden="true"><ListChecks size={14}/><Clock3 className="composer-sources-recent" size={8}/></span>本轮来源与依据 · <span>{latestSources.length}</span><ChevronRight size={13} aria-hidden="true"/>
-          </button>}
-        </div>}
-        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
-        {(s.citation || !!s.draftScope?.length || discoveryReference || runReference) && <div className="composer-references">
-        {runReference&&<div className="citation-attachment">
-          <Quote size={13} aria-hidden="true"/><span title={runReference.query}>本轮资料 · {runReference.query}</span>
-          <button type="button" aria-label="移除本轮资料引用" onClick={()=>{setSelectedRun(undefined);input.current?.focus({preventScroll:true});}}><X size={13}/></button>
-        </div>}
-        {discoveryReference && <div className="citation-attachment">
-          <Quote size={13} aria-hidden="true"/><span title={discoveryReference.query}>资料查找 · {discoveryReference.query}</span>
-          <button type="button" aria-label="移除资料引用" onClick={()=>{
-            setSelectedDiscovery(undefined);
-            input.current?.focus({preventScroll:true});
-          }}><X size={13}/></button>
-        </div>}
-        <QuestionScope items={s.draftScope || []} remove={key=>patch({draftScope:(s.draftScope || []).filter(i=>scopeKey(i)!==key)})}/>
-        {s.citation && (
-          <div className="citation-attachment" role="group" aria-label="本次提问引用的材料">
-            <Quote size={13} />
-            <span title={s.citation.title}>{s.citation.title}</span>
-            <button
-              aria-label="移除引用"
-              onClick={() => { patch({ citation: null }); input.current?.focus(); }}
-            >
-              <X size={13} />
-            </button>
           </div>
-        )}
         </div>}
-        <ComposerRack key={composer.key} control={composer}/>
+        <WorkbenchShelf panel={panel}>
+          <ComposerControls key={composer.key} control={composer} panel={panel} input={input} host={shell.composer}
+          hourly={shell.hourly} setHourly={shell.setHourly}/>
+        </WorkbenchShelf>
+        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (composing.current || running || !text.trim() || s.attachingMapScope || (editing && s.activeChats.length)) return;
+            if(controls?.pending){
+              if(panel.open!=="space")panel.select("space");
+              return;
+            }
             const submitted=composerQuestion(draft);
             if(submitted.length>4000){patch({error:"问题与附件合计不能超过 4000 字符。"});return;}
-            const context=composerSnapshot(draft);
+            const context=composerSnapshot(draft,controls?.background);
             if(!editing&&!context?.references.length&&!draft.files.length&&!s.draftScope?.length&&!shell.selection&&!s.citation){
               const action=viewCommand(shell,submitted);
               if(action==="changed"){setText("");patch({error:undefined});return}
@@ -1039,8 +1074,8 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
             let hours: number[]|undefined;
             let rows=shell.selection;
             if(!rows && !draft.files.length && !s.citation && !s.draftScope?.length && /(?:选中|勾选)(?:的|了)?(?:这)?[一二两三四五六七八九十几0-9]*行|这[一二两三四五六七八九十几0-9]+行|筛选后(?:的)?(?:结果|数据|记录)/.test(submitted)) {
-              const candidates=Array.from(shell.rowScopes.values(),read=>read()).filter(v=>v!==undefined);
-              const temporal=shell.analysisHours;
+              const candidates=currentRowScopes(shell);
+              const temporal=controls?.background?null:shell.analysisHours;
               const hourlyView=document.querySelector(".result-frame .oe-hour-chart");
               if(temporal && temporal.cell===shell.hourly?.cell && hourlyView && !hourlyView.closest("[hidden],[inert]")){
                 const box=hourlyView.getBoundingClientRect();
@@ -1057,10 +1092,11 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               }
               rows=candidates[0]??null;
             }
-            const requested=!rows && shell.hourly && (!context || context.browse.axis==="calendar" && context.focus) ? hours?
+            const requested=!controls?.background && !rows && shell.hourly && (!context || context.browse.axis==="calendar" && context.focus) ? hours?
               {...changeMethod(shell.hourly,"manual"),hours}:requestedRank(shell.hourly,submitted) : undefined;
             void send(submitted,()=>{
               composer.update(current=>clearSubmitted(current,draft));
+              panel.change("close");
               if(liveSession.current!==s.sessionId)return;
               if(!hours && requested && requested!==shell.hourly && liveHourly.current===shell.hourly)shell.setHourly(requested);
               edit(undefined);if(shell.selection && liveSelection.current===shell.selection)shell.citeRows(null);
@@ -1074,9 +1110,10 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               shell.layoutTo("both");
               requestAnimationFrame(()=>{returnToLatest();input.current?.focus({preventScroll:true})});
             }}><MessageSquare size={17}/><span aria-live="polite">{s.activeChats.length?"回答中":latest?.role==="assistant"?"查看回答":"对话"}</span></button>}
-          <button className="cp-icon cp-plus" type="button" aria-label="添加引用或附件" aria-expanded={composer.menu} onClick={composer.toggle}><Plus size={20}/></button>
+          <button className="cp-icon cp-plus" type="button" aria-label="添加引用或附件" aria-expanded={panel.open==="add"} onClick={()=>panel.select("add")}><Plus size={20}/></button>
           <textarea
             id="chat-question-input"
+            onFocus={panel.focusInput} onPointerDown={panel.focusInput}
             onCompositionStart={()=>{composing.current=true;}}
             onCompositionEnd={()=>{composing.current=false;}}
             ref={input}
@@ -1092,7 +1129,6 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               }
             }}
           />
-          <button type="button" disabled className="cp-icon cp-mic" aria-label="语音输入尚未接入" title="语音输入尚未接入"><Mic size={18}/></button>
           <div className="compose-bottom">
             {running?<button type="button" key="stop" aria-label="停止回答"
               disabled={!running.accepted || running.cancelling || running.taskLifecycle?.runtimePhase?.phase==="cancel-pending"}
@@ -1101,8 +1137,10 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           </div>
         </form>
         </div>
-        <ComposerControls key={composer.key} control={composer} input={input} host={shell.composer}
-          hourly={shell.hourly} setHourly={shell.setHourly}/>
+        <ComposerSources source={hasComposerSources ? {
+          question:questions.get(latest.id)?.text,count:latestSources.length,
+          open:()=>{setComposerSources(latest);setSourcesOpenKey(key=>key+1);}
+        } : undefined}/>
         </div>
       </div>,shell.composer)}
       {composerSources && <SourceDrawer key={sourcesOpenKey} rows={literatureDisplay(answerSourceRows(composerSources,sourcesFor(composerSources).refs))} message={composerSources} archived={historyIds.has(composerSources.id)}

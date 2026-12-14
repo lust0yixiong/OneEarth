@@ -1,6 +1,8 @@
+import {ActionIcon} from "../shell/ActionIcon";
 import { accountLocal, hasAccount } from "../domain/account-runtime";
 import {GridResult} from "../shell/GridResult";
 import {FocusView} from "../shell/FocusView";
+import {selectionStatus} from "../shell/selection-status";
 import {useSurface} from "../shell/context";
 import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
@@ -764,6 +766,12 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const coverageSelection=frame.coverageSelection;
   const selectedCoverage=coverageSelection?.selection === s.selection &&
     coverageSelection?.filters === s.filters && coverageSelection?.batch === s.mapResult ? coverageSelection : undefined;
+  const rangeApplied=selectionStatus(s,selectedCoverage?.revision)==="applied";
+  const setSelectedRevision=shell?.setSelectedRevision;
+  useLayoutEffect(()=>{
+    setSelectedRevision?.(selectedCoverage?.revision);
+    return ()=>setSelectedRevision?.(undefined);
+  },[setSelectedRevision,selectedCoverage?.revision]);
   const selectedCount=s.selection && frame.coloredSelection===s.selection.grid.key+"/"+s.selection.id?frame.coloredProducts:undefined;
   const countLegend=(pushMode || s.mapResult?.ids.some(id=>!!observationById(id)))?"格内已核观测记录数":"格内已核观测景数";
   const showOverview=!!s.mapResult || pushMode || !!s.filters.type || !catalogMode;
@@ -1120,7 +1128,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               <X size={14} />
             </button>
           </div>
-          <button className="fly-to-grid" onClick={()=>flyToGrid(s.selection!)}><LocateFixed size={13}/>定位此网格</button>
+          <button className="fly-to-grid" onClick={()=>flyToGrid(s.selection!)}><ActionIcon name="pin" size={13}/>定位此网格</button>
           <small className="picked-location">
             {geoOrientation(s.selection.point).split("（")[0]} ·{" "}
             {s.selection.point
@@ -1273,17 +1281,17 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               {gridList?"收起数据":"查看数据"}
             </button>
             <button
-              disabled={s.attachingMapScope || (indexedScope && outsideFrozen)}
+              disabled={s.attachingMapScope || (indexedScope && (outsideFrozen || rangeApplied))}
               onClick={() => void askSelectedScope()}
             >
-              {s.attachingMapScope ? "正在附加范围…" : indexedScope ? "用此范围提问" : "引用位置提问"}
+              {s.attachingMapScope ? "正在附加范围…" : indexedScope ? (rangeApplied ? "已应用此范围" : "用此范围提问") : "引用位置提问"}
               <ArrowUpRight size={12} />
             </button>
           </div>
           </div>
           {gridList && (
             <div className="grid-evidence-anchor" hidden={!inlineGrid&&!!s.evidence}>
-              <GridDataPopover batch={gridList} source={s.source} onClose={closeGridList} indexedCount={selectedCount} organizeByLocation={countedCatalog} coverageBatch={s.mapResult} coverageRevision={selectedCoverage?.revision} />
+              <GridDataPopover batch={gridList} source={s.source} onClose={closeGridList} indexedCount={selectedCount} organizeByLocation={countedCatalog} compactFilters={!!inlineGrid} coverageBatch={s.mapResult} coverageRevision={selectedCoverage?.revision} />
             </div>
           )}
         </div>
@@ -1837,8 +1845,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           aria-expanded={s.chatOpen} aria-controls="oneearth-chat-panel"
           onClick={()=>patch({chatOpen:!s.chatOpen})}><PanelRight size={18}/></button>
         <FocusView label="地图"/>
-        <button ref={layerMenuButton} data-basemap aria-label="切换底图" title="图层" aria-expanded={basemapOpen} aria-haspopup="dialog" onClick={()=>setBasemapOpen(open=>!open)}>
-          <Layers size={18} />
+        <button ref={layerMenuButton} data-basemap aria-label="切换底图" aria-description="管理数据图层与底图" title="图层与底图" aria-expanded={basemapOpen} aria-haspopup="dialog" onClick={()=>setBasemapOpen(open=>!open)}>
+          <ActionIcon name="data" size={18} />
         </button>
         <span />
         <button data-reset aria-label="恢复全球视图" title="恢复全球视图">

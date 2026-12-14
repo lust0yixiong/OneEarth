@@ -4,7 +4,16 @@ import { createContext, useContext } from "react";
 import type { Study, AtlasIndex } from "./Start";
 export type PlotCommand = "line" | "bar" | "table" | "chart" | "selected";
 export type Layout = "chat" | "both" | "canvas";
+export type TableFilter = {
+  slot:string;
+  count:number;
+  detail:string;
+  clear:()=>void;
+  apply?:{enabled:boolean;run:()=>void};
+};
 export type SurfaceState = {
+  tableFilter:TableFilter|null;
+  setTableFilter:React.Dispatch<React.SetStateAction<TableFilter|null>>;
   reader: { current: import("../domain/research-surface").ViewRef | null };
   materialControls: Map<string, (index: number, datasets: boolean) => boolean>;
   chartControls: Map<string, (action: PlotCommand) => boolean>;
@@ -14,11 +23,15 @@ export type SurfaceState = {
   readings: Map<string, () => import("../domain/research-surface").Reading>;
   drag: ReturnType<typeof import("./drag").useWorkspaceDrag>["drag"];
   atlasIndex?: AtlasIndex;
+  selectedRevision?: string;
+  setSelectedRevision: (revision?:string)=>void;
+  resultControls?:import("./useResultPlayback").ResultControls;
   hourly: HourlySelection | null;
   setHourly: (s: HourlySelection | null) => void;
-  citeRows: (selection: AnswerSelection | null) => void;
+  citeRows: (selection: AnswerSelection | null, focus?:boolean) => void;
   selection: AnswerSelection | null;
   layout: Layout;
+  previewOpen?: boolean;
   paired: boolean;
   pairLayerDetails: (id: string) => void;
   pairDataset: (open: () => void) => void;
@@ -26,6 +39,7 @@ export type SurfaceState = {
   layoutTo: (next: Layout) => void;
   layerTimeHost: HTMLDivElement | null;
   setLayerTimeHost: (node:HTMLDivElement|null)=>void;
+  recordsHost: HTMLDivElement | null;
   composer: HTMLDivElement | null;
   setGridHost: (el: HTMLDivElement | null) => void;
   gridHost: HTMLDivElement | null;

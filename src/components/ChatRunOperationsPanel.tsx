@@ -1,6 +1,7 @@
 import {currentDiscoveryPreviews,loadRuntimeRunOperationInventory,type RuntimeRunOperationInventory} from "../domain/runtime-operation-client";
 import {readWorkspaceDiscoveryResult} from "../domain/workspace-discovery";
-import {useCallback,useEffect,useState} from "react";
+import {FolderClock,X} from "lucide-react";
+import {useCallback,useEffect,useState,useRef,useId} from "react";
 import {createPortal} from "react-dom";
 import {chatOperationRunsChanged,savedChatOperationRuns,confirmChatOperationRunAccess,type ChatOperationRunHandle} from "../domain/session-storage";
 import {WorkspaceDiscoveryMaterials} from "./WorkspaceDiscoveryMaterials";
@@ -137,12 +138,35 @@ export function ChatRunOperationsPanel({conversationId,runIds,activeRunIds,liveD
   },[conversationId,revision]);
   const visible=new Set(runIds);
   const current=runs.filter(run=>run.conversationId===conversationId&&visible.has(run.runId));
-  if(!current.length)return null;
-  return <section className="workspace-discovery" aria-label="本会话资料记录">
-    <button type="button" className="activity-link" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>
-      {expanded?"收起本会话资料记录":"查看本会话资料记录"}
+  const list=useRef<HTMLDivElement>(null),region=useRef<HTMLElement>(null),trigger=useRef<HTMLButtonElement>(null),id=useId();
+  const available=current.length>0;
+  useEffect(()=>{
+    if(!available)setExpanded(false);
+    if(!available||!expanded)return;
+    list.current?.focus({preventScroll:true});
+    const outside=(e:Event)=>{if(e.target instanceof Node&&!region.current?.contains(e.target))setExpanded(false);};
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("focusin",outside,true);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside,true);
+      document.removeEventListener("focusin",outside,true);
+    };
+  },[expanded,available]);
+  if(!available)return null;
+  const label=expanded?"收起本会话资料记录":"查看本会话资料记录";
+  return <section className="workspace-discovery session-records" aria-label="本会话资料记录" ref={region}
+    onKeyDown={event=>{
+      if(event.key!=="Escape"||event.nativeEvent.isComposing||!expanded)return;
+      event.preventDefault();event.stopPropagation();setExpanded(false);trigger.current?.focus();
+    }}>
+    <button type="button" className="session-records-toggle" ref={trigger} title={label} aria-label={label} aria-controls={id} aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>
+      {expanded?<X size={17}/>:<FolderClock size={17}/>}<span>会话资料</span>
     </button>
-    {current.map(handle=><RunOperations key={handle.runId+":"+handle.turnId} handle={handle} expanded={expanded}
+    <div id={id} role="dialog" aria-label="会话资料" tabIndex={-1} ref={list} className="session-records-list" hidden={!expanded}>
+      <strong>本会话资料记录</strong>
+      <p>按提问查看资料查找进度。核对具体结论，请打开对应回答的来源与依据。</p>
+      {current.map(handle=><RunOperations key={handle.runId+":"+handle.turnId} handle={handle} expanded={expanded}
       liveSlot={activeRunIds.includes(handle.runId)?liveDiscoverySlots.get(handle.runId):undefined}/>)}
+    </div>
   </section>;
 }

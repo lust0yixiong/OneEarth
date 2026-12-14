@@ -18,7 +18,7 @@ export function GlobeLayerMenu({basemapId,basemapError,layers,focus,chooseBasema
   return <>
     <div className="basemap-backdrop" onClick={close}/>
     <div className="basemap-menu globe-layer-menu" data-layer-menu role="dialog" aria-label="选择底图"
-      onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();close();}}}>
+      onKeyDown={event=>{if(event.key==="Escape"&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();close();}}}>
       <header><strong>图层</strong><button ref={closeButton} type="button" aria-label="关闭底图菜单" onClick={close}><X size={13}/></button></header>
       <fieldset className="basemap-list">
         <legend>底图</legend>

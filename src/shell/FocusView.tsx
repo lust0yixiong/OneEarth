@@ -1,11 +1,12 @@
+import {ActionIcon} from "./ActionIcon";
 import {useSurface} from "./context";
-import {Maximize2} from "lucide-react";
 
 // Focus belongs to the object. Returning to the conversation is always possible from the shared input.
 export function FocusView({label}:{label:string}){
   const shell=useSurface();
-  if(!shell || shell.layout!=="both" || shell.paired)return null;
-  const action="放大"+label+"视图";
+  if(!shell || shell.layout==="chat" || shell.paired)return null;
+  const restore=shell.layout==="canvas";
+  const action=restore?"恢复分屏":"放大"+label+"视图";
   return <button type="button" className="oe-focus-view" aria-label={action} title={action}
-    onClick={()=>shell.layoutTo("canvas")}><Maximize2 size={16}/></button>;
+    onClick={()=>shell.layoutTo(restore?"both":"canvas")}><ActionIcon name={restore?"minimize":"maximize"}/></button>;
 }

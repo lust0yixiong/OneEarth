@@ -112,6 +112,7 @@ try{
         return route.abort();
       }
       const json=(value,status=200)=>route.fulfill({status,json:value});
+      if(url.pathname==="/api/auth/session" && req.method()==="GET")return json({enabled:false,principal:null});
       if(url.pathname==="/api/settings/chat-home")return json({questions:[],revision:"a".repeat(64)});
       if(decodeURIComponent(url.pathname)==="/api/paper-records/"+indexedPaper.id+"/evidence"){
         assert.equal(req.method(),"GET");
@@ -409,14 +410,15 @@ try{
           return {frame:node.getBoundingClientRect().toJSON(),bar:rect(".composer-context-bar"),input:rect(".chat-composer-input"),
             scope:rect(".workbench-composer-scope"),entry:rect(".composer-sources")};
         });
-        assert.ok(Math.abs(geometry.bar.bottom-geometry.input.top)<1,"the top bar and the input share an edge");
-        assert.equal(geometry.bar.left,geometry.input.left);
-        assert.equal(geometry.bar.right,geometry.input.right);
-        assert.ok(geometry.entry.right<=geometry.frame.right && geometry.frame.right-geometry.entry.right<16);
-        assert.ok(geometry.input.bottom<=height);
+        assert.ok(geometry.entry.top>=geometry.input.bottom && geometry.entry.bottom<=height);
+        assert.ok(geometry.entry.left>=geometry.frame.left && geometry.entry.right<=geometry.frame.right && geometry.frame.right-geometry.entry.right<16);
+        assert.ok(geometry.input.top>=0 && geometry.input.bottom<=height);
+        assert.equal(Boolean(geometry.bar),hasScope);
         if(geometry.scope){
-          assert.ok(geometry.scope.right<geometry.entry.left);
-          assert.ok(Math.abs((geometry.scope.top+geometry.scope.bottom)-(geometry.entry.top+geometry.entry.bottom))<2);
+          assert.ok(geometry.bar.bottom<=geometry.input.top && geometry.scope.bottom<=geometry.input.top);
+          assert.equal(geometry.bar.left,geometry.input.left);
+          assert.equal(geometry.bar.right,geometry.input.right);
+          assert.ok(geometry.scope.left>=geometry.bar.left && geometry.scope.right<=geometry.bar.right);
         }
         const output=process.env.ONEEARTH_COMPOSER_SCREENSHOTS;
         if(output&&engine==="chromium")await composer.screenshot({path:join(output,`composer-${width}x${height}-${hasScope?"scope":"empty"}.png`)});
@@ -600,9 +602,12 @@ try{
         }else{
           if(action==="引用该字段")await reader.getByRole("searchbox",{name:"查找字段或值"}).fill("条目编号");
           await reader.getByRole("button",{name:action,exact:true}).click();
+          await focusReturns(page,page.locator("#chat-question-input"));
+          const references=page.locator('#oe-composer [data-tool="references"]');
+          if(await references.getAttribute("aria-expanded")!=="true")await references.click();
+          assert.equal(await references.getAttribute("aria-expanded"),"true");
           const attachment=page.getByRole("group",{name:"本次提问引用的材料"});
           await attachment.getByText(action==="引用该字段"?/条目编号/:haina.title).waitFor();
-          await focusReturns(page,page.locator("#chat-question-input"));
         }
         assert.equal(await reader.evaluate(node=>node.matches(":modal")),false);
         assert.equal(await reader.isVisible(),true);
@@ -711,6 +716,8 @@ try{
     },personalProfile);
     await settingsPage.goto(address+"/?view=chat");
     assert.equal(await settingsPage.evaluate(()=>isSecureContext),secure);
+    if(!await settingsPage.locator(".model-settings-trigger").isVisible())
+      await settingsPage.getByRole("button",{name:"工作台菜单",exact:true}).click();
     await settingsPage.getByRole("button",{name:"设置",exact:true}).click();
     const settings=settingsPage.getByRole("region",{name:"模型与执行器",exact:true});
     const add=settings.getByRole("button",{name:"添加模型服务",exact:true});
@@ -765,7 +772,7 @@ try{
         "workbench previews remain reachable on desktop and narrow screens","return restores the original list position and workspace preview","URL-less literature index and explicit current detail",
         "expanded citations return focus to the composer","expanded evidence can shrink after resizing","locating from source preview closes the drawer and reveals the map",
         "optional DOI resolution, including an unavailable DOI","zero web results show the original channel outcome"]:[]),
-      ...(!settingsOnly?["source entry and scope share the composer top bar on desktop and mobile",
+      ...(!settingsOnly?["source entry below the input and optional scope above it on desktop and mobile",
         "preview toggle retains the content tab and maximizing Chat restores the original layout and draft"]:[]),
       ...(!catalogueOnly?["insecure LAN guidance and secure local model form"]:[]),
     ]}));

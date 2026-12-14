@@ -29,6 +29,7 @@ export function GridDataPopover({
   onClose,
   indexedCount,
   organizeByLocation=false,
+  compactFilters=false,
   coverageBatch,
   coverageRevision,
 }: {
@@ -37,6 +38,7 @@ export function GridDataPopover({
   source: number;
   onClose: () => void;
   organizeByLocation?:boolean;
+  compactFilters?:boolean;
   coverageBatch?:CandidateSet|null;
   coverageRevision?:string;
 }) {
@@ -51,6 +53,7 @@ export function GridDataPopover({
   const selection = batch.selection!;
   const simulation = !!selection.simulated;
   const grouped=organizeByLocation && !simulation;
+  const compact=grouped && compactFilters;
   const [locationScope,setLocationScope]=useState<GridDataScope>("local");
   const includeReferences=grouped&&!coverageBatch;
   const membership=useGridMembership(grouped,selection,batch.filters,coverageBatch,includeReferences,coverageRevision);
@@ -206,12 +209,25 @@ export function GridDataPopover({
         </button>
       </header>
       {grouped && <>
-        <div className="grid-data-scope-tabs" role="group" aria-label="资料空间关联范围">
+        {compact ? <div className="grid-filter-pair">
+          <select aria-label="资料空间关联范围" value={locationScope} onChange={event=>{
+            const scope=gridDataScopes.find(s=>s.id===event.target.value);
+            if(scope)changeScope(scope.id);
+          }}>
+            {gridDataScopes.map(scope=><option key={scope.id} value={scope.id}
+              disabled={scope.id!=="all" && (!groups || referencePending)}>
+              {scope.label} · {scope.id==="all"?products(allRows).size:groups&&!referencePending?products(groups[scope.id]).size:"…"} 种
+            </option>)}
+          </select>
+          <select aria-label="一级科学主题" value={category} onChange={event=>choose(event.target.value)}>
+            {tabs.map(name=><option key={name} value={name}>{name==="全部"?"全部主题":name} · {waiting?"…":count(name)} 条</option>)}
+          </select>
+        </div> : <div className="grid-data-scope-tabs" role="group" aria-label="资料空间关联范围">
           {gridDataScopes.map(scope=><button key={scope.id} aria-pressed={scope.id===locationScope}
             disabled={scope.id!=="all" && (!groups || referencePending)} onClick={()=>changeScope(scope.id)}>
             {scope.label} <span>{scope.id==="all"?products(allRows).size:groups&&!referencePending?products(groups[scope.id]).size:"…"} 种</span>
           </button>)}
-        </div>
+        </div>}
         <div className="grid-data-scope-summary" aria-live="polite">
           <GridWatermark watermark={membership.watermark} historical={!!coverageBatch} />
           {membership.error ? <span>{membership.error} <button onClick={membership.retry}>重试</button></span> : waiting ? <span>正在读取格内定位关系…</span> : <>
@@ -228,7 +244,7 @@ export function GridDataPopover({
           </small>}
         </div>
       </>}
-      <div className="grid-data-tabs" role="tablist" aria-label={simulation ? "模拟记录来源" : "一级科学主题"}>
+      {!compact&&<div className="grid-data-tabs" role="tablist" aria-label={simulation ? "模拟记录来源" : "一级科学主题"}>
         {tabs.map((name, i) => (
           <button
             key={name}
@@ -252,7 +268,7 @@ export function GridDataPopover({
             {!simulation && name==="全部"?"全部主题":name} <span>{waiting?"…":count(name)}{!simulation&&" 条"}</span>
           </button>
         ))}
-      </div>
+      </div>}
       {!simulation && terms.length > 1 && <label className="grid-term-filter">
         二级主题 <select value={term} onChange={e=>{setTerm(e.target.value);setOffset(0);}}>
           <option value="">全部二级主题</option>{terms.map(t=><option key={t} value={t}>{t}（{dataForTopic(scoped,category,t).length} 条）</option>)}
@@ -262,8 +278,9 @@ export function GridDataPopover({
         key={locationScope + category + term + offset}
         className="grid-data-rows"
         id="grid-data-list"
-        role="tabpanel"
-        aria-labelledby={"grid-tab-" + tabs.indexOf(category)}
+        role={compact?"region":"tabpanel"}
+        aria-label={compact?scopeInfo.label+" · "+category:undefined}
+        aria-labelledby={compact?undefined:"grid-tab-" + tabs.indexOf(category)}
         tabIndex={0}
       >
         {simulation ? (
