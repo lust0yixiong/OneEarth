@@ -1,3 +1,4 @@
+import {validLocation} from "../domain/composer-context";
 import {useSurface} from "../shell/context";
 import {LocationDecision,ResultTimeline,sliderProgress} from "./ResultControls";
 import {hourlyPlaces,hourlyAxis} from "../domain/hourly-task";
@@ -7,7 +8,7 @@ import type {WorkbenchController} from "./WorkbenchShelf";
 import {Check,ChevronLeft,ChevronRight,Clock3,ListChecks,MapPin,Paperclip,Quote,X} from "lucide-react";
 import {accountKey} from "../domain/account-runtime";
 import {coordinates,methodLabel,place,type HourlySelection} from "../domain/hourly-selection";
-import {appliedConditions,removeCondition,ages,axisHint,axisOf,changeContext,linkHourly,day,emptyDraft,grid,hourSelection,inlineText,periods,reading,sites,studyLabel,withText,
+import {studyKey,appliedConditions,removeCondition,ages,axisHint,axisOf,changeContext,linkHourly,day,emptyDraft,grid,hourSelection,inlineText,periods,reading,sites,studyLabel,withText,
   type Axis,type Draft,type Item} from "./composer-state";
 import "../styles/composer.css";
 
@@ -78,13 +79,14 @@ export function ComposerRack({control,files=false}:{control:Controller;files?:bo
   </div>;
 }
 
-function locationMatch(raw:string,axis:Axis){
+function locationMatch(raw:string,axis:Axis,hourly:boolean):Draft["calendar"]|undefined{
   const value=raw.trim();
   const pair=value.match(/^(-?\d+(?:\.\d+)?)\s*[,， ]\s*(-?\d+(?:\.\d+)?)$/);
   if(axis==="geo"){
     const site=sites.find(([name,x,y])=>pair?x===Number(pair[1])&&y===Number(pair[2]):name===value.replace(/^今/,""));
     return site?{site:String(site[0])}:undefined;
   }
+  if(!hourly)return validLocation(value)?{location:value}:undefined;
   const cell=pair?grid(Number(pair[1]),Number(pair[2])):hourlyPlaces.get(value);
   return cell===undefined?undefined:{cell};
 }
@@ -132,8 +134,8 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
     if(!menu || result?.background)showReferences(false);
   },[menu,result?.background]);
   const axis=axisOf(d),geo=axis==="geo",hint=axisHint(d.text);
-  const study=geo?d.geo:d.rain, current=reading(d);
-  const candidate=candidates[axis],match=locationMatch(candidate,axis);
+  const study=d[studyKey(d)], current=reading(d);
+  const candidate=candidates[axis],match=locationMatch(candidate,axis,!!hourly);
   const {space:position,time:period}=appliedConditions(d);
   function remove(part:"time"|"space"){
     update(v=>removeCondition(v,part));
@@ -156,7 +158,7 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
         if(!v.hourlySelection)return v;
         const rain=v.rain.cell!==undefined&&v.rain.day?{}:v.rain;
         return {...v,hourlySelection:undefined,independent:undefined,rain,
-          active:axisOf(v)==="geo" || !!Object.keys(rain).length || v.date!==day};
+          date:v.calendar.date??"",active:axisOf(v)==="geo" || !!Object.keys(rain).length || !!Object.keys(v.calendar).length};
       });
       return;
     }
@@ -168,13 +170,13 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
   function applyLocation(){
     if(!match)return;
     if(geo)set({geo:{...d.geo,...match}});
+    else if(!hourly)set({calendar:{...d.calendar,...match}});
     else if(match.cell!==undefined){
       if(result){
         result.chooseLocation(String(match.cell));
         closeSpace();
         return;
       }
-      set({rain:{...d.rain,cell:match.cell,...(d.date===day?{day}:{})}});
       if(d.date===day)setHourly(hourSelection(match.cell,d.hour,d.duration));
     }
     closeSpace();
@@ -235,7 +237,7 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
   const available=ages.filter(a=>a<=range[0]&&a>=range[1]);
   const ageIndex=Math.max(0,available.indexOf(d.age));
   const older=available.filter(a=>a>d.age).at(-1),newer=available.find(a=>a<d.age);
-  const placeChoices=geo?sites.map(s=>String(s[0])):Array.from(hourlyPlaces.keys());
+  const placeChoices=geo?sites.map(s=>String(s[0])):hourly?Array.from(hourlyPlaces.keys()):[];
   return <>
     {(time||space||menu)&&<div className="cp-float">
       {menu?<section className="cp-menu" aria-label="添加到提问">
@@ -273,7 +275,7 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
         </>}
       </section>:<>
       {time&&<section className="cp-time" aria-label="时间轴">
-        <header><strong>{geo?"地质年代":hourlyAxis.title}</strong>
+        <header><strong>{geo?"地质年代":hourly?hourlyAxis.title:"研究日期"}</strong>
           <select aria-label="时间体系" value={d.policy} onChange={e=>{
             const policy=e.target.value as Draft["policy"];set({policy,axis:policy==="auto"?(hourly?"calendar":axis):policy});
           }}><option value="auto">自动 · {geo?"地质年代":"年月日"}</option><option value="geo">地质年代</option><option value="calendar">年月日</option></select>
@@ -294,9 +296,16 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
           <button aria-label="更晚一帧" disabled={newer===undefined} onClick={()=>set({age:newer})}><ChevronRight size={17}/></button></div>
           {host.parentElement?.querySelector(".earth-view")&&<small role="status">当前球面为现代底图，未绘制古地理重建</small>}
           <small>{range.join(" – ")} Ma · ZAHIROVIC2022 · {!ages.includes(d.age)?"无重建帧":!d.geo.site?"请应用参考点":"现今地名仅标识参考点"}</small>
+        </>:!hourly?<>
+          <div className="cp-row"><input type="date" aria-label="研究日期" value={d.date} onChange={e=>{
+            const date=e.target.value;update(v=>({...v,date}));
+          }}/>
+            <button className="cp-apply" disabled={!d.date} onClick={()=>set({calendar:{...d.calendar,date:d.date}})}>设为研究时段</button>
+          </div>
+          <small>日期仅作为检索条件，覆盖情况以返回的资料为准。</small>
         </>:<>
           <div className="cp-row"><input type="date" aria-label="浏览日期" value={d.date} onChange={e=>{if(e.target.value)set({date:e.target.value});}}/>
-            {d.date===day?<button className="cp-apply" onClick={()=>{set({rain:{...d.rain,day}});if(!hourly&&d.rain.cell!==undefined)setHourly(hourSelection(d.rain.cell,d.hour,d.duration));}}>设为研究时段</button>:
+            {d.date===day?<button className="cp-apply" onClick={()=>{set({rain:{...d.rain,day}});}}>设为研究时段</button>:
               <button onClick={()=>set({date:day})}>无覆盖，返回 {hourlyAxis.dayLabel}</button>}</div>
           {d.date===day&&<ResultTimeline result={result} count={hourlyAxis.count} index={d.hour} seek={seek} unit={hourlyAxis.unit}>
             <select aria-label="累计时长" value={d.duration} onChange={e=>seek(d.hour,+e.target.value)}>
@@ -314,8 +323,8 @@ export function ComposerControls({control,input,host,hourly,setHourly,panel}:{
         <input aria-label="地点或经纬度" placeholder="地点或经度，纬度" value={candidate} onChange={e=>choose({...candidates,[axis]:e.target.value})}/>
         <div className="cp-sites">{placeChoices.map(name=><button key={name} aria-pressed={candidate===name} onClick={()=>choose({...candidates,[axis]:name})}>
           {(geo?"今":"")+name}{candidate===name&&<Check size={14}/>}</button>)}</div>
-        <small>{match?studyLabel(match):geo?"仅支持七个现今重建参考点":hourlyAxis.spatialHint}</small>
-        <footer>{position&&<><button onClick={()=>cite({ref:{type:"study",placement:"rack",study:geo?{site:study.site}:{cell:study.cell}},label:position,detail:""})}>引用当前位置</button>
+        <small>{match?studyLabel(match):geo?"仅支持七个现今重建参考点":hourly?hourlyAxis.spatialHint:"输入地名或经度、纬度作为检索条件"}</small>
+        <footer>{position&&<><button onClick={()=>cite({ref:{type:"study",placement:"rack",study:geo?{site:study.site}:study.location?{location:study.location}:{cell:study.cell}},label:position,detail:""})}>引用当前位置</button>
           <button type="button" onClick={()=>remove("space")}>移除位置</button></>}
           <button className="cp-apply" disabled={!match} onClick={applyLocation}>应用位置</button></footer>
       </section>}

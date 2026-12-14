@@ -150,3 +150,24 @@ test("retrieval problems stay in the execution data and out of the answer's scop
  assert.equal(result.answerNotes?.references?.length,1);
  assert.equal(publicAgUiResponse(result).answerNotes?.limitation,scope);
 });
+
+test("only current discovery can supply the study title and roles to synthesis",async()=>{
+ const {discoverConversation}=await import("./conversation-discovery");
+ const active={...context,caseId:"Q05"};
+ for(const [query,expected] of [
+   ["降水雷达覆盖率能否代表站点完整率？",undefined],
+   ["厦门湾珊瑚幼体需要什么资料？",undefined],
+   ["请问成体覆盖率可以代替幼体密度吗？","珊瑚礁幼体密度"],
+   ["改看Q08的北极海冰覆盖率与PDO","海冰与 PDO"],
+ ] as const){
+   const base=discoverConversation(query,active,"此前是 Q04 季风与臭氧。");
+   const packets:string[]=[];
+   const executor=fake(async prompt=>{packets.push(prompt);return output("请核对研究条件。");});
+   await modelReply(query,active,base,[],executor,new AbortController().signal,undefined,[],"",undefined,retrieval([]));
+   assert.equal(packets.length,1,query);
+   const prompt=packets[0],payload=JSON.parse(prompt.slice(prompt.lastIndexOf("\n{")+1));
+   assert.equal(payload.workspace.case,expected,query);
+   assert.equal(!!payload.lookup.research?.length,!!expected,query);
+   if(!expected)assert.doesNotMatch(payload.lookup.summary,/样带计数|加勒比|季风与臭氧/);
+ }
+});

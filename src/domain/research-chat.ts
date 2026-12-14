@@ -10,63 +10,56 @@ import type {
   ResearchAnswer,
 } from "./types";
 
-// Distinctive study concepts supplement the original question titles and IDs.
-const topics: [string, RegExp][] = [
-  [
-    "Q20",
-    /湖终止|湖水深|lake.?terminating|冰川.*(?:入湖|崩解)|(?:阿拉斯加|加拿大).*湖泊/i,
-  ],
-  ["Q19", /79\s*(north|n|度)|Nioghalvfjerd|格陵兰.*(?:冰量|温盐|冰舌)/i],
-  [
-    "Q02",
-    /冰川.{0,8}(?:质量|物质|收支)平衡|冰川.*逐时气象|DEM.*冰川边界|冰川.*收支|glacier mass balance/i,
-  ],
-  [
-    "Q07",
-    /(?:青藏|高原西部|西藏).*(?:雪|snow)|(?:雪深|积雪).*高原|tibetan.*snow/i,
-  ],
-  ["Q14", /巴[尔特]滕|Bart[iı]n|(?:土耳其|生态系统).*自然度/i],
-  ["Q01", /酒庄|农业旅游|葡萄园|葡萄酒|农旅|wine.?tourism/i],
-  ["Q03", /稀树草原|小型哺乳|小兽|savanna|草原.*啮齿/i],
-  ["Q04", /臭氧|ozone|东亚季风.*O3/i],
-  ["Q05", /珊瑚|coral/i],
-  ["Q06", /粒雪|firn|格陵兰.*(?:储水|滞水|蓄水|融水)/i],
-  ["Q08", /\bPDO\b|海冰.*(?:年代际|年际|太平洋)|太平洋年代际/i],
-  ["Q09", /叶面积|通量塔|\bFLUXNET(?:2015)?\b|\bLAI\b|陆气.*通量/i],
-  [
-    "Q10",
-    /近全球|WPS|WRF(?![- ]?Chem).*?(?:季节|边界|地形|地理场)|对流尺度|对流分辨|对流许可|(?:区域|季节).*对流.*模拟/i,
-  ],
-  ["Q11", /幸福感|生活满意度|主观福祉|绿地.*(?:福祉|幸福)/],
-  ["Q12", /沙尘|起沙|WRF.?Chem/i],
-  ["Q13", /融池|融水塘|微波亮温|融水池|melt.?pond/i],
-  ["Q15", /SDPP|BAMSE|AMIGO|PIAMA|搬迁|迁居|搬家|全暴露组|迁址/i],
-  [
-    "Q16",
-    /撒哈拉以南|当地利益相关方|(?:非洲|马拉维|赞比西).*(?:水文|径流|流域|灌区|地下水|取水)|(?:灌区|灌溉).*(?:径流|流量|地下水|取水井|实际用水)/,
-  ],
-  [
-    "Q17",
-    /粮食安全|食物保障|食物安全|南非.*(?:家庭|农户)|贝叶斯信念网络|\bBBN\b/i,
-  ],
-  [
-    "Q18",
-    /返青|green.?up|内蒙古.*(?:物候|生长季)|草原.*物候|(?:草地|草原|NDVI).*春季.*(?:上升|开始|起始)|NDVI.*生长季.*(?:开始|起点)/i,
-  ],
-  ["dongting", /洞庭湖|城陵矶/],
-  ["manaus", /马瑙斯|内格罗/],
-  ["glacier", /冰川(?:融化|退缩|消融)/],
+// A paraphrase must identify both the study object and its relation or scope.
+const studies: [string, RegExp, RegExp, ...RegExp[]][] = [
+  ["Q01", /酒庄|农业旅游|葡萄园|葡萄酒|农旅|wine.?tourism/i, /气候|变暖|降雨|水分平衡/],
+  ["Q02", /冰川|glacier/i, /(?:质量|物质|收支)平衡|逐时气象|mass balance/i],
+  ["Q03", /小型哺乳|小兽|啮齿/, /草原|savanna/i],
+  ["Q04", /臭氧|ozone|\bO3\b/i, /东亚|季风/, /垂直|探空|廓线|季风/],
+  ["Q05", /珊瑚|coral/i, /幼体|recruit/i, /加勒比|太平洋/],
+  ["Q06", /粒雪|firn|融水/i, /格陵兰/],
+  ["Q07", /积雪|雪深|雪盖|snow/i, /青藏|高原西部|西藏|tibetan/i],
+  ["Q08", /海冰/, /\bPDO\b|太平洋年代际/i],
+  ["Q09", /叶面积|\bLAI\b/i, /通量|涡度协方差|FLUXNET/i],
+  ["Q10", /对流尺度|对流分辨|对流许可|近全球/, /季节|WPS|WRF/i],
+  ["Q11", /幸福感|生活满意度|主观福祉/, /绿地|绿色空间/],
+  ["Q12", /沙尘|起沙/, /东亚|WRF.?Chem/i],
+  ["Q13", /融池|融水塘|融水池|melt.?pond/i, /微波|亮温|反演/],
+  ["Q14", /自然度/, /土耳其|巴[尔特]滕|Bart[iı]n/i],
+  ["Q15", /搬迁|迁居|搬家|迁址/, /暴露|噪声|噪音|污染/],
+  ["Q16", /流域|水文/, /非洲|马拉维|赞比西/],
+  ["Q17", /粮食安全|食物保障|食物安全/, /南非|贝叶斯信念网络|\bBBN\b/i],
+  ["Q18", /返青|green.?up|物候|生长季/i, /内蒙古/],
+  ["Q19", /79\s*(north|n|度)|Nioghalvfjerd/i, /冰川|格陵兰|温盐|冰舌/],
+  ["Q20", /湖终止|lake.?terminating|入湖|崩解/i, /冰川|glacier/i, /阿拉斯加|加拿大/],
+  ["dongting", /洞庭湖|城陵矶/, /水位|丰枯/],
+  ["manaus", /马瑙斯|内格罗/, /水位/],
+  ["glacier", /冰川/, /融化|消融/],
 ];
-export function identifyCase(query: string) {
-  const q = query.trim();
+
+export function explicitCaseId(query: string) {
+  const q = query.trim().replace(/[。！!]+$/, "");
   const exact = cases.find((c) => c.question === q || c.title === q);
   if (exact) return exact.id;
-  const numbered = q.match(/(?:\bQ\s*0?(\d{1,2})(?!\d)|第\s*(\d{1,2})\s*题)/i);
-  if (numbered) {
-    const id = "Q" + (numbered[1] || numbered[2]).padStart(2, "0");
-    if (caseById(id)) return id;
-  }
-  return topics.find(([, pattern]) => pattern.test(q))?.[0];
+  const numbered = q.match(/^(?:(?:请|帮我|打开|查看|只看|选择|研究|改看|切换到|进入|案例|题号|第)\s*)*(?:Q\s*(\d{1,2})(?![\da-z])|(\d{1,2})\s*题)/i);
+  if (!numbered || /\bQ\s*\d/i.test(q.slice(numbered[0].length))) return;
+  const number = numbered[1] || numbered[2];
+  // An unpadded quarter followed by free text is not a task selection.
+  if (numbered[1] && /^[1-4]$/.test(number) && q.slice(numbered[0].length).trim()) return;
+  const id = "Q" + number.padStart(2, "0");
+  if (caseById(id)) return id;
+}
+
+export function identifyCase(query: string) {
+  const id = explicitCaseId(query);
+  if (id) return id;
+  // Topic labels alone are catalog search terms. Binding also requires a research goal.
+  if (!/研究|估算|评估|分析|模拟|复现|验证|关系|联系|影响|实验|变化|配对|配起来|需要|如何|怎样|怎么|想看|想用|哪些|什么|限定/.test(query)) return;
+  if (/不要|不是|排除|除了|不含|不研究|别再|新开|另一个|换个问题|\b(?:not|exclude)\b/i.test(query)) return;
+  const matches = studies.filter(([id, ...concepts]) =>
+    concepts.every(pattern => pattern.test(query)) && withinStudy(caseById(id)!, query));
+
+  return matches.length === 1 ? matches[0][0] : undefined;
 }
 
 const synonyms = [
@@ -265,11 +258,37 @@ const contentWords = (input: string) =>
   new Set(
     Array.from(segmenter.segment(input.toLowerCase()), (s) => s.segment).filter(
       (s) =>
-        s.length > 1 &&
+        s.trim().length > 1 &&
         !common.has(s) &&
         !/^(?:可以|直接|需要|是否|已经|不能|当前|研究|输入)$/.test(s),
     ),
   );
+
+// Unresolved qualifiers can change the location, object or measurement. They
+// must not silently acquire the selected study's evidence or interpretation.
+export function withinStudy(c: CaseStudy, query: string) {
+  const vocabulary = [
+    c.title, c.question, ...c.needs.map(n => n.name),
+    ...(interpretations[c.id] ?? []).map(note => note.answer),
+  ].join(" ").toLowerCase();
+  const [, ...concepts] = studies.find(([id]) => id === c.id) ?? [c.id];
+  for (const concept of concepts) query = query.replace(concept, " ");
+  const remainder = query
+    .replace(/(?:请问|请帮我|麻烦|能不能|能否|可以|可否|请|帮我|我想|想要|想知道|一下|吗|呢|吧|谢谢)/g," ")
+    .replace(/(?:同样|原来|之前|上次|这个|当前|本次|这次|还是)(?:的)?(?:研究|问题|任务|条件|范围)?/g," ")
+    .replace(/(?:只|仅|再|改|换|继续|重新)?(?:查看|看|查找|查询|查|筛选|限定|保留|切换|改为|改成|换成|调到|改到)/g," ")
+    .replace(/(?:\d+(?:\.\d+)?\s*(?:年|米|m|%|月|日)?)/gi," ")
+    .replace(/(?:从哪里|什么时候|只把|这项|这份|如何|怎样|怎么|哪些|什么|有没有|直接|替代|代替|作为|代表|分析|估计|估算|复现|评估|输入|变量|条件|关系|决定|校验|验证|联立|积雪|配起来|查看|只看|时间|年份|时段|以内|覆盖范围|获取|下载|申请|还缺|配对|开始|起来|以后|想用|想看看|一次|该资料|有用|开放|哪来)/g," ");
+  const domain = /^(?:高程|比例|结构|面积|历史|观测|实验|过程|退缩|强迫|许可|滞留|公园|生态|系统|家庭|农户|草地|生长)$/;
+  const terms = Array.from(segmenter.segment(remainder.toLowerCase()))
+    .filter(part => part.isWordLike).map(part => part.segment);
+  return terms.every(term =>
+    common.has(term) || /^[我只看把将可再在来为有用能吗的与和或到至想请跟该从找问按都及比是需其去年月内要于了中上下某第项这么做地才随会层度率]$/.test(term) ||
+    vocabulary.includes(term) || domain.test(term) || concepts.some(pattern => pattern.test(term)) ||
+    interpretations[c.id]?.some(note => note.topic.test(term)) ||
+    synonyms.some(group => group.some(x => x.toLowerCase() === term) &&
+      group.some(x => vocabulary.includes(x.toLowerCase()))));
+}
 
 export function assessFit(
   c: CaseStudy,

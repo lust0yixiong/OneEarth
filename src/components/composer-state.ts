@@ -16,11 +16,11 @@ export type Draft={
   age:number;window:string;date:string;hour:number;duration:number;
   hourlySelection?:HourlySelection;
   independent?:Omit<ComposerContext,"references">;
-  geo:Study;rain:Study;items:Item[];files:{name:string;text:string}[];
+  geo:Study;calendar:Study;rain:Study;items:Item[];files:{name:string;text:string}[];
 };
 export function emptyDraft():Draft{
-  return {text:"",policy:"auto",axis:"calendar",active:false,age:120,window:"白垩纪",date:day,
-    hour:15,duration:1,geo:{},rain:{},items:[],files:[]};
+  return {text:"",policy:"auto",axis:"calendar",active:false,age:120,window:"白垩纪",date:"",
+    hour:15,duration:1,geo:{},calendar:{},rain:{},items:[],files:[]};
 }
 export function axisHint(text:string){
   const geo=/\d\s*(?:Ma|Ga|ka)\b|万年前|亿年前|白垩纪|侏罗纪|地质年代|古地理/iu.test(text);
@@ -42,22 +42,28 @@ export function hourSelection(cell:number,hour:number,duration:number):HourlySel
   return {...initialSelection,cell,hour,method:"manual",hours:Array.from({length:duration},(_,i)=>hour+i)};
 }
 export function studyLabel(s:Study){
-  return [s.site&&"今"+s.site,s.period,s.cell!==undefined&&(s.cell===-1?"长三角框选区":coordinates(s.cell)),s.day].filter(Boolean).join(" · ");
+  return [s.location,s.date,s.site&&"今"+s.site,s.period,s.cell!==undefined&&(s.cell===-1?"长三角框选区":coordinates(s.cell)),s.day].filter(Boolean).join(" · ");
+}
+export function studyKey(d:Draft){
+  if(axisOf(d)==="geo")return "geo";
+  return d.hourlySelection || d.rain.cell!==undefined || d.rain.day ? "rain" : "calendar";
 }
 export function appliedConditions(d:Draft){
-  const study=axisOf(d)==="geo"?d.geo:d.rain;
-  return {time:study.period??study.day,space:studyLabel({site:study.site,cell:study.cell})};
+  const study=d[studyKey(d)];
+  return {time:study.period??study.day??study.date,space:studyLabel({site:study.site,cell:study.cell,location:study.location})};
 }
 
 export function removeCondition(d:Draft,part:"time"|"space"):Draft{
-  const key=axisOf(d)==="geo"?"geo":"rain";
+  const key=studyKey(d);
   const study={...d[key]};
   if(part==="time"){
     delete study.period;
     delete study.rangeMa;
     delete study.day;
+    delete study.date;
   }else{
     delete study.cell;
+    delete study.location;
     delete study.site;
   }
   const next=changeContext(d,{[key]:study});
@@ -76,7 +82,7 @@ export function reading(d:Draft):Item|undefined{
       detail:Math.abs(x).toFixed(4)+"°"+(x<0?"W":"E")+" "+Math.abs(y).toFixed(4)+"°"+(y<0?"S":"N")};
   }
   const {hour,duration,date,rain:{cell}}=d;
-  if(cell===undefined || date!==day || d.rain.day!==day)return;
+  if(cell===undefined || (date && date!==day) || d.rain.day!==day)return;
   const result=hourlyResult(hourSelection(cell,hour,duration));
   return {ref:{type:"hour",cell,hour,duration,placement:"rack"},
     label:(cell===-1?"长三角框选区":place(cell)+" "+coordinates(cell))+" · "+clock(hour)+"–"+clock(hour+duration),
@@ -90,16 +96,17 @@ export function withText(d:Draft,text:string):Draft{
 }
 function currentContext(d:Draft):Omit<ComposerContext,"references">{
   const axis=axisOf(d),geo=axis==="geo";
-  const study=geo?d.geo:d.rain;
-  const focus=geo?{ageMa:d.age}:d.date===day?{hour:d.hour,duration:d.duration}:undefined;
-  return {browse:{axis,policy:d.policy,window:geo?d.window:d.date,cursor:geo?d.age:d.date},
+  const key=studyKey(d),study=d[key];
+  const cursor=geo?d.age:key==="rain"?d.date||day:study.date??"";
+  const focus=geo?{ageMa:d.age}:key==="rain" && cursor===day && study.day && study.cell!==undefined?{hour:d.hour,duration:d.duration}:undefined;
+  return {browse:{axis,policy:d.policy,window:geo?d.window:String(cursor),cursor},
     ...(Object.keys(study).length?{study}:{}),...(focus?{focus}:{})};
 }
 
 // Keep independent choices separate from the cursor that the linked view updates.
 export function linkHourly(d:Draft,hourly:HourlySelection):Draft{
   const independent=d.hourlySelection?d.independent:d.active?currentContext(d):undefined;
-  return {...d,independent,active:true,hourlySelection:hourly,axis:"calendar",hour:hourly.hour,
+  return {...d,independent,active:true,hourlySelection:hourly,axis:"calendar",date:d.hourlySelection?d.date:day,hour:hourly.hour,
     duration:hourly.method==="manual" && hourly.hours.length && hourly.hours.every((h,i)=>h===hourly.hour+i)
       ? hourly.hours.length : 1,
     rain:{cell:hourly.cell,day}};
@@ -123,13 +130,15 @@ function referenceBrowse(ref:ComposerReference):ComposerContext["browse"]{
     const window=ref.study.period??"地球全史";
     return {axis:"geo",policy:"auto",window,cursor:periods[window][1]};
   }
-  return {axis:"calendar",policy:"auto",window:day,cursor:day};
+  const cursor=ref.type==="study" && (ref.study.location || ref.study.date) ? ref.study.date??"" : day;
+  return {axis:"calendar",policy:"auto",window:cursor,cursor};
 }
 
 export function snapshot(d:Draft,background=false):ComposerContext|undefined{
   if(!d.active&&!d.items.length)return;
   const references=d.items.map(i=>i.ref);
   let context=!d.active?undefined:background && d.hourlySelection?d.independent:currentContext(d);
+  if(context?.browse.cursor==="" && !context.study)context=undefined;
   if(!context){
     if(!references.length)return;
     context={browse:referenceBrowse(references[0])};

@@ -1,6 +1,8 @@
 // Geometry and curated research stories come from Discovery 01.
 // Spatial counts are read from the same server index as the workbench.
 import { atlasPalette as palette, atlasBand, observeAtlasCoverage } from "./atlas-coverage";
+import { queryYearRange } from "../domain/time-window";
+import { day as sliceDay } from "../domain/composer-context";
 import * as geo from "d3-geo";
 import * as h3 from "h3-js";
 export function mountAtlas(root, { snapshot, land, stories }, enter, report, inspect) {
@@ -14,7 +16,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report, ins
       for (let col = 0; col < 49; col++)
         cells[h3.latLngToCell(36 - row / 4, 114 + col / 4, 2)] = [0, 0, 0, [0]];
     snapshot = {
-      date: "2024-09-16", cells, names: [["ERA5 单层逐时降水 · 长三角及周边切片", "数据线索"]],
+      date: sliceDay, cells, names: [["ERA5 单层逐时降水 · 长三角及周边切片", "数据线索"]],
       keys: ["10.24381/cds.adbb2d47"], links: {}, groups: {}, haina: {},
     };
   }
@@ -349,7 +351,8 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report, ins
     1454: "ESA WorldCover 全球 10 米土地覆盖",
   };
   const pretty = (i) => shortTitles[i] || titleOf(i);
-  const spanOf = (i) => holdings[i]?.years;
+  const sliceYear = Number(sliceDay.slice(0, 4));
+  const spanOf = (i) => bundled ? [sliceYear, sliceYear] : holdings[i]?.years;
   const spanLabel = (i) => (spanOf(i) ? [...new Set(spanOf(i))].join("–") : "");
   const isHaina = (q) => /海纳|之江|实体(?:数据|存储)?|本地数据|haina/i.test(q);
   const comboByCell = new Map();
@@ -525,7 +528,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report, ins
     evidence.hidden = false;
   }
   function previewText(p) {
-    if (!p.all.length) return p.times ? "这个时段未找到匹配记录" : "试试其他地区或主题";
+    if (!p.all.length) return p.times ? p.times.join("–") + " 年未找到匹配记录" : "试试其他地区或主题";
     if (p.forest) return p.marks.size + " 个覆盖网格 · 查看同一问题的全部数据";
     const terms = p.area ? p.subjects.map((t) => t[0]).join("、") : "";
     const range = p.times ? (p.times[0] === p.times[1] ? p.times[0] + " 年" : p.times.join("–") + " 年") : "";
@@ -603,18 +606,6 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report, ins
     tips.hidden = true;
   };
 
-  function periodsIn(q) {
-    const relative = q.match(/(?:近|过去|最近)\s*(\d{1,3})\s*年/);
-    if (relative && +relative[1] > 0) {
-      const end = Number(snapshot.date.slice(0, 4));
-      return [end - Number(relative[1]) + 1, end];
-    }
-
-    const explicit = q.match(/((?:19|20)\d{2})\s*年?\s*(?:到|至|[-–—~])\s*((?:19|20)\d{2})/);
-    if (explicit) return [+explicit[1], +explicit[2]].sort((a, b) => a - b);
-    const single = q.match(/((?:19|20)\d{2})年/);
-    return single ? [+single[1], +single[1]] : null;
-  }
   const portalTerms = /海纳(?:数据枢纽)?|之江实验室|之江|实体数据集?|实体存储|本地数据|haina/gi;
   function analyze(raw) {
     const text = raw.trim(),
@@ -700,7 +691,7 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report, ins
     ].filter(([test]) => test.test(text));
     const relevance = (i) =>
       terms.filter(([, pattern]) => snapshot.links[i]?.some((row) => pattern.test(row[4]))).length;
-    const times = periodsIn(text);
+    const times = queryYearRange(text);
     const allHaina =
       only &&
       !area &&
@@ -722,12 +713,6 @@ export function mountAtlas(root, { snapshot, land, stories }, enter, report, ins
       const named = !scope && area && area[5]?.test(name);
       const candidate = h?.global && area && !cells.length && (subjects.length || product || terms.length);
       if (area && !cells.length && !named && !candidate) continue;
-      if (
-        !scope &&
-        area &&
-        ((area[0] === "杭州及周边" && /上海/.test(name)) || (area[0] === "上海" && /杭州/.test(name)))
-      )
-        continue;
       const fits = (t, v) => t[2].test(v) && !(t[0] === "海浪" && /sand wave|wave glider/i.test(name));
       const direct = subjects.filter((t) => fits(t, name + " " + (shortTitles[i] || "")));
       const related = subjects.filter((t) => snapshot.links[i]?.some((row) => fits(t, row[4])));

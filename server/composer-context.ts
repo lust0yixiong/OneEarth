@@ -24,7 +24,7 @@ function rain(cell:number,hour:number,duration:number) {
   return {...grid(cell),startHour:hour,endHourExclusive:hour+duration,totalMm:Number(reading.sum)};
 }
 function scope(s:ComposerStudy) {
-  return {...(s.cell!==undefined?grid(s.cell):{}),...(s.day?{day:s.day}:{}),
+  return {...(s.date?{requestedDate:s.date}:{}),...(s.location?{requestedLocation:s.location}:{}),...(s.cell!==undefined?grid(s.cell):{}),...(s.day?{day:s.day}:{}),
     ...(s.site?location(s.site):{}),...(s.period?{period:s.period,rangeMa:s.rangeMa}:{})};
 }
 

@@ -185,6 +185,10 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
     const questions: [string, number, boolean][] = [
       ["查看星座最新推送的观测",50,false],
       ["只看 TEST-02",50,true],
+      ["只保留2020年珊瑚记录",0,true],
+      ["只保留2020年长江口记录",0,true],
+      ["只保留2022年舟山近海",0,true],
+      ["只保留2017年横断山区",0,true],
       ["只看 2020 年",0,true],
       ["其中只看 TEST-01",0,true],
       ["云量低于20%的星座观测",0,false],
@@ -198,6 +202,7 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
       const reply = discoverObservations(q, context, service)!;
       const match = reply.catalogMatch!;
       assert.equal(match.ids.length,count,q);
+      if(q.startsWith("只保留"))assert.match(reply.message,/未执行/);
       assert.equal(reply.message.startsWith("在上一批观测中筛选。"),withinBatch,q);
       if (q.includes("1月2日到3日")) {
         assert.deepEqual(reply.pushFeed!.records.map(r => r.id), ["S101"]);

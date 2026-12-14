@@ -351,7 +351,7 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
         notice:"本请求的工具链只含目录/网页/文献资料读取及显式记录的本地核算，不含联系人员、发邮件或取得社群许可。用户提供或论文记载的许可不能说成平台取得。"},
       materialSelection:{considered:papers.length+(retrieval?.haina.length||0),included:rows.length,
         notice:"身份行与有界节选分别标记；未装入原文不代表来源不存在，候选有论文记录不等于与本题相关。"},workspace:{
-      userAttachments:context.attachedScope,case:caseById(context.caseId)?.title,selection:context.selection,filters:context.filters,center:context.attachedScope?context.selection?.point:context.camera.center,
+      userAttachments:context.attachedScope,case:caseById(base.research?.caseId ?? base.caseId ?? null)?.title,selection:context.selection,filters:context.filters,center:context.attachedScope?context.selection?.point:context.camera.center,
       citation:context.citation,expectedVersions:context.candidateVersions,dataView:context.dataView,visualization:context.visualization,
       ...(context.workspaceView?{workspaceView:context.workspaceView}:{})
     },catalogue:rows.map((r,i)=>({...r,ref:"S"+(i+1)})),

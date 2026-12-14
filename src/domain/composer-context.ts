@@ -7,6 +7,8 @@ export const periods:Record<string,[number,number]>={
 };
 
 export type ComposerStudy = {
+  location?:string;
+  date?:string;
   site?:string;
   period?:string;
   rangeMa?:[number,number];
@@ -37,8 +39,16 @@ function interval({hour,duration}:Record<string,unknown>) {
   return typeof hour==="number" && Number.isInteger(hour) && hour>=0 &&
     typeof duration==="number" && Number.isInteger(duration) && duration>=1 && hour+duration<=24;
 }
-function validStudy(v:unknown,axis?:unknown) {
-  if(!fields(v,"site","period","rangeMa","cell","day"))return false;
+export function validLocation(value:unknown):value is string {
+  if(typeof value!=="string" || !value || value.length>100 || value!==value.trim() || /[\u0000-\u001f]/.test(value))return false;
+  const point=value.match(/^(-?\d+(?:\.\d+)?)\s*[,， ]\s*(-?\d+(?:\.\d+)?)$/);
+  return point ? Math.abs(+point[1])<=180 && Math.abs(+point[2])<=90 : /\p{L}/u.test(value);
+}
+function validStudy(v:unknown,axis?:unknown):v is ComposerStudy {
+  if(!fields(v,"site","period","rangeMa","cell","day","date","location"))return false;
+  if(v.location!==undefined || v.date!==undefined)
+    return axis!=="geo" && fields(v,"date","location") && (v.location===undefined || validLocation(v.location)) &&
+      (v.date===undefined || date(v.date));
   if(v.cell!==undefined || v.day!==undefined)
     return axis!=="geo" && fields(v,"cell","day") && (v.cell===undefined || cell(v.cell)) &&
       (v.day===undefined || v.day===day);
@@ -69,6 +79,8 @@ export function validComposerContext(v:unknown):v is ComposerContext {
   if(policy!=="auto" && policy!==axis || study!==undefined && !validStudy(study,axis))return false;
   if(axis==="geo")return typeof window==="string" && Object.hasOwn(periods,window) && age(cursor) &&
     (focus===undefined || fields(focus,"ageMa") && focus.ageMa===cursor);
-  return axis==="calendar" && date(cursor) && cursor===window &&
+  if(axis==="calendar" && study && (study.location!==undefined || study.date!==undefined))
+    return focus===undefined && cursor===window && (date(cursor) || cursor==="" && !study.date);
+  return axis==="calendar" && cursor===window && (date(cursor) || cursor==="" && !study && v.references.some(r=>r.type==="study" && r.study.location)) &&
     (focus===undefined || cursor===day && fields(focus,"hour","duration") && interval(focus));
 }
