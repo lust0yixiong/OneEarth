@@ -1,0 +1,12 @@
+home / 390-844
+{"bounds":[],"changed":0,"maxChannelDelta":0,"region":[0,0,390,844],"tested":329160}
+catalog / 390-844
+{"bounds":[21,120,368,476],"changed":25962,"maxChannelDelta":247,"region":[0,0,390,844],"tested":329160}
+workbench / 390-844
+{"bounds":[8,261,381,601],"changed":12757,"maxChannelDelta":247,"region":[0,0,390,844],"tested":329160}
+home / 1440-900
+{"bounds":[],"changed":0,"maxChannelDelta":0,"region":[0,0,1440,900],"tested":1296000}
+catalog / 1440-900
+{"bounds":[102,221,620,786],"changed":51868,"maxChannelDelta":247,"region":[0,0,1440,900],"tested":1296000}
+workbench / 1440-900
+{"bounds":[69,293,586,586],"changed":13210,"maxChannelDelta":247,"region":[0,0,1440,900],"tested":1296000}

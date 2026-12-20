@@ -1,0 +1,56 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>研究组件 · OneEarth</title>
+<link rel=stylesheet href="../../kit/oneearth-v17.css">
+<style>*{box-sizing:border-box}body{margin:0;display:flex;flex-direction:column;height:100dvh;color:var(--oe-ink);background:white}header,#shapes{display:flex;align-items:center;gap:8px}header{padding:6px clamp(8px,3vw,44px);border-bottom:1px solid var(--oe-rule);min-height:58px}a,button,select{font:var(--oe-body);border-radius:9px;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--oe-ink);background:white;border:0;padding:0 12px;text-decoration:none;cursor:pointer}select{background:var(--oe-canvas);padding-inline:9px}a{color:var(--oe-primary);padding:0;gap:8px;margin-right:auto}a img{width:116px}button[aria-pressed=true]{background:#e9f4f5;color:var(--oe-primary);font-weight:600}button:hover{background:var(--oe-canvas)}#shapes{gap:3px}iframe{border:none;flex:1;width:100%;min-height:0}#edition{font:var(--oe-meta);color:var(--oe-muted);margin-right:12px}a:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid #126f91}
+@media(max-width:950px){#edition,a img{display:none}header{gap:4px}a{font-size:13px}#types{width:136px}button{padding-inline:8px}}
+@media(max-width:640px){header{padding:4px 8px}#types{flex:1;max-width:182px}#types,#option{font-size:13px;min-width:0;padding-inline:4px}#option{flex:1;max-width:146px}#back{margin-right:4px}#back b{display:none}}
+[hidden]{display:none!important}</style>
+<header><a id="back" target="_top" href="../../index.html#05A" aria-label="返回图册"><img src="../../assets/light-transparent.svg" alt="">‹ 图册</a><span id="edition"></span><select id="types" aria-label="组件类型"></select><div id="shapes" role=group aria-label="结果形态"></div><select id=option aria-label="试用场景"></select></header>
+<iframe title="交互原型" allow="clipboard-write"></iframe>
+<script src="../catalog.js"></script><script>
+const el=id=>document.getElementById(id),m=matchMedia('(max-width:640px)'),C=RESEARCH.components,opts=(a,i)=>a.map((v,j)=>'<option value="'+j+'" '+(j==i?'selected':'')+'>'+v+'</option>').join('')
+let running='',k,l,w,x,chosen
+const src={chart:'plot',table:'matrix',resources:'catalogue',dataset:'catalogue',evidence:'proof',document:'reader',web:'reader',inline:'reader'}
+const route=(key,n,extra='')=>[key,n,w||1440,...(extra?[extra]:[])].join('/')
+const go=(key,n,extra='')=>location.hash=route(key,n,extra)
+function paint(noLoad=false){
+ const a=location.hash.slice(1).split('/');chosen=C.find(c=>c.key===a[0])||C[0];k=chosen.key;l=chosen.labels[+a[1]]?+a[1]:k==='inline'?0:1;w=RESEARCH.widths.includes(+a[2])?+a[2]:1440;x=a[3]||''
+ const r=route(k,l,x),port=src[k]
+ if(!noLoad&&running!==r){
+ const frame=document.createElement('iframe')
+ frame.title=chosen.title+' · '+chosen.labels[l];frame.allow="clipboard-write"
+ frame.src=(k==='inline'&&l===4?'proof':port)+'.html#'+r
+ document.querySelector('iframe').replaceWith(frame)
+ }
+ running=r
+ if(parent!==window)parent.postMessage({path:r},'*')
+ document.title=chosen.name+' · '+chosen.labels[l]+' · OneEarth'
+ el('edition').textContent=chosen.source
+ el('back').href='../../index.html#05A/'+r
+ el('types').innerHTML=opts(C.map(c=>c.key==='inline'?'Inline 行内':c.title),C.indexOf(chosen))
+ el('types').onchange=e=>{const t=C[+e.target.value];go(t.key,t.key==='inline'?C.indexOf(chosen):k==='inline'?1:l)}
+ let many=k==='inline'
+ const labels=chosen.labels
+ el('shapes').hidden=m.matches||many
+ el('shapes').innerHTML=labels.map((n,i)=>'<button aria-pressed="'+(i===l)+'">'+n+'</button>').join('')
+ Array.from(el('shapes').children).forEach((b,i)=>b.onclick=()=>go(k,i,x))
+ const a2=chosen.variants||[]
+ let menu=el('option'),mobile=m.matches&&!many
+ menu.hidden=!many&&!mobile&&!a2.length
+ menu.innerHTML=many||mobile?opts(labels,l):''
+ if(a2.length){
+ const opt=document.createElement('optgroup');opt.label='切换样例'
+ a2.forEach(([v,label])=>{const o=new Option(label,'@'+v);o.selected=!mobile&&v===x;opt.append(o)})
+ menu.append(opt)
+ }
+ if(mobile)menu.value=l
+ menu.onchange=()=>menu.value.startsWith('@')?go(k,l,menu.value.slice(1)):go(k,+menu.value,x)
+}
+addEventListener('message',e=>{
+ if(e.source!==document.querySelector('iframe').contentWindow||!e.data?.rc3)return
+ const {key,level,extra,open}=e.data
+ if(!C.find(t=>t.key===key)?.labels[level])return
+ if(open)go(key,level,extra)
+ else if(route(key,level,extra)!==running){history.pushState(null,'','#'+route(key,level,extra));paint(true)}
+})
+m.onchange=()=>paint(true);addEventListener('hashchange',()=>paint());paint()
+</script></html>

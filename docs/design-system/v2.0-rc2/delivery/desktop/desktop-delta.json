@@ -1,0 +1,46 @@
+{
+  "README.md": {
+    "previous": "9b121f46b032dcb8d792b815a821d29bb0409b2dfb9daa5ac41501a8833b325e",
+    "rc2": "698f60c4959d70e6a5a28ecf86950dc9850ad6b21d2304adeb3d13e26b0cd99f"
+  },
+  "V20.json": {
+    "previous": "0672896094d534fb5dd6b0a1c4824b8ff7ef70b0ab32ad9e13944460cc64d247",
+    "rc2": "eda3c980c316468808ca1f5b9e3d7c4a4eaeec4be4fa67d2750a7de4806d26ae"
+  },
+  "app.html": {
+    "previous": "b743e46833064b29ece9a02d021cef24600d4424401a55fc7ededa4f1d8ec426",
+    "rc2": "d110ffac6b6ef483ff2a78d5250cfb7fe44c53b558845bfe8766069c3d0b974e"
+  },
+  "index.html": {
+    "previous": "f7e62d802efd245058db3a0df0b8ca10b13dc20dbae2612f228680487f1a916b",
+    "rc2": "fd1a037d94249b2eddeb3ea617b6399724fd6b84a7873ab58c70983496d19726"
+  },
+  "v20/app.css": {
+    "previous": "20262298569fc609999beff74ac20b16cfca491b36905e4ba5fdd4993afef767",
+    "rc2": "d835f277108ccb40aefea6403bc1168ceab6b4f099cdb1a0f8cec3d17df581dd"
+  },
+  "v20/app.js": {
+    "previous": "885020e7e6bd5af6dd745bc3880c8fefab07eb8058f23ee4186fa78c87cea9cd",
+    "rc2": "c472388b2d2a5211835c053cf4c4b1ae59415b7cbdb359aa90717d01d62fbf5a"
+  },
+  "v20/components.html": {
+    "previous": "239c1af162e2f16f8f4ee05ed09166c6e674a7a114360d4eaa233d555ab333bf",
+    "rc2": "684a2fb5a05359995b4d3a2bce6114b2791ed034aaffdb7a815d75e1aa365515"
+  },
+  "v20/index.html": {
+    "previous": "b5320839a6027562febe46aa9bad6108f12128ef5cdf37219102f70dd44511d2",
+    "rc2": "1d84fb00f88eb9279bd16715dd59e34c159bdaebdcc52b3bc5702351ef88ff38"
+  },
+  "v20/manual-fusion.css": {
+    "previous": "ac7e39f5b62296d413f16aa125a01993bf6e72fe448173eb20a86793be976317",
+    "rc2": "9db6c7aaea1cef1fbd1b1add12ac4ddbe380b0de900f9e09c5c29206a2968f89"
+  },
+  "v20/manual-fusion.js": {
+    "previous": "a43e0925e5e54b2b51ed3d1c507a569f25d9e4348928b8034ce0abe0543865f4",
+    "rc2": "a5b2fa428dddcabd42b39d55b02c1ceaad7461e534d5c55fd8bf3aa9d73ecb86"
+  },
+  "内部审阅说明.txt": {
+    "previous": "00653b5ccf901b03a763331446110a2c53b32126a852acb5cf73c34577f0e555",
+    "rc2": "15172262caa9f4f935e9d584fecbd2a8de365b90fc73e9beab93c693e5e5217e"
+  }
+}

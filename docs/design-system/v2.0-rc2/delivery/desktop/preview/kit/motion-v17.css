@@ -1,0 +1,199 @@
+/* OneEarth Design System 1.7 — Product Interaction Motion & Exact Reduced-Motion Parity */
+
+@keyframes oe-dot-pulse {
+  0%, 80%, 100% { opacity: 0.28; transform: scale(0.82); }
+  40% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes oe-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes oe-live-ring {
+  0% { box-shadow: 0 0 0 0 rgb(8 115 118 / 45%); }
+  70% { box-shadow: 0 0 0 6px rgb(8 115 118 / 0%); }
+  100% { box-shadow: 0 0 0 0 rgb(8 115 118 / 0%); }
+}
+
+@keyframes oe-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes oe-shelf-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes oe-stage-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes oe-toast-in {
+  from { opacity: 0; transform: translate(-50%, -8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes oe-popover-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.oe-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+}
+
+.oe-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.oe-thinking-dots i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--oe-primary);
+  animation: oe-dot-pulse var(--oe-duration-pulse) var(--oe-ease-in-out) infinite;
+}
+
+.oe-thinking-dots i:nth-child(2) { animation-delay: 180ms; }
+.oe-thinking-dots i:nth-child(3) { animation-delay: 360ms; }
+
+.oe-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--oe-primary);
+  animation: oe-caret-blink 1s steps(1, end) infinite;
+}
+
+.oe-playing-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--oe-primary);
+  flex: none;
+  animation: oe-live-ring var(--oe-duration-pulse) var(--oe-ease-out) infinite;
+}
+
+.oe-skeleton {
+  display: block;
+  border-radius: var(--oe-radius-small);
+  background: linear-gradient(
+    90deg,
+    var(--oe-unlocated-bg) 25%,
+    var(--oe-canvas) 50%,
+    var(--oe-unlocated-bg) 75%
+  );
+  background-size: 200% 100%;
+  animation: oe-shimmer 1.5s linear infinite;
+}
+
+.oe-shelf-panel[data-animate="true"]:not([hidden]) {
+  animation: oe-shelf-rise var(--oe-duration-shelf) var(--oe-ease-out);
+}
+
+.oe-stage-enter {
+  animation: oe-stage-enter var(--oe-duration-stage) var(--oe-ease-out);
+}
+
+.oe-toast[data-open="true"] {
+  animation: oe-toast-in var(--oe-duration-control) var(--oe-ease-out);
+}
+
+.oe-popover:not([hidden]) {
+  animation: oe-popover-in var(--oe-duration-fast) var(--oe-ease-out);
+}
+
+/* Shared Reduced-Motion Fallbacks: OS media query AND preview attribute use identical rules */
+@media (prefers-reduced-motion: reduce) {
+  .oe-thinking-dots i,
+  .oe-caret,
+  .oe-playing-dot,
+  .oe-skeleton,
+  .oe-shelf-panel[data-animate="true"]:not([hidden]),
+  .oe-stage-enter,
+  .oe-toast[data-open="true"],
+  .oe-popover:not([hidden]) {
+    animation: none !important;
+  }
+
+  .oe-thinking-dots i { opacity: 0.78; transform: none !important; }
+  .oe-caret { opacity: 0.88; }
+  .oe-playing-dot { box-shadow: 0 0 0 2px rgb(8 115 118 / 26%); }
+  .oe-skeleton { background: var(--oe-unlocated-bg); }
+
+  .oe-composer-bar,
+  .oe-composer-circle,
+  .oe-context-slot,
+  .oe-context-tab,
+  .oe-tab-action,
+  .oe-dialog,
+  .oe-drawer,
+  .oe-select,
+  .oe-btn,
+  .oe-switch button {
+    transition: none !important;
+  }
+
+  .oe-slider::-webkit-slider-thumb {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .oe-slider::-moz-range-thumb {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+:root[data-reduced-motion="true"] :is(
+  .oe-thinking-dots i,
+  .oe-caret,
+  .oe-playing-dot,
+  .oe-skeleton,
+  .oe-shelf-panel[data-animate="true"]:not([hidden]),
+  .oe-stage-enter,
+  .oe-toast[data-open="true"],
+  .oe-popover:not([hidden])
+) {
+  animation: none !important;
+}
+:root[data-reduced-motion="true"] .oe-thinking-dots i { opacity: 0.78; transform: none !important; }
+:root[data-reduced-motion="true"] .oe-caret { opacity: 0.88; }
+:root[data-reduced-motion="true"] .oe-playing-dot { box-shadow: 0 0 0 2px rgb(8 115 118 / 26%); }
+:root[data-reduced-motion="true"] .oe-skeleton { background: var(--oe-unlocated-bg); }
+:root[data-reduced-motion="true"] :is(
+  .oe-composer-bar,
+  .oe-composer-circle,
+  .oe-context-slot,
+  .oe-context-tab,
+  .oe-tab-action,
+  .oe-dialog,
+  .oe-drawer,
+  .oe-select,
+  .oe-btn,
+  .oe-switch button
+) {
+  transition: none !important;
+}
+:root[data-reduced-motion="true"] .oe-slider::-webkit-slider-thumb {
+  transition: none !important;
+  transform: none !important;
+}
+:root[data-reduced-motion="true"] .oe-slider::-moz-range-thumb {
+  transition: none !important;
+  transform: none !important;
+}

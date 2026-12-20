@@ -1,0 +1,439 @@
+--- a/README.md
++++ b/README.md
+@@ -1,13 +1,10 @@
+-# OneEarth 设计系统 V2.0-agy · 离线评审与开发包
++# OneEarth V2.0 RC-2 桌面候选
+ 
+-**直接打开根目录 [index.html](index.html)** —— 无需登录、装依赖或启动后端。保留整个 `OneEarth` 目录及相对路径即可离线使用。
++仅供设计负责人复核。尚未定版、启用或发布。完整手册需合并桌面原型分包。
+ 
+-## 单一主入口（已融合真实动态底座）
+-- **主入口**：[**index.html**](index.html) —— 直接内嵌 **真实 `home.html`（完整 `OneEarth-12` 实拍云层地球 + 4.47s 开场揭示 + 飞弧/光点/脉冲信标 + 32 研究问题浮卡 + 实时输入匹配 + `#network` 关联网络 + 键盘导航）**，并原地滑出 **真实 `study.html`（`kit/activity/*` + `evidence-canvas.js` + `view-status.js` + 光学抽屉 Composer）**；同时集成已确认变更与边界、L0–L3 组件契约卡（`#05`）、变量检索（`#03`）、88 枚图标检索（`#04`）及全部规范章节（`#00`–`#14`）。
+-- **独立文档与令牌**：[主规范 V2.0-AGY-SPEC.md](V2.0-AGY-SPEC.md) · [机器可读令牌 kit/tokens-v20.json](kit/tokens-v20.json) · [版本清单 V20.json](V20.json) · [通用性验收 G01–G08](generality/V20-agy.csv) · [当前校验表 SHA256SUMS.v20-agy](SHA256SUMS.v20-agy)
+-- **可独立全屏打开的原型**：[数据地球与研究关联 home.html](home.html) · [研究工作台 study.html#rain](study.html#rain) · [来源画布 study.html?open=sources#rain](study.html?open=sources#rain) · [GRACE 缺测 study.html#grace](study.html#grace) · [模型评估 study.html#bench](study.html#bench) · [空态 study.html#empty](study.html#empty) · [独立 GeoView 地图 map.html](map.html) · [Composer 抽屉 composer.html#a](composer.html#a)
++- [直接体验](app.html)或打开[手册总览](index.html#00)，选择西北太平洋、评估、资料清点。
++- [B09 西北太平洋](app.html?task=nwp)沿用 05A.2 DataTable，C07 提供多字段内容。现场航次勾选一项，收展、在画布打开、返回并核对原位。B04 未改，全选会替换其他分类的勾选，无勾选导出仍取全部资料。
++- [B10 模型评估](app.html?task=bench)可切换指标。[资料清点](app.html?task=audit)无播放。两者关闭画布回到居中对话，加号切换逐时降水恢复地图。
++- [候选清单](V20.json)和[本版指纹](SHA256SUMS.rc2)对应此副本。沿用章节、独立样例、历史核验与旧校验表只供追溯。数据为隔离演示内容，未验证真实服务或手机。
+ 
+-## 历史与对照档案（只读追溯，不作现行默认）
+-- [V1.9 / 1.8.3 原手册快照 history/v19-index.html](history/v19-index.html) · [V1.9-RC1 评审导览 v19/review.html](v19/review.html) · [早期轻量融合草稿 workspace.html](workspace.html) · [V19.json](V19.json) · [原 V1.9 校验表](SHA256SUMS) · [1.8.3 原校验表](history/1.8.3/SHA256SUMS)
+-
+-> 本包为离线设计与前端规范候选，经用户验收确认后才确立为正式设计基线。示范数据、地图范围与回执不代表真实生产覆盖、下载许可或线上服务。
++仅限内部离线复核，保留来源和授权说明。请勿公开分发或部署研究快照。
+--- a/V20.json
++++ b/V20.json
+@@ -1,48 +1,38 @@
+ {
+-  "schema": "oneearth-release-manifest-v2",
+-  "version": "2.0.0-agy",
+-  "display": "OneEarth V2.0-agy",
+-  "status": "candidate-pending-acceptance",
+-  "preparedAt": "2026-12-19T12:25:00+08:00",
+-  "baseRevision": {
+-    "display": "OneEarth V1.9-RC1 + Iteration 117",
+-    "originalV19ArchiveSha256": "dc98bad00c391eacdf7264b2c52705a7b6e9493b52a24024ece48e3e8d6fa02f",
+-    "stage117TreeSha256": "10ff0e1f42681370052e980823f4707303f84e0d1cf0a4eee903396c49664274"
++  "version": "2.0.0-rc.2",
++  "display": "OneEarth V2.0 RC-2 桌面候选",
++  "status": "design-owner-review-only",
++  "base": "design@63dbc28c9811d9b7b99cf7f3bf0f140d5f9f6c34",
++  "prototype": "desktop-03",
++  "assets": "geoview-legend-14",
++  "entrypoints": {
++    "app": "app.html",
++    "manual": "index.html#00",
++    "nwp": "app.html?task=nwp",
++    "bench": "app.html?task=bench",
++    "audit": "app.html?task=audit"
+   },
+-  "entrypoints": {
+-    "review": "index.html",
+-    "embeddedFusion": "index.html#00",
+-    "components": "index.html#05",
+-    "unifiedWorkspaceFullscreen": "workspace.html",
+-    "spec": "V2.0-AGY-SPEC.md",
+-    "tokensJson": "kit/tokens-v20.json",
+-    "tokensCss": "kit/role-tokens-v20.css",
+-    "home": "home.html",
+-    "study": "study.html#rain",
+-    "sources": "study.html?open=sources#rain",
+-    "map": "map.html",
+-    "composer": "composer.html#a",
+-    "generality": "generality/V20-agy.csv",
+-    "legacyManual": "history/v19-index.html",
+-    "legacyV19Review": "v19/review.html",
+-    "homeFusion": "home.html",
+-    "legacyWorkspaceDraft": "workspace.html"
++  "scope": [
++    "B09",
++    "B10"
++  ],
++  "outstanding": [
++    "B01–B08",
++    "N01–N14"
++  ],
++  "components": {
++    "removed": [
++      "C05"
++    ],
++    "content": {
++      "C06": "Chart",
++      "C07": "DataTable"
++    },
++    "view": {
++      "C08": "GeoView"
++    }
+   },
+-  "adoptedDecisions": [
+-    "1-A: Cool-slate neutral baseline (#133354 / #506779 / #DBE5EB / #F5F9FB) unified across Kit, Composer optical drawer, home/discovery, and GeoView.",
+-    "2-A: Incorporated stage 116 dashed left preview indicator on GeoView status card; stage 114 remains external optional reference.",
+-    "3: Explicit short text label for '编辑上一问'; map.html removes duplicate hero headline so the globe centers cleanly.",
+-    "4: Fixed interval labels in source summary, short-landscape (568x320) status overlap, cross-page empty send disabled state, bench bar X-axis centering and '%' spacing, catalog facet underline leak, card footer icon-only labels & duplicate evidence trigger.",
+-    "1.4: Discovery -> Workbench handoff carries query draft + scope hint without auto-sending or auto-adopting, with explicit return link.",
+-    "2.7/2.8: Unified L0 tokens (kit/role-tokens-v20.css + kit/tokens-v20.json), font stack (--oe-sans incl. Noto Sans SC), icon stroke 1.7, and breakpoint taxonomy.",
+-    "index-entry: Consolidated V2.0-agy review, L0-L3 contracts, and embedded live fused Home<->Discovery<->Study<->Sources workbench into root index.html as the single main entry; original V1.9/1.8.3 manual archived at history/v19-index.html.",
+-    "real-home-study-fusion: Replaced simplified workspace.js stub in index.html#00 with REAL home.html (100% OneEarth-12 dynamics: 4.47s cloud->H3 reveal, arcs, glints, beacons, 32 study cards, #network, keyboard nav) bridged smoothly via v20/home-fusion.js to REAL study.html (kit/activity/*, evidence-canvas.js, view-status.js) with zero-flash in-place Sources switching."
+-  ],
+-  "checksums": {
+-    "current": "SHA256SUMS.v20-agy",
+-    "legacyV19": "SHA256SUMS",
+-    "legacyV183": "history/1.8.3/SHA256SUMS"
+-  },
+-  "independentGatesCertified": false,
+-  "baselineEstablished": false
++  "checksums": "SHA256SUMS.rc2",
++  "baselineEstablished": false,
++  "independentGatesCertified": false
+ }
+--- a/app.html
++++ b/app.html
+@@ -4,5 +4,5 @@
+ <meta charset="utf-8">
+-<meta name="oneearth-release" content="2.0.0-agy">
++<meta name="oneearth-release" content="2.0.0-rc.2">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+-<title>OneEarth V2.0-agy · 数据地球与研究工作台</title>
++<title>OneEarth V2.0 RC-2 候选 · 数据地球与研究工作台</title>
+ <link rel="icon" href="assets/OneEarth.ico">
+@@ -64,3 +64,3 @@
+     </button>
+-    <a class="app-ver" href="index.html" target="_top" id="appManualLink" title="设计系统手册">V2.0-agy</a>
++    <a class="app-ver" href="index.html" target="_top" id="appManualLink" title="设计系统手册">V2.0 RC-2 候选</a>
+   </div>
+@@ -77,3 +77,3 @@
+   <p>数据是核心，研究是目的，AI 是实现方式。</p>
+-  <small class="oe-meta">V2.0-agy</small>
++  <small class="oe-meta">V2.0 RC-2 候选</small>
+ </dialog>
+--- a/v20/app.css
++++ b/v20/app.css
+@@ -1,2 +1,2 @@
+-/* OneEarth V2.0-agy · TRUE Single-Document Unified App (Zero iframe, Zero double bar, Zero fake UI)
++/* OneEarth V2.0 RC-2 candidate · TRUE Single-Document Unified App (Zero iframe, Zero double bar, Zero fake UI)
+  * Pure #FFFFFF canvas, OneEarth-12 golden proportions on landing, V2.0-agy cool-slate tokens everywhere.
+@@ -423 +423,11 @@
+ [data-full-result] #appLeft,[data-full-result] #appDivider{display:none}
++
++/* RC-2 · study.css non-spatial desktop branch, with the original canvas split. */
++[data-reading] :is(#stage,#legend,#appDivider){display:none}
++[data-reading]:not([data-sources],[data-result-canvas]) #appRight{display:none}
++body[data-reading]:not([data-sources],[data-result-canvas]) #appLeft{
++  left:50%;transform:translateX(-50%);width:min(740px,calc(100% - 32px))
++}
++
++/* The host restores a product key. Do not apply a second browser scroll adjustment. */
++[data-fused] .grid:has(.st-audit-table){overflow-anchor:none}
+--- a/v20/app.js
++++ b/v20/app.js
+@@ -1,2 +1,2 @@
+-/* OneEarth V2.0-agy · Single-Document Unified App Controller
++/* OneEarth V2.0 RC-2 candidate · Single-Document Unified App Controller
+  * Connects the REAL OneEarth-12 zooming globe (window.OEGlobe), REAL OE primitives (kit/activity/core.js),
+@@ -406,3 +406,3 @@
+     document.body.dataset.mview = state.mview;
+-    document.body.dataset.right = state.sourcesOpen ? 'sources' : 'spatial';
++    document.body.dataset.right = state.sourcesOpen ? 'sources' : document.body.hasAttribute('data-reading') ? 'conversation' : 'spatial';
+     syncLandingHeader();
+@@ -620,2 +620,5 @@
+     document.body.toggleAttribute('data-fused',desktop);
++    // Follow study's data-map branch. Catalogue and geographic cases own a GeoView too.
++    const reading=desktop && !isCatalog() && !getCurrentSpec() && !taskMap.get(state.taskId)?.map;
++    document.body.toggleAttribute('data-reading',reading);
+     if(!desktop || state.sourcesOpen) state.maxMap=false;
+@@ -623,3 +626,3 @@
+     const tools=$('#tools');
+-    tools.hidden=!desktop||state.sourcesOpen;
++    tools.hidden=!desktop||reading||state.sourcesOpen;
+     els.geoTools.hidden=desktop||state.stage!=='study'||state.sourcesOpen;
+@@ -724,2 +727,3 @@
+     state.nwpGroup = 'all';
++    state.productReading = { offsets:new Map(), conversation:0 };
+     state.nwpTurn2 = false;
+@@ -965,3 +969,3 @@
+ 
+-  function renderNwpStreamHtml() {
++  function renderNwpStreamHtml(slot) {
+     const filter = state.nwpGroup;
+@@ -989,2 +993,18 @@
+ 
++    const locate=`<button type="button" class="st-tool" id="nwpZoomMap">${icon('oe-center')}定位西北太平洋</button>`;
++    const fields=`<div class="st-audit-filters" role="group" aria-label="按资料类型筛选">
++            <button type="button" data-ng="all" aria-pressed="${filter === 'all'}">全部 ${counts.all}</button>
++            <button type="button" data-ng="sst" aria-pressed="${filter === 'sst'}">SST 候选 ${counts.sst}</button>
++            <button type="button" data-ng="color" aria-pressed="${filter === 'color'}">海色 / Chl-a ${counts.color}</button>
++            <button type="button" data-ng="insitu" aria-pressed="${filter === 'insitu'}">现场航次 ${counts.insitu}</button>
++            <button type="button" data-ng="argo" aria-pressed="${filter === 'argo'}">Argo 次表层 ${counts.argo}</button>
++            ${slot==null?'':locate}
++          </div>
++          <div ${slot==null?'class="st-table-wrap" style="max-height:330px"':'class="grid oe-table-wrap"'}>
++            <table class="st-table st-audit-table">
++              <thead><tr><th><input type="checkbox" id="nwpChkAll" aria-label="全选"></th><th>产品 / 变量 / 版本 / 覆盖</th><th>核验状态</th></tr></thead>
++              <tbody>${rowsHtml}</tbody>
++            </table>
++          </div>`;
++    if(slot!=null) slot=slot.replace('<!--fields-->',()=>fields);
+     const turn2 = state.nwpTurn2 ? `
+@@ -1010,3 +1030,3 @@
+         <p class="st-a">${OE.rich(NWP_CASE.answer.replaceAll('**', '**'))}</p>
+-        <div class="st-card">
++        ${slot==null ? `<div class="st-card">
+           <div class="st-card-head">
+@@ -1016,20 +1036,8 @@
+           </div>
+-          <div class="st-audit-filters" role="group" aria-label="按资料类型筛选">
+-            <button type="button" data-ng="all" aria-pressed="${filter === 'all'}">全部 ${counts.all}</button>
+-            <button type="button" data-ng="sst" aria-pressed="${filter === 'sst'}">SST 候选 ${counts.sst}</button>
+-            <button type="button" data-ng="color" aria-pressed="${filter === 'color'}">海色 / Chl-a ${counts.color}</button>
+-            <button type="button" data-ng="insitu" aria-pressed="${filter === 'insitu'}">现场航次 ${counts.insitu}</button>
+-            <button type="button" data-ng="argo" aria-pressed="${filter === 'argo'}">Argo 次表层 ${counts.argo}</button>
++${fields}
++          <div class="st-card-foot">
++            <span>${productSummary}</span>
++            ${locate}
+           </div>
+-          <div class="st-table-wrap" style="max-height:330px">
+-            <table class="st-table st-audit-table">
+-              <thead><tr><th><input type="checkbox" id="nwpChkAll" aria-label="全选"></th><th>产品 / 变量 / 版本 / 覆盖</th><th>核验状态</th></tr></thead>
+-              <tbody>${rowsHtml}</tbody>
+-            </table>
+-          </div>
+-          <div class="st-card-foot">
+-            <span>已读原文节选 3 条 · 仅摘要 7 条 · 仅题录 1 条</span>
+-            <button type="button" class="st-tool" id="nwpZoomMap">${icon('oe-center')}定位西北太平洋</button>
+-          </div>
+-        </div>
++        </div>` : '<div id="slot">'+slot+'</div>'}
+         <div class="st-gap-box">
+@@ -1053,4 +1061,56 @@
+   }
++  const productSummary='已读原文节选 3 条 · 仅摘要 7 条 · 仅题录 1 条';
++  const productTable={title:'候选产品与证据核对表',chart:'table',values:[],labels:[],source:productSummary};
++  // Ask 05A.2 for its own table shell with no numeric series. C07 supplies only content.
++  function productMarkup(options){
++    const tpl=document.createElement('template');
++    tpl.innerHTML=card(options);
++    const query=selector=>tpl.content.querySelector(selector);
++    if(query('.noData')){
++      query('.noData').replaceWith(document.createComment('fields'));
++      query('#pin').hidden=true; // No numeric reading to pin.
++      query('#download').disabled=false;
++    }
++    return tpl.innerHTML;
++  }
++  function rememberProducts(){
++    const pos=state.productReading;
++    const old=document.querySelector('#slot .grid, #objectStage .grid');
++    if(old && old.clientHeight && old.reading===pos){
++      if(old.scrollTop!==Number(old.dataset.start)){
++        const rows=Array.from(old.querySelectorAll('tbody tr'));
++        const delta=row=>row.offsetTop-rows[0].offsetTop;
++        const row=rows.findLast(r=>delta(r)<=old.scrollTop);
++        if(row)pos.offsets.set(old.dataset.group,{key:row.querySelector('input').dataset.pid,inset:old.scrollTop-delta(row),top:old.scrollTop,width:old.clientWidth});
++      }
++      if(els.studyScroll.contains(old)) pos.conversation=els.studyScroll.scrollTop;
++    }
++  }
++  function renderProducts(stream,panel,big,markup,title){
++    const pos=state.productReading;
++    // Render the conversation once, then move the same Kit object into the operation canvas.
++    stream.innerHTML=renderNwpStreamHtml(markup);
++    const slot=stream.querySelector('#slot');
++    if(big){
++      panel.replaceChildren(slot.firstElementChild);
++      slot.innerHTML=title;
++    } else {
++      panel.replaceChildren();
++      if(!state.fold)stream.scrollTo({top:pos.conversation,behavior:'instant'});
++    }
++    const grid=(big?panel:slot).querySelector('.grid');
++    if(grid){
++      grid.dataset.group=state.nwpGroup;
++      grid.reading=pos;
++      const anchor=pos.offsets.get(state.nwpGroup);
++      const row=anchor&&grid.querySelector('[data-pid="'+CSS.escape(anchor.key)+'"]')?.closest('tr');
++      if(row)grid.scrollTop=anchor.width===grid.clientWidth?anchor.top:row.offsetTop-grid.querySelector('tbody tr').offsetTop+Math.min(anchor.inset,row.offsetHeight-1);
++      // A larger viewport can clamp scrollTop. Preserve the original offset on return.
++      grid.dataset.start=grid.scrollTop;
++    }
++  }
+   function renderChartStudy(){
+-    const r=state.result;
++    const products=state.taskId==='nwp';
++    if(products)rememberProducts();
++    const r=products?{...productTable,unit:NWP_CASE.products.filter(p=>state.nwpGroup==='all'||p.group===state.nwpGroup).length+' 项'}:state.result;
+     const inline=state.sourcesOpen||!state.chartView;
+@@ -1067,4 +1127,6 @@
+     const view=inline?'both':state.chartView;
+-    const markup=card({...s,view,plotWidth:big?panel.clientWidth:stream.clientWidth});
++    const options={...s,view,plotWidth:big?panel.clientWidth:stream.clientWidth};
++    const markup=products?productMarkup({...options,i:-1,table:true}):card(options);
+     const title=big?btn('go','open-canvas',esc('在画布定位 '+r.title),'<span>'+esc(r.title)+'</span>','type="button" aria-controls="objectStage"'):markup;
++    if(products)return renderProducts(stream,panel,big,markup,title);
+     const previous=stream.querySelector('.grid')?.scrollTop||panel.querySelector('.grid')?.scrollTop||0;
+@@ -1087,3 +1149,6 @@
+     const el=e.target.closest('button'),id=el?.id;
+-    if(!state.result||narrowView.matches||!id)return;
++    const products=state.taskId==='nwp'&&state.stage==='study';
++    if((!state.result&&!products)||narrowView.matches||!id)return;
++    if(products&&id==='resultInfo')return modal('结果信息',
++      `<h2>${productTable.title}</h2><p>${NWP_CASE.scope} · ${NWP_CASE.period} · ${NWP_CASE.products.length} 项</p><p>${productSummary}</p><p>${NWP_CASE.sourceTag}</p>`,id);
+     if(id==='resultInfo'||id==='unitInfo')return modal('结果信息',resultInfo(),id);
+@@ -1120,2 +1185,3 @@
+     if (state.taskId === 'nwp') {
++      if(!narrowView.matches)return renderChartStudy();
+       els.studyScroll.innerHTML = renderNwpStreamHtml();
+@@ -1208,2 +1274,8 @@
+ 
++    if(document.body.hasAttribute('data-reading')){
++      els.legend.hidden=true;
++      els.legend.replaceChildren();
++      els.legend.contentSignature=null;
++      return;
++    }
+     // Bottom-right: GeoView status card (with stage 116 preview amber dashed border!)
+@@ -1662,3 +1734,3 @@
+     if (ev.target.closest('#clearPin')) { state.pin = null; state.openTab = null; renderAllStudy(); return; }
+-    if (ev.target.closest('#nwpFocusMap')) { pushGlobeOverlay(true); return; }
++    if (ev.target.closest('#nwpFocusMap')) { if(state.chartView)$('#back')?.click(); pushGlobeOverlay(true); return; }
+   });
+@@ -1719,3 +1791,3 @@
+     if (ev.target.closest('#exportCsvBtn') || ev.target.closest('#nwpExportCsv')) { exportCurrentCsv(); return; }
+-    if (ev.target.closest('#nwpZoomMap')) { toggleSources(false); pushGlobeOverlay(true); return; }
++
+     if (ev.target.closest('#previewRegionChip')) {
+@@ -1744,2 +1816,11 @@
+     }
++  });
++  document.addEventListener('click',ev=>{
++    if(state.taskId!=='nwp'||state.stage!=='study')return;
++    if(ev.target.closest('#nwpZoomMap')){
++      toggleSources(false);
++      if(state.chartView)$('#back')?.click();
++      pushGlobeOverlay(true);
++      return;
++    }
+     const ng = ev.target.closest('[data-ng]');
+@@ -1758,2 +1839,5 @@
+     }
++  });
++  document.addEventListener('change',ev=>{
++    if(state.taskId!=='nwp'||state.stage!=='study')return;
+     if (ev.target.id === 'nwpChkAll') {
+@@ -1766,2 +1850,9 @@
+       state.rows = ev.target.checked ? [...new Set([...state.rows, id])] : state.rows.filter(x => x !== id);
++      if(!narrowView.matches){
++        ev.target.closest('tr').classList.toggle('is-cur',ev.target.checked);
++        s.rows=state.rows;
++        const text=$('#selectionSummary'),dl=$('#download');
++        if(text)text.title=text.textContent=summary();
++        if(dl)dl.title=dl.ariaLabel=exportTitle();
++      }
+       renderRack(); return;
+@@ -1834,2 +1925,3 @@
+     else if (act === 'bench') openTask('bench');
++    else if (act === 'audit') openTask('audit');
+     else if (act === 'sources') { if (state.stage !== 'study') openTask('rain'); toggleSources(true); }
+@@ -1865,5 +1957,7 @@
+ 
+-  // Boot directly on spotless landing stage!
++  // Direct manual links enter the same desktop task as the embedded tabs.
+   moveComposer('landing');
+   applyStageVisibility();
++  const entry=new URLSearchParams(location.search).get('task');
++  if(!narrowView.matches&&['nwp','bench','audit'].includes(entry))openTask(entry);
+ })();
+--- a/v20/components.html
++++ b/v20/components.html
+@@ -5,5 +5,5 @@
+ <meta http-equiv="refresh" content="0; url=../index.html#05">
+-<meta name="oneearth-release" content="2.0.0-agy">
++<meta name="oneearth-release" content="2.0.0-rc.2">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+-<title>OneEarth V2.0-agy · 组件契约卡已合并至 index.html#05</title>
++<title>OneEarth V2.0 RC-2 · 组件契约卡已合并至 index.html#05</title>
+ <link rel="stylesheet" href="../v19/review.css">
+--- a/v20/index.html
++++ b/v20/index.html
+@@ -5,5 +5,5 @@
+ <meta http-equiv="refresh" content="0; url=../index.html#00">
+-<meta name="oneearth-release" content="2.0.0-agy">
++<meta name="oneearth-release" content="2.0.0-rc.2">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+-<title>OneEarth V2.0-agy · 已合并至主入口 index.html</title>
++<title>OneEarth V2.0 RC-2 · 已合并至主入口 index.html</title>
+ <link rel="stylesheet" href="../v19/review.css">
+@@ -13,3 +13,3 @@
+   <h1 style="font:600 22px/1.4 var(--oe-sans);color:var(--oe-ink)">已合并至主入口 <code>index.html</code></h1>
+-  <p style="font:var(--oe-body);color:var(--oe-copy)">V2.0-agy 的评审总览、融合工作台（首屏即工作台）、组件契约卡与变量/图标手册现已统一收敛到根目录主入口。</p>
++  <p style="font:var(--oe-body);color:var(--oe-copy)">V2.0 RC-2 的评审总览、融合工作台（首屏即工作台）、组件契约卡与变量/图标手册现已统一收敛到根目录主入口。</p>
+   <p><a class="review-action primary" href="../index.html#00">打开主入口 index.html →</a></p>
+--- a/v20/manual-fusion.css
++++ b/v20/manual-fusion.css
+@@ -1,4 +1,4 @@
+-/* OneEarth V2.0-agy · Embedded Fusion Styles for Root index.html */
++/* OneEarth V2.0 RC-2 · Embedded Fusion Styles for Root index.html */
+ /* Override reference.css hardcoded V1.8.3 RC1 badge on chapter 00 */
+-article[data-id="00"] .mark:before{content:'V2.0-agy 候选'}
++article[data-id="00"] .mark:before{content:'V2.0 RC-2 候选'}
+ article[data-id="00"]{max-width:1120px}
+@@ -45,3 +45,3 @@
+ 
+-/* Tighten sidebar & button radii to V2.0-agy unified scale */
++/* Tighten sidebar & button radii to V2.0 RC-2 unified scale */
+ nav a{border-radius:var(--oe-v20-compact-control-radius,8px)}
+@@ -59 +59,11 @@
+ }
++
++/* Keep the desktop demo above its phone breakpoint when the manual is narrow. */
++@media(min-width:901px) and (max-width:1140px){
++  body:has([data-id="00"]:not([hidden]))>aside{position:sticky;top:0;width:auto;border:0;border-bottom:var(--line);padding:6px 18px;max-height:88dvh}
++  body:has([data-id="00"]:not([hidden]))>main{margin-left:0;padding:20px}
++  body:has([data-id="00"]:not([hidden]))>aside .logo{display:flex;align-items:center;justify-content:space-between}
++  body:has([data-id="00"]:not([hidden]))>aside .logo img{width:116px;margin:0}
++  body:has([data-id="00"]:not([hidden])) #menu{display:block;min-height:44px}
++  body:has([data-id="00"]:not([hidden]))>aside:not(.open) :is(nav,p){display:none}
++}
+--- a/v20/manual-fusion.js
++++ b/v20/manual-fusion.js
+@@ -1,2 +1,2 @@
+-/* OneEarth V2.0-agy · Controller for embedded single-document app.html in root index.html */
++/* OneEarth V2.0 RC-2 candidate · Controller for embedded single-document app.html in root index.html */
+ (() => {
+@@ -12,6 +12,7 @@
+     rain:    ['同球缩放 6.2× · 降水热力 + 逐时交互',      'app.html'],
+-    nwp:     ['ECS 5474 实测案例内容 · 无伪造栅格清单',   'app.html'],
++    nwp:     ['05A.2 数据表 · 多字段核对', 'app.html?task=nwp'],
+     sources: ['原地来源画布 · 完整时段区间与回执',        'app.html'],
+     grace:   ['华北 4.8× · 负距平折线断开与缺测表',       'app.html'],
+-    bench:   ['配置对照 · 柱/折/表与 CSV 导出',           'app.html']
++    bench:   ['模型评估 · 指标与样本组', 'app.html?task=bench'],
++    audit:   ['资料清点 · 居中核对与选行', 'app.html?task=audit']
+   };
+--- a/内部审阅说明.txt
++++ b/内部审阅说明.txt
+@@ -1,3 +1 @@
+-OneEarth V1.8.3 RC1
+-打开 index.html 查看手册，home.html 直接试用。首屏.html 含图册、像素核对和研究问题索引。
+-包含研究快照，仅限内部设计审阅。请勿公开分发、提交或部署包内样本。
++OneEarth V2.0 RC-2 桌面候选。仅限设计负责人内部离线复核。打开 app.html 或 index.html。研究快照请勿公开分发、提交或部署。详见 README.md。

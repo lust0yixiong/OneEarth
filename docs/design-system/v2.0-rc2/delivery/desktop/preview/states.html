@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>操作区三态 · 研究工作台 · OneEarth V2.0-agy</title>
+<link rel="stylesheet" href="kit/oneearth-v17.css"><link rel="stylesheet" href="study.css">
+<style>
+#desk[data-preview-hidden] #rack{display:none}
+#cases,#picker{display:none!important}
+#stateChooser{display:flex;align-items:center;justify-content:center;position:absolute;left:50%;transform:translateX(-50%);border:1px solid var(--oe-rule);border-radius:13px;padding:3px;gap:3px;background:var(--oe-paper)}
+#stateChooser button{border:0;border-radius:10px;min-height:36px;font:var(--oe-action);background:transparent;color:var(--oe-muted);padding:0 17px;cursor:pointer;white-space:nowrap}
+#stateChooser button[aria-pressed=true]{color:var(--oe-primary);background:var(--oe-selected);font-weight:600}
+#stateChooser button:hover{background:var(--oe-canvas)}
+@media(max-width:900px){#stateChooser{position:static;transform:none;gap:0;padding:1px}#stateChooser button{min-width:44px;min-height:44px;padding:0 5px}#views{display:none!important}}
+@media(min-width:320px) and (max-width:900px){
+ header>.right{position:relative}
+ header>.right>small{display:block;position:absolute;inset-inline-end:calc(100% + 6px);inset-block-start:50%;transform:translateY(-50%);font-size:11px;white-space:nowrap}
+}
+</style><body>
+<header><a target="_top" href="index.html#06" title="返回设计手册"><img src="assets/light-transparent.svg" alt="OneEarth 设计手册"></a><nav id="stateChooser" aria-label="操作区预览"><button data-viewmode="hidden">隐藏</button><button data-viewmode="compact">收起</button><button data-viewmode="expanded">展开</button></nav><div id="cases"></div><select id="picker" class="oe-select" aria-label="切换任务"></select><div id="views" role="group" aria-label="切换视图"></div><div class="right"><small>V2.0-agy</small><div id="actions"></div></div></header>
+<main><section id="geo" aria-label="地理视图"><div id="atlas"></div><div id="tools" class="oe-geo-tools"></div><div id="legend" class="oe-view-status"></div></section>
+<section id="chat" aria-label="对话"><div id="ctop"></div><div id="scroll"><div id="story"></div><div id="slot"></div><div id="follow"></div></div><aside id="source" aria-label="对话状态" class="oe-conversation-content"></aside></section>
+<section id="stage" aria-label="画布" hidden></section><div role="separator" id="divider" tabindex="0" aria-label="调整对话宽度" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="64"></div></main>
+<section id="desk" aria-label="全局输入"><div class="oe-composer">
+<div class="oe-context-shelf" id="rack"><div class="oe-shelf-head"><div id="tabs" role="group" aria-label="研究条件与附带项" class="oe-shelf-tabs"></div><div id="collapseBox"></div></div><div id="panel" role="region" class="oe-shelf-panel"></div><div id="guard" hidden></div></div><div id="runState" hidden></div><div class="oe-composer-bar"><button class="oe-composer-circle oe-composer-add" id="add" aria-label="添加条件"></button><textarea rows="1" class="oe-composer-input" id="ask" aria-label="研究问题" placeholder="继续提问…" autocomplete="off"></textarea><button id="send" class="oe-composer-circle oe-composer-send"></button></div>
+</div></section><div id="notice" aria-atomic="true" class="oe-toast" role="status"></div>
+<div class="oe-live-text" id="phase" role="status" aria-atomic="true"></div><dialog class="oe-dialog" aria-labelledby="dlgTitle"><div id="dialogContent"></div></dialog>
+<script src="study-data.js"></script><script src="kit/activity/core.js"></script><script src="kit/activity/results.js"></script><script src="kit/view-status.js"></script><script src="kit/activity/content.js"></script><script src="kit/activity/context.js"></script><script src="kit/activity/geo.js"></script><input hidden id="localFile" accept=".txt,.csv,.md" type="file"><script src="kit/activity/workflow.js"></script><script src="kit/activity/session.js"></script><script src="composer/live.js"></script><script src="kit/writing.js"></script><script src="kit/evidence-canvas.js"></script><script src="study.js"></script><script>
+(()=>{
+const tray=document.getElementById('desk'),nav=document.getElementById('stateChooser')
+function show(mode){
+ if(mode==='hidden'||mode==='compact'){if(s.active)toggle(s.active)}
+ tray.toggleAttribute('data-preview-hidden',mode==='hidden')
+ if(mode==='expanded'&&!s.active)toggle(s.last||primary()||'add',true)
+ if(mode!=='hidden'&&!s.task&&!s.active)reset('rain')
+ reserve();mark()
+}
+function mark(){
+ if(s.active)tray.removeAttribute('data-preview-hidden')
+ const open=tray.hasAttribute('data-preview-hidden')?'hidden':s.active?'expanded':'compact'
+ nav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.viewmode===open))
+}
+if(location.hash!=='#rain')reset('rain')
+nav.addEventListener('click',e=>{const t=e.target.closest('button');if(t){e.stopPropagation();show(t.dataset.viewmode);t.focus({preventScroll:true})}})
+new MutationObserver(mark).observe(tray,{attributes:true,attributeFilter:['data-composer-width','data-preview-hidden']})
+show(new URLSearchParams(location.search).get('composer')==='expanded'?'expanded':'hidden')
+})()
+</script></body></html>

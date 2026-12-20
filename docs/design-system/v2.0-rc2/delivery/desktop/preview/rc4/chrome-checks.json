@@ -1,0 +1,132 @@
+[
+  {
+    "width": 1024,
+    "height": 660,
+    "group": "geo",
+    "errors": [],
+    "target": [
+      1600,
+      true,
+      216
+    ],
+    "reset": [
+      1600,
+      true,
+      216
+    ],
+    "ok": true
+  },
+  {
+    "width": 568,
+    "height": 320,
+    "group": "geo",
+    "errors": [],
+    "target": [
+      1600,
+      true,
+      167
+    ],
+    "reset": [
+      1600,
+      true,
+      167
+    ],
+    "ok": true
+  },
+  {
+    "width": 390,
+    "height": 844,
+    "group": "geo",
+    "errors": [],
+    "target": [
+      1600,
+      true,
+      265
+    ],
+    "reset": [
+      1600,
+      true,
+      265
+    ],
+    "ok": true
+  },
+  {
+    "width": 1366,
+    "height": 768,
+    "group": "geo",
+    "errors": [],
+    "target": [
+      1600,
+      true,
+      297
+    ],
+    "reset": [
+      1600,
+      true,
+      297
+    ],
+    "ok": true
+  },
+  {
+    "width": 320,
+    "height": 568,
+    "group": "geo",
+    "errors": [],
+    "target": [
+      1600,
+      true,
+      206
+    ],
+    "reset": [
+      1600,
+      true,
+      206
+    ],
+    "ok": true
+  },
+  {
+    "width": 480,
+    "height": 320,
+    "group": "geo",
+    "errors": [],
+    "target": [
+      1600,
+      true,
+      153
+    ],
+    "reset": [
+      1600,
+      true,
+      153
+    ],
+    "ok": true
+  },
+  {
+    "width": 1366,
+    "height": 768,
+    "group": "export",
+    "errors": [],
+    "ok": true
+  },
+  {
+    "width": 320,
+    "height": 568,
+    "group": "context",
+    "errors": [],
+    "ok": true
+  },
+  {
+    "width": 390,
+    "height": 844,
+    "group": "context",
+    "errors": [],
+    "ok": true
+  },
+  {
+    "width": 1366,
+    "height": 768,
+    "group": "status",
+    "errors": [],
+    "ok": true
+  }
+]

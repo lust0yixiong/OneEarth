@@ -1,0 +1,214 @@
+{
+  "group": "G",
+  "title": "通用性审查",
+  "required": true,
+  "chapter": "14",
+  "candidate": "V1.7 RC4",
+  "candidateZipSha256": "fa59c96a488f0e0d9ff86157bd52bfae35dd564f57018b96779696be3df1ea2a",
+  "rule": "通用性是独立的基线准入条件。每个候选版本均须单独评审 G01–G08。八项全部通过且证据齐全，才满足通用性要求。任一未通过、部分实测、待验证或证据缺失，均不得标记基线通过。其他组的通过数不能抵消反例。",
+  "verdict": "未通过",
+  "checks": [
+    {
+      "id": "G01",
+      "name": "任务与能力替换",
+      "rule": "05.5 / 06.1",
+      "components": [
+        "全局输入",
+        "上下文操控区",
+        "有序维度",
+        "对话回答",
+        "来源入口",
+        "科学图表",
+        "科学图例",
+        "地图工具",
+        "操作按钮",
+        "文本输入",
+        "选项选择",
+        "状态反馈",
+        "轻量菜单",
+        "短时提示"
+      ],
+      "operation": "换成两个未内置任务，改变标识、单位、控件顺序，再移除地图、时序及全部上下文。",
+      "expected": "已有能力只需换配置。视图与工具随能力增减，零值保留。检查共享代码无按案例名、地名、任务 ID 或测试输入分支。",
+      "status": "通过",
+      "actual": "两内核实测质检和样本分组。标签顺序、单位、无地图与空底座正确。共享入口按能力渲染。",
+      "ownerRole": "组件维护方",
+      "artifacts": [
+        "generality/probe.json",
+        "generality/quality.png",
+        "generality/sampleSet.png"
+      ]
+    },
+    {
+      "id": "G02",
+      "name": "条件依赖与结果归属",
+      "rule": "06.4 / 07.3",
+      "components": [
+        "全局输入",
+        "上下文操控区",
+        "对话回答",
+        "来源入口",
+        "结果卡",
+        "数据表",
+        "文本输入",
+        "选项选择",
+        "确认对话框",
+        "详情抽屉"
+      ],
+      "operation": "同时设置全任务限定、结果选区、引用、附件、固定值和草稿。分别切指标与对象，先取消再应用。",
+      "expected": "变更前后比较同一维度。取消不改状态，应用只解除确实失效的依赖。旧结果、独立草稿与通用限定可回查。",
+      "status": "未通过",
+      "actual": "两内核均把甲线与质量、组一与时长作比较。切指标后全任务精度限定被清空。",
+      "ownerRole": "交互状态维护方",
+      "artifacts": [
+        "generality/quality.png",
+        "generality/sampleSet.png",
+        "generality/probe.json"
+      ]
+    },
+    {
+      "id": "G03",
+      "name": "容器与可操作范围",
+      "rule": "06.2 / 11.2",
+      "components": [
+        "上下文操控区",
+        "有序维度",
+        "结果卡",
+        "科学图例",
+        "地图工具",
+        "操作按钮",
+        "文本输入",
+        "选项选择",
+        "状态反馈",
+        "轻量菜单",
+        "确认对话框",
+        "详情抽屉",
+        "短时提示"
+      ],
+      "operation": "连续改变容器宽高、分栏比例、缩放和文案长度。跨布局临界点前后各测，正反 Tab 后实点按钮中心。",
+      "expected": "正文可读，表头和至少一行可同时操作。确认动作首帧完整可见，焦点与中心命中同一控件。无法并排时收纳或切换呈现。",
+      "status": "未通过",
+      "actual": "Chrome 横屏画布入口误点新会话。两内核在 459×320 与 460×320 间有明显跳变。短屏决策栏也被截断。",
+      "ownerRole": "布局与无障碍维护方",
+      "artifacts": [
+        "generality/cr-tabchain-568.png",
+        "generality/cr-canvas-click-568x320.png",
+        "generality/cr-reflow.png",
+        "generality/cr-sweep.json",
+        "generality/wk-sweep.json"
+      ]
+    },
+    {
+      "id": "G04",
+      "name": "数据密度与轴语义",
+      "rule": "08.3 / 11.2",
+      "components": [
+        "有序维度",
+        "结果卡",
+        "科学图表",
+        "数据表"
+      ],
+      "operation": "变更序列长度、短标签、单位和绘图区宽度，覆盖稀疏、密集、零值、部分与全部缺测。",
+      "expected": "图卡、表格与操控区指向同一维度。优先使用语义短标签。空间不足时抽稀刻度、分段或明确降级，保留当前值、行标识和键盘可达性。",
+      "status": "未通过",
+      "actual": "365 个有效值时柱宽为零。月份短标签被固定字符阈值误判为行号。",
+      "ownerRole": "可视化维护方",
+      "artifacts": [
+        "generality/cr-365-320.png",
+        "generality/chrome-320x568-grace.png",
+        "generality/cr-combo.json",
+        "generality/wk-combo.json"
+      ]
+    },
+    {
+      "id": "G05",
+      "name": "空间能力与图例",
+      "rule": "08.1 / 08.2",
+      "components": [
+        "科学图例",
+        "地图工具"
+      ],
+      "operation": "依次移除空间能力、替换范围和变量、切至全缺测。改变工具、图例和输入占位后复位，实测目标区域与工具中心。",
+      "expected": "无空间能力不占地图位。图层与图例共用数据有效性，缺测保留变量、单位和说明，不能显示可误读的有效色标。复位后范围可达。",
+      "status": "未通过",
+      "actual": "全缺测时色层消失但仍有数值色带。临界宽度的地图菜单命中图例，目标区域仅 170/1600 点命中。",
+      "ownerRole": "地图与图例维护方",
+      "artifacts": [
+        "generality/cr-missing-map-390.png",
+        "generality/cr-459x320-map.png",
+        "generality/cr-460x320-map.png",
+        "generality/cr-sweep.json",
+        "generality/wk-sweep.json"
+      ]
+    },
+    {
+      "id": "G06",
+      "name": "上下文组合与优先级",
+      "rule": "07.1 / 07.2",
+      "components": [
+        "全局输入",
+        "上下文操控区",
+        "有序维度",
+        "操作按钮",
+        "轻量菜单",
+        "确认对话框"
+      ],
+      "operation": "组合选行、固定和引用，再播放、收齐、追加引用、切换视图。更换操作顺序和标签数量。",
+      "expected": "关键操作保持可见可点。播放时保留可辨时刻和暂停，标签等宽且其余标签可滚动。收齐不丢状态，失去联动目标时暂停。",
+      "status": "未通过",
+      "actual": "在四种宽度追加引用后，暂停仅露 0–2 px，播放继续。基础播放通过不覆盖该组合。",
+      "ownerRole": "全局输入维护方",
+      "artifacts": [
+        "generality/cr-many-playing-568.png",
+        "generality/cr-many-take-568.png",
+        "generality/cr-combo.json",
+        "generality/wk-combo.json"
+      ]
+    },
+    {
+      "id": "G07",
+      "name": "运行状态与重试",
+      "rule": "07.3 / 10.2",
+      "components": [
+        "全局输入",
+        "对话回答",
+        "状态反馈",
+        "详情抽屉",
+        "短时提示"
+      ],
+      "operation": "改变资料数量及总量是否已知。分别在排队、读取、生成时停止，修改草稿后重试，注入迟到事件。",
+      "expected": "进度随运行数据变化。每次运行只有一个终态，重试保留原条件且历史尝试可区分。迟到事件不改写当前结果。",
+      "status": "部分实测",
+      "actual": "本地停止与重试保护已测。样本分母固定为 2，缺少可变数量及未知总量的验证。旧尝试和新结果仍易混淆。",
+      "ownerRole": "运行反馈维护方",
+      "artifacts": [
+        "generality/chrome-r08-after-retry.png",
+        "generality/dual-engine-rc4-report.json",
+        "study.js"
+      ]
+    },
+    {
+      "id": "G08",
+      "name": "输出与组件契约",
+      "rule": "05.3 / 09.3",
+      "components": [
+        "来源入口",
+        "结果卡",
+        "科学图表",
+        "数据表",
+        "详情抽屉"
+      ],
+      "operation": "对时序、空间、普通分类和非空间表格各做所选、全量与失败重试。比对组件索引、手册、交互和导出字段。",
+      "expected": "每项能追溯结果、选择、指标、单位和来源版本。可选字段按能力输出或声明固定列及空值含义。组件规则与实测一致。",
+      "status": "未通过",
+      "actual": "所选与重试数量正确。目录仍有四个空时空列且无空列约定。有序维度索引要求保留刻度，输入区样式却统一隐藏。",
+      "ownerRole": "组件规范与导出维护方",
+      "artifacts": [
+        "generality/chrome-r07-audit-zero.csv",
+        "generality/dual-engine-rc4-report.json",
+        "kit/components.json",
+        "study.css"
+      ]
+    }
+  ]
+}

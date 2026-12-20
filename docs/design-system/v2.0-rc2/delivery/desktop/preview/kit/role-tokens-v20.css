@@ -1,0 +1,39 @@
+/* OneEarth V2.0-agy — unified role tokens (Single Source of Truth supplement).
+ * Machine-readable mirror: kit/tokens-v20.json.
+ * Cool slate neutral baseline (#133354 / #506779 / #DBE5EB / #F5F9FB).
+ * Does not alter scientific colormaps or brand logo geometry.
+ */
+:root {
+  --oe-sans: Inter,"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+  --oe-stroke-icon: 1.7;
+  --oe-v20-compact-control-radius: 8px;
+  --oe-v20-result-surface-radius: 14px;
+  --oe-v20-composer-radius: 20px;
+  --oe-v20-composer-tray-radius: 25px;
+  --oe-v20-composer-radius-mobile: 18px;
+  --oe-v20-composer-tray-radius-mobile: 23px;
+  --oe-v20-module-title: 600 0.875rem/1.375rem var(--oe-sans);
+  --oe-v20-module-meta: 400 0.8125rem/1.25rem var(--oe-sans);
+  /* Unified neutral optical drawer tokens (adopted Option 1-A). */
+  --oe-tray: var(--oe-canvas, #F5F9FB);
+  --oe-tray-edge: var(--oe-rule, #DBE5EB);
+  --oe-writer-edge: var(--oe-glass-border, rgb(122 146 166 / 22%));
+  --oe-tray-shadow: var(--oe-shadow-sm, 0 2px 8px rgb(19 51 84 / 6%));
+  /* Canonical breakpoint reference (documented in kit/tokens-v20.json):
+     compact <= 360px | type <= 780px | split <= 900px | wide >= 1280px
+     short-landscape: orientation:landscape and max-width:900px and max-height:540px */
+}
+body[data-visual-review="v20"] {
+  --oe-v20-compact-control-radius: 8px;
+  --oe-v20-result-surface-radius: 14px;
+  --oe-v20-module-title: 600 0.875rem/1.375rem var(--oe-sans);
+  --oe-v20-module-meta: 400 0.8125rem/1.25rem var(--oe-sans);
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-visual-review="v20"] *,
+  body[data-visual-review="v20"] *::before,
+  body[data-visual-review="v20"] *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

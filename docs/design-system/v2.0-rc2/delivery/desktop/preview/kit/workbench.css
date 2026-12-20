@@ -1,0 +1,323 @@
+/* OneEarth V1.7 RC4 · compact controls and interactive variants */
+.oe-btn.oe-quiet{border:0;background:transparent;color:var(--oe-muted);min-height:var(--oe-height-compact);padding:4px 9px;white-space:nowrap;gap:6px;font:var(--oe-meta)}
+.oe-btn.oe-quiet.icon{min-width:var(--oe-height-compact);padding:0}
+.oe-btn.oe-quiet:is(:hover,[aria-pressed=true],[aria-expanded=true]):enabled{color:var(--oe-primary);background:var(--oe-selected)}
+.oe-btn.oe-quiet.primary{color:var(--oe-paper);background:var(--oe-primary);padding-inline:14px}
+.oe-btn.oe-quiet.primary:hover:enabled{background:var(--oe-hover);color:var(--oe-paper)}
+.oe-btn.oe-quiet:disabled{color:var(--oe-muted);opacity:.52;cursor:default}
+.oe-btn.oe-quiet.oe-composer-sources{color:var(--oe-primary);background:var(--oe-glass-bg-strong)}
+.oe-btn.oe-quiet.oe-timeline-play{border-radius:50%;padding:0}
+.oe-btn.oe-quiet.oe-shelf-fold{background:var(--oe-selected);color:var(--oe-primary)}
+.oe-context-shelf .oe-shelf-tabs{--oe-slot:clamp(96px,calc((100cqi - 68px)/3),178px);padding:4px;scroll-padding:8px;scroll-behavior:auto;mask-image:linear-gradient(to right,transparent,black var(--fadeLeft,0px),black calc(100% - var(--fadeRight,0px)),transparent)}
+.oe-context-slot .oe-context-tab{justify-content:center;overflow:visible}
+/* Keep playback stoppable even when the selected context scrolls the time tab out of view. */
+#desk .oe-shelf-head .oe-playback-stop{
+ flex:none;min-width:44px;min-height:44px;max-width:92px;
+ display:inline-flex;align-items:center;justify-content:center;gap:4px;
+ padding:0 6px;overflow:hidden;color:var(--oe-ink);font-variant-numeric:tabular-nums
+}
+#desk .oe-shelf-head .oe-playback-stop[hidden]{display:none}
+#desk .oe-playback-stop>*{pointer-events:none}
+#desk .oe-playback-stop .oe-icon{flex:none;width:16px;height:16px}
+#desk .oe-playback-time{min-width:0;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--oe-meta);font-variant-numeric:tabular-nums}
+@media(max-width:900px),(pointer:coarse){
+ #desk .oe-shelf-head .oe-playback-stop{flex-direction:column;width:44px;gap:1px;padding-inline:2px}
+ #desk .oe-playback-time{max-width:100%;font-size:11px;line-height:1.15}
+}
+@media(min-width:901px) and (pointer:fine){
+ #desk[data-composer-width=compact] .oe-shelf-head .oe-playback-stop{min-height:var(--oe-summary-size)}
+}
+.oe-context-slot:has(.oe-tab-action) .oe-context-tab svg{display:none}
+.oe-context-shelf .oe-shelf-panel{padding:3px 6px 6px}
+.oe-shelf-panel.oe-popover{position:static;max-width:none;min-width:0;border:0;background:transparent;box-shadow:none;backdrop-filter:none}
+.oe-shelf-panel .choices{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center;font:var(--oe-meta)}
+.oe-shelf-panel .replace-info{display:grid;flex:1 0 100%;padding:2px 8px;min-width:0;max-width:100%;line-height:1.4;overflow-wrap:anywhere}
+.oe-shelf-panel .choices:has(.replace-info){justify-content:flex-end;column-gap:4px}
+.oe-shelf-panel .file-title{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oe-shelf-panel pre{margin:0;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;flex:1 1 120px;max-height:86px;overflow:auto;font:var(--oe-meta);background:var(--oe-paper);border-radius:8px}
+.oe-shelf-panel .oe-field{min-height:40px;padding:6px 10px;flex:1 1 155px}
+.oe-shelf-panel .oe-slider-wrap{gap:0}
+.oe-shelf-panel .oe-slider{height:28px;min-height:28px}
+.oe-shelf-panel .oe-slider-ticks{margin:0;display:flex;justify-content:space-between;font:var(--oe-chart-tick)}
+.oe-composer .oe-composer-footer{padding-top:2px;min-height:36px}
+.oe-composer .oe-composer-input:focus-visible{outline:none}
+.oe-toast{top:calc(var(--oe-page-header, 72px) + 6px);max-width:calc(100% - 28px);width:max-content}
+.oe-composer .oe-composer-footer{align-items:center;gap:6px}
+.oe-composer .oe-toast{position:static;transform:none;margin-right:auto;padding:4px 10px;background:var(--oe-selected);color:var(--oe-link);font:var(--oe-meta);box-shadow:none;border-radius:10px;max-width:100%;overflow-wrap:anywhere}
+.oe-composer-sources.oe-quiet{gap:0}
+.oe-composer-sources .oe-icon:first-child{margin-right:6px}
+.oe-composer-sources .oe-icon:last-child{margin-left:4px}
+.oe-composer-footer:has(.oe-toast:not(:empty)) .oe-composer-sources{padding-inline:3px}
+@media(max-width:365px),(max-height:480px){.oe-composer-footer:has(.oe-toast:not(:empty)) .source-text{display:none}}
+@media(max-height:480px){.oe-composer .oe-toast{padding:3px 5px}}
+.oe-toast:empty,dialog:not([open]){display:none}
+dialog.oe-drawer{margin:0 0 0 auto;padding:22px;height:100dvh;max-height:100dvh;max-width:100%;border:0;overflow:auto}
+dialog.oe-drawer::backdrop{background:var(--oe-backdrop)}
+:is(.oe-drawer,.oe-dialog) :is(p,h2){overflow-wrap:anywhere;line-height:1.8}
+:is(.oe-drawer,.oe-dialog) .oe-select{max-width:100%}
+:is(.oe-drawer,.oe-dialog) hr{border:0;border-top:1px solid var(--oe-rule);margin:18px 0}
+.oe-dialog-head{font:var(--oe-heading)}
+.oe-chart-card{container-type:inline-size;min-width:0}
+.oe-chart-card :is(.bar,.foot){padding:6px 12px;gap:4px;flex:none}
+.oe-chart-card .bar>svg{color:var(--oe-primary)}
+.oe-chart-card .foot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+.oe-chart-card .mark{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;padding:6px 16px;color:var(--oe-muted);font:var(--oe-meta)}
+.oe-chart-card .mark em{color:var(--oe-primary);font-style:normal}
+.oe-chart-card .mark strong{font-variant-numeric:tabular-nums;color:var(--oe-primary)}
+.oe-chart-card .oe-plot-frame{height:clamp(156px,19vh,224px);grid-template-rows:minmax(0,1fr);grid-template-columns:36px minmax(0,1fr);gap:0;padding:8px 18px 26px 8px;font:var(--oe-chart-tick);color:var(--oe-muted)}
+.oe-plot-frame :is(.axis,.points){position:relative}
+.oe-plot-frame .axis span{position:absolute;right:6px;transform:translateY(-50%)}
+.oe-plot-frame .points{display:flex;gap:clamp(1px,.45cqw,5px);background:linear-gradient(var(--oe-rule) 1px,transparent 1px) 0 0/100% 50%;border-bottom:1px solid var(--oe-rule);touch-action:pan-y}
+.oe-plot-frame .points:before{content:"";position:absolute;top:var(--zero);width:100%;height:1px;background:var(--oe-chart-zero)}
+.oe-plot-frame .points button{display:flex;justify-content:center;background:none;cursor:pointer;border:0;color:inherit;font:inherit;min-width:0;flex:1;height:100%;padding:0;border-radius:3px;position:relative;min-height:0;z-index:1}
+.oe-plot-frame .points button:hover{background:var(--oe-selected)}
+.oe-plot-frame .points i{position:absolute;background:var(--oe-primary);border-radius:3px 3px 0 0;width:min(80%,56px);opacity:.76}
+.oe-plot-frame .points [aria-pressed=true] i{background:var(--oe-gold);opacity:1}
+.oe-plot-frame .points button[aria-pressed=true]{background:color-mix(in srgb,var(--oe-gold) 7%,transparent)}
+.oe-plot-frame .points span{position:absolute;top:calc(100% + 3px)}
+.oe-plot-frame .points span.edge{right:0}.oe-plot-frame .points span.start{left:0}
+.oe-plot-frame .points svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.oe-plot-frame .points .dot{height:6px;width:6px;border-radius:50%;transform:translateY(-50%);opacity:1}
+.oe-plot-frame .points [aria-pressed=true] .dot{width:11px;height:11px}
+.oe-plot-frame .points button.missing{background:repeating-linear-gradient(135deg,var(--oe-unlocated-bg),var(--oe-unlocated-bg) 3px,transparent 3px,transparent 6px);opacity:1}
+.oe-plot-frame .points button:focus-visible{outline:none}
+.oe-plot-frame .points button:focus-visible i{outline:2px solid var(--oe-focus);outline-offset:2px;min-height:4px}
+.oe-chart-card .oe-table-wrap{max-height:268px;overflow:auto;padding:0 10px 6px}
+.oe-chart-card .oe-table :is(th,td){padding:4px;text-align:right}
+.oe-chart-card .oe-table :is(th,td):first-child{text-align:left}
+.oe-chart-card .oe-table td button{color:var(--oe-primary)}
+.oe-table tr.on{background:var(--oe-selected)}
+.oe-table td label{display:grid;place-items:center;min-height:32px}
+.oe-table.pair-table{table-layout:fixed;overflow-wrap:anywhere}
+.oe-table.pair-table :is(td,th){padding:8px;white-space:normal}
+.oe-geo-tools{gap:0;padding:3px}
+.oe-legend .oe-legend-head{margin:0}
+.oe-legend .strip{height:6px;border-radius:6px;margin:4px 0;position:relative}
+.oe-legend .strip[data-diverging=true]::before{content:"";position:absolute;left:50%;inset-block:-2px;width:1px;background:var(--oe-ink)}
+.oe-legend .tick{display:flex;justify-content:space-between;font:var(--oe-chart-tick);color:var(--oe-muted)}
+.oe-legend .oe-legend-title{overflow-wrap:anywhere;text-wrap:balance}
+@container(max-width:420px){
+ .oe-chart-card :is(.bar,.foot){padding:0 5px;gap:0}
+ .oe-chart-card .mark{padding:4px 10px}
+ .oe-chart-card .bar>svg,.oe-chart-card .foot>svg{display:none}
+ .oe-chart-card .oe-plot-frame{padding-inline:3px 12px;grid-template-columns:32px minmax(0,1fr)}
+}
+@media(max-width:900px),(pointer:coarse){
+ .oe-btn.oe-quiet,.oe-shelf-panel .oe-slider,.oe-shelf-panel .oe-field,.oe-table td label{min-height:44px}
+ .oe-btn.oe-quiet,.oe-btn.oe-quiet.icon,.oe-context-slot .oe-context-tab,.oe-context-slot .oe-tab-action{min-width:44px}
+ .oe-context-shelf .oe-shelf-tabs{--oe-slot:clamp(92px,calc((100cqi - 68px)/3),112px)}
+ .oe-context-slot .oe-context-tab{gap:4px;padding-inline:1px}
+ .oe-context-slot .oe-tab-action{padding:0}
+ .oe-shelf-panel .oe-slider-wrap{padding:0 3px}
+ .oe-shelf-panel .oe-timeline{gap:0}
+ .oe-shelf-panel .choices{gap:0}
+ .oe-context-shelf .oe-shelf-panel{padding:0 0 4px}
+ .oe-shelf-panel .oe-slider-ticks{margin-top:0}
+ .oe-shelf-panel .oe-slider{height:44px}
+ .oe-shelf-panel .oe-timeline .oe-btn.icon svg{display:block}
+ .oe-composer .oe-composer-bar{padding:5px 8px}
+ .oe-geo-tools{padding:0}
+ .oe-table tbody td,.oe-table thead th{padding:0 4px}
+ .oe-chart-card :is(.bar,.foot){padding-block:0}
+ .oe-legend{height:auto;min-height:48px;display:grid;grid-template-columns:minmax(0,1fr) clamp(68px,20vw,80px);grid-template-rows:23px 21px;align-items:center;column-gap:6px;padding:2px 48px 2px 8px}
+ .oe-legend .row{grid-row:1/3;min-width:0}
+ .oe-legend .oe-legend-title{font:var(--oe-meta);line-height:1.3}
+ .oe-legend .row button{position:absolute;right:2px;top:2px}
+ .oe-legend .strip{height:5px;margin:0;align-self:end;transform:translateY(-5px)}
+ .oe-legend .tick{align-self:start}
+}
+.compare-values{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-block:8px 16px}
+.compare-values div{background:var(--oe-canvas);border-radius:12px;padding:10px;color:var(--oe-muted);font:var(--oe-meta)}
+.compare-values div+div{background:var(--oe-selected)}
+.compare-values strong{display:block;color:var(--oe-primary);font:var(--oe-heading);font-variant-numeric:tabular-nums}
+@media(max-width:600px),(max-height:480px){
+ .oe-dialog{padding:14px;max-height:94dvh}
+ .oe-table.pair-table :is(th,td){padding:5px}
+ .oe-dialog .oe-dialog-head{margin-bottom:8px}
+ .oe-dialog .oe-dialog-head+div{margin-block:5px}
+}
+
+/* Keep one action row in the narrow half of a landscape workspace. */
+@container oe-shelf (max-width:270px){
+ .oe-shelf-panel .choices:has(.replace-info) .oe-btn{padding-inline:6px;flex:1 0 auto}
+ .oe-shelf-panel .choices:has(.replace-info) .oe-icon{display:none}
+}
+.oe-shelf-panel .replace-info span{white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
+
+/* RC4 · labels, readings and decisions share the available space. */
+.oe-live-text{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.oe-context-slot .oe-context-tab .oe-tab-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.oe-context-tab[aria-expanded=true] .oe-tab-label{font-weight:600}
+.oe-context-slot[data-urgency=blocking]:not(:has(:focus-visible)){box-shadow:inset 0 0 0 1px var(--oe-pending)}
+.oe-context-slot .oe-context-tab svg,.oe-timeline .oe-btn{flex:none}
+.oe-context-shelf .oe-shelf-panel{scroll-padding-block:5px}
+.oe-shelf-panel .choices>*{max-width:100%;overflow-wrap:anywhere}
+.oe-shelf-panel .choices .oe-btn{white-space:normal;min-width:var(--oe-height-compact)}
+.oe-shelf-panel .choices:has(.oe-decision){display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:6px;padding:2px 4px}
+.oe-decision{padding-left:8px;border-left:3px solid var(--oe-pending);text-align:left}
+.oe-decision b,.oe-decision span{display:block;line-height:1.45}
+.oe-decision b{color:var(--oe-ink)}
+.oe-decision span{color:var(--oe-muted)}
+.oe-shelf-panel .choices:has(#criterion){display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px}
+.oe-shelf-panel label[for=criterion]{grid-column:1/-1;padding-inline:6px;font-weight:600}
+.oe-shelf-panel .oe-field{width:100%;min-width:0}
+#criterionError{grid-column:1/-1;color:var(--oe-pending);font-weight:500}
+.oe-shelf-panel .choices:has(#criterionError:not([hidden])) label{display:none}
+.oe-shelf-panel .choices:has(#criterionError:not([hidden])) #criterionError{grid-row:1}
+.oe-shelf-panel .choices:has(.replace-info){align-items:center}
+.oe-shelf-panel .replace-info span{overflow:hidden;text-overflow:ellipsis}
+.oe-shelf-panel .replace-info b{font-weight:500}
+.oe-shelf-panel .replace-info span:last-child{color:var(--oe-primary)}
+.oe-shelf-panel .choices pre{min-width:0}
+.oe-slider-ticks span,.oe-timeline strong{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.oe-timeline strong{max-width:24%;text-align:end;color:var(--oe-primary);font:var(--oe-metric);font-weight:600}
+.oe-slider-wrap .oe-slider-ticks{gap:4px}
+.oe-context-shelf :is(.choices,.oe-timeline) button:focus-visible,.oe-chart-card :is(.bar,.foot,.grid) button:focus-visible,.oe-geo-tools button:focus-visible{outline-offset:-3px}
+.oe-chart-card .oe-result-title{display:flex;align-items:center;gap:5px;min-width:0;flex:1;align-self:stretch;color:inherit;background:none;border:0;font:inherit;cursor:pointer;text-align:left;padding:0 4px;border-radius:8px}
+.oe-chart-card .oe-result-title b{flex:0 1 auto}
+.oe-result-title>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oe-result-title span{max-width:45%;flex:none;font:var(--oe-meta);color:var(--oe-muted)}
+.oe-result-title:is(:hover,:focus-visible){background:var(--oe-selected)}
+.oe-chart-card .mark>*{max-width:100%;min-width:0}
+.oe-chart-card .mark>span,.oe-chart-card .mark strong span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oe-chart-card .mark strong{display:flex;align-items:baseline;gap:10px;margin-left:auto}
+.oe-chart-card .mark strong span{font-weight:500;color:var(--oe-ink)}
+.oe-chart-card .mark strong b{white-space:nowrap;flex:none;font-size:1.12em}
+.oe-chart-card .oe-table{table-layout:fixed}
+.oe-chart-card .oe-table th{white-space:normal;overflow-wrap:anywhere}
+.oe-chart-card .oe-table :is(th,td):last-child{width:68px;text-align:center}
+.oe-chart-card .oe-table :is(th,td):nth-child(2){width:30%}
+.oe-chart-card .oe-table td:first-child button{width:100%;text-align:left;justify-content:flex-start;padding-inline:4px;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.oe-chart-card .oe-table td label{cursor:pointer}
+.oe-result-title:after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg);flex:none}
+.oe-chart-card .mark strong b{font-weight:600}
+.oe-chart-card .oe-table tr.on td:first-child{box-shadow:inset 3px 0 var(--oe-primary)}
+.oe-chart-card .oe-table tr.on td:nth-child(2){font-weight:600}
+.oe-plot-frame .points span{white-space:nowrap}
+.oe-plot-frame .points [aria-pressed=true] i{box-shadow:inset 0 0 0 1px var(--oe-ink)}
+.oe-plot-frame .points button:focus-visible{outline:2px solid var(--oe-focus);outline-offset:1px}
+.oe-plot-frame .points button:focus-visible i{outline:none}
+.oe-legend .oe-legend-title span{white-space:nowrap}
+.oe-drawer .oe-dialog-head,.oe-dialog .oe-dialog-head{position:sticky;top:0;z-index:2;background:var(--oe-paper)}
+.oe-drawer #history{min-width:0}
+#exportChooser{inline-size:100%;max-inline-size:100%;margin-block-start:4px;font:var(--oe-action)}
+#failedExportLabel,#failedExportReason{overflow-wrap:anywhere}
+.oe-dialog .compare-values{grid-template-columns:repeat(2,minmax(0,1fr));overflow-wrap:anywhere}
+@media(max-width:900px),(pointer:coarse){
+ .oe-shelf-panel .choices .oe-btn{min-width:44px}
+ .oe-chart-card .oe-result-title{min-height:44px}
+ .oe-legend{grid-template-rows:minmax(22px,1fr) minmax(22px,1fr);min-height:50px}
+ .oe-legend .oe-legend-head{grid-column:1;align-self:center;min-height:44px}
+ .oe-legend .oe-legend-title{max-height:4.2em;overflow:auto}
+ .oe-legend .strip,.oe-legend .tick{grid-column:2}
+ .oe-legend .row button{top:50%;transform:translateY(-50%)}
+ .oe-shelf-panel .choices:has(.replace-info){gap:0}
+}
+/* Mobile attachment review: separate extension from byte count, then group native actions.
+   Keep the existing DOM/Tab order and let longer labels wrap onto another line. */
+@media(max-width:900px),(pointer:coarse){
+ #desk .choices:has(.file-title){column-gap:6px}
+ @container oe-shelf (min-width:260px) and (max-width:390px){
+  #desk .choices:has(.file-title):has(#acceptFile){padding-block-start:4px}
+  #desk .choices:has(.file-title):has(#acceptFile)::before{content:"";order:1;flex:0 0 100%}
+  #desk .choices:has(.file-title):has(#acceptFile)>button{order:2}
+ }
+}
+/* Shelf focus is inset. On any enabled solid action, use its contrast-checked foreground
+   for the ring rather than the low-contrast blue intended for light surfaces. */
+.oe-context-shelf :is(.choices,.oe-timeline) button.primary:enabled:focus-visible{outline-color:currentColor}
+@container oe-shelf (max-width:340px){
+ .oe-shelf-panel .choices:has(.oe-decision){padding-inline:0;column-gap:2px}
+ .oe-shelf-panel .choices:has(.oe-decision) .oe-btn{padding-inline:8px}
+ .oe-shelf-panel .choices:has(#criterion) .oe-btn svg{display:none}
+ .oe-shelf-panel .choices:has(#criterion) .oe-btn{padding-inline:6px}
+ .oe-shelf-panel .choices:has(.replace-info) .oe-btn{padding-inline:6px}
+ .oe-shelf-panel .choices:has(.replace-info) .oe-icon{display:none}
+ .oe-shelf-panel .choices:has(.replace-info) .oe-btn{flex:1}
+ .oe-shelf-panel .choices:has(.replace-info) .oe-btn.primary{flex:1.55}
+}
+@container oe-shelf (max-width:242px){
+ .oe-shelf-panel .choices:has(.oe-decision){grid-template-columns:1fr 1fr}
+ .oe-decision{grid-column:1/-1}
+ .oe-timeline strong{display:none}
+}
+@media(forced-colors:active){
+ .oe-context-slot:has([aria-expanded=true]),.oe-btn[aria-pressed=true],.oe-chart-card tr.on{outline:2px solid Highlight;outline-offset:-3px}
+ .oe-plot-frame .points i{background:CanvasText;forced-color-adjust:none;opacity:1}
+ .oe-plot-frame .points [aria-pressed=true] i{background:Highlight;outline:1px solid CanvasText}
+ .oe-plot-frame .points path{stroke:CanvasText}
+ .oe-legend .strip{forced-color-adjust:none}
+ .oe-slider-wrap .oe-slider{appearance:auto}
+ .oe-slider-wrap .oe-slider:focus-visible{outline:2px solid Highlight}
+}
+
+/* RC4 decisions and portable records */
+.oe-shelf-panel .choices:has(.oe-decision){grid-template-columns:minmax(0,1fr) auto auto auto}
+.oe-shelf-panel .change-impact{flex:1;min-width:120px;font:var(--oe-meta)}
+.oe-chart-card .oe-table tbody td{padding-block:0}
+.oe-chart-card .oe-table thead th{padding-block:2px}
+.oe-chart-card .oe-table thead th{background:var(--oe-canvas)}
+.oe-timeline strong{min-width:5em;max-width:30%;font:var(--oe-meta);font-weight:600}
+@container oe-shelf (max-width:430px){
+ .oe-shelf-panel .choices:has(.oe-decision){grid-template-columns:repeat(3,1fr)}
+ .oe-decision{grid-column:1/-1}
+ .oe-decision b,.oe-decision span{line-height:1.35}
+}
+@container oe-shelf (max-width:280px){
+ .oe-timeline strong{display:none}
+ .oe-context-shelf .oe-shelf-tabs{--oe-slot:92px;gap:2px}
+}
+
+/* V1.9 · Preserve original row geometry; explain crowded point lanes instead of hiding data. */
+.oe-chart-card .oe-density-note{
+ color:var(--oe-muted);font:var(--oe-meta);margin:2px 12px 5px;text-wrap:pretty
+}
+.oe-chart-card .oe-missing-count{
+ font:var(--oe-meta);color:var(--oe-muted);white-space:nowrap
+}
+.oe-chart-card .oe-table td:nth-child(2){font-variant-numeric:lining-nums tabular-nums}
+@media(prefers-contrast:more){
+ .oe-plot-frame .points:before{background:var(--oe-muted)}
+}
+
+/* Annotated or unusually long units stay available in Result Info, not in the way of rows. */
+#unitInfo{font:var(--oe-meta);color:var(--oe-link);white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:900px),(pointer:coarse){#unitInfo.oe-btn{min-height:44px;min-width:44px}}
+#dialogContent h2{overflow-wrap:anywhere}
+.oe-reading-definition{display:grid;gap:8px;margin:0;color:var(--oe-copy)}
+.oe-reading-definition>div{display:grid;grid-template-columns:3em minmax(0,1fr);gap:8px}
+.oe-reading-definition dt{font:var(--oe-action);color:var(--oe-ink)}
+.oe-reading-definition dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+
+/* V1.9 clarity: readouts are distinct from scope and metadata; keep semantic palette. */
+.oe-chart-card .mark strong{align-items:baseline}
+.oe-chart-card .mark strong b{font-size:1rem;line-height:1.25}
+.oe-chart-card .mark strong span{font-variant-numeric:lining-nums tabular-nums}
+.oe-chart-card .foot button:disabled{cursor:not-allowed;background:var(--oe-canvas);color:var(--oe-muted);opacity:.65}
+/* A · Baseline-aligned scientific readout; retain the existing chart card footprint. */
+.oe-chart-card .mark{column-gap:10px}
+.oe-chart-card .mark>span{color:var(--oe-muted)}
+/* Align the value and unit on one baseline; units remain supporting text, not a second headline. */
+.oe-chart-card .mark strong b .oe-reading-unit{
+ font:var(--oe-meta);font-weight:500;vertical-align:baseline;color:var(--oe-muted)
+}
+
+/* A forced palette can remove decorative gradients; keep missing and numeric zero distinct. */
+@media(forced-colors:active){
+ .oe-plot-frame .points:before{
+  height:0;background:none;border-block-start:1px solid CanvasText;
+  opacity:.45;forced-color-adjust:none
+ }
+ .oe-plot-frame .points button.missing{background:none}
+ .oe-plot-frame .points button.missing::after,.oe-chart-card .oe-missing-count::before{
+  content:"";height:6px;width:4px;border-inline:1px solid GrayText;
+  forced-color-adjust:none
+ }
+ .oe-plot-frame .points button.missing::after{
+  position:absolute;inset:auto auto 3px 50%;transform:translateX(-50%);
+  pointer-events:none
+ }
+ .oe-chart-card .oe-missing-count::before{
+  display:inline-block;margin-inline-end:4px;vertical-align:.08em
+ }
+}

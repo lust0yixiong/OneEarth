@@ -1,0 +1,478 @@
+{
+  "chrome": "159.0.8154.108",
+  "offline": true,
+  "results": [
+    {
+      "key": "1024-direct-nwp",
+      "images": [
+        "1024-direct-nwp-before.png",
+        "1024-direct-nwp-after.png",
+        "1024-direct-nwp-filter.png",
+        "1024-direct-nwp-compact.png",
+        "1024-direct-nwp-canvas.png",
+        "1024-direct-nwp-return.png"
+      ],
+      "center": [],
+      "oldFrame": [
+        1024,
+        768
+      ],
+      "newFrame": [
+        1024,
+        768
+      ],
+      "returnPosition": [
+        260,
+        175
+      ],
+      "anchor": "ghrsst",
+      "checkedKey": "jamstec"
+    },
+    {
+      "key": "1024-direct-bench",
+      "images": [
+        "1024-direct-bench-before.png",
+        "1024-direct-bench-after.png",
+        "1024-direct-bench-metric1.png",
+        "1024-direct-bench-metric2.png",
+        "1024-direct-bench-source.png",
+        "1024-direct-bench-canvas.png",
+        "1024-direct-bench-return.png",
+        "1024-direct-bench-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        1024,
+        768
+      ],
+      "newFrame": [
+        1024,
+        768
+      ]
+    },
+    {
+      "key": "1024-direct-audit",
+      "images": [
+        "1024-direct-audit-before.png",
+        "1024-direct-audit-after.png",
+        "1024-direct-audit-source.png",
+        "1024-direct-audit-canvas.png",
+        "1024-direct-audit-return.png",
+        "1024-direct-audit-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        1024,
+        768
+      ],
+      "newFrame": [
+        1024,
+        768
+      ]
+    },
+    {
+      "key": "1024-guide-nwp",
+      "images": [
+        "1024-guide-nwp-before.png",
+        "1024-guide-nwp-after.png",
+        "1024-guide-nwp-filter.png",
+        "1024-guide-nwp-compact.png",
+        "1024-guide-nwp-canvas.png",
+        "1024-guide-nwp-return.png"
+      ],
+      "center": [],
+      "oldFrame": [
+        696,
+        600
+      ],
+      "newFrame": [
+        982,
+        600
+      ],
+      "returnPosition": [
+        260,
+        175
+      ],
+      "anchor": "ghrsst",
+      "checkedKey": "jamstec"
+    },
+    {
+      "key": "1024-guide-bench",
+      "images": [
+        "1024-guide-bench-before.png",
+        "1024-guide-bench-after.png",
+        "1024-guide-bench-metric1.png",
+        "1024-guide-bench-metric2.png",
+        "1024-guide-bench-source.png",
+        "1024-guide-bench-canvas.png",
+        "1024-guide-bench-return.png",
+        "1024-guide-bench-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        696,
+        600
+      ],
+      "newFrame": [
+        982,
+        600
+      ]
+    },
+    {
+      "key": "1024-guide-audit",
+      "images": [
+        "1024-guide-audit-before.png",
+        "1024-guide-audit-after.png",
+        "1024-guide-audit-source.png",
+        "1024-guide-audit-canvas.png",
+        "1024-guide-audit-return.png",
+        "1024-guide-audit-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        696,
+        600
+      ],
+      "newFrame": [
+        982,
+        600
+      ]
+    },
+    {
+      "key": "1440-direct-nwp",
+      "images": [
+        "1440-direct-nwp-before.png",
+        "1440-direct-nwp-after.png",
+        "1440-direct-nwp-filter.png",
+        "1440-direct-nwp-compact.png",
+        "1440-direct-nwp-canvas.png",
+        "1440-direct-nwp-return.png"
+      ],
+      "center": [],
+      "oldFrame": [
+        1440,
+        900
+      ],
+      "newFrame": [
+        1440,
+        900
+      ],
+      "returnPosition": [
+        235,
+        175
+      ],
+      "anchor": "ghrsst",
+      "checkedKey": "jamstec"
+    },
+    {
+      "key": "1440-direct-bench",
+      "images": [
+        "1440-direct-bench-before.png",
+        "1440-direct-bench-after.png",
+        "1440-direct-bench-metric1.png",
+        "1440-direct-bench-metric2.png",
+        "1440-direct-bench-source.png",
+        "1440-direct-bench-canvas.png",
+        "1440-direct-bench-return.png",
+        "1440-direct-bench-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        1440,
+        900
+      ],
+      "newFrame": [
+        1440,
+        900
+      ]
+    },
+    {
+      "key": "1440-direct-audit",
+      "images": [
+        "1440-direct-audit-before.png",
+        "1440-direct-audit-after.png",
+        "1440-direct-audit-source.png",
+        "1440-direct-audit-canvas.png",
+        "1440-direct-audit-return.png",
+        "1440-direct-audit-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        1440,
+        900
+      ],
+      "newFrame": [
+        1440,
+        900
+      ]
+    },
+    {
+      "key": "1440-guide-nwp",
+      "images": [
+        "1440-guide-nwp-before.png",
+        "1440-guide-nwp-after.png",
+        "1440-guide-nwp-filter.png",
+        "1440-guide-nwp-compact.png",
+        "1440-guide-nwp-canvas.png",
+        "1440-guide-nwp-return.png"
+      ],
+      "center": [],
+      "oldFrame": [
+        1090,
+        666
+      ],
+      "newFrame": [
+        1090,
+        666
+      ],
+      "returnPosition": [
+        260,
+        175
+      ],
+      "anchor": "ghrsst",
+      "checkedKey": "jamstec"
+    },
+    {
+      "key": "1440-guide-bench",
+      "images": [
+        "1440-guide-bench-before.png",
+        "1440-guide-bench-after.png",
+        "1440-guide-bench-metric1.png",
+        "1440-guide-bench-metric2.png",
+        "1440-guide-bench-source.png",
+        "1440-guide-bench-canvas.png",
+        "1440-guide-bench-return.png",
+        "1440-guide-bench-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        1090,
+        666
+      ],
+      "newFrame": [
+        1090,
+        666
+      ]
+    },
+    {
+      "key": "1440-guide-audit",
+      "images": [
+        "1440-guide-audit-before.png",
+        "1440-guide-audit-after.png",
+        "1440-guide-audit-source.png",
+        "1440-guide-audit-canvas.png",
+        "1440-guide-audit-return.png",
+        "1440-guide-audit-spatial.png"
+      ],
+      "center": [
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ],
+        [
+          740,
+          0
+        ]
+      ],
+      "oldFrame": [
+        1090,
+        666
+      ],
+      "newFrame": [
+        1090,
+        666
+      ]
+    }
+  ]
+}

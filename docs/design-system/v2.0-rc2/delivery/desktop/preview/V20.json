@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0-rc.2",
+  "display": "OneEarth V2.0 RC-2 桌面候选",
+  "status": "design-owner-review-only",
+  "base": "design@63dbc28c9811d9b7b99cf7f3bf0f140d5f9f6c34",
+  "prototype": "desktop-03",
+  "assets": "geoview-legend-14",
+  "entrypoints": {
+    "app": "app.html",
+    "manual": "index.html#00",
+    "nwp": "app.html?task=nwp",
+    "bench": "app.html?task=bench",
+    "audit": "app.html?task=audit"
+  },
+  "scope": [
+    "B09",
+    "B10"
+  ],
+  "outstanding": [
+    "B01–B08",
+    "N01–N14"
+  ],
+  "components": {
+    "removed": [
+      "C05"
+    ],
+    "content": {
+      "C06": "Chart",
+      "C07": "DataTable"
+    },
+    "view": {
+      "C08": "GeoView"
+    }
+  },
+  "checksums": "SHA256SUMS.rc2",
+  "baselineEstablished": false,
+  "independentGatesCertified": false
+}

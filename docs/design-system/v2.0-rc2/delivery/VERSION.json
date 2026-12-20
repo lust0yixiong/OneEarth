@@ -1,0 +1,177 @@
+{
+  "version": "OneEarth V2.0 RC-2",
+  "status": "desktop candidate / design owner only",
+  "scope": [
+    "B09",
+    "B10"
+  ],
+  "base": "design@63dbc28c9811d9b7b99cf7f3bf0f140d5f9f6c34",
+  "input": {
+    "desktop-03/app.html": "b743e46833064b29ece9a02d021cef24600d4424401a55fc7ededa4f1d8ec426",
+    "geoview-legend-14": {
+      "OneEarth-V2.0-A.zip": "5696139b692f251d1bb340257e813d07cf873bb595ea385186014c75b260fb62",
+      "OneEarth-V2.0-B.zip": "093b609ceb368b7be0c359d98fb86b608be71dd0e594594e3fb7785ba1a0c3e7",
+      "OneEarth-V2.0-设计资产统一稿.html": "06a6e84daaec683ea8321606748c800fc070c85c71014d7d236aef0f9355877f",
+      "SHA256SUMS": "ad8eb22454d5bfce6ab5babf6c2e5722a0c3eb3cd4d387e83cdcca3e8ce9e6c6",
+      "catalog.json": "12ac4205010868fae7c299e68bcf0e2be13a677e1387984c05e39638c0f4cb2a",
+      "数据表-内容复用实图.html": "ec0aef26be30b759b0e086e4c96b07abd9f2c32a827bbb13018ac643188c7473",
+      "来源映射.html": "60c9c14ec2289f33d52406a82026a689f0db324c43c3a802ba99d9123b5dd624",
+      "来源映射.json": "1ff4e185d78e910984573218b877db14572a6585cb614ce25ca51f53be22dc3c",
+      "桌面通用组件-14项梳理.html": "d9be7d487908e99f6c288096a6582e9a6d54ef2c4013a12f6ba946ed548a25fe",
+      "逐时降水-Chart桌面复用.html": "7a1213ff6842ad09055b535e5ecf8b929f2697d63722d33026656bf6cf2be0e1"
+    },
+    "report": "5d126104a13db8491da8618c0a671a3e984e2858a3567e51d16e8c0698f9090b"
+  },
+  "desktop_delta": {
+    "README.md": {
+      "previous": "9b121f46b032dcb8d792b815a821d29bb0409b2dfb9daa5ac41501a8833b325e",
+      "rc2": "698f60c4959d70e6a5a28ecf86950dc9850ad6b21d2304adeb3d13e26b0cd99f"
+    },
+    "V20.json": {
+      "previous": "0672896094d534fb5dd6b0a1c4824b8ff7ef70b0ab32ad9e13944460cc64d247",
+      "rc2": "eda3c980c316468808ca1f5b9e3d7c4a4eaeec4be4fa67d2750a7de4806d26ae"
+    },
+    "app.html": {
+      "previous": "b743e46833064b29ece9a02d021cef24600d4424401a55fc7ededa4f1d8ec426",
+      "rc2": "d110ffac6b6ef483ff2a78d5250cfb7fe44c53b558845bfe8766069c3d0b974e"
+    },
+    "index.html": {
+      "previous": "f7e62d802efd245058db3a0df0b8ca10b13dc20dbae2612f228680487f1a916b",
+      "rc2": "fd1a037d94249b2eddeb3ea617b6399724fd6b84a7873ab58c70983496d19726"
+    },
+    "v20/app.css": {
+      "previous": "20262298569fc609999beff74ac20b16cfca491b36905e4ba5fdd4993afef767",
+      "rc2": "d835f277108ccb40aefea6403bc1168ceab6b4f099cdb1a0f8cec3d17df581dd"
+    },
+    "v20/app.js": {
+      "previous": "885020e7e6bd5af6dd745bc3880c8fefab07eb8058f23ee4186fa78c87cea9cd",
+      "rc2": "c472388b2d2a5211835c053cf4c4b1ae59415b7cbdb359aa90717d01d62fbf5a"
+    },
+    "v20/components.html": {
+      "previous": "239c1af162e2f16f8f4ee05ed09166c6e674a7a114360d4eaa233d555ab333bf",
+      "rc2": "684a2fb5a05359995b4d3a2bce6114b2791ed034aaffdb7a815d75e1aa365515"
+    },
+    "v20/index.html": {
+      "previous": "b5320839a6027562febe46aa9bad6108f12128ef5cdf37219102f70dd44511d2",
+      "rc2": "1d84fb00f88eb9279bd16715dd59e34c159bdaebdcc52b3bc5702351ef88ff38"
+    },
+    "v20/manual-fusion.css": {
+      "previous": "ac7e39f5b62296d413f16aa125a01993bf6e72fe448173eb20a86793be976317",
+      "rc2": "9db6c7aaea1cef1fbd1b1add12ac4ddbe380b0de900f9e09c5c29206a2968f89"
+    },
+    "v20/manual-fusion.js": {
+      "previous": "a43e0925e5e54b2b51ed3d1c507a569f25d9e4348928b8034ce0abe0543865f4",
+      "rc2": "a5b2fa428dddcabd42b39d55b02c1ceaad7461e534d5c55fd8bf3aa9d73ecb86"
+    },
+    "内部审阅说明.txt": {
+      "previous": "00653b5ccf901b03a763331446110a2c53b32126a852acb5cf73c34577f0e555",
+      "rc2": "15172262caa9f4f935e9d584fecbd2a8de365b90fc73e9beab93c693e5e5217e"
+    }
+  },
+  "tests": {
+    "matrix": 12,
+    "screenshots": 86,
+    "old_assets": 119,
+    "new_assets": 5,
+    "scope": "Chrome offline desktop only. B04 not fixed or accepted.",
+    "results_sha256": "e726cb043f9583b7bb61aa92f43c617b003cd00ed1f5c030b4202c33938d4cdd"
+  },
+  "files": {
+    "OneEarth-V2.0-RC-2-复核实图.html": {
+      "bytes": 27286432,
+      "sha256": "6afd4be7b93be6f5e5f6da7ae86c31cb252d53e932c9eb2f16015fd4db22bcd8"
+    },
+    "README.md": {
+      "bytes": 8744,
+      "sha256": "543e398414642ba23e0e8a39d0cc9ba26b243703bb2592fee9c138476f6a1398"
+    },
+    "assets/OneEarth-V2.0-RC-2-A.zip": {
+      "bytes": 48742411,
+      "sha256": "6f79c6a0d4933c3325455fa0ee1f5d91b61598ab33499920e984c705d190795a"
+    },
+    "assets/OneEarth-V2.0-RC-2-B.zip": {
+      "bytes": 13232272,
+      "sha256": "093b609ceb368b7be0c359d98fb86b608be71dd0e594594e3fb7785ba1a0c3e7"
+    },
+    "assets/OneEarth-V2.0-RC-2-设计资产统一稿.html": {
+      "bytes": 48595099,
+      "sha256": "46d6b423fc03965180b629f0b6a6eb6ffcef9d7dcc52507e24979be016acc3a8"
+    },
+    "assets/SHA256SUMS": {
+      "bytes": 845,
+      "sha256": "a18022aa46f9205b951f439729f3ba1bc6575bae38376a8fa6cb98e32bdb5199"
+    },
+    "assets/catalog.json": {
+      "bytes": 81683,
+      "sha256": "0f63386de7888d094a4ef1758769316832df34f654482439f5112ee468d893a2"
+    },
+    "assets/数据表-内容复用实图.html": {
+      "bytes": 1108338,
+      "sha256": "d85c41a8ddb47d11d54e32cb53a794d2de0da6e8482faacb9bff8900f0d76060"
+    },
+    "assets/来源映射.html": {
+      "bytes": 202296,
+      "sha256": "f541767811fad36c0aabdef520f7af89f93b76bddacacb3aadb88bfd1bc83021"
+    },
+    "assets/来源映射.json": {
+      "bytes": 248596,
+      "sha256": "6fdf0e4cede6c911979ff212e535e200d2868fe0c18ae165f83f8e478a089c96"
+    },
+    "assets/桌面通用组件-14项梳理.html": {
+      "bytes": 2347836,
+      "sha256": "e3029d4058988f0e211a8880dd518e65d6ecbfcdda20358d15e10f1acead8939"
+    },
+    "assets/逐时降水-Chart桌面复用.html": {
+      "bytes": 1525395,
+      "sha256": "e5f691febe4459fdc38b6fa202083cbf8d89137915b1e5b9ca940cd2c97aea0e"
+    },
+    "assets.log": {
+      "bytes": 476,
+      "sha256": "e303421ffa99964fa4aaaf1350448c82234179971b44983199b88d53ac5a540a"
+    },
+    "desktop/OneEarth-V2.0-RC-2-Desktop-1.zip": {
+      "bytes": 33368538,
+      "sha256": "9705dda8047c746e49700b9516d39ee7f3c14d77dad5974bbd72bff563af215e"
+    },
+    "desktop/OneEarth-V2.0-RC-2-Desktop-2.zip": {
+      "bytes": 34743638,
+      "sha256": "6af603677d2b001532014bda8f3584923a55f54bc96432bf65b76cc1613eb45d"
+    },
+    "desktop/OneEarth-V2.0-RC-2-Desktop-3.zip": {
+      "bytes": 41307368,
+      "sha256": "539b7fa3f99377fe065265892a7aeb183bf0baaae6e4f6cfc037748aba963fab"
+    },
+    "desktop/desktop-delta.json": {
+      "bytes": 2080,
+      "sha256": "3811f31f2d188cc87ac81225f834160cccdb6a5e27e2a857e48859fbf726da47"
+    },
+    "desktop/preview/SHA256SUMS.rc2": {
+      "bytes": 99342,
+      "sha256": "9be32da1cbaec524452b43a7cf35edaed602f19ccaa5be4ba453f1e3e9575697"
+    },
+    "desktop/preview/app.html": {
+      "bytes": 11491,
+      "sha256": "d110ffac6b6ef483ff2a78d5250cfb7fe44c53b558845bfe8766069c3d0b974e"
+    },
+    "desktop/preview/index.html": {
+      "bytes": 217165,
+      "sha256": "fd1a037d94249b2eddeb3ea617b6399724fd6b84a7873ab58c70983496d19726"
+    },
+    "results.json": {
+      "bytes": 8414,
+      "sha256": "e726cb043f9583b7bb61aa92f43c617b003cd00ed1f5c030b4202c33938d4cdd"
+    },
+    "screens.sha256": {
+      "bytes": 8159,
+      "sha256": "fa7fe192e381f21229354732e519c1b831e1d3beb5e0fbfe8e024e26c4241267"
+    },
+    "unpacked.log": {
+      "bytes": 207,
+      "sha256": "0e74797952d8f005fcd9ba7d9e12f978a3466bcc176e3d9711f66c90d14bfbe8"
+    },
+    "打开说明.txt": {
+      "bytes": 786,
+      "sha256": "0efdc2520a8bce72af2b06b184c7cfe3a7ea3f1884ee358c37726aeb13adcc38"
+    }
+  }
+}

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="oneearth-release" content="2.0.0-agy">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OneEarth V2.0-agy · 统一工作台（首屏自然融合）</title>
+<link rel="stylesheet" href="kit/oneearth-v17.css">
+<link rel="stylesheet" href="kit/role-tokens-v20.css">
+<link rel="stylesheet" href="kit/composer-optical-v19.css">
+<link rel="stylesheet" href="v20/workspace.css">
+</head>
+<body data-visual-review="v20" data-stage="home" data-right="globe">
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="ws-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+  <symbol id="ws-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="ws-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="ws-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="ws-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></symbol>
+  <symbol id="ws-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></symbol>
+  <symbol id="ws-chart" viewBox="0 0 24 24"><path d="M4 19h16M7 15v-4M12 15V7M17 15v-6"/></symbol>
+  <symbol id="ws-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></symbol>
+  <symbol id="ws-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="ws-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+  <symbol id="ws-chev-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="ws-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="ws-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z"/><circle cx="12" cy="11" r="2.2"/></symbol>
+  <symbol id="ws-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+</svg>
+
+<header class="ws-top">
+  <button type="button" class="ws-brand" id="wsHome" aria-label="OneEarth · 回到首屏起点">
+    <img src="assets/light-transparent.svg" alt="OneEarth">
+  </button>
+  <div class="ws-mobile-views" id="wsMobileViews" role="group" aria-label="切换视图" hidden>
+    <button type="button" data-mview="chat" aria-pressed="true">对话</button>
+    <button type="button" data-mview="globe" aria-pressed="false">地球</button>
+    <button type="button" data-mview="sources" aria-pressed="false" id="wsMobSrc" hidden>依据</button>
+  </div>
+  <div class="ws-top-right">
+    <button type="button" class="ws-icon-btn" id="wsNew" title="新会话（回到起点）" aria-label="新会话" hidden>
+      <svg class="ws-ico"><use href="#ws-new"/></svg><span>新会话</span>
+    </button>
+    <a class="ws-ver" href="index.html" target="_top" title="回到 OneEarth V2.0-agy 设计系统主入口">V2.0-agy</a>
+  </div>
+</header>
+
+<main class="ws-main">
+  <!-- Left lane: seamlessly morphs from quiet Hero起点 -> Discovery results -> Study conversation -->
+  <section class="ws-left" id="wsLeft" aria-label="研究起点与对话">
+    <div class="ws-hero" id="wsHero">
+      <h1>让地球成为一个整体，<span>可被理解，可被计算。</span></h1>
+      <div class="ws-hero-composer-slot" id="wsHeroSlot"></div>
+    </div>
+
+    <div class="ws-stream" id="wsStream" hidden></div>
+  </section>
+
+  <!-- Right lane: the SAME living H3 Data Globe, or原地 switches to Evidence/Sources Canvas -->
+  <section class="ws-right" id="wsRight" aria-label="数据地球与证据视图">
+    <div class="ws-globe-wrap" id="wsGlobeWrap">
+      <div class="ws-globe-halo" aria-hidden="true"></div>
+      <canvas id="wsGlobe" aria-label="可拖拽旋转的 H3 数据地球"></canvas>
+      <div class="ws-geo-chip" id="wsGeoChip" hidden>
+        <svg class="ws-ico-sm"><use href="#ws-pin"/></svg>
+        <span id="wsGeoLabel">视野中心 · 中国</span>
+        <span class="ws-geo-coord" id="wsGeoCoord">105.0°E 25.0°N</span>
+      </div>
+      <div class="ws-geo-hover" id="wsGeoHover" hidden></div>
+      <div class="ws-geo-tools" id="wsGeoTools" role="group" aria-label="地图工具" hidden>
+        <button type="button" id="wsResetGlobe" title="恢复全球视野" aria-label="恢复全球视野">复位</button>
+      </div>
+    </div>
+
+    <aside class="ws-sources-panel" id="wsSourcesPanel" aria-label="来源与依据" hidden></aside>
+  </section>
+</main>
+
+<!-- Bottom-left Conversation status card (only appears when active study/discovery has sources) -->
+<aside class="ws-status-left oe-view-status" id="wsSourceStatus" aria-label="对话状态" hidden></aside>
+
+<!-- Bottom-right GeoView status card (only appears when active study/discovery has scope/legend) -->
+<aside class="ws-status-right oe-view-status" id="wsGeoStatus" aria-label="地图状态" hidden></aside>
+
+<!-- The ONE Composer instance: lives inside wsHeroSlot on frame 0, smoothly moves to dock on frame 1/2 -->
+<section class="ws-dock" id="wsDock" data-composer-surface="optical" data-composer-width="compact" aria-label="全局输入">
+  <div class="oe-composer ws-composer">
+    <div class="oe-context-shelf ws-rack" id="wsRack" hidden>
+      <div class="oe-shelf-head" id="wsRackHead"></div>
+      <div class="oe-shelf-panel ws-panel" id="wsRackPanel" hidden></div>
+    </div>
+    <div class="oe-composer-bar ws-bar">
+      <button type="button" class="oe-composer-circle oe-composer-add" id="wsAdd" aria-label="切换示例或回到起点" aria-haspopup="menu" aria-expanded="false" title="切换示例或回到起点" hidden>
+        <svg class="ws-ico"><use href="#ws-plus"/></svg>
+      </button>
+      <textarea id="wsAsk" rows="1" class="oe-composer-input" aria-label="研究问题" placeholder="你想研究什么？"></textarea>
+      <button type="button" id="wsSend" class="oe-composer-circle oe-composer-send" aria-label="发送" disabled>
+        <svg class="ws-ico"><use href="#ws-send"/></svg>
+      </button>
+    </div>
+  </div>
+</section>
+
+<script src="landing/h3.js"></script>
+<script src="landing/geo.js"></script>
+<script src="kit/atlas-v18.js"></script>
+<script src="landing/snapshot.js"></script>
+<script src="v20/ws-tasks.js"></script>
+<script src="v20/workspace.js"></script>
+</body>
+</html>

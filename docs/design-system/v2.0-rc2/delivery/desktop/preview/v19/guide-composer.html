@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="oneearth-release" content="1.9.0-rc.1">
+<title>OneEarth V1.9-RC1 · Composer</title><link rel="stylesheet" href="review.css"><link rel="stylesheet" href="guide.css"></head>
+<body><main class="guide"><header class="head"><img src="../assets/light-transparent.svg" alt="OneEarth"><span class="meta">V1.9-RC1 · 当前接入指南</span></header>
+<nav class="nav" aria-label="评审入口"><a href="review.html">评审导览</a><a href="guide-contract.html">动作对象</a><a href="../composer.html#a">A · 现行 Composer</a></nav>
+<article class="guide-content">
+<h1>Composer：写作在前，操作抽屉在后</h1>
+<p>在现行离线研究工作台，白色输入层位于浅灰研究托盘前方。托盘不替代写作容器，也不挤进对话或地图。日期、区域等现值可直接打开所属面板，保持各自的作用和时效。地图显示、对话状态继续各归其位。</p>
+<p><a class="review-action primary" href="../study.html?composer=compact#rain">试用逐时降水</a> <a class="review-action" href="../study.html#empty">看空态</a></p>
+<h2>三种抽屉形态</h2>
+<ul>
+<li><strong>无内容：</strong> 没有可展示的研究动作时，不绘制上沿，不保留触发器，不占输入高度；点击添加是另一个明确动作。</li>
+<li><strong>收起：</strong> 单行摘要露在输入后方。保留可用条件及必要的待处理入口；有多个时仍用原横向可滚动列表。窄屏保 44px 触达，不以半个词当独立状态。</li>
+<li><strong>展开：</strong> 一次只打开当前操作组；时间浏览即时更新，改变要采用的研究范围仍用原确认。关闭不取消草稿、预览或已采用条件。右侧地图不被托盘跨栏遮挡。</li>
+</ul>
+<h2>宿主如何接入</h2>
+<p>同一浮动宿主里使用独立研究区和输入区。旧 Kit 文件与组件 ID 不变；现行 <code>study.html</code> 通过 <code>data-composer-surface="optical"</code> 加载 <a href="../kit/composer-optical-v19.css">外观层</a>，继续复用 <code>#desk</code>、<code>#rack</code>、<code>#tabs</code>、<code>#panel</code> 及原交互。空间足够时，桌面输入与操控主体在收起时 432px，实际展开时 640px；移动沿用可用栏宽，不扩大地图遮挡。输入多行只改变高度。</p>
+
+<h2>同场景浏览器实拍</h2>
+<p>均为本包静态工作台，非原生评审页。桌面收起前后使用同一任务、视口和草稿；无操作图是同一工作台的空会话。</p>
+<ul>
+<li><a href="proof/composer-previous-1440-compact.png">上一完整包 · 桌面收起</a> · <a href="proof/composer-optical-1440-compact.png">本包 · 桌面收起</a></li>
+<li><a href="proof/composer-optical-1440-expanded.png">桌面展开</a> · <a href="proof/composer-optical-1440-empty.png">桌面空态</a></li>
+<li><a href="proof/composer-optical-390-compact.png">390px 竖屏收起</a> · <a href="proof/composer-optical-568-expanded.png">568px 短横屏展开</a></li>
+</ul>
+<h2>版本边界</h2>
+<p><a href="../composer.html#b">B · agy</a> 是原用途的历史对照；旧图册、兼容 CSS 及待验收项目不冒充当前实拍。这里是可解压直接打开的离线设计系统，A 和逐时降水使用包内静态样例。本次移植是外观与收展边界，独立原生运行工程、真实数据链路、生产部署与实体设备不在本包的验收范围；两边数据和具体控件并不完全一样。</p>
+</article></main></body></html>

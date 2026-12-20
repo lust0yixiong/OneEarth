@@ -1,0 +1,198 @@
+[
+  {
+    "width": 1024,
+    "height": 768,
+    "slots": [
+      146,
+      146
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-timeline",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  },
+  {
+    "width": 901,
+    "height": 768,
+    "slots": [
+      105,
+      105
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-timeline",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  },
+  {
+    "width": 568,
+    "height": 320,
+    "slots": [
+      92,
+      92
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-timeline",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  },
+  {
+    "width": 900,
+    "height": 768,
+    "slots": [
+      112,
+      112
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-timeline",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  },
+  {
+    "width": 320,
+    "height": 568,
+    "slots": [
+      92,
+      92
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-timeline",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  },
+  {
+    "width": 1440,
+    "height": 900,
+    "slots": [
+      178,
+      178
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-timeline",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  },
+  {
+    "width": 390,
+    "height": 844,
+    "slots": [
+      94.65625,
+      94.65625
+    ],
+    "seen": [
+      ".oe-composer",
+      ".oe-context-shelf",
+      ".oe-answer",
+      ".oe-composer-sources",
+      ".oe-chart-card",
+      ".oe-plot-frame",
+      ".oe-legend",
+      ".oe-geo-tools",
+      ".oe-btn",
+      ".oe-select",
+      ".oe-timeline",
+      ".oe-drawer",
+      ".oe-status",
+      ".oe-table",
+      ".oe-dialog",
+      ".oe-popover",
+      ".oe-field",
+      ".oe-toast"
+    ]
+  }
+]

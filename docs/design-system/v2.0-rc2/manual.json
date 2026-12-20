@@ -1,0 +1,242 @@
+[
+  {
+    "offset": 57,
+    "before": "<meta name=\"oneearth-release\" content=\"2.0.0-agy\">",
+    "after": "<meta name=\"oneearth-release\" content=\"2.0.0-rc.2\">"
+  },
+  {
+    "offset": 182,
+    "before": "OneEarth · 设计系统 V2.0-agy",
+    "after": "OneEarth · 设计系统 V2.0 RC-2"
+  },
+  {
+    "offset": 7521,
+    "before": "V2.0-agy 候选",
+    "after": "V2.0 RC-2 候选"
+  },
+  {
+    "offset": 7536,
+    "before": "2026.12.19",
+    "after": "2026.12.20"
+  },
+  {
+    "offset": 7602,
+    "before": "V2.0-agy　 /　 00　 设计系统总览",
+    "after": "V2.0 RC-2　 /　 00　 设计系统总览"
+  },
+  {
+    "offset": 7710,
+    "before": "V2.0-agy",
+    "after": "V2.0 RC-2"
+  },
+  {
+    "offset": 7747,
+    "before": "基于 <code>V1.9-RC1 + Iteration 117</code> 的统一主入口：<strong>首屏即工作台</strong>的自然融合交互、已确认变更与边界、L0–L3 组件契约、全部变量与 88 枚图标检索均在此完成，无需在多个入口页之间跳转。",
+    "after": "桌面候选，供设计负责人复核。西北太平洋用同一张数据表核对资料。模型评估与资料清点在没有空间对象时居中阅读。"
+  },
+  {
+    "offset": 7890,
+    "before": "当前为候选版本，待你验收确认后才确立为后续设计基线。历史 V1.9 / V1.8.3 原貌保留于 <a href=\"history/v19-index.html\">history/v19-index.html</a> 与 <a href=\"v19/review.html\">v19/review.html</a>。",
+    "after": "仅 B09、B10。B04 跨筛选选择与导出仍待处理。首屏沿用 Nano 提示与关于入口。"
+  },
+  {
+    "offset": 8824,
+    "before": "",
+    "after": "\n      <button type=\"button\" data-act=\"audit\" aria-pressed=\"false\">资料清点</button>"
+  },
+  {
+    "offset": 9046,
+    "before": "<iframe id=\"v20StageFrame\" class=\"v20-stage-frame\" src=\"app.html\" title=\"OneEarth V2.0-agy · 单页融合应用 app.html\">",
+    "after": "<iframe id=\"v20StageFrame\" class=\"v20-stage-frame\" src=\"app.html\" title=\"OneEarth V2.0 RC-2 · 单页融合应用 app.html\">"
+  },
+  {
+    "offset": 9326,
+    "before": "主规范 V2.0-AGY-SPEC.md",
+    "after": "沿用规范 V2.0-AGY-SPEC.md"
+  },
+  {
+    "offset": 9625,
+    "before": "18",
+    "after": "14"
+  },
+  {
+    "offset": 9672,
+    "before": "8",
+    "after": "7 + 1"
+  },
+  {
+    "offset": 9682,
+    "before": "研究组件",
+    "after": "对象与行内入口"
+  },
+  {
+    "offset": 9708,
+    "before": "",
+    "after": "<div class=\"v20-note\">RC-2 目录沿用 14 项通用组件。C05 已移除，C06 与 C07 是内容选项，C08 归 GeoView。下方原章节、旧演示及其状态仅供追溯。</div>"
+  },
+  {
+    "offset": 9712,
+    "before": "已确认变更与边界总览",
+    "after": "沿用决定与历史边界"
+  },
+  {
+    "offset": 12686,
+    "before": "<a href=\"SHA256SUMS.v20-agy\" download>当前校验表 SHA256SUMS.v20-agy ↓",
+    "after": "<a href=\"SHA256SUMS.rc2\" download>RC-2 校验表 SHA256SUMS.rc2 ↓"
+  },
+  {
+    "offset": 15859,
+    "before": "<a href=\"SHA256SUMS.v20-agy\">SHA256SUMS.v20-agy</a>",
+    "after": "<a href=\"SHA256SUMS.rc2\">SHA256SUMS.rc2</a>"
+  },
+  {
+    "offset": 16018,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 01　 设计原则与术语",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 01　 设计原则与术语"
+  },
+  {
+    "offset": 17605,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 02　 品牌识别",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 02　 品牌识别"
+  },
+  {
+    "offset": 18794,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 03　 视觉基础与变量",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 03　 视觉基础与变量"
+  },
+  {
+    "offset": 18911,
+    "before": "V2.0-agy 增补（方案 1-A / 2.7）：",
+    "after": "沿用稿增补（方案 1-A / 2.7）："
+  },
+  {
+    "offset": 36866,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 04　 图标与动作",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 04　 图标与动作"
+  },
+  {
+    "offset": 60886,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 05　 通用组件",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 05　 通用组件"
+  },
+  {
+    "offset": 60996,
+    "before": "V2.0-agy L0–L3 组件契约卡",
+    "after": "沿用稿 L0–L3 组件契约卡"
+  },
+  {
+    "offset": 61067,
+    "before": "，与旧编号 18+8 并行兼容；冲突时以本契约与 <a href=\"V2.0-AGY-SPEC.md\">V2.0-AGY-SPEC.md</a> 为准。",
+    "after": "，旧编号仅供追溯。RC-2 候选按 14 项通用组件、七类研究对象和行内入口查阅。C05 已移除，C06、C07 是内容选项，C08 归 GeoView。"
+  },
+  {
+    "offset": 73135,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 05A",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 05A"
+  },
+  {
+    "offset": 73181,
+    "before": "8 类组件",
+    "after": "七类对象与行内入口"
+  },
+  {
+    "offset": 73216,
+    "before": "",
+    "after": "<div class=\"v20-note\">RC-2 候选 · 05A.2 DataTable 的缩略、展开和操作画布共享一个对象。C07 仅提供多字段内容。<a href=\"app.html?task=nwp\">查看西北太平洋核对表</a></div>"
+  },
+  {
+    "offset": 75881,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 06　 页面与视图",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 06　 页面与视图"
+  },
+  {
+    "offset": 75993,
+    "before": "",
+    "after": "RC-2 候选 · 无空间对象时正文居中，最大宽度 740 px。关闭画布回到原任务。<a href=\"app.html?task=bench\">模型评估</a> · <a href=\"app.html?task=audit\">资料清点</a></div><div class=\"v20-note\">"
+  },
+  {
+    "offset": 75996,
+    "before": "V2.0-agy 增补（首屏即工作台融合）：",
+    "after": "沿用稿增补（首屏即工作台融合）："
+  },
+  {
+    "offset": 85225,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 07　 AI 交互与上下文",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 07　 AI 交互与上下文"
+  },
+  {
+    "offset": 85346,
+    "before": "V2.0-agy 增补：",
+    "after": "沿用稿增补："
+  },
+  {
+    "offset": 92227,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 08　 地图与科学可视化",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 08　 地图与科学可视化"
+  },
+  {
+    "offset": 92344,
+    "before": "V2.0-agy 增补（2-A / 116）：",
+    "after": "沿用稿增补（2-A / 116）："
+  },
+  {
+    "offset": 99883,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 09　 来源与科研输出",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 09　 来源与科研输出"
+  },
+  {
+    "offset": 100001,
+    "before": "V2.0-agy 增补：",
+    "after": "沿用稿增补："
+  },
+  {
+    "offset": 106553,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 10　 动效与运行状态",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 10　 动效与运行状态"
+  },
+  {
+    "offset": 108035,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 11　 响应式与无障碍",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 11　 响应式与无障碍"
+  },
+  {
+    "offset": 108150,
+    "before": "V2.0-agy 增补（2.8）：",
+    "after": "沿用稿增补（2.8）："
+  },
+  {
+    "offset": 110724,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 12　 品牌应用与传播",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 12　 品牌应用与传播"
+  },
+  {
+    "offset": 112647,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 13　 验收与证据",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 13　 验收与证据"
+  },
+  {
+    "offset": 112758,
+    "before": "V2.0-agy 增补：",
+    "after": "沿用稿增补："
+  },
+  {
+    "offset": 112774,
+    "before": "本版已通过桌面 ",
+    "after": "原稿记录的桌面验证仅供追溯，覆盖 "
+  },
+  {
+    "offset": 135863,
+    "before": "V2.0-agy · 沿用 1.8.3　 /　 14　 基线验收",
+    "after": "V2.0 RC-2 候选 · 沿用 1.8.3　 /　 14　 基线验收"
+  },
+  {
+    "offset": 135973,
+    "before": "V2.0-agy 检查表：",
+    "after": "历史检查表："
+  },
+  {
+    "offset": 143164,
+    "before": "\nconst $=s=>document.querySelector(s),all=s=>Array.from(document.querySelectorAll(s)),side=$('aside')\nfunction menu(flag){side.classList.toggle('open',flag);$('#menu').setAttribute('aria-expanded',flag)}\n$('#menu').onclick=()=>menu(!side.classList.contains('open'))\ndocument.addEventListener('keydown',e=>{if(e.key==='Escape'&&side.classList.contains('open')){menu(false);$('#menu').focus()}})\nfunction route(){\nconst key=all('article').find(a=>a.dataset.id===location.hash.slice(1).split('/')[0])?.dataset.id||'00'\nif(key==='05A'&&!$('article[data-id=\"05A\"]').hidden){menu(false);return}\nall('article').forEach(a=>a.hidden=a.dataset.id!==key)\nall('nav a').forEach(a=>a.hash==='#'+key?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'))\nmenu(false);if(innerWidth>900)$('nav a[aria-current]').scrollIntoView({block:\"nearest\"});else side.scrollTop=0\nconst title=$('article:not([hidden]) h1')\ndocument.title=title.textContent.includes('OneEarth')?title.textContent+' · 候选':title.textContent+' · OneEarth V2.0-agy'\nif(location.hash){title.tabIndex=-1;title.focus({preventScroll:true});}\nwindow.scrollTo(0,0)\n}\nwindow.onhashchange=route;side.onclick=e=>{if(e.target.closest('a')?.hash===location.hash)route()};route()\nfunction choose(el,fn){let buttons=[...el.querySelectorAll('button')];buttons.forEach((button,i)=>button.onclick=()=>{buttons.forEach(b=>b.setAttribute('aria-pressed',b===button));fn(i)})}\nall('.gallery').forEach(g=>choose(g,i=>g.querySelectorAll('.shot').forEach((a,n)=>a.hidden=n!==i)))\n\nlet current='全部资料',dialog=$('dialog')\n$('#open').onclick=()=>{dialog.returnValue='';$('#area').value=current;dialog.showModal()}\ndialog.onclose=()=>{if(dialog.returnValue==='ok')current=$('#area').value;$('#state').textContent='当前范围为'+current;$('#open').focus()}\n$('#reduce').onchange=e=>document.documentElement.dataset.reducedMotion=e.target.checked\nconst library=[{\"id\": \"bench\", \"title\": \"模型评估\"}, {\"id\": \"rain\", \"title\": \"逐时降水\"}, {\"id\": \"grace\", \"title\": \"GRACE 地下水\"}, {\"id\": \"audit\", \"title\": \"资料清点\"}];\n{\nconst modes=['初始','加载中','有结果','无结果','部分成功','受限','失败','已停止','输入错误']\nlet wait,chosen=new Set(),mode=0\nconst docs=library.map(x=>x.title)\n$('#modes').innerHTML=modes.map(t=>'",
+    "after": "\nconst $=s=>document.querySelector(s),all=s=>Array.from(document.querySelectorAll(s)),side=$('aside')\nfunction menu(flag){side.classList.toggle('open',flag);$('#menu').setAttribute('aria-expanded',flag)}\n$('#menu').onclick=()=>menu(!side.classList.contains('open'))\ndocument.addEventListener('keydown',e=>{if(e.key==='Escape'&&side.classList.contains('open')){menu(false);$('#menu').focus()}})\nfunction route(){\nconst key=all('article').find(a=>a.dataset.id===location.hash.slice(1).split('/')[0])?.dataset.id||'00'\nif(key==='05A'&&!$('article[data-id=\"05A\"]').hidden){menu(false);return}\nall('article').forEach(a=>a.hidden=a.dataset.id!==key)\nall('nav a').forEach(a=>a.hash==='#'+key?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'))\nmenu(false);if(innerWidth>900)$('nav a[aria-current]').scrollIntoView({block:\"nearest\"});else side.scrollTop=0\nconst title=$('article:not([hidden]) h1')\ndocument.title=title.textContent.includes('OneEarth')?title.textContent+' · 候选':title.textContent+' · OneEarth V2.0 RC-2'\nif(location.hash){title.tabIndex=-1;title.focus({preventScroll:true});}\nwindow.scrollTo(0,0)\n}\nwindow.onhashchange=route;side.onclick=e=>{if(e.target.closest('a')?.hash===location.hash)route()};route()\nfunction choose(el,fn){let buttons=[...el.querySelectorAll('button')];buttons.forEach((button,i)=>button.onclick=()=>{buttons.forEach(b=>b.setAttribute('aria-pressed',b===button));fn(i)})}\nall('.gallery').forEach(g=>choose(g,i=>g.querySelectorAll('.shot').forEach((a,n)=>a.hidden=n!==i)))\n\nlet current='全部资料',dialog=$('dialog')\n$('#open').onclick=()=>{dialog.returnValue='';$('#area').value=current;dialog.showModal()}\ndialog.onclose=()=>{if(dialog.returnValue==='ok')current=$('#area').value;$('#state').textContent='当前范围为'+current;$('#open').focus()}\n$('#reduce').onchange=e=>document.documentElement.dataset.reducedMotion=e.target.checked\nconst library=[{\"id\": \"bench\", \"title\": \"模型评估\"}, {\"id\": \"rain\", \"title\": \"逐时降水\"}, {\"id\": \"grace\", \"title\": \"GRACE 地下水\"}, {\"id\": \"audit\", \"title\": \"资料清点\"}];\n{\nconst modes=['初始','加载中','有结果','无结果','部分成功','受限','失败','已停止','输入错误']\nlet wait,chosen=new Set(),mode=0\nconst docs=library.map(x=>x.title)\n$('#modes').innerHTML=modes.map(t=>'"
+  }
+]

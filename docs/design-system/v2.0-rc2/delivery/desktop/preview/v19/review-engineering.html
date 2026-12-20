@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>03　接得进 · OneEarth V1.9-RC1</title><link rel="stylesheet" href="review.css"></head>
+<body><main><header class="head"><img src="../assets/light-transparent.svg" alt="OneEarth"><span class="meta">V1.9-RC1 · 内部离线候选 · 未发布</span></header>
+<nav aria-label="预审页面" class="nav"><a href="review.html">预审首页</a><a href="review-reading.html">01 看得懂</a><a href="review-interaction.html">02 点得到、回得来</a><span aria-current="page">03 接得进</span></nav><div class="top"><h1>03　接得进</h1><p>尽量复用同一批令牌、组件和定义。打开单独的离线样例即可验证关键约定。</p></div>
+<section><h2>五分钟跑通</h2><ol>
+<li><a href="integration-example.html">实际打开本地样例</a>。它是合成数据，不带生产接口、账号凭据或用户数据。</li>
+<li>勾选有效0，预览 B；不采用时下载，仍是 A 的老结果和原行。接受后下载 B。缺测不能勾，不等同只读。</li>
+<li>点「返回预审目录」，用浏览器后退。样例重置为 A、未勾选；重置未完成时暂不能下载。只表示此样例不跨页保存，不声称工作台持久化。</li></ol></section>
+<section class="unit"><h2>只替换数据，不复制控件</h2>
+<dl><dt>外观</dt><dd>入口 <code>kit/oneearth-v17.css</code> 兼容历史实现；从 <code>kit/tokens.json</code> 查语义角色，不在各页重新定义品牌色、状态色和排版。Kit 文件名不是当前页面版本。</dd>
+<dt>状态</dt><dd>按实际动作决定 <code>aria-pressed</code> 或 <code>aria-expanded</code>。只读还可选择和复制；错误有真实文字和字段关联，同时能看到键盘焦点。</dd>
+<dt>数据</dt><dd>以 <code>scope,title,labels,values,axis,unit,source,version,provenance.id</code> 表达结果。把候选、预览、采用和历史分开；导出绑定已采用结果、原始行号及证据来源。</dd>
+<dt>适配</dt><dd>试 320、390、568×320、1024、1440 与真正 200% 页面缩放。键盘、增强对比或强制色下，选中、焦点、禁用、缺测仍用非颜色差异辨认。</dd></dl>
+<h3>当前浏览指南</h3><p>现行操作合同以 V1.9 指南为准，旧说明用于追溯布局与兼容接口。每篇指南末尾或标题附近可取 Markdown 源。</p>
+<p><a href="guide-integration.html">完整接入边界</a> · <a href="guide-contract.html">动作与对象规格</a> · <a href="component-index.html">组件分层与两份规格</a> · <a href="guide-offline.html">离线使用与分发界线</a> · <a href="guide-quick-check.html">可读/可点/可回自查</a></p>
+<p>历史与校验：<a href="../index.html#13">原手册归档入口</a> · <a href="proof/stage-images.sha256">阶段图校验</a>。原根目录《组件接入说明.md》《设计系统规范.md》在本机文本编辑器打开。</p></section>
+<section class="unit" id="degrade"><h2>显示装不下时，怎么降级</h2>
+<dl><dt>时序 → 表格</dt><dd>以绘图区是否还能有可操作的点为准，不按屏幕型号强切。表格保时间、原行、单位、0、负值和缺测；同一当前光标/勾选的目标区别不变。方向键找同月，选中仍须明确；导出不随图表外观更换。</dd>
+<dt>窄地图 / 来源</dt><dd>能读反馈才保留菜单，过短时先让地图能显示动作结果；相机、即时显示与采用研究范围不是一件事。来源画布仍按记录，而非最新打开的另一个条件；读完返回原入口，窄屏可显式跳到资料条目。</dd>
+<dt>怎么验</dt><dd><a href="../study.html#grace">GRACE地下水</a>走2019年12月→2020年1月，核同一 <code>mm</code>、负值、地图图例和原记录；<a href="../study.html?open=sources&mode=dataset#grace">完整序列</a>核36行与7缺测。把真实页倍率、等宽缩窗和合成密度样例分开。没有生产数据或许可时，描述缺口，不造范围和读数。</dd></dl></section><aside><h2>还需要独立验收</h2><p>生产数据权限、真实宿主依赖校验、跨页持久化、系统读屏/输入法和真实辅助设备不由这个样例证明。G01–G08 仍需独立跑完，离线演示数据不是地学观测。</p></aside>
+
+<footer class="meta"><p>内部候选。示范图与本地目录不代表生产权限、真实覆盖或全部验收；按标注的阶段比较。</p></footer></main></body></html>

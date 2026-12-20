@@ -1,0 +1,59 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>首屏与研究关联 · OneEarth 1.8.3 RC1</title>
+<link rel="stylesheet" href="kit/oneearth-v17.css">
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:16px clamp(14px,4vw,64px) 70px;max-width:1420px;font:var(--oe-body);color:var(--oe-ink)}header,nav,.bar,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}a{font:var(--oe-action);text-decoration:none;color:var(--oe-link);display:inline-flex;align-items:center;min-height:44px}a:hover{text-decoration:underline}header img{width:132px}.oe-btn,select.oe-select{min-height:44px}.oe-btn:hover{text-decoration:none}h1{font:var(--oe-display);font-size:clamp(26px,2.6vw,38px);margin:22px 0 8px}h2{font:var(--oe-title);margin:32px 0 10px}p{font:var(--oe-body);line-height:1.75;color:var(--oe-muted);margin:6px 0 14px;max-width:77ch}.bar{margin:12px 0;gap:8px}select.oe-select{font:var(--oe-action);min-width:0}#open{margin-left:auto}
+figure{display:grid;place-items:center;background:var(--oe-canvas);margin:0;border:1px solid var(--oe-rule);border-radius:var(--oe-radius-card);padding:clamp(6px,1.5vw,22px)}#full{display:block;min-width:0;max-width:100%}#view{display:block;width:auto;max-width:100%;max-height:76vh;box-shadow:var(--oe-shadow-sm);border-radius:8px}small,.meta{font:var(--oe-meta);color:var(--oe-muted)}
+#ramp{display:flex;height:20px;overflow:hidden;border-radius:6px}#ramp span{flex:1}
+.palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}.palette span{font:var(--oe-meta)}i{display:block;border-radius:6px;margin-bottom:6px;height:26px;background:var(--sw)}
+#studies{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}#studies a{padding:12px 0;display:block;border-top:1px solid var(--oe-rule);line-height:1.6}#studies small{display:block;margin-top:4px}#search{max-width:420px}.num{font-variant-numeric:tabular-nums}table{width:100%;font:var(--oe-meta);text-align:right;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--oe-rule)}th:first-child,td:first-child{text-align:left}details{margin:14px 0}summary{cursor:pointer;min-height:44px;display:list-item;padding-block:10px;font:var(--oe-action)}:focus-visible{outline:2px solid var(--oe-focus);outline-offset:2px}footer{border-top:1px solid var(--oe-rule);margin-top:24px}
+@media(max-width:700px){#studies{grid-template-columns:1fr}.bar{display:grid;grid-template-columns:1fr 1fr}#open,#search{grid-column:1/-1;margin:0}#open{justify-content:center}header img{width:100px}nav{gap:10px}header{gap:6px}header a,nav a{font-size:13px}nav a:nth-child(2){display:none}.palette{grid-template-columns:repeat(2,1fr)}td,th{padding:7px 2px;font-size:11px}#view{max-height:none}}
+</style>
+<header><a href="index.html#06"><img src="assets/light-transparent.svg" alt="返回手册第 06 章"></a><nav><a href="#research">问题索引</a><a href="#pixels">像素核对</a><a href="home.html" class="oe-btn oe-primary">进入首屏 ↗</a></nav></header>
+<h1>首屏与研究关联</h1>
+<p>V1.8.3 RC1　·　点击 Logo 可重播开场。点选地球网格查看数据，沿连线核对同一研究问题使用的多份资料。首屏采用新版品牌标志，保留 OneEarth-12 原稿构图。</p>
+<div class="bar"><select id="state" class="oe-select" aria-label="首屏状态"><option value="home">初始静帧</option><option value="focus">输入建议</option><option value="linked">问题与覆盖</option><option value="frame">开场动画</option></select>
+<select id="size" class="oe-select" aria-label="视口或时间"></select><a id="open">进入原型 ↗</a></div>
+<figure><a id="full"><img id="view" alt=""></a></figure>
+<small>选择上方状态与尺寸，点击图片查看原尺寸。离线设计评审专用，含研究快照，不用于公开发布。</small>
+<h2>视觉与数据编码</h2>
+<div class="palette"><span><i style="--sw:#133354"></i>首行文字　#133354</span><span><i style="--sw:linear-gradient(105deg,#115077,#09677b 55%,#087964)"></i>标题渐变　105°</span><span><i style="--sw:#b2c8d5"></i>输入框线　#B2C8D5</span><span><i style="--sw:#586f80"></i>占位文字　#586F80</span><span><i style="--sw:#087376"></i>发送按钮　#087376</span></div>
+<p>首屏用 72 级色带表达加权聚集程度。分布范围越广，单个网格的贡献越小。行政范围近似覆盖再降权。点击网格查看实际数据集数。工作台的数量分级保持独立。</p>
+<div id="ramp" aria-label="72 级加权强度色带"></div>
+<p class="meta">浅青表示较低强度，深蓝表示较高强度。覆盖范围不等于采样点。</p>
+<h2 id="pixels">逐像素核对</h2>
+<p>使用 Chrome、sRGB 和 Canvas 2D 软件光栅化，锁定像素比、随机序列和逐帧时钟。Logo 采用主程同款 SVG，单列图像框内的实际差异像素。其他区域逐像素比较 RGB，任意通道相差 1 即计入。下表为设计样稿与原稿的比对结果。</p>
+<table class="num"><thead><tr><th>视口 · DPR</th><th>时刻</th><th>总像素</th><th>标志内差异</th><th>框外差异</th></tr></thead><tbody id="rows"></tbody></table>
+<p class="meta">静帧采用减少动态效果。动画为 1440 × 900 的五个取样时刻。默认图形加速下，390 与 320 宽的球面边缘曾出现轻微差异。详见核验记录。</p>
+<h2 id="research">从研究问题查看数据</h2>
+<p>2026-12-12 快照包含 1,420 个关联组。这里列出原稿提供展示标题的 32 个问题。打开后可查看研究问题原文与论文，选择数据反查覆盖。可定位数按去重后的数据索引计算。</p>
+<div class="bar"><input class="oe-field" type="search" id="search" placeholder="查找研究问题，如地幔、森林、气温" aria-label="查找研究问题"><small id="count" role="status"></small></div>
+<div id="studies"></div>
+<footer><a href="index.html#06">手册 06</a><a href="首屏接入.md">接入说明</a><a href="kit/discovery.json">Kit 契约</a><a href="核验记录.md">核验记录</a><a href="map.html">工作台地图选项</a></footer>
+<script src="kit/atlas-v18.js"></script><script src="landing/questions.js"></script><script src="landing/pixels.js"></script>
+<script>
+const $=id=>document.getElementById(id),state=$('state'),size=$('size'),link=q=>'home.html?study='+encodeURIComponent(q.key)
+const screens={1440:900,1024:740,800:760,390:844,320:690}
+const preferred=innerWidth>1100?1440:innerWidth>700?1024:innerWidth>360?390:320
+function refresh(){
+ const k=state.value,t=size.value
+ $('view').alt=state.selectedOptions[0].text+' · '+size.selectedOptions[0].text
+ $('full').href=$('view').src='landing/views/'+k+'-'+t+'.png'
+ $('open').href=k==='linked'?link(studies[0]):k==='focus'?'home.html?focus=1':'home.html'
+ $('open').textContent=({home:'进入首屏',focus:'试用建议',linked:'打开研究关联',frame:'播放完整开场'})[k]+' ↗'
+}
+function choose(){
+ const k=state.value,last=size.value
+ const opts=k==='frame'?[0,1500,3000,4350,5900]:k==='home'?[1440,1024,800,390,320]:[1440,1024,390,320]
+ size.replaceChildren(...opts.map(n=>new Option(k==='frame'?n+' ms':n+' × '+screens[n],n)))
+ size.value=k==='frame'?0:opts.includes(+last)?last:preferred;refresh()
+}
+state.onchange=choose;size.onchange=refresh;choose()
+for(const [n,c] of OEAtlas.palette.entries()){const bar=document.createElement('span');bar.style.background=c;bar.title=(n+1)+' / 72　'+c;$('ramp').append(bar)}
+for(const r of measurements.data){const tr=$('rows').insertRow();for(const v of [r.width+'×'+r.height+' · '+r.dpr,r.t<0?'静帧':r.t+' ms',r.all.toLocaleString('en-US'),r.logo,r.diff])tr.insertCell().textContent=v}
+function find(){
+ const q=$('search').value.toLowerCase().trim(),items=studies.filter(o=>o.title.toLowerCase().includes(q));$('count').textContent=items.length+' / '+studies.length+' 个问题'
+ $('studies').replaceChildren(...items.map(o=>{const a=document.createElement('a'),small=document.createElement('small');a.href=link(o);a.textContent=o.title+' ↗';small.textContent=o.records+' 份资料　·　'+o.located+' 个可定位数据集';a.append(small);return a}))
+ if(!items.length)$('studies').textContent='当前索引没有匹配的问题，请尝试其他关键词。'
+}
+$('search').oninput=find;find()
+</script></html>

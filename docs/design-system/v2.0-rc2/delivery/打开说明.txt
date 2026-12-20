@@ -1,0 +1,5 @@
+OneEarth V2.0 RC-2 桌面候选 · 仅供设计负责人内部复核
+本机直接打开 desktop/preview/app.html 或手册 desktop/preview/index.html。
+单独传递时，Desktop-1、2、3 是三个普通 ZIP。分别解压，将三份内容合并到同一空目录，在同级找到 app.html、index.html、kit 和 research。打开 app.html 输入西北太平洋、模型评估、资料清点；手册总览也有相应页签。
+资产 A、B 解到另一个空目录并合并，打开该处的 index.html。单页统一稿与复核实图都可各自离线打开。资产目录里的来源映射与专题图例请与单页统一稿同放。
+B04 跨筛选全选和导出没有验收。其余遗留、差异和步骤见 README.md。不含任何送审、启用、发布或定版授权。

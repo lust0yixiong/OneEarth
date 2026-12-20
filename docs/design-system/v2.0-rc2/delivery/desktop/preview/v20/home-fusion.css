@@ -1,0 +1,45 @@
+/* OneEarth V2.0-agy · Lightweight Fusion Bridge on REAL home.html (100% OneEarth-12 dynamics preserved!) */
+
+/* When embedded inside root index.html#00, hide duplicate logo to keep single-shell framing */
+body[data-embedded="true"] .top{height:48px;padding:0;pointer-events:none;position:relative;z-index:5}
+body[data-embedded="true"] .top #replay{
+  pointer-events:auto;margin-left:0;display:inline-flex;align-items:center;gap:5px;
+  min-height:30px;padding:0 10px;border:1px solid var(--oe-rule,#dbe5eb);
+  border-radius:var(--oe-v20-compact-control-radius,8px);background:rgb(255 255 255 / 90%);
+  color:var(--oe-muted,#506779);font:500 12px/1 var(--oe-sans);backdrop-filter:blur(8px);
+}
+body[data-embedded="true"] .top #replay:hover{color:var(--oe-primary,#087376);border-color:var(--oe-focus,#126f91);background:var(--oe-selected,#eaf3fa)}
+body[data-embedded="true"] .top #replay img{display:none}
+body[data-embedded="true"] .top #replay::before{content:'↻ 重播开屏'}
+body[data-embedded="true"] main.wrap{min-height:calc(100svh - 48px);padding-bottom:32px}
+body[data-embedded="true"] .globe-stage{height:min(82svh,52vw,680px)}
+
+/* Pure white #FFFFFF canvas matching OneEarth-12.html so the photorealistic globe pops cleanly */
+body:not([data-visual-review="legacy"]){background:#FFFFFF}
+
+/* Seamless full-page overlay hosting REAL study.html (kit/activity/* + evidence-canvas.js + view-status.js) */
+.oe-wb-overlay{
+  position:fixed;inset:0;z-index:120;background:var(--oe-paper,#FFFFFF);
+  display:flex;flex-direction:column;
+  opacity:1;transform:none;
+  transition:opacity 240ms cubic-bezier(.22,1,.36,1),transform 260ms cubic-bezier(.22,1,.36,1);
+}
+.oe-wb-overlay[hidden]{display:none!important}
+.oe-wb-overlay.is-entering{opacity:0;transform:translateY(14px)}
+.oe-wb-bar{
+  height:42px;flex:none;padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  border-bottom:1px solid var(--oe-rule,#dbe5eb);background:var(--oe-canvas,#f5f9fb);font:500 13px/1 var(--oe-sans);
+}
+.oe-wb-back{
+  display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:0 10px;border:1px solid var(--oe-rule,#dbe5eb);
+  border-radius:var(--oe-v20-compact-control-radius,8px);background:var(--oe-paper,#fff);color:var(--oe-primary,#087376);
+  font:500 12px/1 var(--oe-sans);cursor:pointer;
+}
+.oe-wb-back:hover{background:var(--oe-selected,#eaf3fa);border-color:var(--oe-focus,#126f91)}
+.oe-wb-label{color:var(--oe-muted,#506779);font-size:12px}
+.oe-wb-frame{flex:1;width:100%;border:0;display:block;background:#fff}
+
+/* Hide redundant outer study.html header logo inside overlay? Keep study.html native controls intact! */
+@media(prefers-reduced-motion:reduce){
+  .oe-wb-overlay{transition:none}
+}

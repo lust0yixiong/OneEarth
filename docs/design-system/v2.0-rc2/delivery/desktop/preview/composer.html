@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="oneearth-release" content="2.0.0-agy"><title>动态 Composer · OneEarth V2.0-agy</title>
+<link rel="stylesheet" href="kit/oneearth-v17.css">
+<style>
+*{box-sizing:border-box}body{height:100dvh;margin:0;display:flex;flex-direction:column;color:var(--oe-ink);font:var(--oe-body);background:var(--oe-canvas)}
+header,nav,a,button{display:flex;align-items:center}header{min-height:58px;gap:14px;padding:4px 20px;border-bottom:1px solid var(--oe-rule)}
+a,button{font:var(--oe-action);min-height:44px;padding:0 12px;cursor:pointer;border:0;border-radius:11px;color:var(--oe-muted);background:transparent;text-decoration:none;white-space:nowrap;justify-content:center}
+a:hover,button:hover{color:var(--oe-primary);background:var(--oe-selected)}[aria-current],button[aria-pressed=true]{background:var(--oe-primary);color:white}
+:focus-visible{outline:2px solid var(--oe-focus);outline-offset:1px} nav{background:white;border:1px solid var(--oe-rule);border-radius:14px;gap:2px;padding:2px}
+small,output{font:var(--oe-meta);color:var(--oe-muted);font-variant-numeric:tabular-nums}output{color:var(--oe-primary);min-width:94px}#open{margin-left:auto;color:var(--oe-primary)}
+main{flex:1;position:relative}iframe{position:absolute;width:100%;height:100%;border:0;background:white}iframe[aria-hidden=true]{visibility:hidden}
+@media(max-width:1030px){small{display:none}}
+@media(max-width:900px){header{padding:4px 8px;gap:6px}#layer,h1,b{display:none}}
+@media(max-width:610px){header{justify-content:space-between;gap:0;padding:3px 4px}output,span{display:none}button,a{padding-inline:7px;font-size:12px;min-width:44px}#open{margin:0}}
+</style>
+<header><a href="index.html#07">‹ 手册</a><b>动态 Composer</b>
+<nav aria-label="当前试用与历史对照"><a id="a" href="#a">A　现行工作台</a><a id="b" href="#b">B　历史对照</a></nav>
+<output id="size"></output>
+<button id="layer" aria-pressed="false" title="临时去掉渐隐并透视悬浮层，查看对话边界">查看底层</button>
+<a id="open" href="study.html?composer=compact&amp;demo=1#bench" target="_blank" rel="noopener"><span>独立</span>打开 ↗</a></header>
+<main>
+<iframe id="work" title="A · 工作台" src="study.html?composer=compact&amp;demo=1#bench"></iframe>
+<iframe id="other" title="B · agy 历史对照" aria-hidden="true" src="composer/agy/index.html"></iframe>
+</main>
+<script>
+const get=id=>document.getElementById(id), a=get('work'),b=get('other'),layer=get('layer')
+let other=false,measurements=['','']
+function show(){
+ other=location.hash==='#b'
+ a.setAttribute('aria-hidden',other);b.setAttribute('aria-hidden',!other)
+ get('a').toggleAttribute('aria-current',!other);get('b').toggleAttribute('aria-current',other)
+ get(other?'b':'a').setAttribute('aria-current','page')
+ get('open').href=(other?b:a).src
+ layer.hidden=other
+ get('size').textContent=measurements[+other]
+ document.title='动态 Composer · '+(other?'B / agy 历史对照':'A / 现行工作台')+' · OneEarth V2.0-agy'
+}
+layer.onclick=()=>{
+ const show=layer.getAttribute('aria-pressed')!=='true'
+ layer.setAttribute('aria-pressed',show);layer.textContent=show?'还原视图':'查看底层'
+ a.contentWindow.postMessage({name:'oe-layer',show},'*')
+}
+addEventListener('message',e=>{
+ const slot=e.source===a.contentWindow?0:e.source===b.contentWindow?1:-1
+ if(slot<0||e.data?.name!==['oe-composer-a','oe-composer-b'][slot])return
+ measurements[slot]=(e.data.mode==='expanded'?'展开 ':'收起 ')+e.data.width+' px'
+ if(+other===slot)get('size').textContent=measurements[slot]
+})
+addEventListener('hashchange',show);show()
+</script></html>

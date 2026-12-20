@@ -1,0 +1,1 @@
+OneEarth V2.0 RC-2 桌面候选。仅限设计负责人内部离线复核。打开 app.html 或 index.html。研究快照请勿公开分发、提交或部署。详见 README.md。

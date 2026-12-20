@@ -1,0 +1,645 @@
+{
+  "version": "1.8.3-rc.1",
+  "components": [
+    {
+      "group": "研究",
+      "name": "全局输入",
+      "selector": ".oe-composer",
+      "variants": [
+        "纯输入",
+        "带上下文",
+        "编辑问题"
+      ],
+      "states": [
+        "空白",
+        "可发",
+        "生成中",
+        "已停止",
+        "失败"
+      ],
+      "interaction": "Enter 提交，输入法组字时忽略。停止后保留问题，引用旧结果时绑定该轮。",
+      "compact": "桌面单行输入框高 55 px，与两侧状态控件的基准高度一致。输入聚焦后，文字区置顶，底部显示工具行，宽度由上方操作区独立决定。收起时摘要行向上增加 25 px，总高 80 px。底部居中，展开高度随内容变化，展开宽度上限 640 px，收起或无面板上限 432 px。常态为窄档，仅操作面板展开时切换到宽档。来源归对话区，短横屏按视图分列。",
+      "rule": "07.1",
+      "tests": [
+        "A04",
+        "A10",
+        "A18",
+        "A23",
+        "A27",
+        "A31",
+        "S07",
+        "R02",
+        "R08",
+        "R10"
+      ]
+    },
+    {
+      "group": "研究",
+      "name": "上下文操控区",
+      "selector": ".oe-context-shelf",
+      "variants": [
+        "决策",
+        "持续操作",
+        "附带项"
+      ],
+      "states": [
+        "无标签",
+        "收齐",
+        "展开",
+        "待确认",
+        "播放中"
+      ],
+      "interaction": "有任务才出现。标签互斥，再按当前项收齐。Esc 逐层返回。收齐保留条件，有联动视图时继续播放。",
+      "compact": "面板可见时联动宽档，收起保留摘要并切窄档。等宽标签可横向滚动。强确认主动展开，其余默认收齐。列明将移除的对象，替换附件可预览完整名称。",
+      "rule": "07.2",
+      "tests": [
+        "A05",
+        "A06",
+        "A20",
+        "A24",
+        "A26",
+        "A34",
+        "A35",
+        "S03",
+        "S04",
+        "R02",
+        "R06",
+        "R10"
+      ]
+    },
+    {
+      "group": "研究",
+      "name": "有序维度",
+      "selector": ".oe-timeline",
+      "variants": [
+        "步进",
+        "滑动",
+        "可选播放"
+      ],
+      "states": [
+        "当前",
+        "缺测",
+        "播放",
+        "暂停",
+        "无可用值"
+      ],
+      "interaction": "方向键逐级移动，跳过缺测并告知跨度。联动图表读数。全缺测时停用步进并保留明细。",
+      "compact": "刻度优先保留首尾与当前值，焦点环跟随滑块。长标签使用原表行号，完整时刻由滑块可访问值给出。",
+      "rule": "08.3",
+      "tests": [
+        "A06",
+        "A07",
+        "A21",
+        "A24",
+        "S05",
+        "R05",
+        "R11"
+      ]
+    },
+    {
+      "group": "研究",
+      "name": "对话回答",
+      "selector": ".oe-answer",
+      "variants": [
+        "文字",
+        "内嵌结果",
+        "澄清"
+      ],
+      "states": [
+        "生成中",
+        "待答",
+        "完成",
+        "失败",
+        "中断"
+      ],
+      "interaction": "按轮次保留输入和依据。更新预览只更新联动视图，提交后新增一轮。",
+      "compact": "桌面滚动区延至底部，正文从悬浮输入框下方经过，不改行宽。末行和焦点可滚到输入框之上。",
+      "rule": "06.4",
+      "tests": [
+        "A08",
+        "A10",
+        "A18",
+        "R01",
+        "R08",
+        "R09"
+      ]
+    },
+    {
+      "group": "研究",
+      "name": "来源入口",
+      "selector": ".oe-conversation-content",
+      "variants": [
+        "本轮来源",
+        "回答依据",
+        "结果依据",
+        "历史引用"
+      ],
+      "states": [
+        "无记录",
+        "仅回执",
+        "可查看",
+        "受限",
+        "已引用"
+      ],
+      "interaction": "打开回答或已提交结果的来源画布。计数按来源条目，回执独立。再次点已选标签保留当前内容。引用仅限整轮，未完成的决策优先。",
+      "compact": "窄屏单栏，标题和返回常驻。横屏保留问题摘要。Esc 逐层返回并恢复焦点和筛选。",
+      "rule": "09.1",
+      "tests": [
+        "A08",
+        "A18",
+        "R09",
+        "R12"
+      ]
+    },
+    {
+      "group": "结果",
+      "name": "结果卡",
+      "selector": ".oe-chart-card",
+      "variants": [
+        "行内",
+        "画布",
+        "对照"
+      ],
+      "states": [
+        "展开",
+        "折叠",
+        "移至画布",
+        "恢复"
+      ],
+      "interaction": "进入画布与放大视图使用不同图标。返回后恢复原位置、焦点、视图和选区。",
+      "compact": "单栏画布只有返回对话一个出口，标题让位给结果。标题可打开完整信息，单位独立显示。",
+      "rule": "06.3",
+      "tests": [
+        "A03",
+        "A12",
+        "A22",
+        "A28",
+        "A35",
+        "S01",
+        "S02",
+        "R03",
+        "R09"
+      ]
+    },
+    {
+      "group": "结果",
+      "name": "科学图表",
+      "selector": ".oe-plot-frame",
+      "variants": [
+        "序列",
+        "分类",
+        "正负偏差"
+      ],
+      "states": [
+        "可读",
+        "指向",
+        "选中",
+        "断点",
+        "无值"
+      ],
+      "interaction": "方向键与指针共享当前读数。零值可选，缺测断开。单位、参考值与图例同步。",
+      "compact": "优先保留坐标、基线与当前读数，提供表格替代。长标签使用原表行号，Home、End 直达首尾有效读数。",
+      "rule": "08.3",
+      "tests": [
+        "A07",
+        "A17",
+        "A19",
+        "A33",
+        "S05",
+        "S08",
+        "R09",
+        "R11"
+      ]
+    },
+    {
+      "group": "结果",
+      "name": "数据表",
+      "selector": ".oe-table",
+      "variants": [
+        "只读",
+        "可选行",
+        "明细"
+      ],
+      "states": [
+        "加载",
+        "空",
+        "部分成功",
+        "已选",
+        "缺测"
+      ],
+      "interaction": "空格勾选。选区独立于光标，用户显式带入追问。选择改变时重新确认。选中时默认导出所选行。",
+      "compact": "允许表格内部滚动，首列与勾选入口始终可达。首列换行，表头与复选框焦点避让。",
+      "rule": "05.3",
+      "tests": [
+        "A17",
+        "A20",
+        "A22",
+        "S01",
+        "S06",
+        "R03",
+        "R07",
+        "R09"
+      ]
+    },
+    {
+      "group": "结果",
+      "name": "科学图例",
+      "selector": ".oe-legend",
+      "variants": [
+        "顺序",
+        "发散",
+        "分类"
+      ],
+      "states": [
+        "简洁",
+        "展开",
+        "缺测",
+        "无图层"
+      ],
+      "interaction": "跟随图层同步单位与范围，发散色带标零点。说明按钮可聚焦，Esc 关闭。",
+      "compact": "GeoView 根据当前地图提供状态和入口，图例是其中一种。也可显示当前范围、读数或图层状态。内容在右下角独立向上生长。",
+      "rule": "08.2",
+      "tests": [
+        "A11",
+        "A12",
+        "A25",
+        "R04",
+        "R05"
+      ]
+    },
+    {
+      "group": "结果",
+      "name": "地图工具",
+      "selector": ".oe-geo-tools",
+      "variants": [
+        "视图",
+        "图层",
+        "定位",
+        "缩放",
+        "地图选项"
+      ],
+      "states": [
+        "默认",
+        "选中",
+        "禁用",
+        "更多"
+      ],
+      "interaction": "保留在地图右侧单列。工具只改变视图，带入研究范围需显式选择。 恢复视野时按可见矩形定位，保留手动平移。",
+      "compact": "收纳次要工具，保留缩放和更多入口，每个触控目标至少 44 px。空间不足时缩放入口收进地图选项。 地球目录使用左上地图选项，右上更多内保留恢复视野。",
+      "rule": "06.2",
+      "tests": [
+        "A02",
+        "A11",
+        "A25",
+        "S07",
+        "R04",
+        "R05"
+      ]
+    },
+    {
+      "group": "基础",
+      "name": "操作按钮",
+      "selector": ".oe-btn",
+      "variants": [
+        "主操作",
+        "次操作",
+        "图标按钮"
+      ],
+      "states": [
+        "默认",
+        "悬停",
+        "聚焦",
+        "按下",
+        "忙碌",
+        "禁用"
+      ],
+      "interaction": "Enter 或空格触发。图标按钮提供可访问名称，提交时防重复。",
+      "compact": "触控目标至少 44 px，必要时收纳次要操作。",
+      "rule": "05.1",
+      "tests": [
+        "A10",
+        "A11",
+        "R01",
+        "R03"
+      ]
+    },
+    {
+      "group": "基础",
+      "name": "文本输入",
+      "selector": ".oe-field",
+      "variants": [
+        "单行",
+        "多行",
+        "检索"
+      ],
+      "states": [
+        "空白",
+        "输入",
+        "无效",
+        "只读",
+        "禁用"
+      ],
+      "interaction": "可见标签独立于占位符。错误关联对应字段，重试保留输入。",
+      "compact": "键盘避让，长文本可滚动，换行不截断。",
+      "rule": "05.3",
+      "tests": [
+        "A11",
+        "A16",
+        "A26",
+        "R02",
+        "R10"
+      ]
+    },
+    {
+      "group": "基础",
+      "name": "选项选择",
+      "selector": ".oe-select",
+      "variants": [
+        "单选",
+        "筛选",
+        "指标选择",
+        "带说明单选",
+        "分段切换",
+        "整行勾选"
+      ],
+      "states": [
+        "关闭",
+        "展开",
+        "候选",
+        "已选",
+        "不可用"
+      ],
+      "interaction": "方向键移动候选，确认后应用，取消恢复原值。选项变化时检查原值是否仍有效。",
+      "compact": "选项过长提供全名，优先系统选择界面。",
+      "rule": "05.3",
+      "tests": [
+        "A13",
+        "A19",
+        "R06",
+        "R11"
+      ]
+    },
+    {
+      "group": "基础",
+      "name": "状态反馈",
+      "selector": ".oe-status",
+      "variants": [
+        "进度",
+        "完成",
+        "警示",
+        "错误"
+      ],
+      "states": [
+        "加载",
+        "部分成功",
+        "空",
+        "受限",
+        "失败",
+        "已停止"
+      ],
+      "interaction": "文字说明原因和下一步。仅重试失败对象，保留可用项和选择。",
+      "compact": "关键状态留在对象旁，允许换行。",
+      "rule": "05.2",
+      "tests": [
+        "A10",
+        "A16",
+        "R08"
+      ]
+    },
+    {
+      "group": "浮层",
+      "name": "轻量菜单",
+      "selector": ".oe-popover",
+      "variants": [
+        "添加",
+        "更多操作",
+        "说明",
+        "原位选项组"
+      ],
+      "states": [
+        "打开",
+        "选择",
+        "取消"
+      ],
+      "interaction": "与上下文面板互斥。Esc 收起并归还焦点，点击外部取消。 同一浮层内切换选项页。返回或 Esc 先回字段，再回入口。",
+      "compact": "按可用高度调整方向，避免盖住输入底座。",
+      "rule": "07.2",
+      "tests": [
+        "A05",
+        "A11",
+        "R10"
+      ]
+    },
+    {
+      "group": "浮层",
+      "name": "确认对话框",
+      "selector": ".oe-dialog",
+      "variants": [
+        "确认",
+        "取消",
+        "风险提示"
+      ],
+      "states": [
+        "打开",
+        "待确认",
+        "提交中",
+        "出错",
+        "关闭"
+      ],
+      "interaction": "打开时聚焦首个安全操作。Tab 留在框内，取消不提交，退出回到触发点。",
+      "compact": "内文可滚动，标题和确认操作可达。",
+      "rule": "05.3",
+      "tests": [
+        "A05",
+        "A11",
+        "A28",
+        "A29",
+        "A32",
+        "R06",
+        "R10"
+      ]
+    },
+    {
+      "group": "浮层",
+      "name": "详情抽屉",
+      "selector": ".oe-drawer",
+      "variants": [
+        "补充说明",
+        "选区详情"
+      ],
+      "states": [
+        "读取",
+        "可用",
+        "部分受限",
+        "失败",
+        "关闭"
+      ],
+      "interaction": "临时查看次要详情。Esc 先关内层，退出时恢复焦点和阅读位置。回答的来源与依据使用 Canvas。",
+      "compact": "窄屏单层覆盖，返回入口常驻。标题与关闭入口随内容滚动保持可见。",
+      "rule": "05.2",
+      "tests": [
+        "A08",
+        "A11",
+        "A18",
+        "S06",
+        "R09",
+        "R12"
+      ]
+    },
+    {
+      "group": "浮层",
+      "name": "短时提示",
+      "selector": ".oe-toast",
+      "variants": [
+        "复制成功",
+        "下载开始",
+        "撤销提示"
+      ],
+      "states": [
+        "显示",
+        "暂停",
+        "退出"
+      ],
+      "interaction": "用状态区域播报，不抢焦点。需要决定或纠错时使用持久反馈。",
+      "compact": "避开软键盘和主操作，重要信息另有可查路径。",
+      "rule": "05.2",
+      "tests": [
+        "A09",
+        "A11",
+        "A07",
+        "R05"
+      ]
+    }
+  ],
+  "researchKit": "kit/research.json",
+  "researchByComponent": {
+    ".oe-composer": [
+      "document",
+      "web"
+    ],
+    ".oe-context-shelf": [
+      "document",
+      "web"
+    ],
+    ".oe-timeline": [
+      "chart"
+    ],
+    ".oe-answer": [
+      "chart",
+      "table",
+      "resources",
+      "dataset",
+      "evidence",
+      "document",
+      "web",
+      "inline"
+    ],
+    ".oe-conversation-content": [
+      "chart",
+      "table",
+      "resources",
+      "dataset",
+      "evidence",
+      "document",
+      "web",
+      "inline"
+    ],
+    ".oe-chart-card": [
+      "chart",
+      "table",
+      "resources",
+      "dataset",
+      "evidence",
+      "document",
+      "web"
+    ],
+    ".oe-plot-frame": [
+      "chart",
+      "inline"
+    ],
+    ".oe-table": [
+      "table",
+      "dataset",
+      "evidence",
+      "inline"
+    ],
+    ".oe-legend": [],
+    ".oe-geo-tools": [
+      "dataset"
+    ],
+    ".oe-btn": [
+      "chart",
+      "table",
+      "resources",
+      "dataset",
+      "evidence",
+      "document",
+      "web",
+      "inline"
+    ],
+    ".oe-field": [
+      "resources",
+      "document"
+    ],
+    ".oe-select": [
+      "chart",
+      "table",
+      "resources",
+      "dataset",
+      "document"
+    ],
+    ".oe-status": [
+      "table",
+      "resources",
+      "dataset",
+      "evidence",
+      "web"
+    ],
+    ".oe-popover": [
+      "chart",
+      "table",
+      "resources",
+      "evidence",
+      "inline"
+    ],
+    ".oe-dialog": [
+      "document",
+      "web"
+    ],
+    ".oe-drawer": [],
+    ".oe-toast": [
+      "chart",
+      "table"
+    ]
+  },
+  "viewStatus": {
+    "selector": ".oe-view-status",
+    "renderer": "kit/view-status.js",
+    "style": "kit/view-status.css",
+    "desktopMinHeight": 55,
+    "growth": "独立向上，底边对齐",
+    "Conversation": {
+      "host": "#source",
+      "example": "Conversation 根据会话提供状态和入口，例如本轮来源、已选行或固定读数。",
+      "preview": "study.html?status=conversation#rain"
+    },
+    "GeoView": {
+      "host": "#legend",
+      "example": "GeoView 根据当前地图提供状态和入口，图例是其中一种。也可显示当前范围、读数或图层状态。",
+      "preview": "study.html?status=geo#rain"
+    }
+  },
+  "sourceCanvas": "kit/evidence-canvas.json",
+  "mapOptions": {
+    "type": "composition",
+    "contract": "kit/map-options.json",
+    "chapter": "08",
+    "helper": "kit/option-panel.js"
+  },
+  "discovery": {
+    "type": "view-composition",
+    "contract": "kit/discovery.json",
+    "chapter": "06",
+    "entry": "home.html"
+  }
+}

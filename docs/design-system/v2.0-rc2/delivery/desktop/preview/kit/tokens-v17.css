@@ -1,0 +1,101 @@
+/* OneEarth Design System 1.7 — Incremental Tokens (100% backward-compatible with V1.6 tokens.css) */
+:root {
+  /* Product UI Theme Declaration: Light mode is the sole product UI theme in V1.7.
+     Dark brand palettes in tokens.json remain reserved for brand & presentation surfaces. */
+  color-scheme: light;
+
+  /* 1. Elevation & Shadow Scale */
+  --oe-shadow-sm: 0 2px 8px rgb(19 51 84 / 6%);
+  --oe-shadow-md: 0 5px 18px rgb(19 51 84 / 9%);
+  --oe-shadow-lg: 0 14px 44px rgb(19 51 84 / 14%);
+  --oe-shadow-float: 0 6px 20px rgb(19 51 84 / 10%), inset 0 1px 0 rgb(255 255 255 / 92%);
+  --oe-shadow-focus-ring: 0 0 0 3px rgb(18 111 145 / 14%);
+
+  /* 2. Glass & Translucent Surfaces (Composer, GeoView toolbar, Bottom-right legend) */
+  --oe-glass-bg: rgb(255 255 255 / 78%);
+  --oe-glass-bg-strong: rgb(255 255 255 / 94%);
+  --oe-glass-shelf: rgb(245 248 250 / 92%);
+  --oe-glass-border: rgb(122 146 166 / 22%);
+  --oe-glass-border-subtle: rgb(122 146 166 / 14%);
+  --oe-backdrop: rgb(19 51 84 / 18%);
+  --oe-blur-sm: 12px;
+  --oe-blur-md: 16px;
+  --oe-blur-lg: 22px;
+
+  /* 3. Z-Index Layering Scale */
+  --oe-z-base: 0;
+  --oe-z-panel: 12;
+  --oe-z-stage: 22;
+  --oe-z-divider: 29;
+  --oe-z-composer: 30;
+  --oe-z-nav: 45;
+  --oe-z-popover: 65;
+  --oe-z-modal: 80;
+  --oe-z-toast: 95;
+
+  /* 4. Scientific Data Visualization Palettes */
+  /* 4a. Diverging Anomaly Scale (Negative -> Neutral -> Positive, e.g. GRACE TWS/GWS mm) */
+  --oe-div-1: #AE452D;
+  --oe-div-2: #DA7140;
+  --oe-div-3: #F6BE7F;
+  --oe-div-4: #F9F8ED;
+  --oe-div-5: #78CDBD;
+  --oe-div-6: #178F96;
+  --oe-div-7: #15537F;
+
+  /* 4b. Sequential Intensity Scale (Low -> Extreme, e.g. Hourly Rainfall mm/h) */
+  --oe-seq-1: #9CDECF;
+  --oe-seq-2: #63C9B9;
+  --oe-seq-3: #25AD9B;
+  --oe-seq-4: #0E8790;
+  --oe-seq-5: #21669B;
+  --oe-seq-6: #544995;
+  --oe-seq-7: #923E88;
+  --oe-seq-8: #B63464;
+
+  /* 4c. Categorical Multi-Series Scale (Colorblind-conscious 6-series palette) */
+  --oe-series-1: #087376;
+  --oe-series-2: #D68A2F;
+  --oe-series-3: #135B81;
+  --oe-series-4: #8E4A84;
+  --oe-series-5: #2A9666;
+  --oe-series-6: #B9533B;
+
+  /* 4d. Chart Structural & Missing-Data Tokens */
+  --oe-chart-gap: #F1F5F8;
+  --oe-chart-zero: #8FA9B8;
+  --oe-chart-track: #C5D9E2;
+  --oe-chart-cursor: #B57A34;
+  --oe-chart-area-tint: rgb(8 115 118 / 11%);
+
+  /* 5. Chart & Legend Compact Tick Typography (Only for axis/legend ticks, never body copy) */
+  --oe-chart-tick: 400 0.75rem/1rem var(--oe-sans);
+
+  /* 6. Responsive Breakpoints
+     Preserves V1.6 --oe-breakpoint-type (780px) and --oe-breakpoint-workspace (850px) untouched.
+     Adds --oe-breakpoint-split (900px) for the blended workbench split layout. */
+  --oe-breakpoint-compact: 360px;
+  --oe-breakpoint-split: 900px;
+  --oe-breakpoint-wide: 1280px;
+  --oe-breakpoint-short-height: 680px;
+
+  /* 7. Product Interaction Motion Tokens */
+  --oe-duration-micro: 120ms;
+  --oe-duration-shelf: 240ms;
+  --oe-duration-stage: 320ms;
+  --oe-duration-fly: 720ms;
+  --oe-duration-pulse: 1600ms;
+  --oe-ease-out: cubic-bezier(.2, .8, .2, 1);
+  --oe-ease-in-out: cubic-bezier(.4, 0, .2, 1);
+}
+
+@media (max-width: 360px) {
+  :root {
+    --oe-chart-tick: 400 0.6875rem/0.9375rem var(--oe-sans);
+  }
+}
+
+.oe-chart-tick {
+  font: var(--oe-chart-tick);
+  font-variant-numeric: lining-nums tabular-nums;
+}

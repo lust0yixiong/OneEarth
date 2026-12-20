@@ -1,0 +1,183 @@
+/* V1.8 · the display host owns the width. Set data-composer-width on the host. */
+[data-composer-width] {
+  --oe-open-size: 640px;
+  --oe-rest-size: 432px;
+  --oe-room: 100%;
+  --oe-rest-gap: 64px;
+  --oe-min-rest: 248px;
+  --oe-open: min(var(--oe-room), var(--oe-open-size));
+  --oe-rest: min(var(--oe-open), var(--oe-rest-size), max(var(--oe-min-rest), var(--oe-open) - var(--oe-rest-gap)));
+  inline-size: var(--oe-rest);
+}
+[data-composer-width="expanded"] { inline-size: var(--oe-open); }
+[data-composer-width] > .oe-composer {width:100%}
+[data-composer-width][data-ready] {
+  transition: width var(--oe-duration-shelf,240ms) var(--oe-ease-out,ease-out);
+}
+[data-composer-width] .oe-context-shelf .oe-shelf-tabs {
+  --oe-slot:clamp(98px,calc((100cqi - 66px) / var(--oe-tab-count,3)),186px);
+}
+[data-composer-width] .oe-context-shelf {
+  background:color-mix(in srgb,var(--oe-canvas) 96%,transparent);
+}
+[data-composer-width] .oe-composer-bar {
+  background:color-mix(in srgb,var(--oe-paper) 98%,transparent);
+}
+[data-composer-width] .oe-context-shelf[data-moving] {overflow:clip}
+@media(max-width:900px) {
+  [data-composer-width] {--oe-rest-gap:32px}
+  [data-composer-width] .oe-context-shelf .oe-shelf-tabs {
+    --oe-slot:clamp(90px,calc((100cqi - 62px) / var(--oe-tab-count,3)),140px);
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  [data-composer-width][data-ready] {transition:none}
+}
+
+/* One common baseline for both variations and the map legend. */
+@media(min-width:901px){
+ body{
+   --oe-dock-edge:max(26px,env(safe-area-inset-bottom,0px));
+   --oe-bar-size:55px;
+   --oe-summary-size:25px;
+ }
+ #desk .oe-composer-bar,#dock .oeb-bar{height:var(--oe-bar-size);box-sizing:border-box;align-items:center}
+ #desk .oe-composer-input,#dock .oeb-input{height:44px}
+ #desk .oe-composer-circle,#dock .oeb-circle-btn{width:42px;height:42px}
+ #source.oe-conversation-content .oe-content-action{min-height:0}
+ body :is(#desk,#dock,#legend,#source.oe-conversation-content){bottom:var(--oe-dock-edge)}
+}
+@media(min-width:901px) and (max-height:620px){
+ body{--oe-dock-edge:max(12px,env(safe-area-inset-bottom,0px))}
+ body[data-view=canvas] #source.oe-conversation-content{bottom:calc(var(--reserve) + 8px)}
+}
+
+/* Keep one line of summary visible above the input, with no second row of padding. */
+@media(min-width:901px) and (pointer:fine){
+ #desk[data-composer-width=compact] #collapseBox{display:flex;align-items:center}
+ #desk[data-composer-width=compact] .oe-context-shelf,
+ #dock[data-state=compact] .oeb-shelf{padding-block:0 17px;border-start-start-radius:13px;border-start-end-radius:13px}
+ #desk[data-composer-width=compact] .oe-shelf-head,
+ #dock[data-state=compact] .oeb-shelf-head{min-height:var(--oe-summary-size);padding-block:0}
+ #desk[data-composer-width=compact] .oe-shelf-tabs,
+ #dock[data-state=compact] .oeb-tabs-rail{padding-block:0;background:transparent}
+ #desk[data-composer-width=compact] .oe-shelf-head button,
+ #dock[data-state=compact] .oeb-shelf-head button{height:var(--oe-summary-size);min-height:var(--oe-summary-size);line-height:18px;padding-block:0;border-radius:9px}
+ #desk[data-composer-width=compact] .oe-context-tab,
+ #dock[data-state=compact] .oeb-tab{min-height:var(--oe-summary-size);padding-block:0}
+ #desk[data-composer-width=compact] .oe-context-slot+ .oe-context-slot:before{height:12px}
+ #desk[data-composer-width=compact] .oe-shelf-head .oe-icon,
+ #dock[data-state=compact] .oeb-shelf-head .oe-icon{width:15px;height:15px}
+ #desk[data-composer-width=compact] .oe-shelf-head button:focus-visible,
+ #dock[data-state=compact] .oeb-shelf-head button:focus-visible{outline-offset:-2px}
+}
+@media(max-width:900px),(pointer:coarse){
+ #desk[data-composer-width=compact] .oe-context-shelf,
+ #dock[data-state=compact] .oeb-shelf{padding-block:0 17px}
+ #desk[data-composer-width=compact] .oe-shelf-head,
+ #dock[data-state=compact] .oeb-shelf-head,
+ #desk[data-composer-width=compact] .oe-shelf-tabs,
+ #dock[data-state=compact] .oeb-tabs-rail{padding-block:0}
+ #desk[data-composer-width=compact] .oe-shelf-head button,
+ #dock[data-state=compact] .oeb-shelf-head button{min-height:44px;min-width:44px}
+}
+
+@media(min-width:901px){
+
+
+
+ .oe-conversation-content:has(button+button) .oe-content-action:first-child{border-bottom-left-radius:0;border-bottom-right-radius:0}
+ .oe-conversation-content:has(button+button) .oe-content-action:last-child{border-top-left-radius:0;border-top-right-radius:0}
+}
+@media(min-width:901px) and (pointer:coarse){
+ body{--oe-summary-size:44px}
+ #desk .oe-composer-circle,#dock .oeb-circle-btn{width:44px;height:44px}
+ #desk[data-composer-width=compact] #collapseBox{display:flex}
+
+}
+
+/* Expanded content takes its natural block size. Only the panel scrolls when space runs out. */
+#desk #rack {interpolate-size:allow-keywords;height:auto}
+#desk[data-composer-width="expanded"] #panel,
+#dock[data-state="expanded"] #panel {
+  height:auto;min-height:0;
+  max-height:max(48px,min(48dvh,100dvh - 244px));
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+}
+#desk #panel .choices pre {max-height:none;overflow-wrap:anywhere;white-space:pre-wrap}
+#desk #panel .change-impact {overflow-wrap:anywhere}
+@media(min-width:460px) and (max-width:900px) and (max-height:540px) {
+  #desk[data-composer-width="expanded"] #panel {
+    max-height:max(48px,100dvh - 200px);
+  }
+}
+
+/* Single-line resting bar, then writing area above a stable row of tools. */
+:is(#desk,#dock) .oe-writing {
+ --tool:40px; --gap:6px;
+ display:grid;grid-template-columns:var(--tool) minmax(0,1fr) var(--tool) var(--tool);
+ gap:0 var(--gap);height:55px;align-content:center;align-items:center;
+ padding:0 7px;box-sizing:border-box;border-radius:28px;cursor:text;
+ container:writer / inline-size;
+}
+:is(#desk,#dock) .oe-writing :is(#add,#addBtn,#send,#sendBtn,#dictate){
+ width:var(--tool);height:var(--tool);min-width:var(--tool);min-height:var(--tool);
+ display:grid;place-items:center;border-radius:50%;padding:0;grid-row:1;
+}
+.oe-writing :is(#add,#addBtn){grid-column:1}
+.oe-writing :is(#send,#sendBtn){grid-column:4}
+.oe-writing #dictate{grid-column:3;background:transparent;color:var(--oe-muted);border:0;cursor:pointer}
+.oe-writing #dictate .oe-icon{height:20px;width:20px}
+.oe-writing #dictate:is(:hover,[aria-expanded=true]){background:var(--oe-selected);color:var(--oe-primary)}
+:is(#desk,#dock) .oe-writing #ask {
+ grid-row:1;grid-column:2;box-sizing:border-box;resize:none;padding:10px 4px;
+ width:100%;min-height:44px;height:44px;max-height:44px;line-height:24px;
+ overflow:hidden;white-space:nowrap;text-overflow:ellipsis;caret-color:var(--oe-primary);
+ font-size:16px;outline:none
+}
+.oe-writing .oe-response{display:none}
+:is(#desk,#dock) .oe-writing[data-writing]{
+ height:auto;grid-template-rows:auto var(--tool);row-gap:3px;border-radius:23px;padding:5px 7px 7px;
+}
+:is(#desk,#dock) .oe-writing[data-writing] #ask {
+ grid-column:1/-1;padding-inline:10px;white-space:pre-wrap;overflow-wrap:anywhere;
+ max-height:max(44px,min(140px,24dvh));overflow-y:auto;scrollbar-width:thin
+}
+:is(#desk,#dock) .oe-writing[data-writing] :is(#add,#addBtn,#send,#sendBtn,#dictate){grid-row:2}
+.oe-writing[data-writing] .oe-response{
+ display:inline-flex;position:relative;grid-column:2;grid-row:2;align-items:center;justify-self:start;
+ gap:6px;background:var(--oe-canvas);color:var(--oe-copy);height:var(--tool);
+ padding:0 13px;border-radius:24px;font:var(--oe-action);max-width:100%;min-width:0;
+}
+.oe-response span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oe-response .oe-icon{width:16px;height:16px;flex:none;color:var(--oe-primary)}
+.oe-response .oe-icon:last-of-type{color:var(--oe-muted)}
+.oe-response select{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:16px}
+.oe-response:focus-within{outline:2px solid var(--oe-focus)}
+.oe-response:hover{background:var(--oe-selected)}
+#voiceExample:not([hidden]){
+ position:absolute;z-index:4;bottom:calc(100% + 6px);right:0;max-width:100%;width:242px;
+ background:var(--oe-paper);padding:12px;border:1px solid var(--oe-rule);border-radius:16px;
+ box-shadow:var(--oe-shadow-float);font:var(--oe-meta);color:var(--oe-muted);text-align:right;cursor:default
+}
+#voiceExample :is(span,p){display:block;text-align:left}
+#voiceExample p{font:var(--oe-body);margin:6px 0 10px;color:var(--oe-ink)}
+#voiceExample button{min-height:44px;min-width:48px;background:transparent;color:var(--oe-muted);border:0;font:var(--oe-action);padding:0 10px;border-radius:12px;cursor:pointer}
+#voiceExample #insertVoice{background:var(--oe-selected);color:var(--oe-primary)}
+@media(max-width:900px),(pointer:coarse){
+ :is(#desk,#dock) .oe-writing{--tool:44px;--gap:3px;padding:0 4px}
+ :is(#desk,#dock) .oe-writing[data-writing]{padding:4px;row-gap:0}
+}
+@container writer (max-width:276px){
+ .oe-writing[data-writing] .oe-response{gap:4px;padding-inline:9px}
+ .oe-response .oe-icon:first-child{display:none}
+}
+@container writer (max-width:235px){
+ .oe-writing[data-writing] .oe-response{justify-content:center;min-width:44px}
+ .oe-response span,.oe-response .oe-icon:last-of-type{display:none}
+ .oe-response .oe-icon:first-child{display:block}
+}
+@media(prefers-reduced-motion:no-preference){
+ .oe-writing[data-writing] :is(.oe-response,#ask){animation:oe-input-appear 145ms ease-out}
+ @keyframes oe-input-appear{from{opacity:.35;transform:translateY(4px)}}
+}
