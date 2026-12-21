@@ -157,6 +157,7 @@ export function DesktopQuestionBrowse({title,active,close,reader,published,statu
         </li>)}
       </ul>
     </div>}
+    {delivered?.partial&&<p role="status">仅显示已核实的部分资料</p>}
     <PaperListedMaterials materials={paperListedMaterials}/>
     {active&&statusHost&&createPortal(<aside className="desktop-catalogue-status" aria-label="地图状态">
       <dl>

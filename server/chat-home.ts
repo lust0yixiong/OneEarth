@@ -6,12 +6,35 @@ import {defaultHomeQuestions,parseHomeQuestions} from "../src/domain/chat-home";
 import {localAdministrationOnly} from "./access";
 import {publicChatHomeQuestionItems,publicChatHomeQuestionReferences,type ChatHomeAuthorizationScope,type ChatHomePublicationStore,type ChatHomeQuestionReferenceView} from "./chat-home-publication";
 
-export type ChatHomePublicQuestionReferences = (signal?: AbortSignal) => Promise<ChatHomeQuestionReferenceView[] | undefined>;
+export interface ChatHomePublicQuestionRotation {
+  total: number;
+  revision: string;
+  nextCursor: string | null;
+}
+
+export interface ChatHomePublicQuestionCards {
+  questionReferences: ChatHomeQuestionReferenceView[];
+  questionRotation: ChatHomePublicQuestionRotation;
+}
+
+export type ChatHomePublicQuestionReferences = (signal?: AbortSignal) => Promise<ChatHomePublicQuestionCards | undefined>;
+
+function validPublicRotation(value: unknown): value is ChatHomePublicQuestionRotation {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rotation = value as Record<string, unknown>;
+  const keys = Object.keys(rotation);
+  if (keys.length !== 3 || !keys.includes("total") || !keys.includes("revision") || !keys.includes("nextCursor")) return false;
+  return typeof rotation.total === "number" && Number.isSafeInteger(rotation.total) && rotation.total >= 0 &&
+    typeof rotation.revision === "string" && rotation.revision.length > 0 && rotation.revision.length <= 1000 &&
+    rotation.revision.trim() === rotation.revision && !/[\u0000-\u001f\u007f]/.test(rotation.revision) &&
+    (rotation.nextCursor === null ||
+      typeof rotation.nextCursor === "string" && /^[a-f0-9]{64}$/.test(rotation.nextCursor));
+}
 
 export interface ChatHomeSettingsOptions {
   publication?: ChatHomePublicationStore;
   scope?: (res: Response) => ChatHomeAuthorizationScope | undefined;
-  /** Explicit deployment-enabled public RQ1 reference provider; used only when accounts are disabled. */
+  /** Explicit deployment-enabled public question cards provider; used only when accounts are disabled. */
   publicQuestionReferences?: ChatHomePublicQuestionReferences;
 }
 
@@ -31,10 +54,13 @@ export function chatHomeSettings(filename:string, options:ChatHomeSettingsOption
     const publicReferences=options.publicQuestionReferences;
     if(publicReferences){
       try{
-        const references=await publicReferences(signal);
-        if(references?.length)return {...base,questionReferences:references};
+        const snapshot=await publicReferences(signal);
+        if(snapshot && Array.isArray(snapshot.questionReferences) && snapshot.questionReferences.length>0 &&
+           snapshot.questionReferences.length<=12 && validPublicRotation(snapshot.questionRotation) &&
+           snapshot.questionRotation.total>=snapshot.questionReferences.length)
+          return {...base,questionReferences:snapshot.questionReferences,questionRotation:snapshot.questionRotation};
       }catch{
-        // Public reference unavailable never changes legacy questions/revision or invents a card.
+        // Public references/rotation unavailable never change legacy questions/revision or invent cards.
       }
       return base;
     }

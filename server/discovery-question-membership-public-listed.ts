@@ -11,7 +11,6 @@ import {
 import {
   extractPaperListedMaterials,
   parseSearchRecipesReceipt,
-  recipeUsageIdentityKey,
   type RecipeMemberReceiptRow,
 } from "./discovery-question-membership-recipes";
 import type {QuestionPaperListedMaterial} from "./discovery-question-membership";
@@ -69,8 +68,24 @@ export function publicListedDisplayNameCandidates(name: string): string[] {
   return shortened !== name && validPublicListedName(shortened) ? [name, shortened] : [name];
 }
 
-function usageDigestFromIdentityKey(identityKey: string): string {
-  return sha256Hex(usageDigestDomain + "\n" + identityKey);
+function validIdentityPart(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 2000 && !control.test(value);
+}
+
+/**
+ * Stable v1 domain-separated digest of the exact string paper_id + in-paper
+ * dataset_id + ds_key tuple. Uses the same JSON tuple encoding as
+ * recipeUsageIdentityKey; identifiers are preserved verbatim as strings.
+ */
+export function publicListedUsageIdentityDigest(
+  paperId: string,
+  inPaperDatasetId: string,
+  dsKey: string,
+): string {
+  if (!validIdentityPart(paperId) || !validIdentityPart(inPaperDatasetId) || !validIdentityPart(dsKey)) {
+    throw new TypeError("public_listed_usage_identity_invalid");
+  }
+  return sha256Hex(usageDigestDomain + "\n" + JSON.stringify([paperId, inPaperDatasetId, dsKey]));
 }
 
 export function publicListedNameDigest(name: string): string {
@@ -154,7 +169,7 @@ export async function readPublicRq1PaperListedMaterials(
   const licensedRows: RecipeMemberReceiptRow[] = [];
   for (const row of receipt.rows) {
     if (!validPublicListedName(row.display_name)) continue;
-    const usageIdentitySha256 = usageDigestFromIdentityKey(recipeUsageIdentityKey(expected.paperId, row));
+    const usageIdentitySha256 = publicListedUsageIdentityDigest(expected.paperId, row.dataset_id, row.ds_key);
     let chosenName: string | undefined;
     for (const candidate of publicListedDisplayNameCandidates(row.display_name)) {
       const nameSha256 = publicListedNameDigest(candidate);

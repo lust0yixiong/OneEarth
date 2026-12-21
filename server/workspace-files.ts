@@ -25,7 +25,7 @@ export interface ChatHomeWorkspaceProviders {
   spatial?: ChatHomeSpatialCounter;
   /** Explicit single-approved-question guard for reference-only unknown-revision items. */
   questionReferencePolicy?: (item: ChatHomePublishedItem) => boolean;
-  /** Explicit deployment-enabled public RQ1 reference provider; only applied with accounts disabled. */
+  /** Explicit deployment-enabled public controlled-question cards provider; only applied with accounts disabled. */
   publicQuestionReferences?: ChatHomePublicQuestionReferences;
 }
 

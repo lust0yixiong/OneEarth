@@ -464,6 +464,17 @@ export interface ParsedReceipt {
   recipeTask?: unknown;
   recipePaperTitle?: unknown;
   sourceRevision: {state: "missing" | "present" | "invalid"; value?: string};
+  /** Present only when the generic caller explicitly allowed partial receipt rows. */
+  partial?: {memberCountMismatch: boolean; invalidRowCount: number};
+}
+
+export interface ParseSearchRecipesReceiptOptions {
+  /**
+   * Generic public provider only: tolerate n_members/actual mismatch and skip
+   * structurally invalid rows while keeping every strict top-level, identity, task
+   * and row validation for rows that are retained. Default/false keeps strict rejection.
+   */
+  allowPartialRows?: boolean;
 }
 
 function receiptSourceRevision(data: Record<string, unknown>, recipe: Record<string, unknown>): ParsedReceipt["sourceRevision"] {
@@ -504,7 +515,64 @@ export type ReceiptOutcome =
   | {ok: true; receipt: ParsedReceipt}
   | {ok: false; status: "conflict" | "unavailable"; reason: string};
 
-function parseMcpReceipt(raw: unknown, expectedSource: {paperId: string; rqId: string}): ReceiptOutcome {
+function sameRecipeIdentityPart(actual: unknown, expected: string): boolean {
+  return typeof actual === "string" && actual === expected;
+}
+
+const allowedRecipeRowKeys = [
+  "dataset_id", "ds_key", "identity_kind", "display_name", "n_steps", "enters_steps", "steps",
+] as const;
+
+function parseRecipeRow(
+  rawRow: unknown,
+  fieldPresence: Record<string, number>,
+): RecipeMemberReceiptRow | undefined {
+  if (!record(rawRow)) return;
+  const keys = keysOf(rawRow);
+  if (!keys || keys.some((key) => !(allowedRecipeRowKeys as readonly string[]).includes(key))) return;
+  const datasetId = prop(rawRow, "dataset_id");
+  const dsKey = prop(rawRow, "ds_key");
+  const identityKind = prop(rawRow, "identity_kind");
+  if (!datasetId.ok || !dsKey.ok || !identityKind.ok ||
+      !text(datasetId.value, 1000) || !text(dsKey.value, 1000) || !text(identityKind.value, 200)) {
+    return;
+  }
+  const row: RecipeMemberReceiptRow = {
+    dataset_id: datasetId.value,
+    ds_key: dsKey.value,
+    identity_kind: identityKind.value,
+  };
+  let hasDisplayName = false;
+  let hasNSteps = false;
+  const displayName = prop(rawRow, "display_name");
+  if (!displayName.ok) return;
+  if (displayName.value !== undefined) {
+    if (!label(displayName.value, 1000)) return;
+    row.display_name = displayName.value;
+    hasDisplayName = true;
+  }
+  const nSteps = prop(rawRow, "n_steps");
+  if (!nSteps.ok) return;
+  if (nSteps.value !== undefined) {
+    if (typeof nSteps.value !== "number" || !Number.isSafeInteger(nSteps.value) || nSteps.value < 0) {
+      return;
+    }
+    row.n_steps = nSteps.value;
+    hasNSteps = true;
+  }
+  fieldPresence.dataset_id++;
+  fieldPresence.ds_key++;
+  fieldPresence.identity_kind++;
+  if (hasDisplayName) fieldPresence.display_name++;
+  if (hasNSteps) fieldPresence.n_steps++;
+  return row;
+}
+
+function parseMcpReceipt(
+  raw: unknown,
+  expectedSource: {paperId: string; rqId: string},
+  options: ParseSearchRecipesReceiptOptions = {},
+): ReceiptOutcome {
   if (!record(raw)) return {ok: false, status: "unavailable", reason: "recipe_receipt_invalid"};
   if (raw.isError === true) return {ok: false, status: "unavailable", reason: "recipe_call_failed"};
   const content = prop(raw, "content");
@@ -537,14 +605,18 @@ function parseMcpReceipt(raw: unknown, expectedSource: {paperId: string; rqId: s
   if (!exactKeys(input.value, ["paper_id", "rq_id"])) return {ok: false, status: "conflict", reason: "recipe_input_identity_mismatch"};
   const inputPaper = prop(input.value, "paper_id");
   const inputRq = prop(input.value, "rq_id");
-  if (!inputPaper.ok || !inputRq.ok || inputPaper.value !== expectedSource.paperId || inputRq.value !== expectedSource.rqId) {
+  if (!inputPaper.ok || !inputRq.ok ||
+      !sameRecipeIdentityPart(inputPaper.value, expectedSource.paperId) ||
+      !sameRecipeIdentityPart(inputRq.value, expectedSource.rqId)) {
     return {ok: false, status: "conflict", reason: "recipe_input_identity_mismatch"};
   }
   const recipe = prop(data, "recipe");
   if (!recipe.ok || !record(recipe.value)) return {ok: false, status: "conflict", reason: "recipe_identity_mismatch"};
   const recipePaper = prop(recipe.value, "paper_id");
   const recipeRq = prop(recipe.value, "rq_id");
-  if (!recipePaper.ok || !recipeRq.ok || recipePaper.value !== expectedSource.paperId || recipeRq.value !== expectedSource.rqId) {
+  if (!recipePaper.ok || !recipeRq.ok ||
+      !sameRecipeIdentityPart(recipePaper.value, expectedSource.paperId) ||
+      !sameRecipeIdentityPart(recipeRq.value, expectedSource.rqId)) {
     return {ok: false, status: "conflict", reason: "recipe_identity_mismatch"};
   }
   const recipeTask = prop(recipe.value, "task");
@@ -557,58 +629,33 @@ function parseMcpReceipt(raw: unknown, expectedSource: {paperId: string; rqId: s
   if (!nMembersRead.ok || typeof nMembersRead.value !== "number" || !Number.isSafeInteger(nMembersRead.value) || nMembersRead.value < 0) {
     return {ok: false, status: "conflict", reason: "recipe_member_count_invalid"};
   }
-  if (nMembersRead.value !== membersRead.value.length) {
+  const partialAllowed = options.allowPartialRows === true;
+  const memberCountMismatch = nMembersRead.value !== membersRead.value.length;
+  if (memberCountMismatch && !partialAllowed) {
     return {ok: false, status: "conflict", reason: "recipe_member_count_mismatch"};
   }
   const rows: RecipeMemberReceiptRow[] = [];
   const fieldPresence: Record<string, number> = {dataset_id: 0, ds_key: 0, identity_kind: 0, display_name: 0, n_steps: 0};
-  // enters_steps is tolerated only as an ignored key: its step data is never read, validated,
-  // copied or passed through. Every other unknown row key is still rejected.
-  const allowed = ["dataset_id", "ds_key", "identity_kind", "display_name", "n_steps", "enters_steps"];
+  let invalidRowCount = 0;
   for (const rawRow of membersRead.value) {
-    if (!record(rawRow)) return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
-    const keys = keysOf(rawRow);
-    if (!keys || keys.some((key) => !allowed.includes(key))) return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
-    const datasetId = prop(rawRow, "dataset_id");
-    const dsKey = prop(rawRow, "ds_key");
-    const identityKind = prop(rawRow, "identity_kind");
-    if (!datasetId.ok || !dsKey.ok || !identityKind.ok ||
-        !text(datasetId.value, 1000) || !text(dsKey.value, 1000) || !text(identityKind.value, 200)) {
+    const row = parseRecipeRow(rawRow, fieldPresence);
+    if (!row) {
+      if (partialAllowed) {
+        invalidRowCount++;
+        continue;
+      }
       return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
     }
-    const row: RecipeMemberReceiptRow = {
-      dataset_id: datasetId.value,
-      ds_key: dsKey.value,
-      identity_kind: identityKind.value,
-    };
-    const displayName = prop(rawRow, "display_name");
-    if (!displayName.ok) return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
-    if (displayName.value !== undefined) {
-      if (!label(displayName.value, 1000)) return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
-      row.display_name = displayName.value;
-      fieldPresence.display_name++;
-    }
-    const nSteps = prop(rawRow, "n_steps");
-    if (!nSteps.ok) return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
-    if (nSteps.value !== undefined) {
-      if (typeof nSteps.value !== "number" || !Number.isSafeInteger(nSteps.value) || nSteps.value < 0) {
-        return {ok: false, status: "conflict", reason: "recipe_member_invalid"};
-      }
-      row.n_steps = nSteps.value;
-      fieldPresence.n_steps++;
-    }
-    fieldPresence.dataset_id++;
-    fieldPresence.ds_key++;
-    fieldPresence.identity_kind++;
     rows.push(row);
   }
   return {
     ok: true,
     receipt: {
-      rows, rawRowCount: rows.length, fieldPresence,
+      rows, rawRowCount: membersRead.value.length, fieldPresence,
       sourceRevision: receiptSourceRevision(data, recipe.value),
       ...(recipeTask.ok ? {recipeTask: recipeTask.value} : {}),
       ...(recipePaperTitle.ok ? {recipePaperTitle: recipePaperTitle.value} : {}),
+      ...(partialAllowed ? {partial: {memberCountMismatch, invalidRowCount}} : {}),
     },
   };
 }
@@ -623,7 +670,7 @@ export function recipeUsageIdentityKey(paperId: string, row: RecipeMemberReceipt
  * Only public original names + versionStatus:"unverified" are returned; dedupe is by
  * the server-internal exact usage identity (paper_id + in-paper dataset_id + ds_key),
  * never by name. Excluded identities are omitted (e.g. mapping-unauthorized rows).
- * Step fields (including tolerated enters_steps) are never read, copied or passed.
+ * Step fields (including tolerated enters_steps and steps) are never read, copied or passed.
  */
 export function extractPaperListedMaterials(
   paperId: string,
@@ -648,8 +695,9 @@ export function extractPaperListedMaterials(
 export function parseSearchRecipesReceipt(
   raw: unknown,
   expected: {paperId: string; rqId: string},
+  options: ParseSearchRecipesReceiptOptions = {},
 ): ReceiptOutcome {
-  return parseMcpReceipt(raw, expected);
+  return parseMcpReceipt(raw, expected, options);
 }
 
 function boundedIssues(issues: Set<string>): string[] {

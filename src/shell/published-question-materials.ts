@@ -1,4 +1,4 @@
-import {isAcclipRq1,type PublishedHomeQuestion} from "../domain/chat-home";
+import {isPublishedPaperRelation,type PublishedHomeQuestion} from "../domain/chat-home";
 import {sameOriginRequest} from "../domain/same-origin-request";
 
 type Member={datasetId:string;datasetVersion:string;paperUsageKey:string};
@@ -7,7 +7,7 @@ type Counts={materials?:number;locatedMaterials?:number;cells?:number};
 export type PaperListedMaterial={readonly name:string;readonly versionStatus:"unverified"};
 export type PublishedMaterials =
   | {kind:"missing"|"expired"|"unavailable"}
-  | {kind:"ready";materials:Material[];paperListedMaterials:readonly PaperListedMaterial[];complete:boolean;counts:Counts};
+  | {kind:"ready";materials:Material[];paperListedMaterials:readonly PaperListedMaterial[];partial?:true;complete:boolean;counts:Counts};
 
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
 const token=(value:unknown):value is string=>typeof value==="string"&&!!value.trim()&&value.trim()===value;
@@ -29,7 +29,7 @@ function supportedGrid(value:unknown) {
 
 export function parsePublishedMaterials(value:unknown, selected:PublishedHomeQuestion):PublishedMaterials {
   const expectedCatalogue=selected.catalogue;
-  const paperRelation=!!expectedCatalogue&&isAcclipRq1(selected.questionKey,selected.questionVersion,selected.source.namespace);
+  const paperRelation=!!expectedCatalogue&&selected.source.revision===null&&isPublishedPaperRelation(selected.questionKey,selected.questionVersion,selected.source.namespace);
   if(!object(value)||value.questionKey!==selected.questionKey||value.questionVersion!==selected.questionVersion||
     !object(value.source)||value.source.namespace!==selected.source.namespace||value.source.revision!==selected.source.revision||
     (selected.source.revision===null&&!paperRelation)||!Array.isArray(value.members)||
@@ -38,6 +38,10 @@ export function parsePublishedMaterials(value:unknown, selected:PublishedHomeQue
     return {kind:"unavailable"};
 
   const paperListedMaterials=paperRelation?parsePaperListedMaterials(value.paperListedMaterials):[];
+  if(paperRelation)return paperListedMaterials.length
+    ?{kind:"ready",materials:[],paperListedMaterials,partial:value.partial===true?true:undefined,complete:false,counts:{}}
+    :{kind:"unavailable"};
+
   const entries=value.members.filter(member);
   const grouped=new Map<string,Material>();
   for(const item of entries){
@@ -47,9 +51,6 @@ export function parsePublishedMaterials(value:unknown, selected:PublishedHomeQue
     else grouped.set(key,{datasetId:item.datasetId,datasetVersion:item.datasetVersion,uses:new Set([item.paperUsageKey])});
   }
   const materials=[...grouped.values()];
-  if(paperRelation&&!materials.length)return paperListedMaterials.length
-    ?{kind:"ready",materials,paperListedMaterials,complete:false,counts:{}}
-    :{kind:"unavailable"};
   const complete=value.complete===true&&entries.length===value.members.length;
   const counts:Counts={};
   if(complete&&object(value.counts)){

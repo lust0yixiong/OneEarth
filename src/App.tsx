@@ -7,7 +7,7 @@ import {DesktopQuestionBrowse} from './shell/DesktopQuestionBrowse';
 import {desktopPlace} from './shell/desktop-place';
 import {randomId} from './domain/id';
 import {useChatHome} from './components/use-chat-home';
-import {samePublication,type PublishedHomeQuestion} from './domain/chat-home';
+import type {PublishedHomeQuestion} from './domain/chat-home';
 import "./shell/desktop-entry.css";
 import {Split,Surface,useShell} from './shell/Surface';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense, type CSSProperties } from "react";
@@ -112,8 +112,7 @@ function Workspace() {
   },[desktop,desktopLanding]);
   const homeQuestions=useChatHome();
   const publishedQuestions=homeQuestions.error?undefined:homeQuestions.config?.questionItems;
-  const selectedPublication=question?.published;
-  const activePublication=selectedPublication&&publishedQuestions?.find(item=>samePublication(item,selectedPublication));
+  const activePublication=question?.published;
   const focusComposer=()=>document.querySelector<HTMLTextAreaElement>("#oe-composer textarea")?.focus({preventScroll:true});
   const moveCamera=(camera:Camera, kind:"place"|"grid"|"layer-control",label?:string)=>
     patch({flight:{id:randomId(),camera,kind,label}});
@@ -367,6 +366,7 @@ function Workspace() {
                 compactWindControls={chatLayout.overlay || docked}
                 rightInset={0} toolsHost={mapToolsHost} desktopEntry={desktop} desktopLanding={desktopLanding}
                 onDesktopSelect={desktopSelect} desktopQuestions={homeQuestions.config?.questions} desktopQuestionItems={publishedQuestions}
+                desktopQuestionRotation={homeQuestions.config?.rotation}
                 onDesktopQuestion={chooseQuestion} desktopDirectory={discovery?.place} desktopQuestionBrowse={questionOpen}
                 desktopDirectoryStatusRef={setDirectoryStatusHost}/>
             )}

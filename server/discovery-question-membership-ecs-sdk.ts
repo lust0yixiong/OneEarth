@@ -29,6 +29,22 @@ function safeFail(code: string): never {
   throw new EcsPrivateMcpError(code);
 }
 
+export type EcsPrivateQuestionIdentityPart = string;
+
+export interface EcsPrivateQuestionIdentity {
+  paperId: string;
+  rqId: string;
+}
+
+function validIdentityPart(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 2000 &&
+    value.trim() === value && !/[\x00-\x1f\x7f]/.test(value);
+}
+
+function exactIdentityPart(actual: unknown, expected: string): boolean {
+  return typeof actual === "string" && actual === expected;
+}
+
 function fixedInput(input: TrustedRecipeCallInput): TrustedRecipeCallInput {
   if (!record(input)) safeFail("earthnano_request_invalid");
   const keys = Object.keys(input);
@@ -90,7 +106,7 @@ function parseJsonRpcBody(body: unknown): Record<string, unknown> {
   return parsed;
 }
 
-function validatePostMessage(body: unknown, state: GuardState): void {
+function validatePostMessage(body: unknown, state: GuardState, expected: EcsPrivateQuestionIdentity): void {
   const message = parseJsonRpcBody(body);
   const method = message.method;
   if (typeof method !== "string") safeFail("earthnano_method_forbidden");
@@ -118,8 +134,8 @@ function validatePostMessage(body: unknown, state: GuardState): void {
     }
     const keys = Object.keys(params.arguments);
     if (keys.length !== 3 || !keys.includes("paper_id") || !keys.includes("rq_id") || !keys.includes("offset") ||
-        params.arguments.paper_id !== questionMembershipProductPolicy.question.paperId ||
-        params.arguments.rq_id !== questionMembershipProductPolicy.question.rqId ||
+        !exactIdentityPart(params.arguments.paper_id, expected.paperId) ||
+        !exactIdentityPart(params.arguments.rq_id, expected.rqId) ||
         params.arguments.offset !== 0) {
       safeFail("earthnano_tool_arguments_invalid");
     }
@@ -130,8 +146,12 @@ function validatePostMessage(body: unknown, state: GuardState): void {
   return safeFail("earthnano_method_forbidden");
 }
 
-function createGuardedFetch(endpoint: URL, state: GuardState, signal: AbortSignal):
-(url: string | URL, init?: RequestInit) => Promise<Response> {
+function createGuardedFetch(
+  endpoint: URL,
+  state: GuardState,
+  signal: AbortSignal,
+  expected: EcsPrivateQuestionIdentity,
+): (url: string | URL, init?: RequestInit) => Promise<Response> {
   return async (url: string | URL, init: RequestInit = {}): Promise<Response> => {
     if (state.failed || state.closed || signal.aborted) safeFail("earthnano_request_failed_no_retry");
     let requestUrl: URL;
@@ -158,7 +178,7 @@ function createGuardedFetch(endpoint: URL, state: GuardState, signal: AbortSigna
       state.sseRequests++;
     } else if (method === "POST") {
       try {
-        validatePostMessage(init.body, state);
+        validatePostMessage(init.body, state, expected);
       } catch (error) {
         state.failed = true;
         throw error;
@@ -249,59 +269,123 @@ export interface EcsPrivateSearchRecipesOptions {
  * redirect, other tool, arbitrary input HTTP/address, downgrade, user identity/session/
  * secret forwarding, credential/address logging or transport reuse exists in this path.
  */
+function normalizedPrivateTimeout(options: EcsPrivateSearchRecipesOptions): number {
+  const configuredTimeout = options.timeoutMs;
+  return typeof configuredTimeout === "number" && Number.isSafeInteger(configuredTimeout) &&
+    configuredTimeout > 0 && configuredTimeout <= 60000 ? configuredTimeout : ecsPrivateSearchRecipesTimeoutMs;
+}
+
+async function runEcsPrivateSearchRecipes(
+  expected: EcsPrivateQuestionIdentity,
+  timeoutMs: number,
+  requestSignal?: AbortSignal,
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = requestSignal
+    ? AbortSignal.any([controller.signal, requestSignal])
+    : controller.signal;
+  const state: GuardState = {
+    failed: false,
+    closed: false,
+    sseRequests: 0,
+    initializeRequests: 0,
+    initializedNotifications: 0,
+    toolCalls: 0,
+    cancelledNotifications: 0,
+  };
+  let client: Client | undefined;
+  try {
+    if (signal.aborted) safeFail("earthnano_timeout_or_aborted");
+    const endpoint = resolveFixedEndpoint();
+    const guardedFetch = createGuardedFetch(endpoint, state, signal, expected);
+    client = new Client({name: "oneearth-discovery-question-members", version: "0.1"});
+    const transport = new SSEClientTransport(endpoint, {fetch: guardedFetch});
+    transport.onerror = () => {
+      state.failed = true;
+    };
+    await client.connect(transport, {signal, timeout: timeoutMs});
+    const result = await client.callTool({
+      name: "search_recipes",
+      arguments: {paper_id: expected.paperId, rq_id: expected.rqId, offset: 0},
+    }, undefined, {signal, timeout: timeoutMs});
+    return result;
+  } catch (error) {
+    if (error instanceof EcsPrivateMcpError) throw error;
+    return safeFail("earthnano_private_operation_failed");
+  } finally {
+    state.closed = true;
+    clearTimeout(timer);
+    if (client) {
+      try {
+        await client.close();
+      } catch {
+        // Closing is best-effort and its error details are never surfaced.
+      }
+    }
+  }
+}
+
+export interface EcsPrivateQuestionSearchRecipesCapability {
+  /** Exactly one search_recipes(paper_id,rq_id,offset=0) call for the bound identity. */
+  callSearchRecipes(requestOptions?: {signal?: AbortSignal}): Promise<unknown>;
+}
+
+/**
+ * Discovery-owned private operation bound to one curated question identity.
+ * This is the generalized path used by the controlled-curated provider and the
+ * main-only ECS coverage diagnostic. The identity is fixed at construction and
+ * never accepted from runtime/browser/caller at call time; string identifiers
+ * are preserved verbatim without coercion and matched strictly on input and output.
+ */
+export function createEcsPrivateSearchRecipesCapabilityForQuestion(
+  identity: EcsPrivateQuestionIdentity,
+  options: EcsPrivateSearchRecipesOptions = {},
+): EcsPrivateQuestionSearchRecipesCapability {
+  if (!record(identity)) safeFail("earthnano_request_invalid");
+  const keys = Object.keys(identity);
+  if (keys.length !== 2 || !keys.includes("paperId") || !keys.includes("rqId")) {
+    safeFail("earthnano_request_invalid");
+  }
+  const paperId = identity.paperId;
+  const rqId = identity.rqId;
+  if (!validIdentityPart(paperId) || !validIdentityPart(rqId)) {
+    safeFail("earthnano_request_invalid");
+  }
+  const fixed: EcsPrivateQuestionIdentity = {paperId, rqId};
+  const timeoutMs = normalizedPrivateTimeout(options);
+  let used = false;
+  return {
+    async callSearchRecipes(requestOptions?: {signal?: AbortSignal}): Promise<unknown> {
+      if (used) safeFail("earthnano_retry_forbidden");
+      used = true;
+      return runEcsPrivateSearchRecipes(fixed, timeoutMs, requestOptions?.signal);
+    },
+  };
+}
+
+/**
+ * Discovery-owned private fixed operation for the approved e1604 RQ1 read.
+ * No transport/client is created at construction or import time. The single allowed
+ * call resolves the deployment target itself (HTTPS, or existing private/internal
+ * fixed HTTP/SSE configuration with server-side boundary validation), opens one
+ * same-origin SSE session, performs the MCP initialize handshake and exactly one
+ * search_recipes call, then closes the connection. No tools/list, retry, reconnect,
+ * redirect, other tool, arbitrary input HTTP/address, downgrade, user identity/session/
+ * secret forwarding, credential/address logging or transport reuse exists in this path.
+ */
 export function createEcsPrivateSearchRecipesCapability(
   options: EcsPrivateSearchRecipesOptions = {},
 ): TrustedSearchRecipesCapability {
-  const configuredTimeout = options.timeoutMs;
-  const timeoutMs = typeof configuredTimeout === "number" && Number.isSafeInteger(configuredTimeout) &&
-    configuredTimeout > 0 && configuredTimeout <= 60000 ? configuredTimeout : ecsPrivateSearchRecipesTimeoutMs;
+  const timeoutMs = normalizedPrivateTimeout(options);
+  const expected: EcsPrivateQuestionIdentity = {
+    paperId: questionMembershipProductPolicy.question.paperId,
+    rqId: questionMembershipProductPolicy.question.rqId,
+  };
   return {
     async callSearchRecipes(input: TrustedRecipeCallInput, requestOptions?: {signal?: AbortSignal}): Promise<unknown> {
-      const fixed = fixedInput(input);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      const signal = requestOptions?.signal
-        ? AbortSignal.any([controller.signal, requestOptions.signal])
-        : controller.signal;
-      const state: GuardState = {
-        failed: false,
-        closed: false,
-        sseRequests: 0,
-        initializeRequests: 0,
-        initializedNotifications: 0,
-        toolCalls: 0,
-        cancelledNotifications: 0,
-      };
-      let client: Client | undefined;
-      try {
-        if (signal.aborted) safeFail("earthnano_timeout_or_aborted");
-        const endpoint = resolveFixedEndpoint();
-        const guardedFetch = createGuardedFetch(endpoint, state, signal);
-        client = new Client({name: "oneearth-discovery-question-members", version: "0.1"});
-        const transport = new SSEClientTransport(endpoint, {fetch: guardedFetch});
-        transport.onerror = () => {
-          state.failed = true;
-        };
-        await client.connect(transport, {signal, timeout: timeoutMs});
-        const result = await client.callTool({
-          name: "search_recipes",
-          arguments: {paper_id: fixed.paper_id, rq_id: fixed.rq_id, offset: 0},
-        }, undefined, {signal, timeout: timeoutMs});
-        return result;
-      } catch (error) {
-        if (error instanceof EcsPrivateMcpError) throw error;
-        return safeFail("earthnano_private_operation_failed");
-      } finally {
-        state.closed = true;
-        clearTimeout(timer);
-        if (client) {
-          try {
-            await client.close();
-          } catch {
-            // Closing is best-effort and its error details are never surfaced.
-          }
-        }
-      }
+      fixedInput(input);
+      return runEcsPrivateSearchRecipes(expected, timeoutMs, requestOptions?.signal);
     },
   };
 }

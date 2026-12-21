@@ -1,4 +1,5 @@
-import type {PublishedHomeQuestion} from "../domain/chat-home";
+import {defaultHomeQuestions,type PublishedHomeQuestion,type QuestionRotationPage} from "../domain/chat-home";
+import {useHomeQuestionRotation} from "./use-home-question-rotation";
 import type {DesktopPlace} from "../shell/desktop-place";
 import {desktopPlace} from "../shell/desktop-place";
 import {emptyFilters as desktopEmptyFilters} from "../domain/spatial";
@@ -147,10 +148,11 @@ function rasterSelection(id:string,cities:ReturnType<typeof useC40Layer>,dates:R
 
 const desktopFilters=desktopEmptyFilters();
 export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,compactWindControls=false,toolsHost,
-  desktopEntry=false,desktopLanding=false,onDesktopSelect,desktopQuestions,desktopQuestionItems,onDesktopQuestion,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
+  desktopEntry=false,desktopLanding=false,onDesktopSelect,desktopQuestions,desktopQuestionItems,desktopQuestionRotation,onDesktopQuestion,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
   haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;compactWindControls?:boolean;toolsHost?:HTMLElement|null;
   desktopEntry?:boolean;desktopLanding?:boolean;onDesktopSelect?:(selection:NonNullable<Scene["selection"]>)=>void;
   desktopQuestions?:readonly string[];desktopQuestionItems?:readonly PublishedHomeQuestion[];
+  desktopQuestionRotation?:QuestionRotationPage;
   onDesktopQuestion?:(query:string,published?:PublishedHomeQuestion)=>void;
   desktopDirectory?:DesktopPlace;desktopQuestionBrowse?:boolean;desktopDirectoryStatusRef?:(node:HTMLDivElement|null)=>void;
 }) {
@@ -252,23 +254,29 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const [frame,setFrame]=useState<FrameInfo>({gridLabel:"H3 R2",level:2,visibleCells:0,loading:"",anchor:null});
   const desktopClick=useRef(onDesktopSelect);
   desktopClick.current=desktopLanding?onDesktopSelect:undefined;
+  const questionCard=useRef<HTMLButtonElement>(null);
+  const globeReady=desktopLanding&&(frame.desktopOpening===false||
+    (cesiumProof&&canvas.current?.dataset.painted==="true"));
+  const hasPublishedRound=!!desktopQuestionRotation?.total;
+  const rotationQuestion=useHomeQuestionRotation(desktopQuestionRotation,globeReady,questionCard);
   const [questionIndex,setQuestionIndex]=useState(0);
   useEffect(()=>{
-    if (!desktopLanding || !(desktopQuestions?.length||desktopQuestionItems?.length)) return;
+    if(!globeReady||hasPublishedRound||!(desktopQuestions?.length||desktopQuestionItems?.length))return;
     const timer=window.setInterval(()=>{
-      if(!globeRoot.current?.querySelector(".desktop-question-flight:is(:hover,:focus-visible)"))
+      if(document.visibilityState==="visible"&&!questionCard.current?.matches(":hover,:focus"))
         setQuestionIndex(i=>i+1);
     },5500);
     return ()=>clearInterval(timer);
-  },[desktopLanding,desktopQuestions,desktopQuestionItems]);
-  const questions:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}[]=[
-    ...(desktopQuestionItems??[]).map(published=>({query:published.title,published})),
-    ...(desktopQuestions??[]).flatMap(query=>{
+  },[globeReady,hasPublishedRound,desktopQuestions,desktopQuestionItems]);
+  const legacyFlightQuestions:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}[]=desktopQuestionItems?.length
+    ? desktopQuestionItems.map(published=>({query:published.title,published}))
+    : (desktopQuestions??[]).flatMap(query=>{
       const place=desktopPlace(query);
       return place?[{query,point:place.center}]:[];
-    }),
-  ];
-  const flightQuestion=desktopLanding&&!frame.desktopOpening&&questions.length?questions[questionIndex%questions.length]:null;
+    });
+  const flightQuestion:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}|undefined=!globeReady?undefined
+    :hasPublishedRound?rotationQuestion&&{query:rotationQuestion.title,published:rotationQuestion}
+    :legacyFlightQuestions[questionIndex%legacyFlightQuestions.length];
   const questionPoint=flightQuestion?.point&&renderer.current?.projectVisible(flightQuestion.point);
   const viewWidth=canvas.current?.clientWidth??0;
   const questionX=questionPoint?Math.max(8,Math.min(viewWidth-222,questionPoint[0]+34)):0;
@@ -1617,12 +1625,21 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             <path d={`M${questionPoint.join(" ")} Q${questionPoint[0]-25} ${questionY}, ${questionX+8} ${questionY+26}`}/>
             <circle cx={questionPoint[0]} cy={questionPoint[1]} r="3"/>
           </svg>}
-          <button key={flightQuestion.published?.questionKey} type="button" className="desktop-question-flight"
+          <button ref={questionCard} key={flightQuestion.published?.questionKey} type="button" className="desktop-question-flight"
+            data-question-key={flightQuestion.published?.questionKey} aria-label={flightQuestion.query}
             style={questionPoint?{left:questionX,top:questionY}:{left:"auto",right:18,top:"24%"}}
             onClick={()=>onDesktopQuestion?.(flightQuestion.query,flightQuestion.published)}>
-            {flightQuestion.query}
+            <span>{flightQuestion.query}</span>
           </button>
         </>}
+        {globeReady&&!!desktopQuestions?.length&&<details className="desktop-legacy-questions">
+          <summary className="desktop-resume">首页推荐问题</summary>
+          <ul className="desktop-material-suggestions">
+            {desktopQuestions.slice(0,defaultHomeQuestions.length).map(query=><li key={query}>
+              <button type="button" onClick={()=>onDesktopQuestion?.(query)}>{query}</button>
+            </li>)}
+          </ul>
+        </details>}
         {cesiumProof ? <div className="cesium-proof-host" ref={cesiumHost} style={{left:-rightInset}}/> :
           <canvas ref={canvas} role="img"
             aria-label={publicLayer?"海纳公开图层的数据地球":"可旋转、缩放与点选网格的数据地球"}/> }

@@ -286,7 +286,7 @@ export function questionKeyFor(identity: {namespace: string; paperId: string; rq
       if (!text(identity.namespace, 500) || !text(identity.key, 1000)) return;
       return "question.v1e:" + encodeURIComponent(identity.namespace) + ":" + encodeURIComponent(identity.key);
     }
-    if (!text(identity.namespace, 500) || !text(identity.paperId, 500) || !text(identity.rqId, 500)) return;
+    if (!text(identity.namespace, 500) || !text(identity.paperId, 2000) || !text(identity.rqId, 2000)) return;
     return "question.v1:" + encodeURIComponent(identity.namespace) + ":" + encodeURIComponent(identity.paperId) + ":" + encodeURIComponent(identity.rqId);
   } catch {
     return;

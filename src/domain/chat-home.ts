@@ -14,14 +14,30 @@ export interface PublishedHomeQuestion {
   source:{namespace:string;revision:string|null};
   catalogue?:{generation:string;revision:string};
 }
-export interface ChatHomeConfig {questions:string[];revision:string;questionItems?:PublishedHomeQuestion[]}
-
-const acclipRq1Key="question.v1:earthnano:6e87e949-a801-4bc6-af3b-6667e9728a71:RQ1";
-export function isAcclipRq1(questionKey:unknown,questionVersion:unknown,namespace:unknown) {
-  return questionKey===acclipRq1Key&&questionVersion==="e1604"&&namespace==="earthnano";
+export interface QuestionRotationPage {
+  items:PublishedHomeQuestion[];
+  total:number;
+  revision:string;
+  nextCursor:string|null;
+}
+export interface ChatHomeConfig {
+  questions:string[];
+  revision:string;
+  questionItems?:PublishedHomeQuestion[];
+  rotation?:QuestionRotationPage;
 }
 
+const acclipRq1Key="question.v1:earthnano:6e87e949-a801-4bc6-af3b-6667e9728a71:RQ1";
 const token=(value:unknown):value is string=>typeof value==="string"&&!!value.trim()&&value.trim()===value;
+const publicQuestionVersion=/^[A-Za-z0-9._-]+$/;
+const publishedQuestionKey=/^question\.v1:earthnano:(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-F]{2})+:(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-F]{2})+$/;
+
+export function isPublishedPaperRelation(questionKey:unknown,questionVersion:unknown,namespace:unknown) {
+  if(namespace!=="earthnano"||!token(questionKey)||!publishedQuestionKey.test(questionKey)||
+    !token(questionVersion)||!publicQuestionVersion.test(questionVersion))return false;
+  return questionKey!==acclipRq1Key||questionVersion==="e1604";
+}
+
 function publishedQuestion(value:unknown):value is PublishedHomeQuestion {
   if(!value||typeof value!=="object")return false;
   const item=value as Partial<PublishedHomeQuestion>;
@@ -32,17 +48,36 @@ function paperRelationReference(value:unknown):PublishedHomeQuestion|undefined {
   if(!value||typeof value!=="object")return;
   const {questionKey,title,questionVersion,source,catalogue,label,editionLabel,verification}=value as
     Partial<PublishedHomeQuestion>&{source?:{revisionState?:unknown};label?:unknown;editionLabel?:unknown;verification?:unknown};
-  if(!token(questionKey)||!token(title)||!token(questionVersion)||!source||
-    !isAcclipRq1(questionKey,questionVersion,source.namespace)||source.revision!==null||source.revisionState!=="unknown"||
+  if(!token(questionKey)||typeof title!=="string"||!title.trim()||!token(questionVersion)||!source||
+    !isPublishedPaperRelation(questionKey,questionVersion,source.namespace)||source.revision!==null||source.revisionState!=="unknown"||
     !catalogue||!token(catalogue.generation)||!token(catalogue.revision)||
     label!=="论文所列资料"||editionLabel!=="版次未核"||verification!=="paper_relation_only")return;
   return {questionKey,title,questionVersion,source:{namespace:source.namespace,revision:null},
     catalogue:{generation:catalogue.generation,revision:catalogue.revision}};
 }
-export function samePublication(a:PublishedHomeQuestion,b:PublishedHomeQuestion) {
-  return a.questionKey===b.questionKey&&a.questionVersion===b.questionVersion&&
-    a.source.namespace===b.source.namespace&&a.source.revision===b.source.revision&&
-    a.catalogue?.generation===b.catalogue?.generation&&a.catalogue?.revision===b.catalogue?.revision;
+export function sameQuestionCatalogue(a:PublishedHomeQuestion|undefined,b:PublishedHomeQuestion|undefined) {
+  return a?.catalogue?.generation===b?.catalogue?.generation&&a?.catalogue?.revision===b?.catalogue?.revision;
+}
+export function parseQuestionRotation(value:unknown):QuestionRotationPage|undefined {
+  if(!value||typeof value!=="object")return;
+  const {questionRotation,questionReferences}=value as {questionRotation?:unknown;questionReferences?:unknown};
+  if(!questionRotation||typeof questionRotation!=="object")return;
+  const {total,revision,nextCursor}=questionRotation as Partial<QuestionRotationPage>;
+  if(typeof total!=="number"||!Number.isSafeInteger(total)||total<0||!token(revision)||
+    (nextCursor!==null&&!token(nextCursor)))return;
+  const references=questionReferences===undefined&&total===0?[]:questionReferences;
+  if(!Array.isArray(references)||references.length>12||references.length>total)return;
+  if(total>0&&references.length===0)return;
+  if((total===0||references.length===total)&&nextCursor!==null)return;
+  const items:PublishedHomeQuestion[]=[];
+  const keys=new Set<string>();
+  for(const reference of references){
+    const item=paperRelationReference(reference);
+    if(!item||keys.has(item.questionKey)||(items.length>0&&!sameQuestionCatalogue(items[0],item)))return;
+    items.push(item);
+    keys.add(item.questionKey);
+  }
+  return {items,total,revision,nextCursor};
 }
 
 export function parseHomeQuestions(value:unknown):string[]{
@@ -59,6 +94,15 @@ export function parseChatHomeConfig(value:unknown):ChatHomeConfig{
   const config=value as (Partial<ChatHomeConfig>&{questionReferences?:unknown})|null;
   if(!config || typeof config.revision!=="string" || !/^[a-f0-9]{64}$/.test(config.revision))throw Error("首页问题配置格式无效。");
   const base={questions:parseHomeQuestions(config.questions),revision:config.revision};
+  const rotation=parseQuestionRotation(value);
+  if(rotation){
+    // The published pool never merges with the legacy question lists.
+    if((rotation.items.length===rotation.total)!==(rotation.nextCursor===null))return base;
+    if(Array.isArray(config.questionItems)&&config.questionItems.some(item=>
+      item&&rotation.items.some(reference=>reference.questionKey===item.questionKey)))return base;
+    return {...base,rotation};
+  }
+  if(Object.hasOwn(config,"questionRotation"))return base;
   if(!Array.isArray(config.questionItems)&&!Array.isArray(config.questionReferences))return base;
   const rawItems=Array.isArray(config.questionItems)?config.questionItems:[];
   const rawReferences=Array.isArray(config.questionReferences)?config.questionReferences.filter(item=>
