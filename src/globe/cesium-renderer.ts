@@ -523,6 +523,8 @@ export function createCesiumRenderer(
           document.visibilityState === "visible") observeCatalogueFrame();
     }
     const state=getScene();
+    if(state.desktopLanding&&canvas.dataset.painted==="true")
+      state.desktopQuestionFrame?.(projectVisible,focusWidth,canvas.clientHeight);
     catalogue?.layers.postRender(state);
     if(pendingRasterObservation&&canvas.isConnected&&canvas.clientWidth&&canvas.clientHeight&&document.visibilityState==="visible"){
       const observe=pendingRasterObservation;

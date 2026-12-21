@@ -1,3 +1,5 @@
+import type {Coordinate} from "./types";
+
 export const defaultHomeQuestions = [
   "研究西北太平洋2020—2023年的海表温度、叶绿素和海色变化，可以找到哪些卫星与其他资料？说明变量、版本和入口。",
   "想研究长白山地区2010—2023年的活动变化，需要气体、地震、形变与热异常哪些已有记录？请查找数据与论文用法。",
@@ -7,12 +9,18 @@ export const defaultHomeQuestions = [
 ];
 export const maxHomeQuestions=20;
 export const maxHomeQuestionLength=1000;
+export interface PublishedQuestionAnchor {
+  point:Coordinate;
+  kind:"point"|"coverage";
+  group:number;
+}
 export interface PublishedHomeQuestion {
   questionKey:string;
   title:string;
   questionVersion:string;
   source:{namespace:string;revision:string|null};
   catalogue?:{generation:string;revision:string};
+  anchors?:readonly PublishedQuestionAnchor[];
 }
 export interface QuestionRotationPage {
   items:PublishedHomeQuestion[];
@@ -44,16 +52,35 @@ function publishedQuestion(value:unknown):value is PublishedHomeQuestion {
   return token(item.questionKey)&&item.questionKey!=="."&&item.questionKey!==".."&&
     token(item.title)&&token(item.questionVersion)&&token(item.source?.namespace)&&token(item.source?.revision);
 }
+function parseQuestionAnchors(value:unknown):PublishedQuestionAnchor[]|undefined {
+  if(!Array.isArray(value)||value.length>8)return;
+  const anchors:PublishedQuestionAnchor[]=[];
+  const coordinates=new Set<string>();
+  for(const entry of value){
+    if(!entry||typeof entry!=="object"||Array.isArray(entry))continue;
+    const {point,kind,group}=entry as Partial<PublishedQuestionAnchor>;
+    if(!Array.isArray(point)||point.length!==2||(kind!=="point"&&kind!=="coverage")||
+      typeof group!=="number"||!Number.isInteger(group)||group<0||group>7)continue;
+    const [lon,lat]=point;
+    if(!Number.isFinite(lon)||!Number.isFinite(lat)||Math.abs(lon)>180||Math.abs(lat)>90)continue;
+    const coordinate=JSON.stringify([Math.abs(lat)===90?0:lon===180?-180:lon,lat]);
+    if(coordinates.has(coordinate))continue;
+    coordinates.add(coordinate);
+    anchors.push({point:[lon,lat],kind,group});
+  }
+  return anchors.length?anchors:undefined;
+}
 function paperRelationReference(value:unknown):PublishedHomeQuestion|undefined {
   if(!value||typeof value!=="object")return;
-  const {questionKey,title,questionVersion,source,catalogue,label,editionLabel,verification}=value as
+  const {questionKey,title,questionVersion,source,catalogue,label,editionLabel,verification,anchors}=value as
     Partial<PublishedHomeQuestion>&{source?:{revisionState?:unknown};label?:unknown;editionLabel?:unknown;verification?:unknown};
   if(!token(questionKey)||typeof title!=="string"||!title.trim()||!token(questionVersion)||!source||
     !isPublishedPaperRelation(questionKey,questionVersion,source.namespace)||source.revision!==null||source.revisionState!=="unknown"||
     !catalogue||!token(catalogue.generation)||!token(catalogue.revision)||
     label!=="论文所列资料"||editionLabel!=="版次未核"||verification!=="paper_relation_only")return;
+  const points=parseQuestionAnchors(anchors);
   return {questionKey,title,questionVersion,source:{namespace:source.namespace,revision:null},
-    catalogue:{generation:catalogue.generation,revision:catalogue.revision}};
+    catalogue:{generation:catalogue.generation,revision:catalogue.revision},...(points?{anchors:points}:{})};
 }
 export function sameQuestionCatalogue(a:PublishedHomeQuestion|undefined,b:PublishedHomeQuestion|undefined) {
   return a?.catalogue?.generation===b?.catalogue?.generation&&a?.catalogue?.revision===b?.catalogue?.revision;

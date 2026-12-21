@@ -1,4 +1,5 @@
 import {defaultHomeQuestions,type PublishedHomeQuestion,type QuestionRotationPage} from "../domain/chat-home";
+import {paintQuestionAnchors,questionAnchorArcs,questionAnchorRadius,type QuestionAnchorFrame} from "../globe/desktop-question-anchors";
 import {useHomeQuestionRotation} from "./use-home-question-rotation";
 import type {DesktopPlace} from "../shell/desktop-place";
 import {desktopPlace} from "../shell/desktop-place";
@@ -277,6 +278,23 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const flightQuestion:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}|undefined=!globeReady?undefined
     :hasPublishedRound?rotationQuestion&&{query:rotationQuestion.title,published:rotationQuestion}
     :legacyFlightQuestions[questionIndex%legacyFlightQuestions.length];
+  const publishedAnchors=flightQuestion?.published?.anchors;
+  const publishedAnchorLayer=useRef<SVGSVGElement>(null);
+  const desktopQuestionPaint=useRef<QuestionAnchorFrame|null>(null);
+  useLayoutEffect(()=>{
+    const layer=publishedAnchorLayer.current,card=questionCard.current;
+    if(!publishedAnchors?.length||!layer||!card)return;
+    const arcs=questionAnchorArcs(publishedAnchors);
+    layer.setAttribute("opacity","0");
+    layer.dataset.anchorState="pending";
+    card.dataset.anchorState="pending";
+    desktopQuestionPaint.current=(project,width,height)=>paintQuestionAnchors(layer,card,publishedAnchors,arcs,project,width,height);
+    renderer.current?.render();
+    return ()=>{
+      desktopQuestionPaint.current=null;
+      layer.setAttribute("opacity","0");
+    };
+  },[publishedAnchors,cesiumProof]);
   const questionPoint=flightQuestion?.point&&renderer.current?.projectVisible(flightQuestion.point);
   const viewWidth=canvas.current?.clientWidth??0;
   const questionX=questionPoint?Math.max(8,Math.min(viewWidth-222,questionPoint[0]+34)):0;
@@ -570,6 +588,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   };
   const scene={...s,datasetLayers:drawLayers,datasetFocus:s.globeLayerFocus,onDatasetPick,
     desktopEntry, desktopLanding, desktopAtlas:desktopLanding||desktopCatalogue, catalogueVisible:!catalogueControls||directoryVisible,
+    desktopQuestionFrame:publishedAnchors?.length?
+      (...args:Parameters<QuestionAnchorFrame>)=>desktopQuestionPaint.current?.(...args):undefined,
     researchRegion:publicLayer?null:s.researchRegion,publicPoints,publicImage,publicRaster,publicSample,publicPick,
     publicPatches:hainaCoverage?.patches,publicViirs:viirs.raster,publicViirsPublication:viirsPublication,
     catalogStyle:distributionStyle,rightInset,compactCanvas,windTheme,answerReferences,
@@ -1625,10 +1645,25 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             <path d={`M${questionPoint.join(" ")} Q${questionPoint[0]-25} ${questionY}, ${questionX+8} ${questionY+26}`}/>
             <circle cx={questionPoint[0]} cy={questionPoint[1]} r="3"/>
           </svg>}
+          {!!publishedAnchors?.length&&<svg ref={publishedAnchorLayer} key={"anchors:"+flightQuestion.published?.questionKey}
+            className="desktop-question-line desktop-question-anchors" aria-hidden="true" opacity="0"
+            data-valid-anchors={publishedAnchors.length} data-anchor-state="pending">
+            <path data-question-arcs=""/>
+            <path data-question-leader=""/>
+            {publishedAnchors.map(({kind,group},i)=><circle key={i} data-kind={kind} data-group={group}
+              cx="0" cy="0" r={questionAnchorRadius[kind]} visibility="hidden"/>)}
+          </svg>}
           <button ref={questionCard} key={flightQuestion.published?.questionKey} type="button" className="desktop-question-flight"
             data-question-key={flightQuestion.published?.questionKey} aria-label={flightQuestion.query}
+            data-valid-anchors={flightQuestion.published?publishedAnchors?.length??0:undefined}
+            data-anchor-state={flightQuestion.published?publishedAnchors?.length?"pending":"unlocated":undefined}
             style={questionPoint?{left:questionX,top:questionY}:{left:"auto",right:18,top:"24%"}}
-            onClick={()=>onDesktopQuestion?.(flightQuestion.query,flightQuestion.published)}>
+            onClick={()=>{
+              if(!onDesktopQuestion)return;
+              desktopQuestionPaint.current=null;
+              publishedAnchorLayer.current?.setAttribute("opacity","0");
+              onDesktopQuestion(flightQuestion.query,flightQuestion.published);
+            }}>
             <span>{flightQuestion.query}</span>
           </button>
         </>}

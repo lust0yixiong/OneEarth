@@ -13,12 +13,14 @@ import {publicListedNameDigest, publicListedUsageIdentityDigest} from "./discove
 import {createCuratedQuestionPaperListedProvider} from "./discovery-question-membership-curated-provider";
 import {questionMembershipProductPolicy} from "./discovery-question-membership-policy";
 import type {PaperRecord} from "../src/domain/paper-record";
+import {questionSpatialAnchors} from "./question-spatial-anchors";
 
 type Head = {generation: string; revision: string; publishedCount: number};
 type Candidate = {
   paperId: string; rqId: string;
   titles: Set<string>;
   grants: Map<string, CuratedQuestionGrant>;
+  datasetKeys: Set<string>;
 };
 type Published = CuratedQuestionRecord & {title: string};
 type Supplement = {record: Published; prefix: string};
@@ -50,7 +52,7 @@ function collect(record: PaperRecord, questions: Map<string, Candidate>) {
     if (!key || !valid(question.trim()) || !valid(datasetId) || !valid(dsKey) || !valid(name.trim())) return;
     let entry = questions.get(key);
     if (!entry) {
-      entry = {paperId, rqId, titles: new Set(), grants: new Map()};
+      entry = {paperId, rqId, titles: new Set(), grants: new Map(), datasetKeys: new Set()};
       questions.set(key, entry);
     }
     entry.titles.add(question.trim());
@@ -58,6 +60,7 @@ function collect(record: PaperRecord, questions: Map<string, Candidate>) {
     const usageIdentitySha256 = publicListedUsageIdentityDigest(paperId, datasetId, dsKey);
     const nameSha256 = publicListedNameDigest(publishedName);
     entry.grants.set(usageIdentitySha256 + ":" + nameSha256, {usageIdentitySha256, nameSha256, publishedName});
+    entry.datasetKeys.add(dsKey);
   }
   for (const path of record.researchPaths ?? []) {
     for (const member of path.members) {
@@ -91,6 +94,7 @@ async function additionalPublications(): Promise<Supplement[]> {
 
 async function readPublished(head: Head, signal: AbortSignal) {
   const questions = new Map<string, Candidate>();
+  const byDataset = new Map<string, PaperRecord | undefined>();
   const visited = new Set<string>();
   const records = new Set<string>();
   let cursor: string | null = "";
@@ -104,12 +108,13 @@ async function readPublished(head: Head, signal: AbortSignal) {
     for (const record of page.records) {
       if (records.has(record.id) || records.size >= head.publishedCount) throw Error("Invalid paper publication");
       records.add(record.id);
+      byDataset.set(record.dsKey, byDataset.has(record.dsKey) ? undefined : record);
       collect(record, questions);
     }
     cursor = page.nextCursor;
   } while (cursor !== null);
   if (records.size !== head.publishedCount) throw Error("Incomplete paper catalogue");
-  return questions;
+  return {questions, byDataset};
 }
 
 function combine(questions: Map<string, Candidate>, extras: Supplement[]) {
@@ -158,13 +163,20 @@ export function publicQuestionIndex() {
   const head = async (signal?: AbortSignal) => await source.current(signal) as Head;
   async function refresh(start: Head) {
     const signal = AbortSignal.timeout(20000);
-    const questions = await readPublished(start, signal);
+    const {questions, byDataset} = await readPublished(start, signal);
     const records = combine(questions, await additionalPublications());
     const catalog = parseCuratedQuestionCatalog({schema: curatedQuestionCatalogSchema, records});
     if (!catalog || !records.length || !sameHead(start, await head(signal))) throw Error("Unstable question publication");
     const revision = digest(JSON.stringify([start, records]));
-    const entries = records.map(({questionKey, questionVersion, title, paperId, rqId}) =>
-      ({questionKey, questionVersion, title, paperId, rqId}));
+    const entries = records.map(({questionKey, questionVersion, title, paperId, rqId}) => {
+      const members: PaperRecord[] = [];
+      for (const key of questions.get(questionKey)?.datasetKeys ?? []) {
+        const member = byDataset.get(key);
+        if (member) members.push(member);
+      }
+      const anchors = questionSpatialAnchors(members);
+      return {questionKey, questionVersion, title, paperId, rqId, ...(anchors.length ? {anchors} : {})};
+    });
     return {
       start,
       snapshot: {head: {generation: start.generation, revision: start.revision}, revision, entries},

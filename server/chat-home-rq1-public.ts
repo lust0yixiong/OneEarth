@@ -5,7 +5,7 @@ import type {
   ChatHomePublicQuestionReferences,
   ChatHomePublicQuestionRotation,
 } from "./chat-home";
-import type { ChatHomeQuestionReferenceView } from "./chat-home-publication";
+import type { ChatHomeQuestionAnchor, ChatHomeQuestionReferenceView } from "./chat-home-publication";
 import { chatHomeE1604CatalogueHeaderSourceFromProjection } from "./chat-home-e1604-sources";
 import type { ChatHomeE1604CatalogueHeaderSource } from "./chat-home-e1604-wiring";
 import {
@@ -17,12 +17,16 @@ export const chatHomePublicEnableEnv = "ONEEARTH_CHAT_HOME_PUBLIC_QUESTIONS" as 
 export const chatHomePublicMaterialsRoute = "/api/chat-home/questions/:questionKey/materials";
 export const chatHomePublicRotationRoute = "/api/chat-home/rotation";
 
+export type ChatHomePublicQuestionAnchor = ChatHomeQuestionAnchor;
+
 export interface ChatHomePublicQuestionEntry {
   questionKey: string;
   questionVersion: string;
   title: string;
   paperId: string;
   rqId: string;
+  /** Optional public geometry for this exact question, supplied by the main same-generation index. */
+  anchors?: readonly ChatHomePublicQuestionAnchor[];
 }
 
 export interface ChatHomePublicQuestionSelection {
@@ -95,6 +99,7 @@ const ENTRIES_TIMEOUT_MS = 15000;
 const PROVIDER_TIMEOUT_MS = 15000;
 const MAX_KEY_LENGTH = 2000;
 const MAX_QUESTION_KEY_LENGTH = 50000;
+const MAX_ANCHORS = 8;
 const MAX_TITLE_LENGTH = 2000;
 const MAX_REVISION_LENGTH = 1000;
 const controlCharacters = /[\u0000-\u001f\u007f]/;
@@ -106,6 +111,7 @@ type Catalogue = { generation: string; revision: string };
 interface NormalizedEntry extends ChatHomePublicQuestionEntry {
   readonly paperId: string;
   readonly rqId: string;
+  readonly anchors?: readonly ChatHomeQuestionAnchor[];
 }
 
 interface NormalizedSnapshot {
@@ -157,12 +163,62 @@ function validQuestionVersion(value: unknown): value is string {
     questionVersionPattern.test(value);
 }
 
+function normalizeAnchors(raw: unknown): readonly ChatHomeQuestionAnchor[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const anchors: ChatHomeQuestionAnchor[] = [];
+  for (const value of raw) {
+    if (anchors.length >= MAX_ANCHORS) break;
+    if (!isRecord(value)) continue;
+    const keys = Object.keys(value);
+    if (keys.length !== 3 || !Object.hasOwn(value, "point") || !Object.hasOwn(value, "kind") ||
+        !Object.hasOwn(value, "group")) continue;
+    const point = value.point;
+    if (!Array.isArray(point) || point.length !== 2) continue;
+    const longitude = point[0], latitude = point[1];
+    if (typeof longitude !== "number" || !Number.isFinite(longitude) ||
+        typeof latitude !== "number" || !Number.isFinite(latitude) ||
+        longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) continue;
+    const kind = value.kind;
+    if (kind !== "point" && kind !== "coverage") continue;
+    const group = value.group;
+    if (typeof group !== "number" || !Number.isInteger(group) || group < 0 || group > 7) continue;
+    const key = JSON.stringify([longitude, latitude, kind, group]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    anchors.push(Object.freeze({ point: [longitude, latitude] as [number, number], kind, group }));
+  }
+  return anchors.length ? Object.freeze(anchors) : undefined;
+}
+
+function mergeAnchors(
+  first?: readonly ChatHomeQuestionAnchor[],
+  second?: readonly ChatHomeQuestionAnchor[],
+): readonly ChatHomeQuestionAnchor[] | undefined {
+  if (!first?.length && !second?.length) return undefined;
+  return normalizeAnchors([...(first ?? []), ...(second ?? [])]);
+}
+
+function freezeEntry(
+  core: Pick<NormalizedEntry, "questionKey" | "questionVersion" | "title" | "paperId" | "rqId">,
+  anchors?: readonly ChatHomeQuestionAnchor[],
+): NormalizedEntry {
+  return Object.freeze({
+    questionKey: core.questionKey,
+    questionVersion: core.questionVersion,
+    title: core.title,
+    paperId: core.paperId,
+    rqId: core.rqId,
+    ...(anchors?.length ? { anchors } : {}),
+  });
+}
+
 function parseEntry(value: unknown): NormalizedEntry | undefined {
   if (!isRecord(value)) return undefined;
   const { questionKey, questionVersion, title, paperId, rqId } = value;
   if (!validRawText(questionKey, MAX_QUESTION_KEY_LENGTH) || !validQuestionVersion(questionVersion) ||
       !validTitle(title) || !validIdValue(paperId) || !validIdValue(rqId)) return undefined;
-  return Object.freeze({ questionKey, questionVersion, title, paperId, rqId });
+  return freezeEntry({ questionKey, questionVersion, title, paperId, rqId }, normalizeAnchors(value.anchors));
 }
 
 function sameEntry(a: NormalizedEntry, b: NormalizedEntry): boolean {
@@ -196,6 +252,9 @@ function normalizeSnapshot(raw: unknown): NormalizedSnapshot | undefined {
     const prior = byStable.get(stable);
     if (prior) {
       if (!sameEntry(prior, entry)) return undefined;
+      const merged = freezeEntry(prior, mergeAnchors(prior.anchors, entry.anchors));
+      byStable.set(stable, merged);
+      byKey.set(entry.questionKey, merged);
       continue;
     }
     if (byKey.has(entry.questionKey)) return undefined;
@@ -274,6 +333,13 @@ function questionReference(entry: NormalizedEntry, catalogue: Catalogue): ChatHo
     label: "论文所列资料",
     editionLabel: "版次未核",
     verification: "paper_relation_only",
+    ...(entry.anchors?.length ? {
+      anchors: entry.anchors.map(anchor => ({
+        point: [anchor.point[0], anchor.point[1]] as [number, number],
+        kind: anchor.kind,
+        group: anchor.group,
+      })),
+    } : {}),
   };
 }
 

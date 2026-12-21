@@ -293,6 +293,23 @@
   stroke: #236a84;
   stroke-width: 1.3;
 }
+.desktop-question-anchors path {
+  stroke: #b57228;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.desktop-question-anchors circle[data-kind="point"] {
+  fill: #b57228;
+  stroke: white;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 3px #b57228aa);
+}
+.desktop-question-anchors circle[data-kind="coverage"] {
+  fill: none;
+  stroke: #b57228;
+  stroke-dasharray: 2 2;
+  stroke-width: 1.5;
+}
 @media (prefers-reduced-motion: reduce) {
   .oe-shell[data-desktop-entry] :is(.wordmark img, .desktop-hero, .main-workspace, #oe-composer) {
     transition-duration: 0s;

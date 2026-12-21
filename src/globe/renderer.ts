@@ -1,3 +1,4 @@
+import type {QuestionAnchorFrame} from "./desktop-question-anchors";
 import type {ViirsPublication} from "../domain/haina-published-raster";
 import type {CesiumDatasetPick} from "./cesium-dataset-layers";
 import type {PublishedRasterTarget} from "../domain/published-raster-observation";
@@ -78,6 +79,7 @@ export type GlobeLayerRender=
 export interface Scene {
   desktopEntry?:boolean;
   desktopLanding?:boolean;
+  desktopQuestionFrame?:QuestionAnchorFrame;
   desktopAtlas?:boolean;
   catalogueVisible?:boolean;
   datasetLayers?:GlobeLayerRender[];
@@ -1127,6 +1129,8 @@ export function createRenderer(
         anchor = { x: p[0], y: p[1] };
     }
     const focusedPublic=stack?.find(layer=>layer.id===scene.datasetFocus&&layer.kind==="public");
+    if(scene.desktopLanding&&!opening)
+      scene.desktopQuestionFrame?.(point=>geoDistance(center,point)<Math.PI/2?projection(point):null,width,height);
     onFrame({ desktopOpening:opening, paintedRasters, publicPoints:focusedPublic?.kind==="public" ? focusedPublic.publicPoints : scene.publicPoints, publicMarkers, publicViewport, answerPins,clusterKeys, coloredProducts, coloredSelection, coverageSelection, productCell, gridLabel: g.label, level: band, visibleCells, loading, anchor });
     canvas.dataset.painted = "true";
     canvas.dataset.focusWidth = String(width - (scene.rightInset || 0));

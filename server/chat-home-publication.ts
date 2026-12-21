@@ -108,6 +108,13 @@ export interface ChatHomeQuestionItemView {
   source: {namespace: string; revision: string};
 }
 
+export interface ChatHomeQuestionAnchor {
+  point: [number, number];
+  kind: "point" | "coverage";
+  /** Temporary per-question grouping (0..7), originally assigned by the main index; passed through unchanged. */
+  group: number;
+}
+
 export interface ChatHomeQuestionReferenceView {
   questionKey: string;
   title: string;
@@ -117,6 +124,8 @@ export interface ChatHomeQuestionReferenceView {
   label: "论文所列资料";
   editionLabel: "版次未核" | "已核";
   verification: "paper_relation_only";
+  /** Optional same-generation public geometry metadata; omitted when absent or all invalid. */
+  anchors?: ChatHomeQuestionAnchor[];
 }
 
 export type ChatHomePublicationList =
