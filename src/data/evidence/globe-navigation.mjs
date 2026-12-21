@@ -9,7 +9,12 @@ const wrap=n=>((n+180)%360+360)%360-180;
 export function navigation({canvas,root,getCamera,setCamera,getScale,baseRadius,pick,stopFlight,getOrigin=()=>[canvas.clientWidth/2,canvas.clientHeight/2]}){
   const pointers=new Map();
   let moved=false,pinch=null;
-  const coords=e=>{const b=canvas.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top];};
+  const coords=e=>{
+    const bounds=canvas.getBoundingClientRect();
+    const scaleX=bounds.width ? canvas.clientWidth/bounds.width : 1;
+    const scaleY=bounds.height ? canvas.clientHeight/bounds.height : 1;
+    return [(e.clientX-bounds.left)*scaleX,(e.clientY-bounds.top)*scaleY];
+  };
   function ray(point,z,center){
     const R=baseRadius()*z;
     const [originX,originY]=getOrigin();

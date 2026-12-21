@@ -427,3 +427,8 @@ https://doi.org/10.1002/gdj3.146
 https://zenodo.org/records/14188878
 Model data licensed under CC BY 4.0
 https://creativecommons.org/licenses/by/4.0/
+
+Earth Day Map and Earth Clouds, Solar System Scope, Creative Commons Attribution 4.0.
+https://www.solarsystemscope.com/textures/
+https://creativecommons.org/licenses/by/4.0/
+The JPEG asset bytes are extracted unchanged from the OneEarth V2.0 RC-2 desktop preview.

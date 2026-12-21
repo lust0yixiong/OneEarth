@@ -434,17 +434,18 @@ export function createCesiumDistribution(scene: CesiumScene, canvas: HTMLCanvasE
       const heatLimit = interacting ? movingHeatMaxSide : restingHeatMaxSide;
       const region = state.researchRegion?.visible ? state.researchRegion.region : null;
       const geometry = region?.status === "located" ? region.geometry : null;
-      const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio,
+      const paintedCounts=state.catalogueVisible===false?new Map<string,number>():counts;
+      const fingerprint = JSON.stringify([layoutRevision, mode, result?.revision, !!state.basemap, ratio, state.catalogueVisible,
         mode === "heatmap" ? heatLimit : null, [...counts]]);
       if (fingerprint !== renderKey || state.researchRegion !== lastRegion) {
         renderKey = fingerprint;
         lastRegion = state.researchRegion;
         cellsVisible = catalogue.filter(cell => cell.onScreen && counts.has(cell.id)).length;
-        if (counts.size || mesh.length || geometry) {
+        if (paintedCounts.size || mesh.length || geometry) {
           const outline = geometry ? {outline: projectRegionOutline(toScreen, scene, ellipsoid, geometry), approximate: region?.precision === "approximate"} : undefined;
-          paint(width, height, mode, counts, catalogue, meshOutline, !!state.basemap, scenes, current.zoom, scale, limb, ratio, heatLimit, outline);
-          staged = counts.size || mesh.length
-            ? {mode, grid: evidenceGrid.key, count: cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length} : undefined;
+          paint(width, height, mode, paintedCounts, catalogue, meshOutline, !!state.basemap, scenes, current.zoom, scale, limb, ratio, heatLimit, outline);
+          staged = paintedCounts.size || mesh.length
+            ? {mode, grid: evidenceGrid.key, count: state.catalogueVisible===false?0:cellsVisible, mesh: mesh.filter(cell => cell.onScreen).length} : undefined;
         } else {
           quad.show = false;
           staged = undefined;

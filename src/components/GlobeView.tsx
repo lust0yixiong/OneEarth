@@ -1,3 +1,7 @@
+import type {PublishedHomeQuestion} from "../domain/chat-home";
+import type {DesktopPlace} from "../shell/desktop-place";
+import {desktopPlace} from "../shell/desktop-place";
+import {emptyFilters as desktopEmptyFilters} from "../domain/spatial";
 import {ActionIcon} from "../shell/ActionIcon";
 import { accountLocal, hasAccount } from "../domain/account-runtime";
 import {GridResult} from "../shell/GridResult";
@@ -116,7 +120,7 @@ import { useWindTheme } from "../domain/wind-theme";
 import {DistributionModePicker} from "./DistributionModePicker";
 import {DistributionLegend} from "./DistributionLegend";
 import {useDistributionMode} from "./use-distribution-mode";
-import {distributionModes,resolveDistributionMode,type DistributionContext} from "../domain/distribution-modes";
+import {distributionModes,distributionModeIds,distributionModeRestriction,supportsDistributionMode,resolveDistributionMode,type DistributionContext} from "../domain/distribution-modes";
 import {countBand} from "../domain/distribution-heat";
 
 type ObservedLayerPick=Extract<CesiumDatasetPick,{kind:"rain"|"ctd"|"glacier-front"}>;
@@ -141,8 +145,14 @@ function rasterSelection(id:string,cities:ReturnType<typeof useC40Layer>,dates:R
   };
 }
 
-export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,compactWindControls=false,toolsHost}:{
+const desktopFilters=desktopEmptyFilters();
+export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,compactWindControls=false,toolsHost,
+  desktopEntry=false,desktopLanding=false,onDesktopSelect,desktopQuestions,desktopQuestionItems,onDesktopQuestion,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
   haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;compactWindControls?:boolean;toolsHost?:HTMLElement|null;
+  desktopEntry?:boolean;desktopLanding?:boolean;onDesktopSelect?:(selection:NonNullable<Scene["selection"]>)=>void;
+  desktopQuestions?:readonly string[];desktopQuestionItems?:readonly PublishedHomeQuestion[];
+  onDesktopQuestion?:(query:string,published?:PublishedHomeQuestion)=>void;
+  desktopDirectory?:DesktopPlace;desktopQuestionBrowse?:boolean;desktopDirectoryStatusRef?:(node:HTMLDivElement|null)=>void;
 }) {
   const {
     state: s,
@@ -208,17 +218,17 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     cesiumFlight = useRef<ReturnType<typeof createCesiumRenderer>["flyTo"] | null>(null);
   useLayoutEffect(()=>{
     const root=globeRoot.current,toolbar=controls.current,footer=mapFooter.current;
-    if(!root||!toolbar||!footer)return;
+    if(!root||!toolbar)return;
     const update=()=>{
       root.style.setProperty("--map-toolbar-height",toolbar.offsetHeight+"px");
       root.style.setProperty("--map-toolbar-width",toolbar.offsetWidth+"px");
-      const bounds=root.getBoundingClientRect(), bottom=footer.getBoundingClientRect();
-      const footerTop=root.contains(footer) ? bottom.top-bounds.top : bounds.height;
+      const bounds=root.getBoundingClientRect();
+      const footerTop=footer&&root.contains(footer) ? footer.getBoundingClientRect().top-bounds.top : bounds.height;
       root.style.setProperty("--map-popover-bottom",Math.max(0,Math.min(footerTop,bounds.height)-8)+"px");
     };
     const observer=new ResizeObserver(update);
     observer.observe(toolbar,{box:"border-box"});
-    observer.observe(footer,{box:"border-box"});
+    if(footer)observer.observe(footer,{box:"border-box"});
     observer.observe(root,{box:"border-box"});
     update();
     return ()=>{
@@ -227,7 +237,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       root.style.removeProperty("--map-toolbar-width");
       root.style.removeProperty("--map-popover-bottom");
     };
-  },[toolsHost,mapOptionsOpen]);
+  },[toolsHost,mapOptionsOpen,desktopDirectory,desktopQuestionBrowse]);
   const publicLayer=s.publicLayer;
   const basicCesiumScene = !s.caseId && s.overview !== "simulation" && !visibleLayers.length &&
     !s.publicLayer && !s.fieldLayer && !s.dataView && !s.visualization &&
@@ -240,6 +250,29 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const hainaCoverage=hainaManifest?.mode==="coverage"?hainaManifest:undefined;
   const paintedRasters=useRef<{targets:PublishedRasterTarget[];at:number}>({targets:[],at:0});
   const [frame,setFrame]=useState<FrameInfo>({gridLabel:"H3 R2",level:2,visibleCells:0,loading:"",anchor:null});
+  const desktopClick=useRef(onDesktopSelect);
+  desktopClick.current=desktopLanding?onDesktopSelect:undefined;
+  const [questionIndex,setQuestionIndex]=useState(0);
+  useEffect(()=>{
+    if (!desktopLanding || !(desktopQuestions?.length||desktopQuestionItems?.length)) return;
+    const timer=window.setInterval(()=>{
+      if(!globeRoot.current?.querySelector(".desktop-question-flight:is(:hover,:focus-visible)"))
+        setQuestionIndex(i=>i+1);
+    },5500);
+    return ()=>clearInterval(timer);
+  },[desktopLanding,desktopQuestions,desktopQuestionItems]);
+  const questions:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}[]=[
+    ...(desktopQuestionItems??[]).map(published=>({query:published.title,published})),
+    ...(desktopQuestions??[]).flatMap(query=>{
+      const place=desktopPlace(query);
+      return place?[{query,point:place.center}]:[];
+    }),
+  ];
+  const flightQuestion=desktopLanding&&!frame.desktopOpening&&questions.length?questions[questionIndex%questions.length]:null;
+  const questionPoint=flightQuestion?.point&&renderer.current?.projectVisible(flightQuestion.point);
+  const viewWidth=canvas.current?.clientWidth??0;
+  const questionX=questionPoint?Math.max(8,Math.min(viewWidth-222,questionPoint[0]+34)):0;
+  const questionY=questionPoint?Math.max(14,questionPoint[1]-100):0;
   const legacyViirs=useHainaViirsTiles(!cesiumProof&&!stackMode?viirsPublication:undefined,frame.publicViewport);
   const decodedViirs=focusedResource?.kind==="public"?focusedResource.viirs:legacyViirs;
   const viirs=cesiumProof&&viirsPublication ? {
@@ -292,7 +325,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   // Continue in exact-grid mode after an atlas pick unless a user preference exists.
   const [gridSession,rememberGrid]=useState<string>();
   useEffect(()=>{if(shell.atlasIndex)rememberGrid(s.sessionId);},[shell.atlasIndex,s.sessionId]);
-  const [preferredStyle,setDistributionStyle]=useDistributionMode(shell.atlasIndex || gridSession===s.sessionId ? "grid":undefined);
+  const [preferredStyle,setDistributionStyle]=useDistributionMode(desktopEntry || shell.atlasIndex || gridSession===s.sessionId ? "grid":undefined);
   const distributionContext:DistributionContext=s.mapResult?.selection?"fixed-cell":s.mapResult?.metric==="scenes"?"scenes":"catalog";
   const requestedDistribution = resolveDistributionMode(preferredStyle,distributionContext);
   const cesiumDistribution = strictCesiumMode && basicCesiumScene;
@@ -353,9 +386,25 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   });
   const [basemapFrame,setBasemapFrame]=useState<GeoImageFrame|null>(null);
   const [basemapOpen,setBasemapOpen]=useState(false);
+  const [directoryPolicy,setDirectoryPolicy]=useState(false);
+  const [directoryVisible,setDirectoryVisible]=useState(true);
+  const directoryPolicyButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{setDirectoryVisible(true);},[desktopDirectory,desktopQuestionBrowse]);
+  const catalogueMap=!desktopLanding&&!s.caseId&&!layer&&!publicLayer&&
+    !s.visualization&&!s.dataView&&!stackMode&&s.overview==="catalog";
+  const desktopCatalogue=!!desktopDirectory&&catalogueMap;
+  const questionCatalogue=desktopQuestionBrowse&&catalogueMap;
+  const catalogueControls=desktopCatalogue||questionCatalogue;
+  function closeDirectoryPolicy(){
+    if(!directoryPolicy)return false;
+    setDirectoryPolicy(false);
+    directoryPolicyButton.current?.focus({preventScroll:true});
+    return true;
+  }
   const layerMenuButton=useRef<HTMLButtonElement>(null);
   function closeLayerMenu(){
     setBasemapOpen(false);
+    setDirectoryPolicy(false);
     layerMenuButton.current?.focus({preventScroll:true});
   }
   const [basemapError,setBasemapError]=useState("");
@@ -512,10 +561,14 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     return true;
   };
   const scene={...s,datasetLayers:drawLayers,datasetFocus:s.globeLayerFocus,onDatasetPick,
+    desktopEntry, desktopLanding, desktopAtlas:desktopLanding||desktopCatalogue, catalogueVisible:!catalogueControls||directoryVisible,
     researchRegion:publicLayer?null:s.researchRegion,publicPoints,publicImage,publicRaster,publicSample,publicPick,
     publicPatches:hainaCoverage?.patches,publicViirs:viirs.raster,publicViirsPublication:viirsPublication,
     catalogStyle:distributionStyle,rightInset,compactCanvas,windTheme,answerReferences,
-    fieldTexture:fieldData.texture,fieldImage,fieldRaster:legacyRaster?legacyRaster.target:undefined,fieldRain:fieldData.field?.rain,basemap:basemapFrame,basemapId:basemapId??undefined};
+    fieldTexture:fieldData.texture,fieldImage,fieldRaster:legacyRaster?legacyRaster.target:undefined,fieldRain:fieldData.field?.rain,basemap:basemapFrame,basemapId:basemapId??undefined,
+    ...(desktopLanding ? {caseId:null, mapResult:null, selection:null, fieldLayer:null, publicLayer:null,
+      dataView:null, visualization:null, researchRegion:null, overview:"catalog" as const, gridSystem:"h3" as const,
+      datasetLayers:undefined, basemap:null, filters:desktopFilters, catalogStyle:"grid" as const, mesh:true} : {})};
   const latest=useRef(scene);
   latest.current=scene;
   const c = caseById(s.caseId);
@@ -571,6 +624,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       const samples=dataView ? dataSelection(dataView,filters,selection) : [];
       patch(dataView?.kind==="ctd" && samples.length===1
         ? {selection,dataView:{...dataView,stationId:samples[0].name}} : {selection});
+      desktopClick.current?.(selection);
     };
     const frameRendered = (info: FrameInfo) => {
       paintedRasters.current={targets:info.paintedRasters ?? [],at:Date.now()};
@@ -710,6 +764,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       s.dataView,
       visibleLayers,resources,s.globeLayerFocus,s.visualization,layer,publicLayer,publicPoints,publicImage,publicSample,viirs.raster,viirsPublication,hainaCoverage,fieldData.texture,fieldImage,fieldData.revision,fieldData.field,
       distributionStyle,
+      questionCatalogue&&directoryVisible,
       rightInset,compactCanvas,
       windTheme,
     ],
@@ -1296,6 +1351,54 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           )}
         </div>
       );
+  const directoryFilters = catalogueControls && <fieldset className="desktop-directory-filters">
+    <legend>目录筛选</legend>
+    <label><span>全景数据来源</span><select aria-label="全景数据来源" value={s.filters.source} onChange={event=>{
+      const source=event.target.value;
+      if(source===s.filters.source)return;
+      if(questionCatalogue){
+        patch({filters:{...s.filters,source}});
+        return;
+      }
+      const records=source==="constellation"?assets.flatMap(asset=>observationById(asset.id)||[]):[];
+      patch({overview:"catalog",mapResult:null,mapFocus:null,origin:null,selection:null,source:-1,
+        evidence:null,inspector:null,filters:{...emptyFilters(),source},layer:"all",
+        ...(records.length?{camera:observationBatchCamera(records)}:{})});
+    }}>
+      <option value="">全部来源</option>
+      {s.filters.source==="expert" && <option value="expert" hidden>科学家推荐</option>}
+      <option value="public">开放触达</option><option value="haina">海纳数据枢纽</option>
+      {!hasAccount() && <option value="constellation" disabled={strictCesiumMode}>
+        {strictCesiumMode ? "三体星座（当前地图暂不支持）" : "三体星座"}</option>}
+      <option value="paper">论文研究数据</option>
+    </select></label>
+    <label><span>显示方式</span><select aria-label="显示方式" value={distributionStyle}
+      disabled={cesiumProof&&!strictCesiumMode} onChange={event=>{
+        const mode=distributionModeIds.find(id=>id===event.target.value);
+        if(mode&&mode!==distributionStyle&&supportsDistributionMode(mode,distributionContext)&&
+          !(strictCesiumMode&&mode==="contours"))setDistributionStyle(mode);
+      }}>
+      {distributionModeIds.map(id=><option key={id} value={id}
+        disabled={!supportsDistributionMode(id,distributionContext)||(strictCesiumMode&&id==="contours")}>
+        {distributionModes[id].label}</option>)}
+    </select></label>
+    {distributionContext!=="catalog" && <small>{distributionModeRestriction(distributionContext)}</small>}
+    <label><span>网格体系</span><select aria-label="网格体系" value={s.gridSystem} onChange={event=>{
+      const gridSystem=event.target.value as "h3"|"s2";
+      if(gridSystem!==s.gridSystem)patch(questionCatalogue?{gridSystem}:{gridSystem,selection:null});
+    }}><option value="h3">H3 网格</option><option value="s2">S2 网格</option></select></label>
+    <div className="desktop-grid-level"><span>当前网格</span><strong>{frame.gridLabel}</strong>
+      <button type="button" ref={directoryPolicyButton} aria-label="查看网格选级规则"
+        aria-controls="desktop-grid-policy" aria-expanded={directoryPolicy}
+        onClick={()=>setDirectoryPolicy(open=>!open)}><Info size={14}/></button></div>
+    <div id="desktop-grid-policy" hidden={!directoryPolicy}>
+      <p>{s.camera.reason}</p>
+      <p>H3 R2–R7 / S2 L5、L6、L8、L9、L12 按近似面积对应六档视野。缩放更新显示层级，选中网格保留原范围。</p>
+    </div>
+    <label><span>网格线</span><input type="checkbox" checked={s.mesh}
+      disabled={strictCesiumMode&&!cesiumDistribution}
+      onChange={event=>{if(event.target.checked!==s.mesh)patch({mesh:event.target.checked});}}/></label>
+  </fieldset>;
   const footer = <div className={toolsHost && (catalogMode||forestMode||c40Mode||publicLayer) ? "catalog-distribution" : undefined}>
       <div className="map-footer" ref={mapFooter}>
         {forestLayer && forest.manifest ? <ForestTimeline manifest={forest.manifest} date={forest.date} playing={animate}
@@ -1502,16 +1605,29 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       data-wind-theme={s.visualization ? windTheme : undefined}
       data-globe-policy={strictCesiumMode ? "cesium-only" : undefined}
       data-globe-unsupported={unsupportedCesium.join(" ") || undefined}
+      data-desktop-catalog={desktopEntry&&catalogMode&&!s.dataView&&!s.visualization||undefined}
       aria-label="数据地球"
     >
       <GlobeLayerResources layers={visibleLayers} focus={s.globeLayerFocus} playing={animate} catalogues={s.publishedFieldCatalogues}
         viewport={cesiumProof?undefined:frame.publicViewport} report={report}/>
       <div className="earth-canvas-wrap">
+        {flightQuestion && (flightQuestion.published || questionPoint && questionPoint[0] > 0 && questionPoint[0] < viewWidth &&
+          questionPoint[1] > 0 && questionPoint[1] < (canvas.current?.clientHeight ?? 0)) && <>
+          {questionPoint && <svg className="desktop-question-line" aria-hidden="true">
+            <path d={`M${questionPoint.join(" ")} Q${questionPoint[0]-25} ${questionY}, ${questionX+8} ${questionY+26}`}/>
+            <circle cx={questionPoint[0]} cy={questionPoint[1]} r="3"/>
+          </svg>}
+          <button key={flightQuestion.published?.questionKey} type="button" className="desktop-question-flight"
+            style={questionPoint?{left:questionX,top:questionY}:{left:"auto",right:18,top:"24%"}}
+            onClick={()=>onDesktopQuestion?.(flightQuestion.query,flightQuestion.published)}>
+            {flightQuestion.query}
+          </button>
+        </>}
         {cesiumProof ? <div className="cesium-proof-host" ref={cesiumHost} style={{left:-rightInset}}/> :
           <canvas ref={canvas} role="img"
             aria-label={publicLayer?"海纳公开图层的数据地球":"可旋转、缩放与点选网格的数据地球"}/> }
         {!cesiumProof && <canvas ref={windCanvas} className="wind-particles-canvas" aria-hidden="true"/>}
-        {s.flight?.kind==="place" && (
+        {!desktopLanding && s.flight?.kind==="place" && (
           <div ref={placePin} className="place-pin" role="img" aria-label={"定位标记："+(s.flight.label||"目标位置")}>
             <span className="place-pin-pulse" aria-hidden="true" />
             <span className="place-pin-dot" aria-hidden="true" />
@@ -1845,15 +1961,29 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           aria-expanded={s.chatOpen} aria-controls="oneearth-chat-panel"
           onClick={()=>patch({chatOpen:!s.chatOpen})}><PanelRight size={18}/></button>
         <FocusView label="地图"/>
-        <button ref={layerMenuButton} data-basemap aria-label="切换底图" aria-description="管理数据图层与底图" title="图层与底图" aria-expanded={basemapOpen} aria-haspopup="dialog" onClick={()=>setBasemapOpen(open=>!open)}>
+        <button ref={layerMenuButton} type="button" data-basemap aria-label={catalogueControls?"图层与底图，目录筛选":"切换底图"}
+          aria-description={catalogueControls?"管理数据图层、底图、数据来源与网格":"管理数据图层与底图"}
+          title="图层与底图" aria-expanded={basemapOpen} aria-haspopup="dialog"
+          onClick={()=>{if(basemapOpen)closeLayerMenu();else setBasemapOpen(true);}}>
           <ActionIcon name="data" size={18} />
         </button>
         <span />
         <button data-reset aria-label="恢复全球视图" title="恢复全球视图">
           <Globe size={18} />
         </button>
-        <button type="button" className="map-locate-research" aria-label="回到研究范围" title="回到研究范围" disabled={!s.researchRegion}
-          onClick={()=>{const research=s.researchRegion;if(research)flyToResearchRegion(research.region,research.messageId);}}><Focus size={18}/></button>
+        {catalogueControls && <button type="button" aria-label={questionCatalogue?"显示地图分布":"显示目录定位"}
+          title={questionCatalogue?"显示或隐藏地图分布":"显示或隐藏目录定位"}
+          aria-pressed={directoryVisible} onClick={()=>setDirectoryVisible(visible=>!visible)}><Layers size={18}/></button>}
+        <button type="button" className="map-locate-research" aria-label={desktopCatalogue?"恢复目录视野":"回到研究范围"}
+          title={desktopCatalogue?"恢复目录视野":"回到研究范围"} disabled={!desktopCatalogue&&!s.researchRegion}
+          onClick={()=>{
+            if(desktopCatalogue&&desktopDirectory){
+              renderer.current?.flyTo({center:desktopDirectory.center,zoom:1.1,reason:"目录定位 · "+desktopDirectory.label});
+              return;
+            }
+            const research=s.researchRegion;
+            if(research)flyToResearchRegion(research.region,research.messageId);
+          }}><Focus size={18}/></button>
         <span />
         <button data-plus aria-label="放大地球">
           <Plus size={19} />
@@ -1864,7 +1994,8 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       </div>
       {basemapOpen && <GlobeLayerMenu basemapId={basemapId} basemapError={basemapError}
         layers={s.globeLayers} focus={s.globeLayerFocus} chooseFocus={focusGlobeLayer} setVisibility={setGlobeLayerVisible}
-        chooseBasemap={id=>{setBasemapId(id);closeLayerMenu();}} close={closeLayerMenu}/>}
+        chooseBasemap={id=>{setBasemapId(id);closeLayerMenu();}} close={closeLayerMenu}
+        catalogueControls={directoryFilters} closeExpanded={catalogueControls?closeDirectoryPolicy:undefined}/>}
       {basemapId && basemapLoading && <div className="basemap-status">正在载入底图…</div>}
       {basemapId && !basemapLoading && basemapError && <div className="basemap-status error">{basemapError}</div>}
       {basemapId && basemapFrame && (
@@ -1889,7 +2020,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
           )}
         </div>
       )}
-      {toolsHost ? createPortal(footer, toolsHost) : footer}
+      {catalogueControls
+        ? <div className="desktop-directory-map-status" data-directory-marks-hidden={!directoryVisible||undefined} ref={desktopDirectoryStatusRef}/>
+        : toolsHost ? createPortal(footer, toolsHost) : footer}
     </section>
   );
 }

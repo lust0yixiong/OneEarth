@@ -4,7 +4,7 @@ import type {GridSpec} from "../domain/types";
 import {heatIntensity,smoothHeatField} from "../domain/distribution-heat";
 import {orthographicCellPath} from "./orthographic-cell";
 export type DistributionField={key:string;width:number;height:number;values:Float32Array};
-export type DistributionPaintRequest={ctx:CanvasRenderingContext2D;projection:GeoProjection;grid:GridSpec;counts:Map<string,number>;width:number;height:number;dragging:boolean;scenes:boolean;mesh:boolean};
+export type DistributionPaintRequest={ctx:CanvasRenderingContext2D;projection:GeoProjection;grid:GridSpec;counts:Map<string,number>;width:number;height:number;dragging:boolean;scenes:boolean;mesh:boolean;atlas?:boolean};
 export type DistributionRaster={key:string;width:number;height:number;sigma:number;canvas:HTMLCanvasElement};
 export function createDistributionRaster() {
   let buffer:HTMLCanvasElement|undefined,cached:DistributionRaster|undefined;

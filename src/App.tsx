@@ -2,6 +2,13 @@ import { OneEarthLogo } from "./components/OneEarthLogo";
 import {AccountButton} from "./components/AccountGate";
 import {usePresentation} from "./shell/use-presentation";
 import {Start} from './shell/Start';
+import {DesktopDiscovery, type DesktopDiscoveryEntry} from './shell/DesktopDiscovery';
+import {DesktopQuestionBrowse} from './shell/DesktopQuestionBrowse';
+import {desktopPlace} from './shell/desktop-place';
+import {randomId} from './domain/id';
+import {useChatHome} from './components/use-chat-home';
+import {samePublication,type PublishedHomeQuestion} from './domain/chat-home';
+import "./shell/desktop-entry.css";
 import {Split,Surface,useShell} from './shell/Surface';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense, type CSSProperties } from "react";
 import { SettingsPage } from "./components/SettingsPage";
@@ -29,9 +36,11 @@ import { DataInspector } from "./components/DataInspector";
 import { EvidenceReader } from "./components/EvidenceReader";
 import { SourcePreviewOutlet,SourcePreviewProvider } from "./components/SourcePreviewHost";
 
-import type { View } from "./domain/types";
+import type { Camera, Selection, View } from "./domain/types";
 import { version } from "../package.json";
 
+const desktopQuery = "(min-width: 960px) and (pointer: fine)";
+const desktopGlobal:Camera = {center:[110,28], zoom:1, reason:"全球总览"};
 const productGoal = "让地球成为一个整体，可被理解，可被计算";
 const promoHome = new URL(`http://${location.hostname}:5176/`);
 const fromPromo = Boolean(document.referrer) && new URL(document.referrer).origin === promoHome.origin;
@@ -53,6 +62,121 @@ function Workspace() {
   const openSourcePreview=useCallback(()=>setPreviewOverride(undefined),[]);
   const docked = s.chatOpen && previewOpen;
   const shell=useShell(docked);
+  const [desktop,setDesktop]=useState(()=>matchMedia(desktopQuery).matches);
+  useEffect(()=>{
+    const desktopMedia=matchMedia(desktopQuery);
+    const update=()=>setDesktop(desktopMedia.matches);
+    desktopMedia.addEventListener("change",update);
+    return ()=>desktopMedia.removeEventListener("change",update);
+  },[]);
+  const desktopLanding=desktop && shell.atHome;
+  const [desktopEntry,setDesktopEntry]=useState<null|({session:string}&(
+    {kind:"directory";discovery:DesktopDiscoveryEntry} | {kind:"question";title:string;activation:string;published?:PublishedHomeQuestion}
+  ))>(null);
+  const entry=desktop&&desktopEntry?.session===s.sessionId?desktopEntry:null;
+  const discovery=entry?.kind==="directory"?entry.discovery:null;
+  const question=entry?.kind==="question"?entry:null;
+  const questionOpen=!!question&&!desktopLanding&&s.view==="earth";
+  const [directoryStatusHost,setDirectoryStatusHost]=useState<HTMLDivElement|null>(null);
+  const resumeCamera=useRef<Camera|null>(null);
+  const homeButton=useRef<HTMLButtonElement>(null);
+  const stageRoot=useRef<HTMLElement>(null);
+  const stageDock=useRef<HTMLDivElement>(null);
+  const setDesktopDock=useCallback((node:HTMLDivElement|null)=>{
+    stageDock.current=node;
+    shell.setComposer(node);
+  },[shell.setComposer]);
+  const stageTransfer=useRef<{element:HTMLElement; box:DOMRect; inputTop?:number}[]>([]);
+  const stageAnimations=useRef<Animation[]>([]);
+  function saveStagePosition() {
+    if (!desktop || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    stageTransfer.current=[stageRoot.current,stageDock.current].flatMap(element=>{
+      if(!element)return [];
+      return [{element,box:element.getBoundingClientRect(),
+        inputTop:element===stageDock.current?element.querySelector("textarea")?.getBoundingClientRect().top:undefined}];
+    });
+    for(const animation of stageAnimations.current)animation.cancel();
+  }
+  useLayoutEffect(()=>{
+    const transfer=stageTransfer.current;
+    stageTransfer.current=[];
+    stageAnimations.current=transfer.flatMap(({element,box,inputTop})=>{
+      const next=element.getBoundingClientRect();
+      if(!next.width||!next.height||!box.width||!box.height)return [];
+      const nextInput=element.querySelector("textarea")?.getBoundingClientRect();
+      const y=inputTop!==undefined && nextInput ? inputTop-nextInput.top : box.top-next.top;
+      const sx=box.width/next.width,sy=inputTop!==undefined?1:box.height/next.height;
+      const start=`translate(${box.left-next.left}px,${y}px) scale(${sx},${sy})`;
+      return [element.animate([{transform:start},{transform:"none"}],{duration:420,easing:"cubic-bezier(.22,1,.36,1)"})];
+    });
+  },[desktop,desktopLanding]);
+  const homeQuestions=useChatHome();
+  const publishedQuestions=homeQuestions.error?undefined:homeQuestions.config?.questionItems;
+  const selectedPublication=question?.published;
+  const activePublication=selectedPublication&&publishedQuestions?.find(item=>samePublication(item,selectedPublication));
+  const focusComposer=()=>document.querySelector<HTMLTextAreaElement>("#oe-composer textarea")?.focus({preventScroll:true});
+  const moveCamera=(camera:Camera, kind:"place"|"grid"|"layer-control",label?:string)=>
+    patch({flight:{id:randomId(),camera,kind,label}});
+  function returnHome() {
+    if (desktop && !desktopLanding) {
+      saveStagePosition();
+      resumeCamera.current=s.camera;
+      moveCamera(desktopGlobal,"layer-control");
+    }
+    shell.home();
+  }
+  function desktopPreview(query:string) {
+    if (!desktopLanding) return;
+    const place=desktopPlace(query,true);
+    if(place) moveCamera({center:place.center,zoom:1.02,reason:"地名预览 · "+place.label},"place");
+  }
+  function desktopSubmit(query:string, browse:boolean, suggestedKey?:string) {
+    const place=browse ? desktopPlace(query,true) : undefined;
+    if (!desktopLanding) {
+      if(discovery||questionOpen) setDesktopEntry(null);
+      return false;
+    }
+    saveStagePosition();
+    shell.activateDesktop();
+    if (place) {
+      setDesktopEntry({session:s.sessionId,kind:"directory",discovery:{query,place,suggestedKey}});
+      moveCamera({center:place.center,zoom:1.1,reason:"目录定位 · "+place.label},"place",place.label);
+      return true;
+    }
+    setDesktopEntry(null);
+    const anchor=desktopPlace(query);
+    if(anchor) moveCamera({center:anchor.center,zoom:1.72,reason:"问题所涉地名 · "+anchor.label},"place",anchor.label);
+    return false;
+  }
+  function desktopSelect(selection:Selection) {
+    if (!desktopLanding) return;
+    saveStagePosition();
+    setDesktopEntry(null);
+    shell.activateDesktop();
+    moveCamera({center:selection.point,zoom:1.8,reason:"所选网格"},"grid");
+  }
+  function resumeDesktop() {
+    saveStagePosition();
+    shell.activateDesktop();
+    if(resumeCamera.current) moveCamera(resumeCamera.current,"layer-control");
+  }
+  function chooseQuestion(title:string,published?:PublishedHomeQuestion) {
+    if(!desktopLanding) return;
+    saveStagePosition();
+    if(s.view!=="earth")patch({view:"earth"});
+    shell.value.show("");
+    shell.value.setHourly(null);
+    if(hasPreviewContent)
+      setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:false});
+    resumeCamera.current=null;
+    setDesktopEntry({session:s.sessionId,kind:"question",title,activation:randomId(),published});
+    shell.activateDesktop();
+  }
+  function closeQuestion() {
+    setDesktopEntry(null);
+    returnHome();
+    homeButton.current?.focus({preventScroll:true});
+  }
   const legacyHaina=useHainaPublicLayer(s.view==="earth" && !s.linkStatus && !s.globeLayers.length ? s.publicLayer : null);
   const [layerHaina,setLayerHaina]=useState<HainaPublicLayer|null>(null);
   const haina=layerHaina?.catalogue.manifest?.datasetId===s.publicLayer?.id&&layerHaina
@@ -140,12 +264,14 @@ function Workspace() {
       if(id&&docked)setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:false});
       shell.value.show(id);
     }}}>
-    <Start publication={s.paperFeed?.revision} visible={shell.atHome&&!settings} enter={shell.enter} resume={shell.started} busy={shell.busy} error={s.error}/>
+    {!desktop && <Start publication={s.paperFeed?.revision} visible={shell.atHome&&!settings} enter={shell.enter} resume={shell.started} busy={shell.busy} error={s.error}/>}
     <SourcePreviewProvider frame={s.chatOpen?{x:0,y:64,width:innerWidth*shell.ratio/100,height:innerHeight-64}:null} hasPreview={docked&&hasPreviewContent}
     onOpenPreview={openSourcePreview}>
     {settings && <SettingsPage onBack={closeSettings} resetLayout={()=>{chatLayout.reset();shell.resize(42);shell.value.layoutTo("both")}}/>}
-    <div {...shell.targets} inert={settings||shell.atHome} aria-hidden={settings||shell.atHome||undefined}
-      data-paired={shell.value.paired && docked} data-landing={shell.atHome} data-layout={shell.value.layout} data-view={s.view} data-overlay={!!shell.value.active}
+    <div {...shell.targets} inert={settings||(!desktop&&shell.atHome)} aria-hidden={settings||(!desktop&&shell.atHome)||undefined}
+      data-desktop-entry={desktop||undefined} data-global={desktopLanding||undefined}
+      data-discovery={Boolean(discovery)&&!desktopLanding||undefined} data-question-browse={questionOpen||undefined}
+      data-paired={shell.value.paired && docked} data-landing={!desktop&&shell.atHome} data-layout={shell.value.layout} data-view={s.view} data-overlay={!!shell.value.active}
       className={[
         "app oe-shell",
         !s.chatOpen && "chat-collapsed",
@@ -158,17 +284,21 @@ function Workspace() {
       ]
         .filter(Boolean)
         .join(" ")}
-      style={{...workspaceStyle,"--split":shell.ratio+"%"} as CSSProperties}
+      style={{...workspaceStyle,"--split":(desktop ? shell.ratio-7 : shell.ratio)+"%"} as CSSProperties}
     >
       <header className="app-header">
         <button
           className="wordmark"
-          onClick={shell.home}
+          ref={homeButton}
+          onClick={returnHome}
           aria-label="OneEarth 首页"
         >
           <OneEarthLogo width="853" height="244" />
         </button>
         <div className="header-actions">
+          {desktop && <button type="button" className="desktop-icon" aria-label="关于 OneEarth" title="关于 OneEarth"
+            aria-expanded={about} onClick={()=>setAbout(open=>!open)}><Info size={18}/></button>}
+          {desktopLanding && shell.started && <button type="button" className="desktop-resume" onClick={resumeDesktop}>{question?"继续浏览":"继续研究"}</button>}
           <div ref={shell.setRecordsHost} className="session-records-host"/>
           {<button className="workbench-menu-toggle" type="button" aria-label="工作台菜单"
             aria-expanded={compactNavigation} aria-controls="workspace-navigation"
@@ -216,23 +346,29 @@ function Workspace() {
           <button className="model-settings-trigger" title="设置" aria-label="设置" onClick={()=>{setCompactNavigation(false);openSettings();}}><Settings size={19}/><span>设置</span></button>
         </div>
       </nav>
-      <Split value={shell.ratio} resize={shell.resize}/>
-      <div id="oe-composer" ref={shell.setComposer} />
+      {desktop && <div className="desktop-hero" aria-hidden={!desktopLanding} inert={!desktopLanding}>
+        <h1>让地球成为一个整体，<span>可被理解，可被计算。</span></h1>
+      </div>}
+      <Split value={desktop?shell.ratio-7:shell.ratio} resize={value=>shell.resize(desktop?value+7:value)}/>
+      <div id="oe-composer" ref={setDesktopDock} />
       <div id="oe-stage" ref={shell.setStage} hidden={!shell.value.active || docked}/>
-      <main className="main-workspace" inert={s.chatOpen && !shell.value.paired && (docked || !!shell.value.active || chatMaximized)}>
+      <main className="main-workspace" ref={stageRoot} inert={!desktopLanding && s.chatOpen && !shell.value.paired && (docked || !!shell.value.active || chatMaximized)}>
         <div className="main-surface">
           <Suspense
             fallback={<div className="loading-surface">正在载入空间数据…</div>}
           >
-            {shell.value.hourly&&s.view==="earth"?<HourlyMap/>:s.view === "discover" ? (
+            {!desktopLanding&&shell.value.hourly&&s.view==="earth"?<HourlyMap/>:!desktopLanding&&s.view === "discover" ? (
               <DiscoverView />
-            ) : s.view === "cases" ? (
+            ) : !desktopLanding&&s.view === "cases" ? (
               <CasesView />
             ) : (
               <GlobeView haina={legacyHaina} onLayerHaina={setLayerHaina}
                 compactCanvas={stacked || (shell.value.layout==="both" && innerWidth<1150)}
                 compactWindControls={chatLayout.overlay || docked}
-                rightInset={0} toolsHost={mapToolsHost} />
+                rightInset={0} toolsHost={mapToolsHost} desktopEntry={desktop} desktopLanding={desktopLanding}
+                onDesktopSelect={desktopSelect} desktopQuestions={homeQuestions.config?.questions} desktopQuestionItems={publishedQuestions}
+                onDesktopQuestion={chooseQuestion} desktopDirectory={discovery?.place} desktopQuestionBrowse={questionOpen}
+                desktopDirectoryStatusRef={setDirectoryStatusHost}/>
             )}
           </Suspense>
         </div>
@@ -241,7 +377,7 @@ function Workspace() {
         )}
         {s.view === "earth" && ((!s.chatOpen && s.inspector) || s.dataView) && <div className="map-tools-dock" ref={setMapToolsHost} />}
       </main>
-      {s.chatOpen && (docked || hasPreviewContent) && <SourcePreviewOutlet><div className="workbench-preview" id="workbench-preview" hidden={!docked}>
+      {!desktopLanding && s.chatOpen && (docked || hasPreviewContent) && <SourcePreviewOutlet><div className="workbench-preview" id="workbench-preview" hidden={!docked}>
         {inspector}
         <EvidenceReader docked visible={docked}/>
         {!hasPreviewContent && <section className="workbench-preview-empty" aria-label="资料预览">
@@ -251,7 +387,13 @@ function Workspace() {
           <p>从回答或「来源与依据」打开资料。</p>
         </section>}
       </div></SourcePreviewOutlet>}
-      <ChatPanel historyRequest={shell.historyRequest} layout={chatLayout} stacked={stacked} previewOpen={docked}
+      <ChatPanel desktopLanding={desktopLanding} onDesktopSubmit={desktop?desktopSubmit:undefined} onDesktopPreview={desktop?desktopPreview:undefined}
+        desktopDiscovery={question
+          ? <DesktopQuestionBrowse key={question.activation} title={activePublication?.title??question.title}
+              active={questionOpen} published={activePublication} close={closeQuestion} statusHost={directoryStatusHost}/>
+          : discovery && <DesktopDiscovery key={s.sessionId+"\u0000"+discovery.query} entry={discovery}
+            active={!desktopLanding} close={()=>{setDesktopEntry(null);focusComposer();}} focusInput={focusComposer} statusHost={directoryStatusHost}/>}
+        historyRequest={shell.historyRequest} layout={chatLayout} stacked={stacked} previewOpen={docked}
         onTogglePreview={()=>setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:!previewOpen})}
         maximized={chatMaximized} onToggleMaximized={()=>shell.value.layoutTo(chatMaximized?"both":"chat")}/>
       {!s.chatOpen && previewOpen && <EvidenceReader />}

@@ -87,11 +87,11 @@ export function overviewCells(g){
   }
   const cells=ids.map(id=>cellShape(id,g));globalCells.set(g.key,cells);return cells;
 }
-export function drawGrid(ctx,projection,camera,g,w,h,z,visibleCells,moving=false){
+export function drawGrid(ctx,projection,camera,g,w,h,z,visibleCells,moving=false,style){
   if(z<2){
     if(!globalMeshes.has(g.key))globalMeshes.set(g.key,gridMesh(overviewCells(g)));
-    ctx.lineWidth=.48;
-    ctx.strokeStyle='rgba(59,98,88,.11)';
+    ctx.lineWidth=style?.width??.48;
+    ctx.strokeStyle=style?.stroke??'rgba(59,98,88,.11)';
     const mesh=globalMeshes.get(g.key);
     if (moving) strokeMovingGrid(ctx,projection,mesh,camera);
     else strokeGrid(ctx,projection,mesh);

@@ -253,6 +253,12 @@ export function useShell(previewOpen=false) {
     atHome,
     started,
     home: () => setHome(true),
+    activateDesktop: () => {
+      if (!s.chatOpen) patch({chatOpen:true});
+      start(true);
+      setHome(false);
+      setLayout("both");
+    },
     historyRequest,
     enter,
     busy,

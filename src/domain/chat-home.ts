@@ -7,7 +7,43 @@ export const defaultHomeQuestions = [
 ];
 export const maxHomeQuestions=20;
 export const maxHomeQuestionLength=1000;
-export interface ChatHomeConfig {questions:string[];revision:string}
+export interface PublishedHomeQuestion {
+  questionKey:string;
+  title:string;
+  questionVersion:string;
+  source:{namespace:string;revision:string|null};
+  catalogue?:{generation:string;revision:string};
+}
+export interface ChatHomeConfig {questions:string[];revision:string;questionItems?:PublishedHomeQuestion[]}
+
+const acclipRq1Key="question.v1:earthnano:6e87e949-a801-4bc6-af3b-6667e9728a71:RQ1";
+export function isAcclipRq1(questionKey:unknown,questionVersion:unknown,namespace:unknown) {
+  return questionKey===acclipRq1Key&&questionVersion==="e1604"&&namespace==="earthnano";
+}
+
+const token=(value:unknown):value is string=>typeof value==="string"&&!!value.trim()&&value.trim()===value;
+function publishedQuestion(value:unknown):value is PublishedHomeQuestion {
+  if(!value||typeof value!=="object")return false;
+  const item=value as Partial<PublishedHomeQuestion>;
+  return token(item.questionKey)&&item.questionKey!=="."&&item.questionKey!==".."&&
+    token(item.title)&&token(item.questionVersion)&&token(item.source?.namespace)&&token(item.source?.revision);
+}
+function paperRelationReference(value:unknown):PublishedHomeQuestion|undefined {
+  if(!value||typeof value!=="object")return;
+  const {questionKey,title,questionVersion,source,catalogue,label,editionLabel,verification}=value as
+    Partial<PublishedHomeQuestion>&{source?:{revisionState?:unknown};label?:unknown;editionLabel?:unknown;verification?:unknown};
+  if(!token(questionKey)||!token(title)||!token(questionVersion)||!source||
+    !isAcclipRq1(questionKey,questionVersion,source.namespace)||source.revision!==null||source.revisionState!=="unknown"||
+    !catalogue||!token(catalogue.generation)||!token(catalogue.revision)||
+    label!=="论文所列资料"||editionLabel!=="版次未核"||verification!=="paper_relation_only")return;
+  return {questionKey,title,questionVersion,source:{namespace:source.namespace,revision:null},
+    catalogue:{generation:catalogue.generation,revision:catalogue.revision}};
+}
+export function samePublication(a:PublishedHomeQuestion,b:PublishedHomeQuestion) {
+  return a.questionKey===b.questionKey&&a.questionVersion===b.questionVersion&&
+    a.source.namespace===b.source.namespace&&a.source.revision===b.source.revision&&
+    a.catalogue?.generation===b.catalogue?.generation&&a.catalogue?.revision===b.catalogue?.revision;
+}
 
 export function parseHomeQuestions(value:unknown):string[]{
   if(!Array.isArray(value) || value.length>maxHomeQuestions)throw Error("首页最多配置 "+maxHomeQuestions+" 个问题。");
@@ -20,7 +56,23 @@ export function parseHomeQuestions(value:unknown):string[]{
   return questions;
 }
 export function parseChatHomeConfig(value:unknown):ChatHomeConfig{
-  const config=value as Partial<ChatHomeConfig>|null;
+  const config=value as (Partial<ChatHomeConfig>&{questionReferences?:unknown})|null;
   if(!config || typeof config.revision!=="string" || !/^[a-f0-9]{64}$/.test(config.revision))throw Error("首页问题配置格式无效。");
-  return {questions:parseHomeQuestions(config.questions),revision:config.revision};
+  const base={questions:parseHomeQuestions(config.questions),revision:config.revision};
+  if(!Array.isArray(config.questionItems)&&!Array.isArray(config.questionReferences))return base;
+  const rawItems=Array.isArray(config.questionItems)?config.questionItems:[];
+  const rawReferences=Array.isArray(config.questionReferences)?config.questionReferences.filter(item=>
+    item&&typeof item==="object"&&item.questionKey===acclipRq1Key):[];
+  const items:PublishedHomeQuestion[]=rawItems.filter(publishedQuestion).filter(item=>item.questionKey!==acclipRq1Key)
+    .map(({questionKey,title,questionVersion,source})=>({questionKey,title,questionVersion,source}));
+  const counts=new Map<string,number>();
+  for(const item of [...rawItems,...rawReferences]){
+    if(item&&typeof item==="object"&&token(item.questionKey))
+      counts.set(item.questionKey,(counts.get(item.questionKey)??0)+1);
+  }
+  for(const reference of rawReferences){
+    const item=paperRelationReference(reference);
+    if(item)items.push(item);
+  }
+  return {...base,questionItems:items.filter(item=>counts.get(item.questionKey)===1)};
 }
