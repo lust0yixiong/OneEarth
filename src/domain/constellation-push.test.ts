@@ -7,12 +7,34 @@ import express from "express";
 import { observationIntent } from "./observation-intent";
 import { discoverObservations, parseObservationQuery } from "../../server/observation-query";
 import { constellationService } from "../../server/constellations";
-import { pushId, footprintInCell, type Observation } from "./push-observations";
+import { pushId, footprintInCell, observationGeometry, containsLocation, type Observation } from "./push-observations";
 import { assetById, registerObservations } from "./datasets";
-import { emptyFilters, gridSpec, cellAt } from "./spatial";
+import { emptyFilters, gridSpec, cellAt, cellShape } from "./spatial";
 import { includesArea, makeMappedCandidates } from "./results";
 import { createResearchList, parseResearchList } from "./research-list";
-import type { CandidateSet, DiscoveryContext } from "./types";
+import type { CandidateSet, DiscoveryContext, GridSpec } from "./types";
+import type { Polygon } from "geojson";
+import type { ObservationSpatialClient } from "../../server/spatial-observation-client";
+
+const testSpatial: ObservationSpatialClient = {
+  async match(request) {
+    return {
+      version: request.version,
+      results: request.candidates.map(candidate => {
+        const observation = { key: candidate.id, geometry: candidate.geometry } as Observation;
+        const geometry = observationGeometry(observation);
+        let matched = !request.query.point || containsLocation(observation, request.query.point);
+        if (matched && request.query.selection) {
+          const selection = request.query.selection;
+          matched = geometry.type === "Point"
+            ? cellAt(geometry.coordinates as [number, number], selection.grid as GridSpec) === selection.id
+            : footprintInCell(geometry, cellShape(selection.id, selection.grid as GridSpec).geometry as Polygon);
+        }
+        return { id: candidate.id, matched };
+      }),
+    };
+  },
+};
 
 test("partner pushes survive replay, revisions and restart, with exact source files and footprints", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "oneearth-push-")),
@@ -24,7 +46,7 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
       test: false,
     },
   };
-  const service = constellationService(filename, sources);
+  const service = constellationService(filename, sources, { spatial: testSpatial });
   const app = express();
   app.use("/api/constellations", service.router);
   const server = app.listen(0, "127.0.0.1");
@@ -103,8 +125,8 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
         ["older", 1],
       ],
     );
-    assert.equal(service.latest([121.5, 31.5]).records.length, 2);
-    assert.equal(service.latest([-75, 3]).records.length, 0);
+    assert.equal((await service.latestSpatial([121.5, 31.5])).records.length, 2);
+    assert.equal((await service.latestSpatial([-75, 3])).records.length, 0);
     const record: Observation = await (
       await fetch(root + "/observations/" + key)
     ).json();
@@ -159,9 +181,9 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
     const parse = (q:string) => parseObservationQuery(q, selection, service.satellites());
     const constraints = parse("查看星座推送 TEST-01，2025年1月1日至3日，坐标（121.5,31.5），当前选区");
     assert.deepEqual(constraints.unsupported, []);
-    assert.deepEqual(service.latest(constraints).records.map(r => r.id), ["S101"]);
+    assert.deepEqual((await service.latestSpatial(constraints)).records.map(r => r.id), ["S101"]);
     for (const q of ["星座推送 TEST-01 2020年", "星座推送 TEST-01 2026年", "星座推送 TEST-01 坐标（0,0）", "星座推送 TEST-01 云量低于20%", "星座推送 排除 TEST-02", "星座推送 不要TEST-01"]) {
-      assert.equal(service.latest(parse(q)).records.length, 0, q);
+      assert.equal((await service.latestSpatial(parse(q))).records.length, 0, q);
     }
     assert.deepEqual(service.latest(parse("星座推送2024年1月")).records.map(r=>r.id), ["older"]);
     assert.deepEqual(service.latest(parse("星座推送TEST-02")).records.length, 50);
@@ -199,7 +221,7 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
       ["重新查全部星座",50,false],
     ];
     for (const [q,count,withinBatch] of questions) {
-      const reply = discoverObservations(q, context, service)!;
+      const reply = (await discoverObservations(q, context, service))!;
       const match = reply.catalogMatch!;
       assert.equal(match.ids.length,count,q);
       if(q.startsWith("只保留"))assert.match(reply.message,/未执行/);
@@ -213,7 +235,7 @@ test("partner pushes survive replay, revisions and restart, with exact source fi
       context.observationBatch = {catalogConditions:match.conditions, period:match.period, selection:match.selection || null};
     }
     service.close();
-    const reopened = constellationService(filename, sources);
+    const reopened = constellationService(filename, sources, { spatial: testSpatial });
     try {
       assert.equal(reopened.latest(parseObservationQuery("星座推送 TEST-01", null, reopened.satellites())).records[0].revision, 3);
     } finally {

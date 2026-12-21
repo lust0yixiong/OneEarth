@@ -17,7 +17,7 @@ export function accessDatasetKey(a:Pick<Asset,"canonicalId"|"datasetId"|"product
 }
 export type AccessAsset=Omit<Asset,"tabs">;
 export interface AccessRow {
-  mappable:boolean;
+  mappable:boolean|null;
   key:string; asset:AccessAsset; ids:string[]; relatedIds:string[];
   evidenceKinds:string[];papers:number;entityId?:string;observation?:Observation;
 }

@@ -5,7 +5,7 @@ import {normalizeResearchCoverage,sameResearchFilters} from "../src/domain/works
 import {matchesFlightGround} from "../src/domain/flight-catalogue";
 import {readResearchRangeScope} from "../src/domain/research-range";
 import {gridSpec} from "../src/domain/spatial";
-import {resolveMapNavigation} from "./place-navigation";
+import {resolveMapNavigation} from "./spatial-research-client";
 import type {RuntimeNavigationResolution,RuntimeNavigationResult} from "../src/domain/runtime-action";
 import {assertRuntimeFreshAdmissionOpen,RuntimeFreshAdmissionPaused} from "./runtime-fresh-admission";
 import {validCatalogueViewReceipt} from "./catalogue-view-transition";

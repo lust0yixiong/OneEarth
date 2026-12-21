@@ -18,7 +18,7 @@ import type {DataSearchPlan,DataSearchResult} from "./data-search";
 import {validResearchIntent} from "../src/domain/research-intent";
 import {type ResearchFocus} from "../src/domain/research-region";
 import {changesTopic,explicitResearchDate,literalRelativeResearchTime,restoredIntent} from "./plan-adaptation";
-import {researchAreaInQuestion} from "./research-region";
+import {researchAreaInQuestion} from "./research-area-intent";
 import {discoverThroughA2A,DiscoveryA2AError,type DiscoveryBinding,type DiscoveryBusinessInput} from "./discovery-a2a-client";
 import {publicPage} from "./fetch-pages";
 import {modelSafeText,modelUrlLocator} from "./model-context-safety";
@@ -349,7 +349,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools,re
       const researchIntent={...literal,region,time,months};
       try{assertPublicAnswerSafe(JSON.stringify(researchIntent));}catch{return;}
       if(!researchIntent.region&&!researchIntent.time&&!selection&&!changesTopic(question)&&!previousResearchIntent)return;
-      const researchRegion=await researchRegionService.locate(researchIntent.region,selection??undefined).catch(()=>null);
+      const researchRegion=await researchRegionService.locate(researchIntent.region,selection??undefined,signal).catch(()=>null);
       return {researchIntent,researchRegion};
     }
     if(!prior){

@@ -58,7 +58,7 @@ function hasProxyHeader(req: Request): boolean {
   return Object.keys(req.headers).some(name => proxyHeaders.test(name));
 }
 
-const loopbackGuard: RequestHandler = (req, res, next) => {
+export const loopbackGuard: RequestHandler = (req, res, next) => {
   if (!isLoopbackPeer(req.socket.remoteAddress) || !allowedHost(req) || hasProxyHeader(req) ||
       req.get("origin") || req.get("sec-fetch-site")) {
     sendError(res, 403, "forbidden", "仅本机回环可访问。");

@@ -8,8 +8,16 @@ import type {
   Observation,
   PushFeed,
 } from "../src/domain/push-observations";
-import { observationMatches, type ObservationQuery } from "./observation-query";
+import type { ObservationQuery } from "./observation-query";
 import type { Coordinate } from "../src/domain/types";
+import {
+  observationMatchesMaxItems,
+  readObservationSpatialQuery,
+  validateObservationMatchResponse,
+  type ObservationMatchCandidate,
+  type ObservationMatchRequest,
+} from "./spatial-observation-contract";
+import { observationSpatialClient, type ObservationSpatialClient } from "./spatial-observation-client";
 
 type Source = { name: string; token: string; test?: boolean };
 export type PushSources = Record<string, Source>;
@@ -172,9 +180,14 @@ function parseObservation(v: any, sourceId: string, source: Source) {
   };
 }
 
-export function constellationService(filename: string, sources: PushSources) {
+export interface ConstellationServiceOptions {
+  spatial?: ObservationSpatialClient;
+}
+
+export function constellationService(filename: string, sources: PushSources, options: ConstellationServiceOptions = {}) {
   let db: DatabaseSync | undefined;
   let satelliteCache: { dataVersion: number; names: string[] } | undefined;
+  const spatial = options.spatial ?? observationSpatialClient();
   function database() {
     if (db) return db;
     if (filename !== ":memory:")
@@ -207,6 +220,59 @@ export function constellationService(filename: string, sources: PushSources) {
     db = connection;
     return db;
   }
+  function configured() {
+    return Object.values(sources).filter(source => source.test !== true).length;
+  }
+  function emptyFeed(configuredCount = configured()): PushFeed {
+    return { records: [], checkedAt: new Date().toISOString(), configured: configuredCount };
+  }
+  function snapshotVersion() {
+    const conn = database();
+    return String(conn.prepare("PRAGMA data_version").get()?.data_version) + ":" +
+      String(conn.prepare("SELECT max(rowid) AS n FROM observations").get()?.n || 0);
+  }
+  function normalizeFilter(filter?: Coordinate | ObservationQuery): ObservationQuery | undefined {
+    return Array.isArray(filter)
+      ? { satellites: [], point: filter, unsupported: [], conditions: [] }
+      : filter;
+  }
+  function spatialQuery(query: ObservationQuery) {
+    const raw: Record<string, unknown> = {};
+    if (query.point !== undefined) raw.point = query.point;
+    if (query.selection !== undefined) {
+      const selection = query.selection as unknown as { id?: unknown; grid?: Record<string, unknown> } | null;
+      const grid = selection?.grid;
+      raw.selection = {
+        id: selection?.id,
+        grid: grid && typeof grid === "object" ? {
+          system: grid.system,
+          n: grid.n,
+          key: grid.key,
+          ...(grid.label !== undefined ? { label: grid.label } : {}),
+        } : undefined,
+      };
+    }
+    const parsed = readObservationSpatialQuery(raw);
+    if (!parsed) throw Error("星座观测空间筛选条件无效，未返回未筛选结果。");
+    return parsed;
+  }
+  function queryRows(query: ObservationQuery | undefined, parentIds?: string[]) {
+    const conditions = parentIds
+      ? ["a.key IN (" + parentIds.map(() => "?").join(",") + ")"]
+      : [`NOT EXISTS (SELECT 1 FROM observations b WHERE b.source=a.source AND
+        b.collection=a.collection AND b.scene=a.scene AND b.rev>a.rev)`];
+    const args = parentIds?.map(id => id.slice("constellation:".length)) || [];
+    conditions.push("json_extract(a.payload, '$.test') = 0");
+    if (query?.time) {
+      conditions.push("a.observed >= ? AND a.observed < ?");
+      args.push(query.time.start, query.time.end);
+    }
+    if (query?.satellites.length) {
+      conditions.push("json_extract(a.payload, '$.satellite') COLLATE NOCASE IN (" + query.satellites.map(() => "?").join(",") + ")");
+      args.push(...query.satellites);
+    }
+    return { conditions, args };
+  }
   function satellites(): string[] {
     if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return [];
     const conn = database();
@@ -219,39 +285,68 @@ export function constellationService(filename: string, sources: PushSources) {
     return satelliteCache.names;
   }
   function latest(filter?: Coordinate | ObservationQuery, parentIds?: string[]): PushFeed {
-    if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return {records:[],checkedAt:new Date().toISOString(),configured:0};
-    const query: ObservationQuery | undefined = Array.isArray(filter)
-      ? { satellites: [], point: filter, unsupported: [], conditions: [] }
-      : filter;
+    if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return emptyFeed(0);
+    const query = normalizeFilter(filter);
+    if (query && (query.point || query.selection)) {
+      throw Error("星座观测空间筛选需要空间匹配服务，未返回未筛选结果。");
+    }
     const records: Observation[] = [];
     if (!query?.unsupported.length && (!parentIds || parentIds.length)) {
-      const conditions = parentIds ? ["a.key IN (" + parentIds.map(() => "?").join(",") + ")"] : [`NOT EXISTS (SELECT 1 FROM observations b WHERE b.source=a.source AND
-        b.collection=a.collection AND b.scene=a.scene AND b.rev>a.rev)`];
-      const args = parentIds?.map(id => id.slice("constellation:".length)) || [];
-      conditions.push("json_extract(a.payload, '$.test') = 0");
-      if (query?.time) {
-        conditions.push("a.observed >= ? AND a.observed < ?");
-        args.push(query.time.start, query.time.end);
-      }
-      if (query?.satellites.length) {
-        conditions.push("json_extract(a.payload, '$.satellite') COLLATE NOCASE IN (" + query.satellites.map(() => "?").join(",") + ")");
-        args.push(...query.satellites);
-      }
-      const spatial = query?.selection || query?.point;
+      const { conditions, args } = queryRows(query, parentIds);
       const stmt = database().prepare("SELECT a.payload FROM observations a WHERE " + conditions.join(" AND ") +
-        " ORDER BY a.observed DESC, a.key" + (spatial ? "" : " LIMIT 50"));
+        " ORDER BY a.observed DESC, a.key LIMIT 50");
       for (const row of stmt.iterate(...args)) {
         const r: Observation = JSON.parse(String(row.payload));
-        if (spatial && query && !observationMatches(r, query)) continue;
         records.push(r);
         if (records.length === 50) break;
       }
     }
-    return {
-      records,
-      checkedAt: new Date().toISOString(),
-      configured: Object.values(sources).filter(source => source.test !== true).length,
+    return { records, checkedAt: new Date().toISOString(), configured: configured() };
+  }
+  async function latestSpatial(filter?: Coordinate | ObservationQuery, parentIds?: string[], signal?: AbortSignal): Promise<PushFeed> {
+    if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return emptyFeed(0);
+    const query = normalizeFilter(filter);
+    if (!query || (!query.point && !query.selection)) return latest(query, parentIds);
+    signal?.throwIfAborted();
+    if (query.unsupported.length || (parentIds && !parentIds.length)) return emptyFeed();
+    const requestQuery = spatialQuery(query);
+    const snapshot = snapshotVersion();
+    const { conditions, args } = queryRows(query, parentIds);
+    const stmt = database().prepare("SELECT a.payload FROM observations a WHERE " + conditions.join(" AND ") +
+      " ORDER BY a.observed DESC, a.key");
+    const batch: { observation: Observation; candidate: ObservationMatchCandidate }[] = [];
+    for (const row of stmt.iterate(...args)) {
+      if (batch.length >= observationMatchesMaxItems) {
+        throw Error("星座观测空间匹配候选超过 " + observationMatchesMaxItems + " 条上限，未返回局部结果。");
+      }
+      const observation: Observation = JSON.parse(String(row.payload));
+      batch.push({
+        observation,
+        candidate: {
+          id: observation.key,
+          geometry: observation.geometry,
+
+        },
+      });
+    }
+    if (!batch.length) return emptyFeed();
+    const request: ObservationMatchRequest = {
+      version: snapshot,
+      query: requestQuery,
+      candidates: batch.map(item => item.candidate),
     };
+    const response = await spatial.match(request, signal);
+    signal?.throwIfAborted();
+    if (snapshotVersion() !== snapshot || !validateObservationMatchResponse(response, request)) {
+      throw Error("星座观测空间匹配服务返回结果无效，未返回局部结果。");
+    }
+    const records: Observation[] = [];
+    for (let index = 0; index < batch.length; index++) {
+      if (!response.results[index].matched) continue;
+      records.push(batch[index].observation);
+      if (records.length === 50) break;
+    }
+    return { records, checkedAt: new Date().toISOString(), configured: configured() };
   }
   const router = express.Router();
   const clients = new Set<express.Response>();
@@ -395,8 +490,8 @@ export function constellationService(filename: string, sources: PushSources) {
       }
     },
   );
-  return { router, latest, satellites,
-    version:()=>String(database().prepare("PRAGMA data_version").get()?.data_version)+":"+String(database().prepare("SELECT max(rowid) AS n FROM observations").get()?.n||0),
+  return { router, latest, latestSpatial, satellites,
+    version:snapshotVersion,
     *catalogRecords():Generator<Observation>{
       if(process.env.ONEEARTH_ACCOUNTS_ENABLED==="1")return;
       for(const row of database().prepare("SELECT payload FROM observations WHERE json_extract(payload,'$.test')=0").iterate())yield JSON.parse(String(row.payload));

@@ -1,7 +1,8 @@
-import {cellAt,emptyFilters} from "../src/domain/spatial";
+import {emptyFilters} from "../src/domain/spatial";
 import {dateEvidence} from "../src/domain/time-window";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
-import type {DiscoveryContext} from "../src/domain/types";
+import type {Coordinate,DiscoveryContext,EvidenceTab} from "../src/domain/types";
+import {sampleMembers} from "./spatial-research-client";
 import type {spatialCoverageClient} from "./spatial-coverage-client";
 import {coverageAllowsNewDirectoryAction} from "./coverage-freshness";
 
@@ -53,21 +54,34 @@ export function gridCoverageSummary(evidence:GridCoverageEvidence){
 }
 
 // Product-level samples in other cells must never be interpreted as local readings.
-export function pickedSamples(tabs:import("../src/domain/types").EvidenceTab[],ctx:DiscoveryContext){
-  if(!ctx.selection || !ctx.attachedScope?.length)return;
-  const {grid,id}=ctx.selection;
-  return tabs.flatMap(tab=>{
-    const cols=tab.columns || [];
-    const x=cols.findIndex(c=>/经度|^lon(?:gitude)?$/i.test(c)), y=cols.findIndex(c=>/纬度|^lat(?:itude)?$/i.test(c));
-    if(x<0 || y<0)return [];
-    const t=cols.findIndex(c=>/日期|观测时间|采集时间|^时间$|^date(time)?$/i.test(c));
-    const rows=(tab.rows || []).filter(row=>{
+export type SampleTable={label:string;columns:string[];rows:string[][]};
+
+export async function pickedSamples(groups:EvidenceTab[][],ctx:DiscoveryContext,signal:AbortSignal,lookup=sampleMembers){
+  if(!ctx.selection||!ctx.attachedScope?.length)return;
+  const points:Coordinate[]=[];
+  const tables=groups.map(tabs=>tabs.map(tab=>{
+    const columns=tab.columns??[];
+    const x=columns.findIndex(c=>/经度|^lon(?:gitude)?$/i.test(c));
+    const y=columns.findIndex(c=>/纬度|^lat(?:itude)?$/i.test(c));
+    const time=columns.findIndex(c=>/日期|观测时间|采集时间|^时间$|^date(time)?$/i.test(c));
+    const rows:{index:number;row:unknown[]}[]=[];
+    if(x>=0&&y>=0)for(const row of tab.rows??[]){
       const lon=row[x],lat=row[y];
-      if(typeof lon!=="number" || !Number.isFinite(lon) || Math.abs(lon)>180 || typeof lat!=="number" || !Number.isFinite(lat) || Math.abs(lat)>90 || cellAt([lon,lat],grid)!==id)return false;
-      if(ctx.filters.utcWindow)return dateEvidence(row[t],ctx.filters.utcWindow);
-      if(ctx.filters.period){const year=String(row[t] ?? "").match(/^(\d{4})(?:-|$)/)?.[1];return !!year && +year>=ctx.filters.period[0] && +year<=ctx.filters.period[1];}
-      return true;
-    }).slice(0,4);
-    return rows.length?[{label:tab.label,columns:cols,rows:rows.map(row=>row.map(v=>String(v ?? "").slice(0,180)))}]:[];
-  });
+      if(typeof lon!=="number"||typeof lat!=="number"||!Number.isFinite(lon)||!Number.isFinite(lat))continue;
+      if(ctx.filters.utcWindow){
+        if(!dateEvidence(row[time],ctx.filters.utcWindow))continue;
+      }else if(ctx.filters.period){
+        const year=String(row[time]??"").match(/^(\d{4})(?:-|$)/)?.[1];
+        if(!year||+year<ctx.filters.period[0]||+year>ctx.filters.period[1])continue;
+      }
+      rows.push({index:points.length,row});
+      points.push([lon,lat]);
+    }
+    return {label:tab.label,columns,rows};
+  }));
+  const matches=await lookup(ctx.selection,points,signal);
+  return tables.map(group=>group.flatMap(({label,columns,rows})=>{
+    const selected=rows.filter(item=>matches.has(item.index)).slice(0,4);
+    return selected.length?[{label,columns,rows:selected.map(item=>item.row.map(v=>String(v??"").slice(0,180)))}]:[];
+  }));
 }

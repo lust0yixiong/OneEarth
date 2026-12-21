@@ -8,6 +8,7 @@ import { validHainaRecord, type HainaRecord } from "../src/domain/haina-record";
 import { paperId, validPaperRecord, type PaperRecord } from "../src/domain/paper-record";
 import type { constellationService } from "./constellations";
 import { dataAccessIndex, dataAccessRouter } from "./data-access";
+import { createAccessSpatialMappabilityClient } from "./access-spatial-client";
 import type { HainaCatalogPage, PaperQuery, PaperQueryOutput } from "./discovery-materials-contract";
 import { researchPdf } from "./research-pdf";
 import { spatialProxy } from "./spatial-proxy";
@@ -125,7 +126,7 @@ export function runtimeWorkbenchQueries(state: string, readPapers: ReadPaperPage
   router.use(["/api/coverage", "/api/spatial"], spatial);
 
   router.use("/api/constellations", observations.router);
-  const index = dataAccessIndex(path.join(state, "data-access.sqlite"));
+  const index = dataAccessIndex(path.join(state, "data-access-spatial.sqlite"));
   let paperVersion=0,indexedPaperVersion=-1,observationVersion="",hainaRevision="";
   const pullPapers=paperCatalogueProjection(readPapers,records=>{replacePublishedPapers(records);paperVersion++;});
   const pullHaina=hainaCatalogueProjection(readHaina);
@@ -186,7 +187,8 @@ export function runtimeWorkbenchQueries(state: string, readPapers: ReadPaperPage
     } finally { res.off("close", close); }
   });
   router.use("/api/research-record", researchPdf());
-  router.use("/api/data-access",express.json({limit:"8mb"}),dataAccessRouter(index,refresh,observations.status,status));
+  const resolveMappability=createAccessSpatialMappabilityClient();
+  router.use("/api/data-access",express.json({limit:"8mb"}),dataAccessRouter(index,refresh,observations.status,status,resolveMappability));
   const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) { next(error); return; }
     if (error?.type === "entity.too.large") res.status(413).json({ error: "推送内容超过大小限制。" });

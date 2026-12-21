@@ -10,7 +10,10 @@ import { paperId } from "../src/domain/paper-record";
 import { emptyFilters } from "../src/domain/spatial";
 import { regionRecords } from "../src/domain/product-distribution";
 import { accessGuard } from "./access";
-import { paperInternalRouter } from "./paper-internal";
+import { paperInternalRouter, loopbackGuard } from "./paper-internal";
+import { spatialAccessMappabilityRouter } from "./spatial-access-mappability";
+import { observationMatchesRouter } from "./spatial-observation-matches";
+import { spatialResearchRouter } from "./spatial-research-router";
 import { administrativeOrientation } from "./admin-orientation";
 import { simulationGrid } from "./simulation-grid";
 import { layerObjects, spatialStore, type Bounds } from "./spatial-store";
@@ -31,6 +34,10 @@ pollSpatialPaperPublication(papers, publication);
 app.use(accessGuard());
 app.use((_req,res,next)=>{res.set("X-OneEarth-Service","spatial");next();});
 app.use(paperInternalRouter(publication));
+app.use("/internal/spatial",loopbackGuard);
+app.use(spatialAccessMappabilityRouter(publication));
+app.use(observationMatchesRouter());
+app.use(spatialResearchRouter(process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(state,"admin-boundaries")));
 app.use("/api/orientation", administrativeOrientation(
   process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.resolve(".local/admin-boundaries"),
   {baseUrl: process.env.ONEEARTH_ADMIN_BOUNDARIES_URL},

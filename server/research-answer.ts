@@ -1,7 +1,7 @@
 import {publicAnswerContext,PublicAnswerBuffer,PublicMessageExtractor} from "./public-answer-stream";
 import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {TaskParked} from "./task-store";
-import {pickedSamples} from "./question-grid";
+import {pickedSamples,type SampleTable} from "./question-grid";
 import {sourceExcerpts,scopeSourceTabs} from "./evidence-excerpts";
 import {rankEvidence} from "./evidence-ranking";
 import {mergeWebEvidence} from "./merge-web-evidence";
@@ -82,7 +82,7 @@ function paperEvidence(record:PaperRecord,query:string,focusQuery=query) {
     ...sourceExcerpts(scopeSourceTabs(n.tabs,[...(record.researchQuestions||[]),...(record.researchPaths||[])],{dsKey:record.dsKey}),query,2600,focusQuery,{dsKey:record.dsKey}),
   };
 }
-function assetEvidence(a:Asset,query:string,ctx:DiscoveryContext,focusQuery=query) {
+function assetEvidence(a:Asset,query:string,matches:SampleTable[]|null|undefined,focusQuery=query) {
   const paper = paperRecords.get(a.id);
   const observation = observationById(a.id);
   const samples = a.tabs.filter(t=>t.kind==="table" && t.rows?.length).map(tab=>({
@@ -95,7 +95,7 @@ function assetEvidence(a:Asset,query:string,ctx:DiscoveryContext,focusQuery=quer
     summary:a.description.slice(0,800), kind:a.kind,status:a.status,role:a.profile?.role,
     coverage:a.profile?.coverage, years:a.profile?.years,
     version:a.version, access:a.profile?.access, limitation:a.profile?.limitation,
-    samples, rowsMatchingAttachedGrid:pickedSamples(a.tabs,ctx), paperUsage:paper ? paperEvidence(paper,query,focusQuery) : undefined,
+    samples, rowsMatchingAttachedGrid:matches??undefined,...(matches===null?{gridSampleStatus:"空间筛选暂不可用，未核验网格内样本。"}:{}), paperUsage:paper ? paperEvidence(paper,query,focusQuery) : undefined,
     observation:observation && {satellite:observation.satellite,observedAt:observation.observedAt,
       receivedAt:observation.receivedAt,publishedAt:observation.publishedAt,geometryType:observation.geometry.type,
       measurements:observation.measurements,file:observation.file,productUrl:observation.productUrl,test:observation.test},
@@ -152,18 +152,18 @@ function evidence(query:string, ctx:DiscoveryContext, base:DiscoveryResponse, hi
 }
 
 // Budget prompt text, not the number of datasets. Interleave live assertions with ranked catalogue matches.
-export function catalogueRows(query:string,ctx:DiscoveryContext,base:DiscoveryResponse,history:Turn[],papers:PaperRecord[],requiredHaina?:Asset[],restriction?:""|"paper"|"haina"|"constellation",focusQuery=query,searchPhrases:string[]=[],onlyIds?:ReadonlySet<string>) {
+function prepareCatalogue(query:string,ctx:DiscoveryContext,base:DiscoveryResponse,history:Turn[],papers:PaperRecord[],requiredHaina?:Asset[],restriction?:""|"paper"|"haina"|"constellation",focusQuery=query,searchPhrases:string[]=[],onlyIds?:ReadonlySet<string>) {
   const source = restriction ?? (onlySource(query) || (requiredHaina ? "" : ctx.filters.source));
   if (source !== ctx.filters.source) ctx = {...ctx,filters:{...ctx.filters,source}};
   const catalog = onlyIds ? [...onlyIds].flatMap(id=>assetById.get(id)||[]).filter(a=>!source||a.origins.includes(source)) : base.paperOnly ? [] : evidence(query,ctx,base,history);
   const live = !source || source === "paper" ? [...new Map(papers.map(r=>[r.id,r])).values()] : [];
   const promptBudget = 48000;
   const haina=source && source!=="haina" ? [] : requiredHaina || [];
-  type Candidate={id:string;title:string;body:string;make:()=>ReturnType<typeof assetEvidence>|ReturnType<typeof paperEvidence>};
+  type Candidate={id:string;title:string;body:string;tabs?:Asset["tabs"];make:(matches?:SampleTable[]|null)=>ReturnType<typeof assetEvidence>|ReturnType<typeof paperEvidence>};
   const candidates=new Map<string,Candidate>();
   const excerptQuery=[query,...searchPhrases].join("\n");
   for(const a of [...catalog,...haina])candidates.set(a.id,{id:a.id,title:a.title,body:[a.description,a.profile?.coverage,
-    ...(a.origins.includes("paper")?a.tabs.filter(t=>t.kind==="text").map(t=>t.quote):[])].join(" "),make:()=>assetEvidence(a,excerptQuery,ctx,focusQuery)});
+    ...(a.origins.includes("paper")?a.tabs.filter(t=>t.kind==="text").map(t=>t.quote):[])].join(" "),tabs:a.tabs,make:matches=>assetEvidence(a,excerptQuery,matches,focusQuery)});
   for(const p of live)candidates.set(p.id,{id:p.id,title:p.need.product,body:[p.paperTitle,p.studyContext,p.need.detail,
     ...(p.researchQuestions||[]).map(q=>q.question),...(p.researchPaths||[]).map(q=>q.question),
     ...p.need.tabs.map(t=>t.kind==="text"?t.quote:JSON.stringify(t.rows))].join(" "),make:()=>paperEvidence(p,excerptQuery,focusQuery)});
@@ -174,25 +174,32 @@ export function catalogueRows(query:string,ctx:DiscoveryContext,base:DiscoveryRe
   const ranked=rankEvidence([...candidates.values()],[query,...searchPhrases],r=>r.title,r=>r.body,r=>pinned.has(r.id)).slice(0,32);
   // Reserve a small identity row for every selected candidate BEFORE expanding
   // excerpts. A long unrelated first result cannot consume the whole context.
-  const full=ranked.map(r=>r.item.make());
-  const thin=(row:typeof full[number])=>({id:row.id,title:row.title,source:row.source,sourceChannel:row.sourceChannel,url:row.url,
-    summary:row.summary?.slice(0,240),coverage:row.coverage?.slice(0,240),
-    ...("paper" in row?{paper:row.paper,dsKey:row.dsKey}:{}),
-    excerpts:[],sourceTextChars:row.sourceTextChars,includedChars:0,omittedBlocks:row.omittedBlocks,
-    omittedPages:row.omittedPages,notice:"仅提供候选身份；该来源的原文尚未装入本轮答复，不代表不存在。",
-    evidenceSelection:{detail:"identity-only",notice:"尚有未装入本次答复材料的证据，不能据此断言来源没有相关内容。"}});
-  const rows:CatalogueEvidence[]=full.map(thin);
-  let size=JSON.stringify(rows).length;
-  const detailed=Math.min(8,rows.length);
-  for(let i=0;i<detailed;i++){
-    const allowance=Math.min(8500,Math.floor((promptBudget-size)/(detailed-i))+JSON.stringify(rows[i]).length);
-    const row=compactEvidenceRow(full[i],allowance,[focusQuery,excerptQuery]);
-    const delta=JSON.stringify(row).length-JSON.stringify(rows[i]).length;
-    if(size+delta<=promptBudget){rows[i]={...row,evidenceSelection:{detail:"bounded-excerpts",matchedTerms:ranked[i].rank.matchedTerms,
-      notice:"相关性排序不是事实核验；仅按实际节选与其身份判断。"}};size=JSON.stringify(rows).length;}
-  }
-  while(JSON.stringify(rows).length>promptBudget)rows.pop();
-  return rows;
+  const detailed=ranked.slice(0,8);
+  return {tabs:detailed.map(r=>r.item.tabs??[]),pack(matches?:SampleTable[][]|null){
+    const full=ranked.map((r,index)=>r.item.make(matches===null?null:matches?.[index]));
+    const thin=(row:typeof full[number])=>({id:row.id,title:row.title,source:row.source,sourceChannel:row.sourceChannel,url:row.url,
+      summary:row.summary?.slice(0,240),coverage:row.coverage?.slice(0,240),
+      ...("paper" in row?{paper:row.paper,dsKey:row.dsKey}:{}),
+      excerpts:[],sourceTextChars:row.sourceTextChars,includedChars:0,omittedBlocks:row.omittedBlocks,
+      omittedPages:row.omittedPages,notice:"仅提供候选身份；该来源的原文尚未装入本轮答复，不代表不存在。",
+      evidenceSelection:{detail:"identity-only",notice:"尚有未装入本次答复材料的证据，不能据此断言来源没有相关内容。"}});
+    const rows:CatalogueEvidence[]=full.map(thin);
+    let size=JSON.stringify(rows).length;
+    const detailed=Math.min(8,rows.length);
+    for(let i=0;i<detailed;i++){
+      const allowance=Math.min(8500,Math.floor((promptBudget-size)/(detailed-i))+JSON.stringify(rows[i]).length);
+      const row=compactEvidenceRow(full[i],allowance,[focusQuery,excerptQuery]);
+      const delta=JSON.stringify(row).length-JSON.stringify(rows[i]).length;
+      if(size+delta<=promptBudget){rows[i]={...row,evidenceSelection:{detail:"bounded-excerpts",matchedTerms:ranked[i].rank.matchedTerms,
+        notice:"相关性排序不是事实核验；仅按实际节选与其身份判断。"}};size=JSON.stringify(rows).length;}
+    }
+    while(JSON.stringify(rows).length>promptBudget)rows.pop();
+    return rows;
+  }};
+}
+
+export function catalogueRows(...args:Parameters<typeof prepareCatalogue>){
+  return prepareCatalogue(...args).pack();
 }
 function compactEvidenceRow(value:CatalogueEvidence,budget:number,queries:string[]=[]):CatalogueEvidence {
   let row=structuredClone(value);
@@ -279,9 +286,11 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     const searchPhrases=[...sourceMatchHints,...(retrieval?.plan.paper.facets.flatMap(f=>f.queries)||[]),...(retrieval?.plan.web.map(q=>q.web)||[]),...(retrieval?.plan.hainaQueries||[])];
     const previousAssertions=history.filter(t=>t.role==="assistant" && t.conversationAssertionEvidence!==undefined).at(-1)?.conversationAssertionEvidence || [];
     const priorAssertions=turn?.priorEvidence?.assertions??(selectedOnly?previousAssertions.filter(r=>selectedOnly.has(r.assetId)):previousAssertions);
-    const rows=withCurrentAssertionReadings(withAssertionMemory(catalogueRows(target,context,base,history,
+    const prepared=prepareCatalogue(target,context,base,history,
       restricted&&!restricted.includes("paper")?[]:papers,restricted&&!restricted.includes("haina")?[]:retrieval?.haina,
-      policy?source||"":source,retrieval?.plan.questionMode==="confirmed"?retrieval.plan.dataQuestion:query,searchPhrases,selectedOnly),
+      policy?source||"":source,retrieval?.plan.questionMode==="confirmed"?retrieval.plan.dataQuestion:query,searchPhrases,selectedOnly);
+    const samples=await pickedSamples(prepared.tabs,context,signal).catch(()=>{signal.throwIfAborted();return null;});
+    const rows=withCurrentAssertionReadings(withAssertionMemory(prepared.pack(samples),
       priorAssertions,query,source||context.filters.source,!!turn?.priorEvidence),assertionReadings,query);
     const previousReadings=history.filter(t=>t.role==="assistant" && t.conversationEvidence!==undefined).at(-1)?.conversationEvidence || [];
     const priorReadings=turn?.priorEvidence?.readings??(selectedUrls?previousReadings.filter(r=>selectedUrls.has(r.url)):previousReadings);

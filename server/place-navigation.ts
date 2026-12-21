@@ -5,11 +5,13 @@ import {validResearchRegion} from "../src/domain/research-region";
 import type {DiscoveryResponse} from "../src/domain/types";
 import {researchRegionCamera} from "../src/domain/research-region";
 import type {RuntimeNavigationResolution} from "../src/domain/runtime-action";
-import type {RuntimeServices} from "./runtime-turn";
+import type {researchRegions} from "./research-region";
+
+type PlaceServices={researchRegionService:ReturnType<typeof researchRegions>;adminBoundaryDir:string};
 
 /** The existing authoritative place chain, shared by legacy navigation and
  * admitted navigation. This layer never asks a model to invent coordinates. */
-export function trustedPlaceResolver(services:Pick<RuntimeServices,"researchRegionService"|"adminBoundaryDir">,signal:AbortSignal,onSource?:(source:RuntimeNavigationResolution["source"])=>void){
+export function trustedPlaceResolver(services:PlaceServices,signal:AbortSignal,onSource?:(source:RuntimeNavigationResolution["source"])=>void){
   const chinaBoundaryDirectory=path.join(services.adminBoundaryDir,"datav");
       const administrativeLevel=(place:string,photon?:PlaceHit):"city"|"district"|null=>{
         // Towns and villages have no boundary in the dataset; never borrow the county's.
@@ -61,7 +63,7 @@ export function trustedPlaceResolver(services:Pick<RuntimeServices,"researchRegi
       };
 }
 
-export async function resolveMapNavigation(services:Pick<RuntimeServices,"researchRegionService"|"adminBoundaryDir">,place:string,signal:AbortSignal):Promise<RuntimeNavigationResolution|null>{
+export async function resolveMapNavigation(services:PlaceServices,place:string,signal:AbortSignal):Promise<RuntimeNavigationResolution|null>{
   signal.throwIfAborted();
   const coordinate=parseCoordinates(place);
   if(coordinate)return {place,camera:{center:coordinate.center,zoom:coordinate.zoom??60,reason:"用户坐标 · "+coordinate.label},label:coordinate.label,
