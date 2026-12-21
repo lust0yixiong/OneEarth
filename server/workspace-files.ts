@@ -1,7 +1,7 @@
 import path from "node:path";
 import { Router, type RequestHandler, type Response } from "express";
 import { workspaceKey, workspacePrincipal } from "./workspace-key";
-import { chatHomeSettings } from "./chat-home";
+import { chatHomeSettings, type ChatHomePublicQuestionReferences } from "./chat-home";
 import { chatHomeQuestions } from "./chat-home-questions";
 import {
   chatHomePublicationStore,
@@ -25,6 +25,8 @@ export interface ChatHomeWorkspaceProviders {
   spatial?: ChatHomeSpatialCounter;
   /** Explicit single-approved-question guard for reference-only unknown-revision items. */
   questionReferencePolicy?: (item: ChatHomePublishedItem) => boolean;
+  /** Explicit deployment-enabled public RQ1 reference provider; only applied with accounts disabled. */
+  publicQuestionReferences?: ChatHomePublicQuestionReferences;
 }
 
 export function workspaceFiles(state: string, enabled = process.env.ONEEARTH_ACCOUNTS_ENABLED === "1",
@@ -61,6 +63,8 @@ export function workspaceFiles(state: string, enabled = process.env.ONEEARTH_ACC
   mount("/api/settings/chat-home", dir => chatHomeSettings(path.join(dir, "chat-home.json"), {
     publication: publicationFor(dir),
     scope: scopeFor,
+    ...(!enabled && chatHomeProviders.publicQuestionReferences
+      ? { publicQuestionReferences: chatHomeProviders.publicQuestionReferences } : {}),
   }));
   mount("/api/chat-home/questions", dir => chatHomeQuestions({
     publication: publicationFor(dir),

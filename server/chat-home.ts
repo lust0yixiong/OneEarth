@@ -4,11 +4,15 @@ import {mkdirSync,readFileSync,writeFileSync,renameSync,rmSync} from "node:fs";
 import path from "node:path";
 import {defaultHomeQuestions,parseHomeQuestions} from "../src/domain/chat-home";
 import {localAdministrationOnly} from "./access";
-import {publicChatHomeQuestionItems,publicChatHomeQuestionReferences,type ChatHomeAuthorizationScope,type ChatHomePublicationStore} from "./chat-home-publication";
+import {publicChatHomeQuestionItems,publicChatHomeQuestionReferences,type ChatHomeAuthorizationScope,type ChatHomePublicationStore,type ChatHomeQuestionReferenceView} from "./chat-home-publication";
+
+export type ChatHomePublicQuestionReferences = (signal?: AbortSignal) => Promise<ChatHomeQuestionReferenceView[] | undefined>;
 
 export interface ChatHomeSettingsOptions {
   publication?: ChatHomePublicationStore;
   scope?: (res: Response) => ChatHomeAuthorizationScope | undefined;
+  /** Explicit deployment-enabled public RQ1 reference provider; used only when accounts are disabled. */
+  publicQuestionReferences?: ChatHomePublicQuestionReferences;
 }
 
 export function chatHomeSettings(filename:string, options:ChatHomeSettingsOptions={}){
@@ -22,8 +26,18 @@ export function chatHomeSettings(filename:string, options:ChatHomeSettingsOption
     }
     return {questions,revision:createHash("sha256").update(JSON.stringify(questions)).digest("hex")};
   }
-  async function readWithTrustedItems(res:Response){
+  async function readWithTrustedItems(res:Response,signal?:AbortSignal){
     const base=read();
+    const publicReferences=options.publicQuestionReferences;
+    if(publicReferences){
+      try{
+        const references=await publicReferences(signal);
+        if(references?.length)return {...base,questionReferences:references};
+      }catch{
+        // Public reference unavailable never changes legacy questions/revision or invents a card.
+      }
+      return base;
+    }
     const publication=options.publication;
     const scope=options.scope?.(res);
     if(!publication || !scope)return base;
@@ -42,8 +56,15 @@ export function chatHomeSettings(filename:string, options:ChatHomeSettingsOption
     }
   }
   router.get("/",async(req,res)=>{
-    try{res.set("Cache-Control","no-store").json(await readWithTrustedItems(res));}
-    catch{res.status(500).json({error:"无法读取首页问题配置，请稍后重试。"});}
+    const controller=new AbortController();
+    const abort=()=>controller.abort();
+    res.once("close",abort);
+    try{
+      const body=await readWithTrustedItems(res,controller.signal);
+      if(!res.destroyed)res.set("Cache-Control","no-store").json(body);
+    }
+    catch{if(!res.destroyed)res.status(500).json({error:"无法读取首页问题配置，请稍后重试。"});}
+    finally{res.off("close",abort);}
   });
   router.put("/",localAdministrationOnly,async(req,res)=>{
     if(!req.is("application/json")){res.status(403).json({error:"请通过设置页面保存首页问题。"});return;}

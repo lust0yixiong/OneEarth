@@ -10,6 +10,8 @@ import { mkdirSync } from "node:fs";
 import { accessGuard, ipv4LoopbackOnly, workbenchLan } from "./access";
 import { workbenchStatic } from "./static-assets";
 import { workspaceFiles } from "./workspace-files";
+import { createChatHomeRq1Public } from "./chat-home-rq1-public";
+import { readPublicRq1PaperListedMaterials } from "./discovery-question-membership-public-listed";
 import { simulationGrid } from "./simulation-grid";
 import { parseSources } from "./constellations";
 import { spatialProxy } from "./spatial-proxy";
@@ -77,7 +79,12 @@ app.get("/api/weather/stations",weatherStations);
 
 app.use(express.json({ limit: "192kb" }));
 mkdirSync(stateDir, {recursive:true});
-app.use(workspaceFiles(stateDir, process.env.ONEEARTH_ACCOUNTS_ENABLED === "1", undefined, runtime.chatHomeProviders));
+const publicRq1 = createChatHomeRq1Public({provider: readPublicRq1PaperListedMaterials});
+if (publicRq1.enabled) app.all(publicRq1.route, publicRq1.getMaterials);
+app.use(workspaceFiles(stateDir, process.env.ONEEARTH_ACCOUNTS_ENABLED === "1", undefined, {
+  ...runtime.chatHomeProviders,
+  publicQuestionReferences: publicRq1.questionReferences,
+}));
 app.get("/api/health", (_req, res) =>
   res.json({
     status: "ok",
