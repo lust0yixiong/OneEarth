@@ -203,13 +203,18 @@ export function normalizePaperSpace(spatial: unknown) {
   return {points, area, coverage, world,broad:boxes.some(([w,,e])=>e-w>=180)};
 }
 
+export const defaultEarthNanoEndpoint = "http://10.11.140.149:8767/sse";
+export function configuredEarthNanoEndpoint() {
+  return process.env.ONEEARTH_EARTHNANO_URL || defaultEarthNanoEndpoint;
+}
+
 export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: (text:string)=>void, report?:(call:import("../src/domain/types").ToolCall)=>void, topic?:PaperTopicLookup):Promise<PaperSearchResult> {
   const identity=paperNameIdentity(plan.name);
   if(identity.kind==="ambiguous")return {records:[],tools:[],incomplete:[],notices:["资料名称含多个不同 DOI，请明确本轮要核对的标识；未擅自选择其中一个或按泛标题替代。"]};
   const requestedName=plan.requestedName||plan.name;
   if(identity.kind==="unique")plan={...plan,name:identity.doi};
   if(!plan.name && !plan.facets.some(f=>f.queries.some(shortEnglish)))throw Error("文献资料未取得有效英文检索词，未发送整句中文查询。");
-  const endpoint = process.env.ONEEARTH_EARTHNANO_URL || "http://10.11.140.149:8767/sse";
+  const endpoint = configuredEarthNanoEndpoint();
   const timeout=topic?.deadline??AbortSignal.timeout(30000);
   const deadline = AbortSignal.any([signal,timeout]);
   let timedOut=false;

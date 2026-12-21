@@ -77,7 +77,7 @@ app.get("/api/weather/stations",weatherStations);
 
 app.use(express.json({ limit: "192kb" }));
 mkdirSync(stateDir, {recursive:true});
-app.use(workspaceFiles(stateDir));
+app.use(workspaceFiles(stateDir, process.env.ONEEARTH_ACCOUNTS_ENABLED === "1", undefined, runtime.chatHomeProviders));
 app.get("/api/health", (_req, res) =>
   res.json({
     status: "ok",

@@ -3,7 +3,15 @@ import {createHash} from "node:crypto";
 import type {PoolClient,Pool} from "pg";
 import type {AccountPrincipal} from "../src/domain/account-session";
 import {AccountAccessError} from "./account-store";
-export const accountRequest=new AsyncLocalStorage<{principal:AccountPrincipal;sessionHash:string;restoredKeys?:Map<string,string>}>();
+export interface ChatHomeRequestSession {
+  /** Opaque, request-scoped reference. Never derived from credentials or stored across requests. */
+  readonly sessionRef: string;
+  /** Read-only recheck of the exact session authenticated for this request. */
+  verifyCurrentSession(): Promise<AccountPrincipal | null>;
+  /** False once the request finishes or aborts. */
+  isActive(): boolean;
+}
+export const accountRequest=new AsyncLocalStorage<{principal:AccountPrincipal;sessionHash:string;restoredKeys?:Map<string,string>;chatHomeSession?:ChatHomeRequestSession}>();
 export function accountAccessHash(key:string){return accountRequest.getStore()?.restoredKeys?.get(key)??createHash("sha256").update(key).digest("hex");}
 export const accountsEnabled=()=>process.env.ONEEARTH_ACCOUNTS_ENABLED==="1";
 export function accountTaskEnabledSql(alias:"t"|"runtime_tasks"){

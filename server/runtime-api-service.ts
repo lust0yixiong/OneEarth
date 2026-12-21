@@ -3,6 +3,7 @@ import {inviteAdmin} from "./invite-admin";
 import {accountHistoryPath} from "../src/domain/account-history";
 import {taskObservationDeliveryView} from "./observation-delivery";
 import {createAccountAccess} from "./account-routes";
+import {createChatHomeE1604Wiring, type ChatHomeE1604WiringOptions} from "./chat-home-e1604-wiring";
 import {authorizedFlashApi} from "./flash-api";
 import {userModelProfiles} from "./user-model-profiles";
 import {userModelProfileRoutes} from "./user-model-profile-routes";
@@ -53,8 +54,14 @@ const badRequest: express.ErrorRequestHandler = (_error, _req, res, next) => {
   res.status(400).json({error:"运行时任务请求无效。"});
 };
 
+export interface RuntimeApiOptions {
+  executorLoopAdapters?: ExecutorLoopAdapters;
+  /** Narrow e1604 product binding/authorization/delivery injection for the existing routes. */
+  chatHomeE1604?: ChatHomeE1604WiringOptions;
+}
+
 /** The workbench serves the business API and mounts the tool callback on loopback. */
-export async function createRuntimeApi(state: string, options:{executorLoopAdapters?:ExecutorLoopAdapters}={}) {
+export async function createRuntimeApi(state: string, options:RuntimeApiOptions={}) {
   mkdirSync(state, {recursive:true, mode:0o700});
   const dispose: (() => void | Promise<void>)[] = [];
   dispose.push(closeRuntimeModelCapacity);
@@ -102,6 +109,8 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     services.workspaceResearch=workspaceResearch;
     const account=await createAccountAccess();
     dispose.push(account.close);
+    const chatHome=createChatHomeE1604Wiring(account,state,options.chatHomeE1604);
+    dispose.push(chatHome.revoke);
     const snapshots = await resultSnapshots();
     dispose.push(() => snapshots.close());
 
@@ -208,7 +217,8 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     const internal = express.Router();
     internal.use(webChannel.router);
     internal.use(badRequest);
-    return {business, internal, stopAccepting, close:closeResources};
+    void chatHome.ensureTrustedCardPublished().catch(()=>{});
+    return {business, internal, stopAccepting, close:closeResources, chatHomeProviders:chatHome.providers, revokeChatHome:chatHome.revoke};
   } catch (error) {
     await closeResources().catch(() => console.error("OneEarth could not release runtime API resources"));
     throw error;
