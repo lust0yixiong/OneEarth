@@ -6,14 +6,14 @@ export const edgeKm=[182.51,68.98,26.07,9.85,3.72,1.41];
 export function resolution(z){return 2+zoomBands.reduce((n,t)=>n+(z>=t-.00001),-1);}
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 const wrap=n=>((n+180)%360+360)%360-180;
-export function navigation({canvas,root,getCamera,setCamera,getScale,baseRadius,pick,stopFlight,getOrigin=()=>[canvas.clientWidth/2,canvas.clientHeight/2]}){
+export function navigation({canvas,root,getCamera,setCamera,getScale,baseRadius,pick,stopFlight,getOrigin=()=>[canvas.clientWidth/2,canvas.clientHeight/2],getLeftBleed=()=>0,getTopBleed=()=>0}){
   const pointers=new Map();
   let moved=false,pinch=null;
   const coords=e=>{
     const bounds=canvas.getBoundingClientRect();
     const scaleX=bounds.width ? canvas.clientWidth/bounds.width : 1;
     const scaleY=bounds.height ? canvas.clientHeight/bounds.height : 1;
-    return [(e.clientX-bounds.left)*scaleX,(e.clientY-bounds.top)*scaleY];
+    return [(e.clientX-bounds.left)*scaleX-getLeftBleed(),(e.clientY-bounds.top)*scaleY-getTopBleed()];
   };
   function ray(point,z,center){
     const R=baseRadius()*z;
@@ -84,7 +84,8 @@ export function navigation({canvas,root,getCamera,setCamera,getScale,baseRadius,
   function release(e,cancelled){
     if(!pointers.delete(e.pointerId))return;
     const pos=coords(e);
-    if(!cancelled&&!moved&&pointers.size===0&&pos[0]>=0&&pos[1]>=0&&pos[0]<=canvas.clientWidth&&pos[1]<=canvas.clientHeight)pick(...pos,e.pointerType==='touch');
+    const left=getLeftBleed(),top=getTopBleed();
+    if(!cancelled&&!moved&&pointers.size===0&&pos[0]>=-left&&pos[1]>=-top&&pos[0]<=canvas.clientWidth-left&&pos[1]<=canvas.clientHeight-top)pick(...pos,e.pointerType==='touch');
     if(pointers.size===1){const p=[...pointers.values()][0];p.start=p.pos;p.camera=[...getCamera()];pinch=null;moved=true;}
   }
   canvas.onpointerup=e=>release(e,false);

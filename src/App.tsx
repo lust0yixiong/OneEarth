@@ -113,6 +113,11 @@ function Workspace() {
   const homeQuestions=useChatHome();
   const publishedQuestions=homeQuestions.error?undefined:homeQuestions.config?.questionItems;
   const activePublication=question?.published;
+  const [invalidPositionActivation,setInvalidPositionActivation]=useState<string>();
+  const onPositionRead=useCallback((valid:boolean)=>{
+    setInvalidPositionActivation(valid?undefined:question?.activation);
+  },[question?.activation]);
+  const selectedQuestionPositions=questionOpen&&invalidPositionActivation!==question?.activation?activePublication:undefined;
   const focusComposer=()=>document.querySelector<HTMLTextAreaElement>("#oe-composer textarea")?.focus({preventScroll:true});
   const moveCamera=(camera:Camera, kind:"place"|"grid"|"layer-control",label?:string)=>
     patch({flight:{id:randomId(),camera,kind,label}});
@@ -366,7 +371,7 @@ function Workspace() {
                 compactWindControls={chatLayout.overlay || docked}
                 rightInset={0} toolsHost={mapToolsHost} desktopEntry={desktop} desktopLanding={desktopLanding}
                 onDesktopSelect={desktopSelect} desktopQuestions={homeQuestions.config?.questions} desktopQuestionItems={publishedQuestions}
-                desktopQuestionRotation={homeQuestions.config?.rotation}
+                desktopQuestionRotation={homeQuestions.config?.rotation} selectedQuestionPositions={selectedQuestionPositions}
                 onDesktopQuestion={chooseQuestion} desktopDirectory={discovery?.place} desktopQuestionBrowse={questionOpen}
                 desktopDirectoryStatusRef={setDirectoryStatusHost}/>
             )}
@@ -390,7 +395,8 @@ function Workspace() {
       <ChatPanel desktopLanding={desktopLanding} onDesktopSubmit={desktop?desktopSubmit:undefined} onDesktopPreview={desktop?desktopPreview:undefined}
         desktopDiscovery={question
           ? <DesktopQuestionBrowse key={question.activation} title={activePublication?.title??question.title}
-              active={questionOpen} published={activePublication} close={closeQuestion} statusHost={directoryStatusHost}/>
+              active={questionOpen} published={activePublication} close={closeQuestion} statusHost={directoryStatusHost}
+              onPositionRead={onPositionRead}/>
           : discovery && <DesktopDiscovery key={s.sessionId+"\u0000"+discovery.query} entry={discovery}
             active={!desktopLanding} close={()=>{setDesktopEntry(null);focusComposer();}} focusInput={focusComposer} statusHost={directoryStatusHost}/>}
         historyRequest={shell.historyRequest} layout={chatLayout} stacked={stacked} previewOpen={docked}

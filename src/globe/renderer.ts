@@ -160,7 +160,7 @@ export function createRenderer(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw Error("浏览器未提供 Canvas 绘图环境");
-  const desktopBackdrop=canvas.closest<HTMLElement>(".earth-view");
+  const desktopBackdrop=canvas.closest<HTMLElement>(".main-workspace");
   let backdropCircle="";
   let drawingFailed = false;
   let hoverIntent:ReturnType<typeof createHoverIntent<GridHover>>|undefined;
@@ -258,13 +258,15 @@ export function createRenderer(
   let overlays: { key: string; cluster?: ReturnType<typeof clusterOverlay>; paper?: ReturnType<typeof paperOverlay> } | undefined;
   let observationRevision=0;
   let width = 0,
-    height = 0;
+    height = 0,
+    canvasBleed = 0,
+    canvasTopBleed = 0;
   const radius = () =>
     Math.max(
       1,
       Math.min(
-        canvas.clientWidth - (getScene().rightInset || 0),
-        canvas.clientHeight,
+        (width || canvas.clientWidth) - (getScene().rightInset || 0),
+        height || canvas.clientHeight,
       ) * (getScene().desktopEntry ? 0.481 : 0.455),
     );
   function paint(
@@ -532,22 +534,39 @@ export function createRenderer(
     const showMesh = scene.mesh;
     canvas.dataset.gridVisible=String(showMesh);
     canvas.dataset.basemap=scene.basemap?(scene.basemapId||"on"):"";
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
+    const backdropMode=scene.desktopEntry&&catalog&&!scene.basemap?(scene.desktopLanding?"landing":"workbench"):undefined;
+    if(desktopBackdrop){
+      if(backdropMode&&desktopBackdrop.dataset.desktopGlobeEffects!==backdropMode)
+        desktopBackdrop.dataset.desktopGlobeEffects=backdropMode;
+      else if(!backdropMode&&desktopBackdrop.hasAttribute("data-desktop-globe-effects")){
+        delete desktopBackdrop.dataset.desktopGlobeEffects;
+        backdropCircle="";
+      }
+    }
+    const wrap=canvas.parentElement;
+    const logicalWidth=wrap?.clientWidth??canvas.clientWidth, logicalHeight=wrap?.clientHeight??canvas.clientHeight;
+    const zoomedLanding=scene.desktopLanding&&scene.camera.zoom>1&&
+      Math.min(logicalWidth-(scene.rightInset||0),logicalHeight)*.481*scene.camera.zoom>Math.min(logicalWidth,logicalHeight)/2;
+    wrap?.toggleAttribute("data-desktop-zoom-overflow",zoomedLanding);
+    const bitmapWidth=canvas.clientWidth,bitmapHeight=canvas.clientHeight;
+    canvasBleed=backdropMode==="workbench"||zoomedLanding?Math.max(0,-canvas.offsetLeft):0;
+    canvasTopBleed=zoomedLanding?Math.max(0,-canvas.offsetTop):0;
+    width=canvasBleed?logicalWidth:bitmapWidth;
+    height=canvasTopBleed?logicalHeight:bitmapHeight;
     if (!width || !height) return;
     const baseOnly = firstFrame && !stack?.length && !scene.caseId && !scene.dataView && !scene.fieldLayer && !scene.publicLayer && !scene.visualization;
     firstFrame = false;
     // Pointer coordinates and evidence stay in CSS pixels. Avoid four times the
     // raster work on Retina displays during motion; restore sharpness at rest.
     const dpr = Math.min(devicePixelRatio, interacting?1:2);
-    const w = Math.round(width * dpr),
-      h = Math.round(height * dpr);
+    const w = Math.round(bitmapWidth * dpr),
+      h = Math.round(bitmapHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
-    ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx!.clearRect(0, 0, width, height);
+    ctx!.setTransform(dpr, 0, 0, dpr, canvasBleed*dpr, canvasTopBleed*dpr);
+    ctx!.clearRect(-canvasBleed, -canvasTopBleed, bitmapWidth, bitmapHeight);
     const openingTime=desktopOpening(now,scene);
     if(scene.desktopLanding && reliefRequested && !reliefSettled && !reduceMotion.matches)return;
     const opening=openingTime<4470;
@@ -562,23 +581,23 @@ export function createRenderer(
       .translate([(width - (scene.rightInset || 0)) / 2, height / 2])
       .scale(radius() * zoom)
       .clipExtent([
-        [0, 0],
-        [width, height],
+        [-canvasBleed, -canvasTopBleed],
+        [bitmapWidth-canvasBleed, bitmapHeight-canvasTopBleed],
       ]);
-    if(scene.desktopLanding&&desktopBackdrop){
+    if(backdropMode&&desktopBackdrop){
       // Use the same frame's circle as the base globe and the opening relief.
       const [x,y]=projection.translate(), r=projection.scale();
-      const circle=[x,y,r].join(",");
+      const circle=[x,y,r,height,scene.desktopLanding].join(",");
       if(circle!==backdropCircle){
         backdropCircle=circle;
         desktopBackdrop.style.setProperty("--desktop-globe-x",x+"px");
         desktopBackdrop.style.setProperty("--desktop-globe-y",y+"px");
         desktopBackdrop.style.setProperty("--desktop-globe-radius",r+"px");
         desktopBackdrop.style.setProperty("--desktop-globe-bottom",y+r+"px");
-        // Leave one CSS pixel for the fade, plus the clientHeight rounding tolerance.
-        const shadowDepth=Math.min(r*.061,Math.max(0,height-y-r-1.5));
+        // The landing backdrop has its own paint margin, without resizing the map.
+        const spill=scene.desktopLanding?Math.min(r*.061+2,innerHeight*.05):0;
+        const shadowDepth=Math.min(r*.061,Math.max(0,height+spill-y-r-1.5));
         desktopBackdrop.style.setProperty("--desktop-globe-shadow-depth",shadowDepth+"px");
-        desktopBackdrop.dataset.desktopGlobeEffects="";
       }
     }
     if(scene.observationGlobe){
@@ -702,7 +721,8 @@ export function createRenderer(
     } else {
       ctx!.save();
       ctx!.shadowColor = "#37698735";
-      ctx!.shadowBlur = interacting?0:30;
+      // At landing scale the outer glow is painted by the separate, extended backdrop.
+      ctx!.shadowBlur = interacting||(backdropMode==="landing"&&!zoomedLanding)?0:30;
       const [atlasX,atlasY]=projection.translate();
       const atlasRadius=projection.scale();
       const atlasTheme=scene.desktopAtlas&&catalog&&!scene.basemap;
@@ -856,8 +876,20 @@ export function createRenderer(
         if (showMesh) {
           ctx!.save();
           if (frozenSelection && frozenSelection.grid.key !== g.key) ctx!.globalAlpha *= 0.35;
-          drawGrid(ctx, projection, center, g, width, height, zoom,evidenceGrid.key===g.key && !frozenSelection?visible:undefined,interacting||ambient,
-            atlasTheme?{width:.56,stroke:"#37699335"}:undefined);
+          const meshStyle=atlasTheme?{width:.56,stroke:"#37699335"}:undefined;
+          if(canvasBleed&&zoom>=2){
+            // Draw geometry through the visual margin without expanding indexed coverage.
+            ctx!.save();
+            ctx!.beginPath();
+            ctx!.rect(-canvasBleed,-canvasTopBleed,bitmapWidth,bitmapHeight);
+            ctx!.rect(0,0,width,height);
+            ctx!.clip("evenodd");
+            drawGrid(ctx,projection,center,g,width,height,zoom,undefined,interacting||ambient,meshStyle,
+              -canvasBleed,zoomedLanding?bitmapWidth-canvasBleed:0,-canvasTopBleed,bitmapHeight-canvasTopBleed);
+            ctx!.restore();
+            ctx!.beginPath();ctx!.rect(0,0,width,height);ctx!.clip();
+          }
+          drawGrid(ctx, projection, center, g, width, height, zoom,evidenceGrid.key===g.key && !frozenSelection?visible:undefined,interacting||ambient,meshStyle);
           ctx!.restore();
         }
         paint(land, null, atlasTheme?"#2e6d84a3":"#516d7466");
@@ -907,7 +939,7 @@ export function createRenderer(
           paint(geometry, null, "#245448", 1, 2);
           const extent = projection.clipExtent();
           const focusWidth = Math.max(1, width - (scene.rightInset || 0));
-          projection.clipExtent([[0, 0], [focusWidth, height]]);
+          projection.clipExtent([[-canvasBleed, 0], [focusWidth, height]]);
           const [x, y] = geoPath(projection).centroid(geometry);
           projection.clipExtent(extent);
           if(coverage.ready.has(frozenSelection.id)) productCell = { level: evidenceGrid.label, count: cells.get(frozenSelection.id) ?? 0,
@@ -1125,15 +1157,22 @@ export function createRenderer(
       geoDistance(center, scene.selection.point) < Math.PI / 2
     ) {
       const p = projection(scene.selection.point)!;
-      if (p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height)
-        anchor = { x: p[0], y: p[1] };
+      if (p[0] >= -canvasBleed && p[0] <= width && p[1] >= 0 && p[1] <= height)
+        anchor = { x: Math.max(0,p[0]), y: p[1] };
     }
     const focusedPublic=stack?.find(layer=>layer.id===scene.datasetFocus&&layer.kind==="public");
-    if(scene.desktopLanding&&!opening)
-      scene.desktopQuestionFrame?.(point=>geoDistance(center,point)<Math.PI/2?projection(point):null,width,height);
+    if(!opening&&scene.desktopQuestionFrame){
+      const overlayLeft=scene.desktopLanding?0:canvasBleed;
+      if(scene.desktopQuestionFrame(point=>{
+        const pixel=geoDistance(center,point)<Math.PI/2?projection(point):null;
+        return pixel?[pixel[0]+overlayLeft,pixel[1]]:null;
+      },width+overlayLeft,height))schedule();
+    }
     onFrame({ desktopOpening:opening, paintedRasters, publicPoints:focusedPublic?.kind==="public" ? focusedPublic.publicPoints : scene.publicPoints, publicMarkers, publicViewport, answerPins,clusterKeys, coloredProducts, coloredSelection, coverageSelection, productCell, gridLabel: g.label, level: band, visibleCells, loading, anchor });
     canvas.dataset.painted = "true";
     canvas.dataset.focusWidth = String(width - (scene.rightInset || 0));
+    if(canvasBleed)canvas.dataset.visualLeftBleed=String(canvasBleed);
+    else delete canvas.dataset.visualLeftBleed;
   }
   let selectVersion = 0;
   async function pick(x: number, y: number) {
@@ -1202,6 +1241,8 @@ export function createRenderer(
     getScale: () => motion.camera().zoom,
     baseRadius: radius,
     getOrigin: () => projection.translate(),
+    getLeftBleed: () => canvasBleed,
+    getTopBleed: () => canvasTopBleed,
     pick,
     setCamera: (zoom: number, center: Coordinate) => {
       onManualNavigation?.();
@@ -1222,7 +1263,7 @@ export function createRenderer(
   };
   function onGlobe(x:number,y:number) {
     const [ox,oy]=projection.translate();
-    return width>0 && height>0 && x>=0 && y>=0 && x<=width-(getScene().rightInset||0) && y<=height && Math.hypot(x-ox,y-oy)<projection.scale();
+    return width>0 && height>0 && x>=-canvasBleed && y>=-canvasTopBleed && x<=canvas.clientWidth-canvasBleed-(getScene().rightInset||0) && y<=canvas.clientHeight-canvasTopBleed && Math.hypot(x-ox,y-oy)<projection.scale();
   }
   if(onHover)hoverIntent=createHoverIntent<GridHover>({
     resolve:(x,y)=>{
@@ -1242,8 +1283,8 @@ export function createRenderer(
     if(!hoverIntent)return;
     const rect=canvas.getBoundingClientRect();
     if(!rect.width || !rect.height)return;
-    const x=(event.clientX-rect.left)*canvas.clientWidth/rect.width;
-    const y=(event.clientY-rect.top)*canvas.clientHeight/rect.height;
+    const x=(event.clientX-rect.left)*canvas.clientWidth/rect.width-canvasBleed;
+    const y=(event.clientY-rect.top)*canvas.clientHeight/rect.height-canvasTopBleed;
     if(event.buttons || event.pointerType==="touch" || !hoverEnabled() || !onGlobe(x,y)){cancelHover();return;}
     canvas.dataset.gridHoverable="true";hoverIntent.move(x,y);
   };
@@ -1284,6 +1325,7 @@ export function createRenderer(
       disposed = true;
       cancelHover();
       canvasStage?.removeEventListener("pointerleave",resumeAmbient);
+      canvasStage?.removeAttribute("data-desktop-zoom-overflow");
       document.removeEventListener("focusout",resumeAmbient);
       if(onHover){
         canvas.removeEventListener("pointermove",pointerMove);
@@ -1305,7 +1347,7 @@ export function createRenderer(
       particles?.dispose();
       rainPainter?.dispose();
       desktopRelief?.dispose();
-      if(desktopBackdrop&&backdropCircle){
+      if(desktopBackdrop){
         delete desktopBackdrop.dataset.desktopGlobeEffects;
         for(const property of ["x","y","radius","bottom","shadow-depth"])
           desktopBackdrop.style.removeProperty("--desktop-globe-"+property);

@@ -21,9 +21,10 @@ export function PaperListedMaterials({materials}:{materials:readonly PaperListed
   </div>;
 }
 
-export function DesktopQuestionBrowse({title,active,close,reader,published,statusHost}:{
+export function DesktopQuestionBrowse({title,active,close,reader,published,statusHost,onPositionRead}:{
   title:string;active:boolean;close:()=>void;reader?:QuestionMaterialReader;published?:PublishedHomeQuestion;
   statusHost?:HTMLElement|null;
+  onPositionRead?:(valid:boolean)=>void;
 }) {
   const heading=useRef<HTMLHeadingElement>(null);
   const last=useRef<ReadState|undefined>(undefined);
@@ -33,7 +34,7 @@ export function DesktopQuestionBrowse({title,active,close,reader,published,statu
   const {questionKey,questionVersion,source,catalogue}=published??{};
   const namespace=source?.namespace,revision=source?.revision;
   const generation=catalogue?.generation,catalogueRevision=catalogue?.revision;
-  const requestKey=questionKey===undefined?undefined:JSON.stringify([questionKey,questionVersion,namespace,revision,generation,catalogueRevision]);
+  const requestKey=questionKey===undefined?undefined:JSON.stringify([questionKey,questionVersion,namespace,revision,generation,catalogueRevision,onPositionRead]);
   useLayoutEffect(()=>{
     setPublishedRead(undefined);
     if(!active||!requestKey||questionKey===undefined||questionVersion===undefined||
@@ -43,11 +44,14 @@ export function DesktopQuestionBrowse({title,active,close,reader,published,statu
     const selected:PublishedHomeQuestion={questionKey,questionVersion,title:"",source:{namespace,revision},
       catalogue:generation!==undefined&&catalogueRevision!==undefined?{generation,revision:catalogueRevision}:undefined};
     const receive=(result:PublishedMaterials)=>{
-      if(!request.signal.aborted)setPublishedRead({key:requestKey,result});
+      if(!request.signal.aborted){
+        setPublishedRead({key:requestKey,result});
+        onPositionRead?.(result.kind==="ready");
+      }
     };
     void readPublishedMaterials(selected,signal).then(receive,()=>receive({kind:"unavailable"}));
     return ()=>request.abort();
-  },[active,requestKey,questionKey,questionVersion,namespace,revision,generation,catalogueRevision]);
+  },[active,requestKey,questionKey,questionVersion,namespace,revision,generation,catalogueRevision,onPositionRead]);
 
   useLayoutEffect(()=>{
     if(published||!reader||!active||!reader.identity.paperId.trim()||!reader.identity.rqId.trim())return;
@@ -166,7 +170,8 @@ export function DesktopQuestionBrowse({title,active,close,reader,published,statu
         <div><dt><MapPin size={15} aria-hidden="true"/>可定位资料</dt><dd>{counts.located??"未知"}</dd></div>
         <div><dt><Layers size={15} aria-hidden="true"/>去重网格</dt><dd>{counts.cells??"未知"}</dd></div>
       </dl>
-      <p>关联资料的地图定位暂不可用。</p>
+      <p><span className="desktop-question-position-verified">仅显示已核实位置</span>
+        <span className="desktop-question-position-unavailable">关联资料的地图定位暂不可用。</span></p>
     </aside>,statusHost)}
   </section>;
 }

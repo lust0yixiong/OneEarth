@@ -87,7 +87,7 @@ export function overviewCells(g){
   }
   const cells=ids.map(id=>cellShape(id,g));globalCells.set(g.key,cells);return cells;
 }
-export function drawGrid(ctx,projection,camera,g,w,h,z,visibleCells,moving=false,style){
+export function drawGrid(ctx,projection,camera,g,w,h,z,visibleCells,moving=false,style,sampleLeft=0,sampleRight=w,sampleTop=0,sampleBottom=h){
   if(z<2){
     if(!globalMeshes.has(g.key))globalMeshes.set(g.key,gridMesh(overviewCells(g)));
     ctx.lineWidth=style?.width??.48;
@@ -108,7 +108,7 @@ export function drawGrid(ctx,projection,camera,g,w,h,z,visibleCells,moving=false
   const edge=g.system==='s2'?Math.sqrt(510065621/(6*4**g.n)):[182.5,69,26,9.9,3.7,1.4][g.n-2];
   const step=Math.max(13,Math.min(100,rad*edge/6371*.58));
   const seen=new Set(),cells=[];
-  for(let y=-step;y<h+step;y+=step)for(let x=-step;x<w+step;x+=step){
+  for(let y=sampleTop-step;y<sampleBottom+step;y+=step)for(let x=sampleLeft-step;x<sampleRight+step;x+=step){
     if(Math.hypot(x-w/2,y-h/2)>=rad)continue;
     const id=cellAt(projection.invert([x,y]),g);
     if(seen.has(id))continue;

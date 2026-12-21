@@ -66,18 +66,73 @@
 .oe-shell[data-global] .main-surface > .earth-view {
   background: radial-gradient(closest-side, #eaf4f7, #fff);
 }
-.oe-shell[data-global] .main-surface > .earth-view[data-desktop-globe-effects] {
+/* Only the backdrop extends into the content area. The canvas and its hit coordinates stay put. */
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects],
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]) > .main-workspace[data-desktop-globe-effects] {
+  --desktop-globe-bleed: 9vw;
+  --desktop-globe-spill: 0px;
+  --desktop-globe-top-room: 0px;
+  --desktop-globe-right-room: 0px;
+  background: transparent;
+  overflow: visible;
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects] {
+  --desktop-globe-spill: min(calc(var(--desktop-globe-radius) * .061 + 2px), 5dvh);
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:not(:has(.earth-canvas-wrap[data-desktop-zoom-overflow])) {
+  --desktop-globe-top-room: 24px;
+  --desktop-globe-right-room: 24px;
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]::before,
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]) > .main-workspace[data-desktop-globe-effects]::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--desktop-globe-top-room)) calc(-1 * var(--desktop-globe-right-room))
+    calc(-1 * var(--desktop-globe-spill)) calc(-1 * var(--desktop-globe-bleed));
+  pointer-events: none;
   background:
     radial-gradient(
-      ellipse calc(var(--desktop-globe-radius) * 0.57)
-      var(--desktop-globe-shadow-depth)
-      at var(--desktop-globe-x) var(--desktop-globe-bottom), #37698735, transparent
+      ellipse calc(var(--desktop-globe-radius) * .57) var(--desktop-globe-shadow-depth)
+      at calc(var(--desktop-globe-bleed) + var(--desktop-globe-x))
+        calc(var(--desktop-globe-top-room) + var(--desktop-globe-bottom)),
+      #13335436, transparent
     ),
     radial-gradient(
-      circle calc(var(--desktop-globe-radius) / 0.962)
-      at var(--desktop-globe-x) var(--desktop-globe-y), #eaf4f7, #fff
+      circle calc(var(--desktop-globe-radius) / .962 + 15px)
+      at calc(var(--desktop-globe-bleed) + var(--desktop-globe-x))
+        calc(var(--desktop-globe-top-room) + var(--desktop-globe-y)),
+      #c7e3ee66 78%, #9cc7df44 94%, transparent
     );
+  mask-image: linear-gradient(90deg, transparent, #000 20%);
 }
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects] .earth-view,
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]) > .main-workspace[data-desktop-globe-effects] .earth-view {
+  background: transparent;
+}
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global])
+  > .main-workspace[data-desktop-globe-effects] :is(.main-surface, .earth-view) {
+  overflow: visible;
+}
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global])
+  > .main-workspace[data-desktop-globe-effects] .earth-canvas-wrap > :is(canvas[role="img"],.desktop-question-anchors) {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--desktop-globe-bleed));
+  width: calc(100% + var(--desktop-globe-bleed));
+  mask-image: linear-gradient(90deg, transparent, #000 20%, #000 97%, transparent),
+    linear-gradient(180deg, transparent, #000 18%, #000 77%, transparent);
+  mask-composite: intersect;
+}
+.app.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]):has(> .main-workspace[data-desktop-globe-effects="workbench"])
+  > .chat-panel {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+.app.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]):has(> .main-workspace[data-desktop-globe-effects="workbench"])
+  > .chat-panel > * { pointer-events: auto; }
+.app.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]):has(> .main-workspace[data-desktop-globe-effects="workbench"])
+  > .chat-panel > .desktop-discovery { background: transparent; }
 .oe-shell[data-global] :is(.chat-panel, .surface-divider, #oe-stage, .session-records-host,
   .earth-location, .earth-side-controls, .earth-task-card, .earth-overview, .earth-legend, .map-footer,
   .grid-popover-stack, .map-coverage-empty, .research-region-card) {
@@ -86,6 +141,32 @@
 }
 .oe-shell[data-global] .app-header .workbench-menu-toggle { display: none; }
 .oe-shell[data-global] .earth-view .earth-canvas-wrap { inset: 0; }
+/* Expand only the zoomed paint, with a radial falloff centered on the projected globe. */
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:has(.earth-canvas-wrap[data-desktop-zoom-overflow]) {
+  --desktop-zoom-top: clamp(30px, 8dvh, 64px);
+  --desktop-zoom-right: 3.5vw;
+  --desktop-zoom-bottom: 4dvh;
+  --desktop-globe-top-room: var(--desktop-zoom-top);
+  --desktop-globe-right-room: var(--desktop-zoom-right);
+  --desktop-zoom-focus-x: calc(var(--desktop-globe-bleed) + var(--desktop-globe-x));
+  --desktop-zoom-focus-y: calc(var(--desktop-zoom-top) + var(--desktop-globe-y));
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:has(.earth-canvas-wrap[data-desktop-zoom-overflow])
+  :is(.main-surface,.earth-view) { overflow: visible; }
+.oe-shell[data-desktop-entry][data-global] .earth-canvas-wrap[data-desktop-zoom-overflow] > canvas[role="img"] {
+  position: absolute;
+  top: calc(-1 * var(--desktop-zoom-top));
+  left: calc(-1 * var(--desktop-globe-bleed));
+  width: calc(100% + var(--desktop-globe-bleed) + var(--desktop-zoom-right));
+  height: calc(100% + var(--desktop-zoom-top) + var(--desktop-zoom-bottom));
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:has(.earth-canvas-wrap[data-desktop-zoom-overflow])::before {
+  opacity: 0;
+}
+.oe-shell[data-desktop-entry][data-global] .earth-canvas-wrap[data-desktop-zoom-overflow] > canvas[role="img"] {
+  mask-image: radial-gradient(ellipse closest-side at var(--desktop-zoom-focus-x) var(--desktop-zoom-focus-y),
+    #000 58%, rgb(0 0 0 / 90%) 72%, rgb(0 0 0 / 46%) 87%, transparent);
+}
 .app.oe-shell[data-desktop-entry] > #oe-composer {
   top: calc(100% - 77px);
   bottom: auto;
@@ -131,6 +212,9 @@
   padding-right: 0;
 }
 .oe-shell[data-global] #oe-composer .session-storage-error { display: none; }
+.app.oe-shell[data-desktop-entry][data-question-browse][data-layout="both"] > .chat-panel {
+  bottom: 0;
+}
 .oe-shell[data-desktop-entry]:is([data-discovery],[data-question-browse]) > .chat-panel > :is(.workbench-chat-heading, #oe-grid, .chat-scroll) {
   display: none;
 }
@@ -252,15 +336,36 @@
   text-align: left;
 }
 .desktop-question-flight[data-question-key] {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 6px;
+  align-items: start;
   max-height: calc(76% - 8px);
   overflow: hidden;
+  border-color: #dce9ef;
 }
-.desktop-question-flight[data-question-key] > span {
+.desktop-question-flight[data-question-key]:focus-visible {
+  outline: 1px solid var(--oe-primary);
+  outline-offset: 2px;
+}
+.desktop-question-card-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: .44em;
+}
+.desktop-question-flight:is([data-anchor-state="nodes-only"],[data-anchor-state="overlapping"],[data-anchor-state="cross-group"])
+  .desktop-question-card-dot {
+  border-radius: 50%;
+  background: #d68a2f;
+  box-shadow: 0 0 0 2px #d594372e;
+}
+.desktop-question-flight[data-question-key] > .desktop-question-card-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   overflow: hidden;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .desktop-legacy-questions {
   position: absolute;
@@ -294,12 +399,41 @@
   stroke-width: 1.3;
 }
 .desktop-question-anchors path {
-  stroke: #b57228;
+  stroke: #c48236;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.desktop-question-anchors [data-question-underlay] { stroke: #ffffffc5; stroke-width: 2.68; }
+.desktop-question-anchors [data-question-arcs] { stroke-width: 1.55; }
+.desktop-question-anchors [data-question-leader] { stroke: #9b7b55; stroke-width: .85; opacity: .60; }
+.desktop-question-anchors [data-question-trail] { stroke: #da8821; stroke-width: 2.25; opacity: .24; }
+.desktop-question-anchors [data-question-trail="1"] { opacity: .60; }
+.desktop-question-anchors [data-question-trail="2"] { opacity: 1; }
+.desktop-question-anchors [data-question-head-halo] { stroke: #e99124; stroke-width: 6.2; opacity: .75; }
+.desktop-question-anchors [data-question-head] {
+  stroke: #fff;
+  stroke-width: 3.7;
+  filter: drop-shadow(0 0 4px #f7ae47);
+}
+.desktop-question-position-verified { display: none; }
+.oe-shell[data-question-browse]:has(.desktop-question-anchors[data-visible-anchors]:not([data-visible-anchors="0"],[data-anchor-state="pending"]))
+  .desktop-question-position-verified { display: inline; }
+.oe-shell[data-question-browse]:has(.desktop-question-anchors[data-visible-anchors]:not([data-visible-anchors="0"],[data-anchor-state="pending"]))
+  .desktop-question-position-unavailable { display: none; }
+.desktop-question-anchors circle[data-question-pulse] {
+  stroke: #d79136;
+  stroke-width: 1.12;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: desktop-question-pulse 3s linear infinite;
+}
+@keyframes desktop-question-pulse {
+  0% { transform: scale(1); opacity: .76; }
+  58%, 100% { transform: scale(2.55); opacity: 0; }
+}
 .desktop-question-anchors circle[data-kind="point"] {
-  fill: #b57228;
+  fill: #d68a2f;
   stroke: white;
   stroke-width: 1.5;
   filter: drop-shadow(0 0 3px #b57228aa);

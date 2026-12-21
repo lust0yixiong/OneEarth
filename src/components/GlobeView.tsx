@@ -149,11 +149,12 @@ function rasterSelection(id:string,cities:ReturnType<typeof useC40Layer>,dates:R
 
 const desktopFilters=desktopEmptyFilters();
 export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,compactWindControls=false,toolsHost,
-  desktopEntry=false,desktopLanding=false,onDesktopSelect,desktopQuestions,desktopQuestionItems,desktopQuestionRotation,onDesktopQuestion,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
+  desktopEntry=false,desktopLanding=false,onDesktopSelect,desktopQuestions,desktopQuestionItems,desktopQuestionRotation,selectedQuestionPositions,onDesktopQuestion,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
   haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;compactWindControls?:boolean;toolsHost?:HTMLElement|null;
   desktopEntry?:boolean;desktopLanding?:boolean;onDesktopSelect?:(selection:NonNullable<Scene["selection"]>)=>void;
   desktopQuestions?:readonly string[];desktopQuestionItems?:readonly PublishedHomeQuestion[];
   desktopQuestionRotation?:QuestionRotationPage;
+  selectedQuestionPositions?:PublishedHomeQuestion;
   onDesktopQuestion?:(query:string,published?:PublishedHomeQuestion)=>void;
   desktopDirectory?:DesktopPlace;desktopQuestionBrowse?:boolean;desktopDirectoryStatusRef?:(node:HTMLDivElement|null)=>void;
 }) {
@@ -278,23 +279,29 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const flightQuestion:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}|undefined=!globeReady?undefined
     :hasPublishedRound?rotationQuestion&&{query:rotationQuestion.title,published:rotationQuestion}
     :legacyFlightQuestions[questionIndex%legacyFlightQuestions.length];
-  const publishedAnchors=flightQuestion?.published?.anchors;
+  const anchoredQuestion=desktopLanding?flightQuestion?.published:selectedQuestionPositions;
+  const publishedAnchors=anchoredQuestion?.anchors;
+  const anchorIdentity=anchoredQuestion?JSON.stringify([anchoredQuestion.questionKey,anchoredQuestion.questionVersion,
+    anchoredQuestion.source.namespace,anchoredQuestion.source.revision,anchoredQuestion.catalogue?.generation,anchoredQuestion.catalogue?.revision]):undefined;
   const publishedAnchorLayer=useRef<SVGSVGElement>(null);
   const desktopQuestionPaint=useRef<QuestionAnchorFrame|null>(null);
   useLayoutEffect(()=>{
-    const layer=publishedAnchorLayer.current,card=questionCard.current;
-    if(!publishedAnchors?.length||!layer||!card)return;
+    const layer=publishedAnchorLayer.current;
+    if(!publishedAnchors?.length||!layer)return;
     const arcs=questionAnchorArcs(publishedAnchors);
     layer.setAttribute("opacity","0");
     layer.dataset.anchorState="pending";
-    card.dataset.anchorState="pending";
-    desktopQuestionPaint.current=(project,width,height)=>paintQuestionAnchors(layer,card,publishedAnchors,arcs,project,width,height);
+    const animation={arcStarts:new WeakMap()};
+    const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
+    desktopQuestionPaint.current=(project,width,height)=>paintQuestionAnchors(
+      layer,questionCard.current,publishedAnchors,arcs,project,width,height,animation,performance.now(),reduceMotion.matches,
+    );
     renderer.current?.render();
     return ()=>{
       desktopQuestionPaint.current=null;
       layer.setAttribute("opacity","0");
     };
-  },[publishedAnchors,cesiumProof]);
+  },[publishedAnchors,anchorIdentity,cesiumProof]);
   const questionPoint=flightQuestion?.point&&renderer.current?.projectVisible(flightQuestion.point);
   const viewWidth=canvas.current?.clientWidth??0;
   const questionX=questionPoint?Math.max(8,Math.min(viewWidth-222,questionPoint[0]+34)):0;
@@ -589,7 +596,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const scene={...s,datasetLayers:drawLayers,datasetFocus:s.globeLayerFocus,onDatasetPick,
     desktopEntry, desktopLanding, desktopAtlas:desktopLanding||desktopCatalogue, catalogueVisible:!catalogueControls||directoryVisible,
     desktopQuestionFrame:publishedAnchors?.length?
-      (...args:Parameters<QuestionAnchorFrame>)=>desktopQuestionPaint.current?.(...args):undefined,
+      (...args:Parameters<QuestionAnchorFrame>)=>desktopQuestionPaint.current?.(...args)??false:undefined,
     researchRegion:publicLayer?null:s.researchRegion,publicPoints,publicImage,publicRaster,publicSample,publicPick,
     publicPatches:hainaCoverage?.patches,publicViirs:viirs.raster,publicViirsPublication:viirsPublication,
     catalogStyle:distributionStyle,rightInset,compactCanvas,windTheme,answerReferences,
@@ -1639,19 +1646,25 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       <GlobeLayerResources layers={visibleLayers} focus={s.globeLayerFocus} playing={animate} catalogues={s.publishedFieldCatalogues}
         viewport={cesiumProof?undefined:frame.publicViewport} report={report}/>
       <div className="earth-canvas-wrap">
+        {!!publishedAnchors?.length&&<svg ref={publishedAnchorLayer} key={anchorIdentity}
+            className="desktop-question-line desktop-question-anchors" aria-hidden="true" opacity="0"
+            data-valid-anchors={publishedAnchors.length} data-anchor-state="pending">
+            <path data-question-underlay=""/>
+            <path data-question-arcs=""/>
+            {[0,1,2].map(band=><path key={band} data-question-trail={band}/>)}
+            <path data-question-head-halo=""/>
+            <path data-question-head=""/>
+            <path data-question-leader="" pathLength="1"/>
+            {publishedAnchors.map(({kind,group},i)=><g key={i}>
+              <circle data-question-pulse="" r="6" style={{animationDelay:-i*190+"ms"}} visibility="hidden"/>
+              <circle data-kind={kind} data-group={group} cx="0" cy="0" r={questionAnchorRadius[kind]} visibility="hidden"/>
+            </g>)}
+          </svg>}
         {flightQuestion && (flightQuestion.published || questionPoint && questionPoint[0] > 0 && questionPoint[0] < viewWidth &&
           questionPoint[1] > 0 && questionPoint[1] < (canvas.current?.clientHeight ?? 0)) && <>
           {questionPoint && <svg className="desktop-question-line" aria-hidden="true">
             <path d={`M${questionPoint.join(" ")} Q${questionPoint[0]-25} ${questionY}, ${questionX+8} ${questionY+26}`}/>
             <circle cx={questionPoint[0]} cy={questionPoint[1]} r="3"/>
-          </svg>}
-          {!!publishedAnchors?.length&&<svg ref={publishedAnchorLayer} key={"anchors:"+flightQuestion.published?.questionKey}
-            className="desktop-question-line desktop-question-anchors" aria-hidden="true" opacity="0"
-            data-valid-anchors={publishedAnchors.length} data-anchor-state="pending">
-            <path data-question-arcs=""/>
-            <path data-question-leader=""/>
-            {publishedAnchors.map(({kind,group},i)=><circle key={i} data-kind={kind} data-group={group}
-              cx="0" cy="0" r={questionAnchorRadius[kind]} visibility="hidden"/>)}
           </svg>}
           <button ref={questionCard} key={flightQuestion.published?.questionKey} type="button" className="desktop-question-flight"
             data-question-key={flightQuestion.published?.questionKey} aria-label={flightQuestion.query}
@@ -1660,11 +1673,11 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
             style={questionPoint?{left:questionX,top:questionY}:{left:"auto",right:18,top:"24%"}}
             onClick={()=>{
               if(!onDesktopQuestion)return;
-              desktopQuestionPaint.current=null;
-              publishedAnchorLayer.current?.setAttribute("opacity","0");
               onDesktopQuestion(flightQuestion.query,flightQuestion.published);
             }}>
-            <span>{flightQuestion.query}</span>
+            {flightQuestion.published&&<span className="desktop-question-card-dot" aria-hidden="true"/>}
+            <span className="desktop-question-card-title">{flightQuestion.query}</span>
+            {flightQuestion.published&&<ArrowUpRight size={13} aria-hidden="true"/>}
           </button>
         </>}
         {globeReady&&!!desktopQuestions?.length&&<details className="desktop-legacy-questions">
