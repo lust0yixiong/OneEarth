@@ -158,6 +158,11 @@ function combine(questions: Map<string, Candidate>, extras: Supplement[]) {
   return [...output.values()];
 }
 
+function questionMapMember(member: PaperRecord): PaperRecord {
+  if (member.dsKey !== "doi:10.15121/1148779") return member;
+  return {...member, points: member.points.filter(([lon, lat]) => lon !== 115 || lat !== 43)};
+}
+
 export function publicQuestionIndex() {
   const source = chatHomeE1604CatalogueHeaderSourceFromProjection(discoveryPaperProjection());
   const head = async (signal?: AbortSignal) => await source.current(signal) as Head;
@@ -167,16 +172,16 @@ export function publicQuestionIndex() {
     const records = combine(questions, await additionalPublications());
     const catalog = parseCuratedQuestionCatalog({schema: curatedQuestionCatalogSchema, records});
     if (!catalog || !records.length || !sameHead(start, await head(signal))) throw Error("Unstable question publication");
-    const revision = digest(JSON.stringify([start, records]));
     const entries = records.map(({questionKey, questionVersion, title, paperId, rqId}) => {
       const members: PaperRecord[] = [];
       for (const key of questions.get(questionKey)?.datasetKeys ?? []) {
         const member = byDataset.get(key);
-        if (member) members.push(member);
+        if (member) members.push(questionMapMember(member));
       }
       const anchors = questionSpatialAnchors(members);
       return {questionKey, questionVersion, title, paperId, rqId, ...(anchors.length ? {anchors} : {})};
     });
+    const revision = digest(JSON.stringify([start, records, entries.map(entry => entry.anchors)]));
     return {
       start,
       snapshot: {head: {generation: start.generation, revision: start.revision}, revision, entries},
