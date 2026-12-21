@@ -1,6 +1,7 @@
 (()=>{
 const $ = (selector) => document.querySelector(selector);
 const stage = $('#stage');
+const backdrop = $('.globe-backdrop');
 const atlas = $('#atlas');
 const ctx = atlas.getContext('2d');
 const card = $('#grid-card');
@@ -1554,6 +1555,7 @@ function pathTo(cell,path,clippedPath) {
 function resize() {
   const box = stage.getBoundingClientRect();
   if (box.width < 10 || box.height < 10) return;
+  const geometryChanged = width !== box.width || height !== box.height;
   width = box.width;
   height = box.height;
   const narrow = width < 470;
@@ -1566,10 +1568,11 @@ function resize() {
   cx = width * .5;
   cy = height * .5;
   radius = Math.max(10,Math.min(width * (narrow ? .479 : .481), height * .481));
+  backdrop.style.setProperty('--globe-radius', radius+'px');
   clearHover();
   if (auto) auto.labelOffset = null;
   if(network?.cell&&!network.catalog)updateDiscoveryLayout(true);
-  if (resized && typeof shell !== 'undefined' && typeof draw === 'function') {
+  if ((resized || geometryChanged) && typeof shell !== 'undefined' && typeof draw === 'function') {
     try { draw(); } catch {}
   }
   queue();
@@ -1763,6 +1766,7 @@ function draw(){
  const zoom=1+(width<470?.025:.043)*(1-ease(t/4350));
  const transform=zoom===1?'':'scale('+zoom+')';
  if(atlas.style.transform!==transform){atlas.style.transform=transform;under.style.transform=transform}
+ backdrop.style.scale = String(camZoom * zoom);
  under.style.visibility=live?'hidden':'visible';
  const effR = radius * camZoom;
  ctx.save();ctx.beginPath();ctx.arc(cx,cy,Math.min(Math.max(width,height)*1.6,effR),0,Math.PI*2);ctx.clip();

@@ -132,7 +132,19 @@
 -/* OneEarth V2.0-agy · TRUE Single-Document Unified App (Zero iframe, Zero double bar, Zero fake UI)
 +/* OneEarth V2.0 RC-2 candidate · TRUE Single-Document Unified App (Zero iframe, Zero double bar, Zero fake UI)
   * Pure #FFFFFF canvas, OneEarth-12 golden proportions on landing, V2.0-agy cool-slate tokens everywhere.
-@@ -423 +423,11 @@
+@@ -219,8 +219,9 @@
+ body[data-embedded="true"][data-stage="landing"] .globe-stage{height:min(82svh,50vw,640px)}
+ body[data-stage="discovery"] .globe-stage{height:calc(100svh - 86px)}
+ body[data-stage="study"] .globe-stage{height:100%;min-height:0}
+-.globe-backdrop{position:absolute;pointer-events:none;inset:1%;background:radial-gradient(closest-side,#c7e3ee66 78%,#9cc7df44 94%,transparent);filter:blur(15px);transition:opacity 300ms ease}
+-.globe-backdrop::after{content:"";position:absolute;bottom:-1.8%;height:6%;left:22%;right:22%;background:radial-gradient(ellipse,#13335436,transparent 69%);filter:blur(11px)}
++/* Preserve the original square stage's 98% halo around a 48.1% radius. */
++.globe-backdrop{position:absolute;pointer-events:none;left:50%;top:50%;translate:-50% -50%;width:calc(var(--globe-radius,0px) * .98 / .481);aspect-ratio:1;background:radial-gradient(circle closest-side,#c7e3ee66 78%,#9cc7df44 94%,transparent);filter:blur(15px);transition:opacity 300ms ease}
++.globe-backdrop::after{content:"";position:absolute;top:calc(50% + var(--globe-radius));translate:0 -50%;transition-property:none;height:6%;left:22%;right:22%;background:radial-gradient(ellipse,#13335436,transparent 69%);filter:blur(11px)}
+ body[data-stage="study"] .globe-backdrop{opacity:0}
+ #atlas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y;outline-offset:-4px}
+ #atlas.on-globe{cursor:crosshair}
+@@ -423 +424,11 @@
  [data-full-result] #appLeft,[data-full-result] #appDivider{display:none}
 +
 +/* RC-2 · study.css non-spatial desktop branch, with the original canvas split. */
@@ -373,6 +385,45 @@
 -<title>OneEarth V2.0-agy · 组件契约卡已合并至 index.html#05</title>
 +<title>OneEarth V2.0 RC-2 · 组件契约卡已合并至 index.html#05</title>
  <link rel="stylesheet" href="../v19/review.css">
+--- a/v20/home-engine.js
++++ b/v20/home-engine.js
+@@ -1,6 +1,7 @@
+ (()=>{
+ const $ = (selector) => document.querySelector(selector);
+ const stage = $('#stage');
++const backdrop = $('.globe-backdrop');
+ const atlas = $('#atlas');
+ const ctx = atlas.getContext('2d');
+ const card = $('#grid-card');
+@@ -1554,6 +1555,7 @@
+ function resize() {
+   const box = stage.getBoundingClientRect();
+   if (box.width < 10 || box.height < 10) return;
++  const geometryChanged = width !== box.width || height !== box.height;
+   width = box.width;
+   height = box.height;
+   const narrow = width < 470;
+@@ -1566,10 +1568,11 @@
+   cx = width * .5;
+   cy = height * .5;
+   radius = Math.max(10,Math.min(width * (narrow ? .479 : .481), height * .481));
++  backdrop.style.setProperty('--globe-radius', radius+'px');
+   clearHover();
+   if (auto) auto.labelOffset = null;
+   if(network?.cell&&!network.catalog)updateDiscoveryLayout(true);
+-  if (resized && typeof shell !== 'undefined' && typeof draw === 'function') {
++  if ((resized || geometryChanged) && typeof shell !== 'undefined' && typeof draw === 'function') {
+     try { draw(); } catch {}
+   }
+   queue();
+@@ -1763,6 +1766,7 @@
+  const zoom=1+(width<470?.025:.043)*(1-ease(t/4350));
+  const transform=zoom===1?'':'scale('+zoom+')';
+  if(atlas.style.transform!==transform){atlas.style.transform=transform;under.style.transform=transform}
++ backdrop.style.scale = String(camZoom * zoom);
+  under.style.visibility=live?'hidden':'visible';
+  const effR = radius * camZoom;
+  ctx.save();ctx.beginPath();ctx.arc(cx,cy,Math.min(Math.max(width,height)*1.6,effR),0,Math.PI*2);ctx.clip();
 --- a/v20/index.html
 +++ b/v20/index.html
 @@ -5,5 +5,5 @@

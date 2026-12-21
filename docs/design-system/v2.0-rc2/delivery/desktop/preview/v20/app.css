@@ -219,8 +219,9 @@ body[data-stage="study"] .app-left{justify-content:flex-start;height:100%}
 body[data-embedded="true"][data-stage="landing"] .globe-stage{height:min(82svh,50vw,640px)}
 body[data-stage="discovery"] .globe-stage{height:calc(100svh - 86px)}
 body[data-stage="study"] .globe-stage{height:100%;min-height:0}
-.globe-backdrop{position:absolute;pointer-events:none;inset:1%;background:radial-gradient(closest-side,#c7e3ee66 78%,#9cc7df44 94%,transparent);filter:blur(15px);transition:opacity 300ms ease}
-.globe-backdrop::after{content:"";position:absolute;bottom:-1.8%;height:6%;left:22%;right:22%;background:radial-gradient(ellipse,#13335436,transparent 69%);filter:blur(11px)}
+/* Preserve the original square stage's 98% halo around a 48.1% radius. */
+.globe-backdrop{position:absolute;pointer-events:none;left:50%;top:50%;translate:-50% -50%;width:calc(var(--globe-radius,0px) * .98 / .481);aspect-ratio:1;background:radial-gradient(circle closest-side,#c7e3ee66 78%,#9cc7df44 94%,transparent);filter:blur(15px);transition:opacity 300ms ease}
+.globe-backdrop::after{content:"";position:absolute;top:calc(50% + var(--globe-radius));translate:0 -50%;transition-property:none;height:6%;left:22%;right:22%;background:radial-gradient(ellipse,#13335436,transparent 69%);filter:blur(11px)}
 body[data-stage="study"] .globe-backdrop{opacity:0}
 #atlas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y;outline-offset:-4px}
 #atlas.on-globe{cursor:crosshair}
