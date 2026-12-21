@@ -19,7 +19,10 @@ export function publishedPaperLookup(papers:Pick<PaperCatalogStorage,"beginLooku
     signal.throwIfAborted();
     const batch=await searchPapers(plan,signal,stage,report,topic);
     signal.throwIfAborted();
-    await papers.publishLookup(batch.records,stamp);
+    if(batch.spatialUnavailable){
+      if(!batch.notices?.some(notice=>notice.includes("空间规范化服务暂不可用")))
+        batch.notices=[...(batch.notices??[]),"空间规范化服务暂不可用：已保留资料可读，本次结果未覆盖既有有效发布。"];
+    }else await papers.publishLookup(batch.records,stamp);
     return batch;
   };
 }

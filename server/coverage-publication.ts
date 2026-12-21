@@ -20,6 +20,11 @@ function digest(input: unknown) {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
 
+export type PaperAnchorPublicationState =
+  | { state: "ready"; head: { generation: string; revision: string }; published: ReadonlyMap<string, PaperMapEntry> }
+  | { state: "mismatch" }
+  | { state: "unavailable" };
+
 /** Adapt the minimal map projection to the existing in-process spatial catalogue model. */
 export function projectedCoverageRecords(entries: Iterable<PaperMapEntry>): CoverageOnlyPaperRecord[] {
   return Array.from(entries, ({ id, dsKey, title, type, points, profile }) => ({
@@ -204,6 +209,41 @@ export function coveragePublication(now: () => string = () => new Date().toISOSt
     now,
     batchAvailable(ids: string[]) {
       return ids.every(id => !paperId(id) || rows.has(id));
+    },
+    anchorPublication(expectedHead: { generation: string; revision: string }): PaperAnchorPublicationState {
+      const active = current;
+      const snapshotWatermark = watermark();
+      if (!active || typeof active.generation !== "string" || active.generation.length === 0 ||
+          typeof active.revision !== "string" || active.revision.length === 0 ||
+          !Number.isSafeInteger(active.publishedCount) || active.publishedCount < 0 ||
+          !Number.isSafeInteger(active.versionCount) || active.versionCount < active.publishedCount ||
+          !snapshotWatermark.local ||
+          snapshotWatermark.freshness !== "current" ||
+          snapshotWatermark.local.generation !== active.generation ||
+          snapshotWatermark.local.revision !== active.revision ||
+          snapshotWatermark.local.publishedCount !== active.publishedCount ||
+          snapshotWatermark.local.versionCount !== active.versionCount ||
+          published.size !== active.publishedCount ||
+          rows.size !== active.versionCount) {
+        return { state: "unavailable" };
+      }
+      for (const [dsKey, row] of published) {
+        const stored = rows.get(row.id);
+        if (!row || typeof row.id !== "string" || row.id.length === 0 || row.dsKey !== dsKey ||
+            row.published !== true || !Array.isArray(row.points) ||
+            !row.profile || typeof row.profile !== "object" || Array.isArray(row.profile) ||
+            !stored || stored.id !== row.id || stored.dsKey !== dsKey || stored.published !== true) {
+          return { state: "unavailable" };
+        }
+      }
+      if (expectedHead.generation !== active.generation || expectedHead.revision !== active.revision) {
+        return { state: "mismatch" };
+      }
+      return {
+        state: "ready",
+        head: { generation: active.generation, revision: active.revision },
+        published: new Map(published),
+      };
     },
     hydrateBatch(ids: string[]) {
       registerCoverageOnlyPapers(projectedCoverageRecords(ids.flatMap(id => {

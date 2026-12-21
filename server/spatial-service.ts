@@ -10,6 +10,9 @@ import { paperId } from "../src/domain/paper-record";
 import { emptyFilters } from "../src/domain/spatial";
 import { regionRecords } from "../src/domain/product-distribution";
 import { accessGuard } from "./access";
+import { paperInternalRouter } from "./paper-internal";
+import { administrativeOrientation } from "./admin-orientation";
+import { simulationGrid } from "./simulation-grid";
 import { layerObjects, spatialStore, type Bounds } from "./spatial-store";
 import { hainaPublicLayerRoute, hainaViirsRoute, hainaXuannvCoverageRoute } from "./haina-public-layer-routes";
 
@@ -20,13 +23,21 @@ const objects = layerObjects();
 const postgis = await index.version();
 const app = express();
 app.disable("x-powered-by");
-app.use(accessGuard());
-app.use((_req,res,next)=>{res.set("X-OneEarth-Service","spatial");next();});
 const state = process.env.ONEEARTH_STATE_DIR || path.resolve(".local/state");
 const papers = await spatialPaperStore();
 const publication = coveragePublication();
 await loadSpatialPaperPublication(papers, publication);
 pollSpatialPaperPublication(papers, publication);
+app.use(accessGuard());
+app.use((_req,res,next)=>{res.set("X-OneEarth-Service","spatial");next();});
+app.use(paperInternalRouter(publication));
+app.use("/api/orientation", administrativeOrientation(
+  process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.resolve(".local/admin-boundaries"),
+  {baseUrl: process.env.ONEEARTH_ADMIN_BOUNDARIES_URL},
+));
+app.use("/api/simulation-grid", simulationGrid(path.join(
+  process.env.ONEEARTH_DATA_DIR || path.resolve(".local/globe-data"), "grid-data",
+)));
 const coverage = coverageIndex(process.env.ONEEARTH_COVERAGE_DB || path.join(state,"spatial-coverage.sqlite"));
 void coverage.warm(coverageScope(regionRecords(emptyFilters())).geometries).catch(()=>{
   console.error("OneEarth spatial coverage warm failed");

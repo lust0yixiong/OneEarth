@@ -4,7 +4,6 @@ import {weatherStations} from "./weather-stations";
 import {worldLightning} from "./world-lightning";
 import {lightning} from "./lightning";
 
-import {administrativeOrientation} from "./admin-orientation";
 import { deepSeekKey } from "./model-service";
 import { mkdirSync } from "node:fs";
 import { accessGuard, ipv4LoopbackOnly, workbenchLan } from "./access";
@@ -12,7 +11,6 @@ import { workbenchStatic } from "./static-assets";
 import { workspaceFiles } from "./workspace-files";
 import { createPublicQuestions } from "./chat-home-rq1-public";
 import { publicQuestionIndex } from "./public-question-index";
-import { simulationGrid } from "./simulation-grid";
 import { parseSources } from "./constellations";
 import { spatialProxy } from "./spatial-proxy";
 import { hainaPublicLayerRoute, hainaViirsRoute, hainaXuannvCoverageRoute } from "./haina-public-layer-routes";
@@ -64,11 +62,11 @@ app.all(webToolPath, ipv4LoopbackOnly, accessGuard(), runtime.internal);
 app.use("/internal", (_req,res)=>res.status(404).json({error:"未找到对应接口。"}));
 app.use(accessGuard(process.env.ONEEARTH_ALLOWED_HOSTS,lan));
 app.use(runtime.business);
-app.use("/api/simulation-grid", simulationGrid(path.join(dataDir,"grid-data")));
-app.use("/api/orientation",administrativeOrientation(process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(root,".local","admin-boundaries"),
-  {baseUrl:process.env.ONEEARTH_ADMIN_BOUNDARIES_URL}));
 const configuredPushSources = Object.keys(parseSources(process.env.ONEEARTH_PUSH_SOURCES)).length;
 const geo = spatialProxy(process.env.ONEEARTH_SPATIAL_URL || "http://127.0.0.1:5276");
+app.get(["/api/simulation-grid", "/api/orientation"], spatialProxy(
+  process.env.ONEEARTH_SPATIAL_URL || "http://127.0.0.1:5276", {timeout: 110000},
+));
 app.use(["/precip-data","/visualizations/haina/1846764","/visualizations/haina/1846639"],geo);
 app.get([hainaPublicLayerRoute,hainaViirsRoute,hainaXuannvCoverageRoute], geo);
 app.get("/api/lightning/world",worldLightning(path.join(root,".local","lightning")));

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {isolatePaperMetadata,relatedNamedPaperCandidate} from '../../server/paper-metadata-identity';
-import {searchPapers,normalizePaperSpace} from '../../server/earthnano';
+import {searchPapers} from '../../server/earthnano';
+import {normalizePaperSpace} from '../../server/spatial-paper-normalize';
 const value=(value:unknown,...sources:string[])=>({value,sources});
 const metadata=(key:string,title:string,wrong:string,source='gbif')=>({entity:{ds_key:key,doi_url:'https://doi.org/'+key.slice(4)},fields:{title:{values:[value(wrong,source),value(title,'datacite')]},description:{values:[value('unrelated provider content',source),value('correct registry content','datacite')]},spatial:{values:[value({raw_kind:'geoLocations',points:[[20,100]],bbox:[90,10,110,30]},source)]}}});
 test('SN212 download snapshot and SN218 eBird isolate conflicting GBIF values before building spatial evidence',()=>{

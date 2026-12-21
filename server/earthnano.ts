@@ -1,13 +1,13 @@
 import {recipeUsages,readResearchPath,readEvidenceLinks} from "./assertion-relations";
 import type {ResearchPath,AssertionEvidenceLinks} from "../src/domain/assertion-relations";
-import { rectangle } from "../src/domain/geo-rectangle";
+import { normalizePaperSpaces, type NormalizedPaperSpace, type PaperSpaceNormalizer } from "./spatial-paper-normalize-client";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { ErrorCode,McpError } from "@modelcontextprotocol/sdk/types.js";
 import {isResearchTimeout} from "./research-progress";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import type { Coordinate, EvidenceTab, Need, SourceProfile } from "../src/domain/types";
+import type { EvidenceTab, Need } from "../src/domain/types";
 import { validPaperRecord, type PaperRecord } from "../src/domain/paper-record";
 import { paperNameIdentity } from "./paper-name-identity";
 import {isolatePaperMetadata,relatedNamedPaperCandidate} from "./paper-metadata-identity";
@@ -22,7 +22,13 @@ const show = (v: unknown) => typeof v === "string" ? v : JSON.stringify(v) ?? ""
 export interface PaperPlan { name: string; requestedName?:string; facets: {need: string; queries: string[]}[]; region: string[]; scenario?: string[] }
 /** A bounded facet of a shared literature budget, distinct from user cancellation. */
 export type PaperTopicLookup = {deadline:AbortSignal};
-export interface PaperSearchResult {records:PaperRecord[];tools:Tool[];incomplete:Tool[];notices?:string[];truncated?:boolean;timedOut?:boolean}
+export interface PaperSearchResult {records:PaperRecord[];tools:Tool[];incomplete:Tool[];notices?:string[];truncated?:boolean;timedOut?:boolean;spatialUnavailable?:boolean}
+interface PendingPaper {
+  dsKey:string;
+  spatial:unknown;
+  regionalFallback:boolean;
+  finalize:(space:NormalizedPaperSpace|undefined)=>PaperRecord;
+}
 const shortEnglish=(value:string)=>/[a-z]/i.test(value) && !/\p{Script=Han}/u.test(value) && value.split(/\s+/).length<=3;
 
 export function readPaperPlan(raw: string): PaperPlan {
@@ -170,45 +176,12 @@ export function paperCache(file: string) {
   };
 }
 
-export function normalizePaperSpace(spatial: unknown) {
-  const points: Coordinate[] = [];
-  const boxes: number[][] = [];
-  const labels: string[] = [];
-  for (const item of rows(obj(spatial).values)) {
-    const value = obj(item.value);
-    labels.push(...strings(value.places));
-    if (value.raw_kind === "geoLocations" && Array.isArray(value.points)) {
-      for (const point of value.points) {
-        if (!Array.isArray(point) || point.length !== 2 || !point.every(x => typeof x === "number" || (typeof x === "string" && x.trim()))) continue;
-        const [lat,lon] = point.map(Number);
-        if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat)<=90 && Math.abs(lon)<=180) points.push([lon,lat]);
-      }
-    }
-    const rawBox = value.bbox;
-    const b=Array.isArray(rawBox) && rawBox.length===4 && rawBox.every(v=>typeof v==="number" || (typeof v==="string" && v.trim()))?rawBox.map(Number):[];
-    if (b.length === 4 && b.every(Number.isFinite)) {
-      const [w,s,e,n] = b;
-      if (w>=-180 && e<=180 && w<e && s>=-90 && n<=90 && s<n) boxes.push(b as number[]);
-    }
-  }
-  const world = boxes.some(([w,s,e,n]) => w===-180 && e===180 && s===-90 && n===90);
-  const polygons = boxes.map(([w,s,e,n]) => rectangle(w,s,e,n));
-  const area: SourceProfile["area"] = world || !boxes.length ? undefined : boxes.length === 1
-    ? polygons[0]
-    : {type:"MultiPolygon", coordinates:polygons.flatMap(p=>p.coordinates)};
-  const coverage = world ? "官方元数据标注全球范围" : [
-    ...boxes.map(b=>"官方边界框（西、南、东、北）"+b.join(", ")),
-    ...(points.length ? [points.length+" 个官方坐标"] : []), ...labels,
-  ].join(" · ") || "官方元数据未提供可定位范围";
-  return {points, area, coverage, world,broad:boxes.some(([w,,e])=>e-w>=180)};
-}
-
 export const defaultEarthNanoEndpoint = "http://10.11.140.149:8767/sse";
 export function configuredEarthNanoEndpoint() {
   return process.env.ONEEARTH_EARTHNANO_URL || defaultEarthNanoEndpoint;
 }
 
-export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: (text:string)=>void, report?:(call:import("../src/domain/types").ToolCall)=>void, topic?:PaperTopicLookup):Promise<PaperSearchResult> {
+export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: (text:string)=>void, report?:(call:import("../src/domain/types").ToolCall)=>void, topic?:PaperTopicLookup, options?:{normalize?:PaperSpaceNormalizer}):Promise<PaperSearchResult> {
   const identity=paperNameIdentity(plan.name);
   if(identity.kind==="ambiguous")return {records:[],tools:[],incomplete:[],notices:["资料名称含多个不同 DOI，请明确本轮要核对的标识；未擅自选择其中一个或按泛标题替代。"]};
   const requestedName=plan.requestedName||plan.name;
@@ -276,12 +249,14 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
     let searchTool:Tool = plan.name ? "resolve_dataset" : "find_dataset_by_task";
     let args:Row = plan.name ? {name:plan.name} : {facets:plan.facets, scenario_queries:plan.scenario || []};
     const records: PaperRecord[] = [];
+    const pending: PendingPaper[] = [];
+    const normalize:PaperSpaceNormalizer=options?.normalize ?? ((spatials,signal)=>normalizePaperSpaces(spatials,signal?{signal}:{}));
     const priorities=new Map<string,number>();
     const notices:string[]=[];
     if(identity.kind==="unique" && requestedName!==plan.name)notices.push("已优先按资料名称中的唯一明确 DOI 检索，保留其完整后缀；标题中另行声明的版次仍需与发布元数据核对，精确 DOI 命中不自动证明该版次。");
     const candidateLimit=topic?6:Math.min(60,Math.max(24,plan.facets.length*8));
     let checked=0,truncated=false,irrelevant=0,expandedPaths=0,pages=0;
-    async function verify(h:Row): Promise<PaperRecord | undefined> {
+    async function verify(h:Row): Promise<PendingPaper | undefined> {
       const dsKey = str(h.ds_key);
       const scopedUsage={ds_key:dsKey,...(plan.region.length ? {region:plan.region} : {})};
       const supplements=()=>[optional("get_dataset_metadata",{ds_key:dsKey}),optional("search_recipes",{ds_key:dsKey})] as const;
@@ -299,7 +274,6 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
       if (!usages.length) return;
       if(topic && !deadline.aborted)[meta,recipe]=await Promise.all(supplements());
       const isolated=isolatePaperMetadata(dsKey,meta),fields=isolated.fields;
-      const space = normalizePaperSpace(fields.spatial);
       const tabs: EvidenceTab[] = [{
         kind:"table", label:"论文用法（本页）", columns:["论文","角色与用途","变量","研究背景","论文 ID","文内数据集 ID","论文 DOI"],
         rows:usages.map(u=>[u.paper_title,rows(u.roles).map(r=>[r.role,r.desc].filter(Boolean).join(" · ")).join("\n"),u.variables,u.study_context,u.paper_id,u.dataset_id,str(u.paper_doi)]),
@@ -370,13 +344,20 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
       const papers=Number(h.n_papers);
       const regionNote=regionalFallback?"本轮指定地域未命中论文用法；以下为其他或未声明地域的产品使用线索，不能据此证明目标区已观测或验证。":"";
       const detail="库内关联 "+papers+" 篇论文。本页用法示例来自《"+first.paper_title+"》。"+(str(rows(first.roles)[0]?.desc) || "")+regionNote;
-      const need: Need = { name:"论文研究数据",product:title,type:"论文研究数据",detail,status:"有论文用法记录",
-        source:"EarthNano 论文断言库",datasetId:dsKey,url:/^https:\/\/doi\.org\//i.test(url)?url:undefined,tabs,
-        profile:{role:"data",spatial:"coverage",coverage:space.coverage,area:space.area,areaBasis:"bounding-box",extent:space.world?"world":undefined,
-          access:url?"通过数据集 DOI 查看发布方记录":"见论文与官方元数据",limitation:regionNote || "论文研究区和研究时段见对应的用法记录。"}};
-      const data={dsKey,need,papers,points:space.points,paperTitle:str(first.paper_title),studyContext:str(first.study_context),...(researchQuestions.length?{researchQuestions}:{}),...(researchPaths.length?{researchPaths}:{}),...(evidenceLinks.length?{evidenceLinks}:{})};
-      priorities.set(dsKey,!regionalFallback?0:space.broad?1:2);
-      return {...data,id:"earthnano:"+createHash("sha256").update(JSON.stringify(data)).digest("hex")};
+      return {
+        dsKey,
+        spatial: fields.spatial,
+        regionalFallback,
+        finalize(space) {
+          const geometry:NormalizedPaperSpace=space ?? {points:[],area:undefined,coverage:"空间范围待核（时空规范化服务暂不可用）",world:false,broad:false};
+          const need: Need = { name:"论文研究数据",product:title,type:"论文研究数据",detail,status:"有论文用法记录",
+            source:"EarthNano 论文断言库",datasetId:dsKey,url:/^https:\/\/doi\.org\//i.test(url)?url:undefined,tabs,
+            profile:{role:"data",spatial:"coverage",coverage:geometry.coverage,area:geometry.area,areaBasis:"bounding-box",extent:geometry.world?"world":undefined,
+              access:url?"通过数据集 DOI 查看发布方记录":"见论文与官方元数据",limitation:(regionNote || "论文研究区和研究时段见对应的用法记录。")+(space?"":" 空间规范化服务暂不可用，空间范围未知。")}};
+          const data={dsKey,need,papers,points:geometry.points,paperTitle:str(first.paper_title),studyContext:str(first.study_context),...(researchQuestions.length?{researchQuestions}:{}),...(researchPaths.length?{researchPaths}:{}),...(evidenceLinks.length?{evidenceLinks}:{})};
+          return {...data,id:"earthnano:"+createHash("sha256").update(JSON.stringify(data)).digest("hex")};
+        }
+      };
     }
     const seen = new Set<string>();
     let previousKeys = new Set<string>();
@@ -394,7 +375,7 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
         seen.add(key); return true;
       });
       if (plan.name) hits.sort((a,b)=>Number(b.n_papers)-Number(a.n_papers));
-      if(searchTool==="resolve_dataset" && !hits.length && !records.length){
+      if(searchTool==="resolve_dataset" && !hits.length && !records.length && !pending.length){
         const namedDoi=identity.kind==="unique";
         const fallback=plan.facets.length?plan.facets:[{need:"指定数据集的论文依据",queries:namedDoi?[]:[plan.name].filter(shortEnglish)}];
         if(fallback.some(f=>f.queries.length)){
@@ -404,7 +385,7 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
         if(namedDoi)notices.push("指定 DOI 在库内未命中；没有独立研究主题，不以词法近似条目替代该 DOI。");
       }
       if (!entries.length) break;
-      stage("正在核对论文用法与元数据，已取得 "+records.length+" 项有依据的数据集");
+      stage("正在核对论文用法与元数据，已取得 "+(records.length+pending.length)+" 项有依据的数据集");
       if(hits.length>candidateLimit-checked)truncated=true;
       for (let i=0;i<hits.length && !deadline.aborted && checked<candidateLimit;i+=2) {
         const batch=hits.slice(i,i+Math.min(2,candidateLimit-checked));checked+=batch.length;
@@ -412,7 +393,7 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
         signal.throwIfAborted();
         for (const result of verified) {
           if (result.status === "rejected") incomplete.add("search_dataset_usage");
-          else if (result.value) records.push(result.value);
+          else if (result.value) pending.push(result.value);
         }
       }
       const paging = Object.keys(obj(page.pagination)).length ? obj(page.pagination) : page;
@@ -432,12 +413,41 @@ export async function searchPapers(plan: PaperPlan, signal: AbortSignal, stage: 
     }
     signal.throwIfAborted();
     if (deadline.aborted) incomplete.add(searchTool);
+    let spaces:NormalizedPaperSpace[]|undefined;
+    let spatialUnavailable=false;
+    if (pending.length) {
+      if (deadline.aborted) {
+        spatialUnavailable=true;
+        notices.push("空间规范化服务暂不可用：资料与题面仍可读，几何/空间范围未知，本次结果不覆盖既有有效发布。");
+      } else {
+        try {
+          const normalized=await normalize(pending.map(item=>item.spatial),deadline);
+          signal.throwIfAborted();
+          if(!Array.isArray(normalized)||normalized.length!==pending.length)throw Error("空间规范化结果数量不匹配。");
+          spaces=normalized;
+        } catch(error) {
+          signal.throwIfAborted();
+          if(deadline.aborted){
+            if(timeout.aborted)throw new DOMException("文献资料检索超过请求时限。","TimeoutError");
+            throw error;
+          }
+          spatialUnavailable=true;
+          notices.push("空间规范化服务暂不可用：资料与题面仍可读，几何/空间范围未知，本次结果不覆盖既有有效发布。");
+        }
+      }
+    }
+    for (const [index,item] of pending.entries()) {
+      const space=spaces?.[index];
+      const record=item.finalize(space);
+      records.push(record);
+      priorities.set(record.dsKey,!item.regionalFallback?0:space?.broad?1:2);
+    }
     if(topic && records.length)notices.push("串行文献查询每个主题最多核对 6 个候选、读取 2 页检索结果；每个候选最多展开 1 条论文用法的原文，每个主题最多展开 1 条研究路径。");
     else if(expandedPaths)notices.push("本轮按检索主题展开最多 3 条研究路径，数据角色与步骤均保留源标识；原文每份用法最多取两页 16 块，仍有后续页时在证据关系中标明。");
     if(truncated)notices.push("本轮已核对相关性靠前的 "+checked+" 个候选，结果不是全库总量。");
     if(irrelevant)notices.push("指定资料的主题回退中有 "+irrelevant+" 项候选的标题/别名未支持其与指定资料或检索主题相关，未继续读取论文用法、元数据或原文；未将它们当作指定资料的替代身份。");
     records.sort((a,b)=>(priorities.get(a.dsKey)||0)-(priorities.get(b.dsKey)||0));
-    return {records,tools:[...toolsUsed],incomplete:[...incomplete],notices,truncated,timedOut:timedOut||timeout.aborted};
+    return {records,tools:[...toolsUsed],incomplete:[...incomplete],notices,truncated,timedOut:timedOut||timeout.aborted,...(spatialUnavailable?{spatialUnavailable:true}:{})};
   } catch(error) {
     signal.throwIfAborted();
     if(requestTimedOut(error))throw new DOMException(error instanceof Error?error.message:"文献资料检索超过请求时限。","TimeoutError");

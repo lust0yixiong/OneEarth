@@ -66,6 +66,8 @@ export type ChatHomePublicQuestionProvider = (
 export interface ChatHomePublicOptions {
   /** Main-composition on-demand current-generation entries snapshot source. */
   entriesSource?: ChatHomePublicQuestionEntriesSource;
+  /** Same-generation metadata-only entries source (no spatial/anchor loading) for materials detail. */
+  entriesSourceWithoutAnchors?: ChatHomePublicQuestionEntriesSource;
   /** Injected discovery public provider; only selected + {signal} are passed. */
   provider?: ChatHomePublicQuestionProvider;
   /** Read-only catalogue head provider; defaults to discoveryPaperProjection() through the existing adapter. */
@@ -177,8 +179,7 @@ function normalizeAnchors(raw: unknown): readonly ChatHomeQuestionAnchor[] | und
     if (!Array.isArray(point) || point.length !== 2) continue;
     const longitude = point[0], latitude = point[1];
     if (typeof longitude !== "number" || !Number.isFinite(longitude) ||
-        typeof latitude !== "number" || !Number.isFinite(latitude) ||
-        longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) continue;
+        typeof latitude !== "number" || !Number.isFinite(latitude)) continue;
     const kind = value.kind;
     if (kind !== "point" && kind !== "coverage") continue;
     const group = value.group;
@@ -454,6 +455,8 @@ function shuffledOrder(entries: readonly NormalizedEntry[], tailKey?: string): n
 
 export function createPublicQuestions(options: ChatHomePublicOptions = {}): ChatHomePublic {
   const entriesSource = typeof options.entriesSource === "function" ? options.entriesSource : undefined;
+  const metadataEntriesSource = typeof options.entriesSourceWithoutAnchors === "function"
+    ? options.entriesSourceWithoutAnchors : entriesSource;
   const enabled = chatHomePublicEnabled() && entriesSource !== undefined;
   const headerSource = options.catalogueHeaderSource ??
     chatHomeE1604CatalogueHeaderSourceFromProjection(options.catalogueProjection ?? discoveryPaperProjection());
@@ -637,24 +640,27 @@ export function createPublicQuestions(options: ChatHomePublicOptions = {}): Chat
       }
       // Consume before awaiting the head check so a concurrent replay cannot receive the same page.
       cursors.delete(token);
-      let head: Catalogue | undefined;
       try {
-        head = await readCatalogueHead(headerSource, controller.signal);
+        const loaded = await readValidatedSnapshot(controller.signal);
         if (res.destroyed) return;
-        if (!head) {
+        if (!loaded || loaded === "head_unavailable") {
           const stillNow = Date.now();
           const stillRound = rounds.get(round.id);
           if (stillRound && cursor.expiresAt > stillNow) cursors.set(token, cursor);
           sendError(res, 503, "当前题目来源暂不可用。");
           return;
         }
-        if (!sameCatalogue(head, round.head) ||
+        if (loaded === "mismatch" || !sameCatalogue(loaded.head, round.head) ||
+            loaded.snapshot.revision !== round.publicationRevision ||
+            loaded.snapshot.entries.length !== round.entries.length ||
+            loaded.snapshot.entries.some((item, index) => !sameEntry(item, round.entries[index])) ||
             (latestRevision !== undefined && round.publicationRevision !== latestRevision)) {
           rememberTombstone(token, now);
           invalidateRound(round.id, now);
           sendError(res, 409, "轮播已过期或失效，请重新读取首页问题。");
           return;
         }
+        round.entries = loaded.snapshot.entries;
         const snapshot = issueBatch(round, cursor.position, Date.now());
         if (!snapshot) {
           rememberTombstone(token, now);
@@ -696,8 +702,8 @@ export function createPublicQuestions(options: ChatHomePublicOptions = {}): Chat
       const first = await readCatalogueHead(headerSource, controller.signal);
       if (!first) { sendError(res, 503, "当前题目来源暂不可用。"); return; }
       if (res.destroyed) return;
-      if (!entriesSource) { sendError(res, 404, "未找到对应接口。"); return; }
-      const snapshot = await readEntriesSnapshot(entriesSource, controller.signal);
+      if (!metadataEntriesSource) { sendError(res, 404, "未找到对应接口。"); return; }
+      const snapshot = await readEntriesSnapshot(metadataEntriesSource, controller.signal);
       if (!snapshot) { sendError(res, 503, "题目来源暂不可用。"); return; }
       if (!sameCatalogue(snapshot.head, first)) {
         sendError(res, 409, "题目版次已更新或失效，请重新读取首页问题。");

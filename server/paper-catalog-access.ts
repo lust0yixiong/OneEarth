@@ -97,7 +97,7 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
       const identity=datasetDoi?{datasetDoi}:{};
       if(record.assertionCatalogKind==="metadata-only")return {data:{...identity,dataset:stored,papers:[]},cached:true};
       const reader = assertion();
-      if (!reader) throw new PaperCatalogError(503,"论文原文连接暂未配置");
+      if (!reader) throw new PaperCatalogError(503,"暂时无法取得新的论文证据，已保留原资料。");
       const cached = evidenceCache.get(record.id);
       if (!fresh && cached && Date.now() - cached.time < 600000) return {data:cached.data,cached:true};
       const identities = (record.need.tabs.find(t => t.label === "论文用法（本页）")?.rows || [])
@@ -123,7 +123,7 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
       if (!record || typeof cursor !== "string" || cursor.length > 3000) throw new PaperCatalogError(400);
       if(record.assertionCatalogKind==="metadata-only")return {items:[],nextCursor:null};
       const reader = assertion();
-      if (!reader) throw new PaperCatalogError(503,"论文研究数据连接暂未配置。");
+      if (!reader) throw new PaperCatalogError(503,"按资料实时查询论文研究问题暂不可用。");
       try {return await reader.questions(record.dsKey,cursor);}
       catch {throw new PaperCatalogError(503,"论文研究问题暂时无法读取，请重试。");}
     },
@@ -135,8 +135,9 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
         signal.throwIfAborted();
         const hit = await lookup({name:query.trim(),facets:[],region:[]},signal,()=>{});
         signal.throwIfAborted();
-        await store.publishLookup(hit.records,stamp);
-        return {records:literatureDisplay(hit.records),cached:false,incomplete:hit.incomplete};
+        if(!hit.spatialUnavailable)await store.publishLookup(hit.records,stamp);
+        return {records:literatureDisplay(hit.records),cached:false,
+          incomplete:[...hit.incomplete,...(hit.spatialUnavailable?["空间范围暂时未知，原资料仍可查阅。"]:[])]};
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof PaperCatalogError) throw error;

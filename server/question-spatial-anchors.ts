@@ -8,7 +8,52 @@ export interface QuestionSpatialAnchor {
   group: number;
 }
 
-type InputRecord = Pick<PaperRecord, "dsKey" | "id" | "points" | "need">;
+export interface QuestionAnchorHead {
+  generation: string;
+  revision: string;
+}
+
+export interface QuestionAnchorMember {
+  dsKey: string;
+  id: string;
+}
+
+export interface QuestionAnchorQuestion {
+  questionKey: string;
+  members: readonly QuestionAnchorMember[];
+}
+
+export interface QuestionAnchorRequest {
+  head: QuestionAnchorHead;
+  questions: readonly QuestionAnchorQuestion[];
+}
+
+export interface QuestionAnchorQuestionResponse {
+  questionKey: string;
+  anchors: QuestionSpatialAnchor[];
+}
+
+export interface QuestionAnchorResponse {
+  head: QuestionAnchorHead;
+  questions: QuestionAnchorQuestionResponse[];
+}
+
+export interface QuestionAnchorPublishedEntry {
+  id: string;
+  dsKey: string;
+  points: readonly unknown[];
+  profile?: unknown;
+  published?: boolean;
+}
+
+export const GDR284_DS_KEY = "doi:10.15121/1148779";
+
+export type QuestionSpatialAnchorRecord = Pick<PaperRecord, "dsKey" | "id"> & {
+  points: readonly unknown[];
+  need?: Pick<PaperRecord["need"], "profile"> | null;
+  profile?: unknown;
+};
+type InputRecord = QuestionSpatialAnchorRecord;
 type Vector = [number, number, number];
 
 interface Candidate {
@@ -28,6 +73,15 @@ const MAX_ANCHORS = 8;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Quarantine the disputed GDR 284 east-longitude coordinate before selection. */
+export function questionMapMember<T extends { dsKey: string; points: readonly unknown[] }>(member: T): T {
+  if (member.dsKey !== GDR284_DS_KEY) return member;
+  const points = Array.isArray(member.points) ? member.points.filter(point => !(
+    Array.isArray(point) && point.length === 2 && point[0] === 115 && point[1] === 43
+  )) : member.points;
+  return { ...member, points } as T;
 }
 
 function validCoordinate(value: unknown): value is [number, number] {
@@ -119,22 +173,24 @@ export function questionSpatialAnchors(records: readonly InputRecord[]): Questio
 
   for (const record of records) {
     if (!isRecord(record)) continue;
-    const dsKey = record.dsKey;
+    const member = questionMapMember(record as InputRecord);
+    const dsKey = member.dsKey;
     if (typeof dsKey !== "string" || dsKey.trim().length === 0) continue;
     let material = materials.get(dsKey);
     if (!material) {
       material = { dsKey, order: materialOrder++, points: [], blocked: false };
       materials.set(dsKey, material);
     }
-    const need = record.need;
-    const profile = isRecord(need) && isRecord(need.profile) ? need.profile : null;
+    const need = member.need;
+    const profile = isRecord(need) && isRecord(need.profile) ? need.profile
+      : isRecord(member.profile) ? member.profile : null;
     if (excludedSpatialProfile(profile)) {
       material.blocked = true;
       continue;
     }
-    if (material.blocked || !Array.isArray(record.points)) continue;
+    if (material.blocked || !Array.isArray(member.points)) continue;
     const seen = new Set(material.points.map(candidate => positionKey(candidate.point)));
-    for (const rawPoint of record.points) {
+    for (const rawPoint of member.points) {
       if (!validCoordinate(rawPoint)) continue;
       const point: [number, number] = [rawPoint[0], rawPoint[1]];
       const key = positionKey(point);
@@ -266,4 +322,26 @@ export function questionSpatialAnchors(records: readonly InputRecord[]): Questio
     kind: "point" as const,
     group: groupByMaterial.get(material)!,
   }));
+}
+
+/** Resolve one same-generation published snapshot for a whole batch, preserving request order. */
+export function questionSpatialAnchorsForPublished(
+  head: QuestionAnchorHead,
+  published: ReadonlyMap<string, QuestionAnchorPublishedEntry>,
+  questions: readonly QuestionAnchorQuestion[],
+): QuestionAnchorResponse {
+  return {
+    head: { generation: head.generation, revision: head.revision },
+    questions: questions.map(question => {
+      const records: QuestionAnchorPublishedEntry[] = [];
+      for (const member of question.members) {
+        const entry = published.get(member.dsKey);
+        if (!entry || entry.id !== member.id || entry.dsKey !== member.dsKey || entry.published !== true) {
+          return { questionKey: question.questionKey, anchors: [] };
+        }
+        records.push(entry);
+      }
+      return { questionKey: question.questionKey, anchors: questionSpatialAnchors(records) };
+    }),
+  };
 }

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type pg from "pg";
 import { assertionPgConfig, assertionReader, type AssertionDatasetRow } from "../../server/assertion-postgres";
-import { assertionDataset, datasetWindow } from "../../server/assertion-dataset";
+import { assertionDataset, datasetWindow } from "../../server/spatial-dataset-geometry";
 import { paperCatalogAccess } from "../../server/paper-catalog-access";
 import { doiResolverUrl, paperUsageDois, validPaperRecord } from "./paper-record";
 import { registerPapers } from "./datasets";

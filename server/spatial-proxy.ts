@@ -2,8 +2,14 @@ import { request } from "node:http";
 import type { RequestHandler } from "express";
 
 export function spatialProxy(base: string, options: { timeout?: number; authorization?: boolean } = {}): RequestHandler {
+  const origin = new URL(base).origin;
   return (req,res) => {
     const url=new URL(req.originalUrl,base);
+    if (url.origin !== origin || url.pathname !== req.originalUrl.split("?",1)[0] ||
+        /^\/internal(?:\/|$)/i.test(url.pathname)) {
+      res.sendStatus(404);
+      return;
+    }
     const headers:Record<string,string>={};
     if (req.get("if-none-match")) headers["if-none-match"]=req.get("if-none-match")!;
     if (req.get("accept-encoding")) headers["accept-encoding"]=req.get("accept-encoding")!;
