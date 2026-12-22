@@ -63,6 +63,7 @@ export function coveragePublication(now: () => string = () => new Date().toISOSt
   let lastError: PaperProjectionSyncError | null = null;
   let rows = new Map<string, PaperMapEntry>();
   let published = new Map<string, PaperMapEntry>();
+  const retiredGenerations = new Set<string>();
   let paperIdentity = "";
   let lastYear: number | undefined;
   let revision = "";
@@ -78,36 +79,56 @@ export function coveragePublication(now: () => string = () => new Date().toISOSt
   }
 
   function activate(update: SpatialPaperUpdate, committedAt: string | null = null) {
-    const oldIds = update.baseGeneration === undefined ? undefined : new Set<string>();
-    if (update.baseGeneration === undefined) {
-      rows = new Map();
-      published = new Map();
-    } else {
-      // Remove changed memberships before assigning new heads, regardless of their content ID order.
-      for (const row of update.entries) {
-        const existing = rows.get(row.id);
-        if (existing?.published) oldIds!.add(existing.dsKey);
-        if (row.published) oldIds!.add(row.dsKey);
+    // A superseded generation or an out-of-order delta must never roll the in-memory
+    // publication back or mix two generations. Exact same-head activation is idempotent.
+    const active = current;
+    if (active && update.generation === active.generation) {
+      if (!samePaperProjectionHead(active, update)) return;
+      if (committedAt !== null) localCommittedAt = committedAt;
+      return;
+    }
+    if (retiredGenerations.has(update.generation)) return;
+    if (update.baseGeneration !== undefined && active?.generation !== update.baseGeneration) return;
+
+    const nextRows = new Map(update.baseGeneration === undefined ? [] : rows);
+    const nextPublished = new Map(update.baseGeneration === undefined ? [] : published);
+    const seenIds = new Set<string>();
+    for (const row of update.entries) {
+      if (typeof row.id !== "string" || row.id.length === 0 || typeof row.dsKey !== "string" ||
+          row.dsKey.length === 0 || typeof row.published !== "boolean" || seenIds.has(row.id))
+        throw Error("Invalid or duplicate paper projection membership update");
+      seenIds.add(row.id);
+      const existing = nextRows.get(row.id);
+      if (existing?.published) nextPublished.delete(existing.dsKey);
+    }
+    for (const row of update.entries) {
+      nextRows.set(row.id, row);
+      if (row.published) {
+        const conflicting = nextPublished.get(row.dsKey);
+        if (conflicting && conflicting.id !== row.id)
+          throw Error("Paper projection update contains two published records for one dataset");
+        nextPublished.set(row.dsKey, row);
       }
     }
-    const before = oldIds && Array.from(oldIds, key => [key, published.get(key)?.id] as const);
-    for (const row of update.entries) {
-      if (rows.get(row.id)?.published) published.delete(row.dsKey);
+    if (nextRows.size !== update.versionCount || nextPublished.size !== update.publishedCount)
+      throw Error("Paper projection update does not match its complete snapshot totals");
+
+    const heads = [...nextPublished.values()].sort((a, b) => a.dsKey < b.dsKey ? -1 : a.dsKey > b.dsKey ? 1 : 0);
+    const nextIdentity = digest(heads.map(row => [row.dsKey, row.id]));
+    if (nextIdentity !== paperIdentity) {
+      registerPublishedPaperProjection(heads);
+      paperIdentity = nextIdentity;
+      lastYear = undefined;
     }
-    for (const row of update.entries) {
-      rows.set(row.id, row);
-      if (row.published) published.set(row.dsKey, row);
-    }
-    if (!before || before.some(([key, id]) => published.get(key)?.id !== id)) {
-      const heads = [...published.values()].sort((a, b) => a.dsKey < b.dsKey ? -1 : a.dsKey > b.dsKey ? 1 : 0);
-      const nextIdentity = digest(heads.map(row => [row.dsKey, row.id]));
-      if (nextIdentity !== paperIdentity) {
-        registerPublishedPaperProjection(heads);
-        paperIdentity = nextIdentity;
-        lastYear = undefined;
-      }
-    }
+    rows = nextRows;
+    published = nextPublished;
     const { generation, revision, publishedCount, versionCount } = update;
+    if (active && active.generation !== generation) {
+      retiredGenerations.add(active.generation);
+      // Same retention horizon as discovery. This is a process-local replay
+      // guard only. Durable ordering is enforced by the store's base CAS.
+      if (retiredGenerations.size>128) retiredGenerations.delete(retiredGenerations.values().next().value!);
+    }
     current = { generation, revision, publishedCount, versionCount };
     localCommittedAt = committedAt;
     // Invalidate an older upstream head if local generation changed outside a matching verification.
@@ -200,6 +221,7 @@ export function coveragePublication(now: () => string = () => new Date().toISOSt
     head: () => current,
     generation: () => current?.generation,
     revision: currentRevision,
+    isRetiredGeneration: (generation: string) => retiredGenerations.has(generation),
     watermark,
     beginSync,
     endSync,
@@ -227,6 +249,13 @@ export function coveragePublication(now: () => string = () => new Date().toISOSt
           rows.size !== active.versionCount) {
         return { state: "unavailable" };
       }
+      let publishedRows = 0;
+      for (const row of rows.values()) {
+        if (row.published !== true) continue;
+        publishedRows++;
+        if (published.get(row.dsKey)?.id !== row.id) return { state: "unavailable" };
+      }
+      if (publishedRows !== active.publishedCount) return { state: "unavailable" };
       for (const [dsKey, row] of published) {
         const stored = rows.get(row.id);
         if (!row || typeof row.id !== "string" || row.id.length === 0 || row.dsKey !== dsKey ||
@@ -272,6 +301,14 @@ export async function synchronizeSpatialPaperPublication(
   try {
     const update = await fetchSpatialPaperUpdate(query, current, signal, {
       onHead(head) {
+        if (publication.isRetiredGeneration(head.generation)) {
+          throw new SpatialPaperSyncError(
+            "Paper coverage projection attempted to reuse a superseded generation",
+            "GENERATION_HEAD_MISMATCH",
+            "head",
+            null,
+          );
+        }
         observedHead = head;
         observedAt = publication.recordObserved(head);
       },
@@ -292,6 +329,10 @@ export async function synchronizeSpatialPaperPublication(
       const reloaded = publication.head();
       if (observedHead && reloaded && samePaperProjectionHead(reloaded, observedHead)) {
         publication.recordVerified(observedHead, false, observedAt ?? undefined);
+      } else if (observedHead && current && reloaded && samePaperProjectionHead(reloaded, current)) {
+        // Another writer did not replace the local head; keep the newer observed upstream
+        // generation visible as lag instead of losing it and looking current.
+        publication.recordObserved(observedHead);
       }
     }
     return true;

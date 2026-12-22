@@ -29,8 +29,8 @@ export async function queryPaperCatalog(catalog: PaperCatalogAccess, input: Reco
       return result(operation,await catalog.batch(input.ids));
     case "list":
       if (!only(input,["operation","cursor","limit","view"]) || typeof input.cursor !== "string" ||
-        typeof input.limit !== "number" || !["full","catalog","map"].includes(input.view as string)) throw invalid();
-      const page = await catalog.page(input);
+        typeof input.limit !== "number" || !["full","catalog","map","question-index"].includes(input.view as string)) throw invalid();
+      const page = await catalog.page(input,input.view==="question-index");
       const value = page.read();
       const list = {...value,catalog:{...value.catalog,revision:page.revision}};
       return result(operation,list);

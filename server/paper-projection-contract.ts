@@ -26,4 +26,5 @@ export type PaperProjectionQuery =
 
 export type PaperProjectionResult =
   | (PaperProjectionHead & { operation: "head" })
-  | (PaperProjectionHead & { operation: "page"; entries: PaperMapEntry[]; nextCursor: string | null; baseGeneration?: string });
+  | (PaperProjectionHead & { operation: "page"; entries: PaperMapEntry[]; nextCursor: string | null;
+      baseGeneration?: string; deltaTotal?: number });

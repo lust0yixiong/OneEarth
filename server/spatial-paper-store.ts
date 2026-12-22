@@ -99,11 +99,12 @@ export async function spatialPaperStore(pg = productDatabase("SPATIAL")) {
     try {
       await client.query("BEGIN");
       await client.query("LOCK TABLE spatial_paper_state IN EXCLUSIVE MODE");
-      const { rows: [state] } = await client.query<{ generation: string }>(
-        "SELECT generation FROM spatial_paper_state WHERE singleton",
+      const { rows: [state] } = await client.query<PaperProjectionHead>(
+        'SELECT generation,revision,published_count AS "publishedCount",version_count AS "versionCount" FROM spatial_paper_state WHERE singleton',
       );
       if ((state?.generation ?? null) !== expected ||
-          (snapshot.baseGeneration !== undefined && snapshot.baseGeneration !== expected)) {
+          (snapshot.baseGeneration !== undefined && snapshot.baseGeneration !== expected) ||
+          (state && (snapshot.generation === state.generation || snapshot.versionCount < state.versionCount))) {
         await client.query("ROLLBACK");
         return false;
       }

@@ -162,7 +162,7 @@ test("synchronizeSpatialPaperPublication tracks cold start, G0/G1 page failure, 
   const headG1: PaperProjectionHead = { generation: "p8-g1", revision: "rev-g1", publishedCount: 2, versionCount: 3 };
   const page2Fail: ProjectionQuery = async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     throw Error("simulated page 2 disconnect");
   };
   await assert.rejects(synchronizeSpatialPaperPublication(store, publication, page2Fail, signal), /page 2 disconnect/);
@@ -229,7 +229,7 @@ test("synchronizeSpatialPaperPublication tracks cold start, G0/G1 page failure, 
   const queryG2: ProjectionQuery = async input => {
     if (input.operation === "head") return { ...headG2, operation: "head" };
     if (blockG2Page) throw Error("page blocked");
-    return { ...headG2, operation: "page", baseGeneration: input.baseGeneration, entries: [g2History], nextCursor: null };
+    return { ...headG2, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 1, entries: [g2History], nextCursor: null };
   };
   await assert.rejects(synchronizeSpatialPaperPublication(store, publication, queryG2, signal), /page blocked/);
   const wmHistLag = publication.watermark();
@@ -364,7 +364,7 @@ test("valid head publishes observation immediately while second page or commit b
   const page2Gate = deferred();
   const failingRun = synchronizeSpatialPaperPublication(store, publication, async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     page2Entered.resolve();
     await page2Gate.promise;
     throw Error("page 2 hung and failed");
@@ -405,7 +405,7 @@ test("valid head publishes observation immediately while second page or commit b
   const genChangeGate = deferred();
   const genChangeRun = synchronizeSpatialPaperPublication(store, publication, async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     genChangeEntered.resolve();
     await genChangeGate.promise;
     throw new ProjectionGenerationChanged("generation moved mid-page");
@@ -424,7 +424,7 @@ test("valid head publishes observation immediately while second page or commit b
   // 3a) Commit failure after valid G1 head -> preserves head observedAt (< lastError.at) and keeps G0 atomic.
   const queryG1TwoPages: ProjectionQuery = async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [g1Moved], nextCursor: null };
   };
   failCommit = true;
@@ -483,7 +483,7 @@ test("valid head publishes observation immediately while second page or commit b
   const histGate = deferred();
   const histRun = synchronizeSpatialPaperPublication(store, publication, async input => {
     if (input.operation === "head") return { ...headG2Hist, operation: "head" };
-    if (input.cursor === "") return { ...headG2Hist, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG2Hist, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     histEntered.resolve();
     await histGate.promise;
     return { ...headG2Hist, operation: "page", baseGeneration: input.baseGeneration, entries: [g2History], nextCursor: null };

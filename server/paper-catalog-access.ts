@@ -34,6 +34,12 @@ function storedDatasetMetadata(record:PaperRecord):PaperDatasetEvidence["dataset
   };
 }
 
+function withoutQuestionPublication(record:PaperRecord):PaperRecord {
+  if (!("questionPublication" in record)) return record;
+  const {questionPublication:_,...plain}=record;
+  return plain;
+}
+
 export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
   {lookup = searchPapers, assertion = configuredAssertionReader}: {
     lookup?: typeof searchPapers;
@@ -59,19 +65,20 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
     }
   }
   async function get(id: unknown) {
-    if (typeof id === "string" && paperId(id)) return (await fromStore(store.getMany([id])))[0];
+    if (typeof id === "string" && paperId(id)) return (await fromStore(store.getMany([id]))).map(withoutQuestionPublication)[0];
   }
-  async function page({cursor = "", limit = 250, view}: {cursor?:unknown;limit?:unknown;view?:unknown}) {
+  async function page({cursor = "", limit = 250, view}: {cursor?:unknown;limit?:unknown;view?:unknown}, internalIndex=false) {
     const size = Number(limit);
     if (typeof cursor !== "string" || cursor.length > 1000 || !Number.isInteger(size) || size < 1 || size > 500)
       throw new PaperCatalogError(400);
-    const mode = view === "map" || view === "catalog" ? view : "full";
+    const mode = internalIndex ? "question-index" : view === "map" || view === "catalog" ? view : "full";
     const {revision,...page} = await fromStore(store.page(cursor,size));
     return {
       revision,
       cacheKey:JSON.stringify([revision,cursor,size,mode]),
       read() {
-        const records = mode === "full" ? page.records : page.records.map(mode === "map" ? paperMapSummary : paperCatalogSummary);
+        const visible=internalIndex?page.records:page.records.map(withoutQuestionPublication);
+        const records = mode === "full" ? visible : visible.map(mode === "map" ? paperMapSummary : paperCatalogSummary);
         return literatureDisplay({...page,records});
       },
     };
@@ -81,7 +88,7 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
     async batch(ids: unknown) {
       if (!Array.isArray(ids) || !ids.length || ids.length > 20 || !ids.every(id => typeof id === "string" && paperId(id)))
         throw new PaperCatalogError(400);
-      return literatureDisplay(await fromStore(store.getMany(ids)));
+      return literatureDisplay((await fromStore(store.getMany(ids))).map(withoutQuestionPublication));
     },
     async detail(id: unknown) {
       const record = await get(id);
@@ -136,7 +143,7 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
         const hit = await lookup({name:query.trim(),facets:[],region:[]},signal,()=>{});
         signal.throwIfAborted();
         if(!hit.spatialUnavailable)await store.publishLookup(hit.records,stamp);
-        return {records:literatureDisplay(hit.records),cached:false,
+        return {records:literatureDisplay(hit.records.map(withoutQuestionPublication)),cached:false,
           incomplete:[...hit.incomplete,...(hit.spatialUnavailable?["空间范围暂时未知，原资料仍可查阅。"]:[])]};
       } catch (error) {
         signal.throwIfAborted();

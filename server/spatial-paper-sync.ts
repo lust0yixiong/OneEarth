@@ -194,6 +194,7 @@ export async function fetchSpatialPaperUpdate(
   options?.onHead?.(target);
   async function pages(baseGeneration?: string): Promise<SpatialPaperUpdate> {
     const entries: PaperMapEntry[] = [];
+    let expectedDelta:number|undefined;
     const published = new Set<string>();
     let cursor = "";
     do {
@@ -216,6 +217,15 @@ export async function fetchSpatialPaperUpdate(
             !Array.isArray(raw.entries) || raw.entries.length > paperProjectionPageLimit)
           throw Error("Paper coverage projection pages do not describe the same generation");
         const page = raw as unknown as Extract<PaperProjectionResult, { operation: "page" }>;
+        // A legacy sender cannot prove the completeness of a delta. Discard
+        // the entire reply, including its cursor, and use the pinned full read.
+        if (baseGeneration!==undefined && cursor==="" && page.deltaTotal===undefined)
+          throw new ProjectionBaseUnavailable("Missing change count on the first delta page");
+        if (page.deltaTotal!==undefined) {
+          if (baseGeneration===undefined || !count(page.deltaTotal) || page.deltaTotal>target.versionCount ||
+              (cursor!=="" && page.deltaTotal!==expectedDelta)) throw Error("Inconsistent paper projection delta count");
+          expectedDelta=page.deltaTotal;
+        }
         let last = cursor;
         for (const value of page.entries) {
           const row = entry(value);
@@ -230,13 +240,19 @@ export async function fetchSpatialPaperUpdate(
           throw Error("Paper coverage projection pagination did not advance");
         cursor = page.nextCursor ?? "";
       } catch (error) {
-        if (error instanceof SpatialPaperSyncError) throw error;
+        if (error instanceof SpatialPaperSyncError || error instanceof ProjectionBaseUnavailable) throw error;
         const message = error instanceof Error ? error.message : String(error);
         throw new SpatialPaperSyncError(message, "PROJECTION_VALIDATION_FAILED", "validate", target);
       }
     } while (cursor);
+    if (baseGeneration!==undefined && (expectedDelta===undefined || entries.length!==expectedDelta))
+      throw new SpatialPaperSyncError("Incomplete paper projection delta", "PROJECTION_VALIDATION_FAILED", "validate", target);
     if (baseGeneration === undefined && (entries.length !== target.versionCount || published.size !== target.publishedCount))
       throw new SpatialPaperSyncError("Full paper coverage projection is incomplete", "PROJECTION_VALIDATION_FAILED", "validate", target);
+    signal.throwIfAborted();
+    const latest=await query({operation:"head"},signal);
+    if (!object(latest) || !samePaperProjectionHead(target,head(latest,"head")))
+      throw new SpatialPaperSyncError("Paper catalogue changed during transfer","CATALOG_GENERATION_CHANGED","page",null);
     return { ...target, entries, ...(baseGeneration === undefined ? {} : { baseGeneration }) };
   }
   try {

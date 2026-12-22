@@ -5,8 +5,117 @@ import type {PaperMapEntry,PaperProjectionHead,PaperProjectionResult} from "./pa
 import {assertionCatalogSource} from "./assertion-postgres";
 
 export type CatalogStatus = {complete:boolean;source:string;sourceTotal:number|null;filteredOut:number;updatedAt:string|null;metadataSha?:string};
+export const controlledPublicationCatalogSource="受控授权发布" as const;
+export const controlledPublicationSchema="oneearth.controlled-paper-publication/1" as const;
+export const controlledPublicationMetadataKey="controlledPublication" as const;
+export interface ControlledPublicationRecordMetadata {
+  dsKey:string; id:string; sourceVersion:string; authorizationRevision:string; publishedAt:string;
+}
+export interface ControlledPublicationRevocationMetadata {
+  dsKey:string; id:string; revokedAt:string; sourceVersion:string; authorizationRevision:string; reason?:string;
+  restoredAt?:string; restorationSourceVersion?:string; restorationAuthorizationRevision?:string;
+}
+export interface ControlledPublicationRestorationMetadata {
+  dsKey:string; revokedId:string; restoredId:string; restoredAt:string; sourceVersion:string; authorizationRevision:string;
+}
+export interface ControlledPublicationMetadata {
+  schema:typeof controlledPublicationSchema;
+  sourceVersion:string; authorizationRevision:string; updatedAt:string;
+  records:ControlledPublicationRecordMetadata[];
+  revocations:ControlledPublicationRevocationMetadata[];
+  restorations:ControlledPublicationRestorationMetadata[];
+}
+type InternalCatalogStatus = CatalogStatus & { [controlledPublicationMetadataKey]?: unknown };
+const controlText = /[\u0000-\u001f\u007f]/u;
+const boundedText = (value:unknown, limit=4000): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= limit &&
+  value.trim() === value && !controlText.test(value);
+const isoDate = (value:unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 100 &&
+  Number.isFinite(Date.parse(value));
+const exactKeys = (value:Record<string,unknown>, required:string[], optional:string[]=[]) => {
+  const keys=Object.keys(value);
+  return required.every(key=>Object.prototype.hasOwnProperty.call(value,key)) &&
+    keys.every(key=>required.includes(key)||optional.includes(key));
+};
+export function readControlledPublicationMetadata(value:unknown):ControlledPublicationMetadata|undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("受控发布元数据无效。");
+  const raw=value as Record<string,unknown>;
+  if (!exactKeys(raw,["schema","sourceVersion","authorizationRevision","updatedAt","records","revocations"],["restorations"]) ||
+      raw.schema !== controlledPublicationSchema ||
+      !boundedText(raw.sourceVersion,500) || !boundedText(raw.authorizationRevision,500) || !isoDate(raw.updatedAt) ||
+      !Array.isArray(raw.records) || !Array.isArray(raw.revocations)) throw Error("受控发布元数据无效。");
+  const records:ControlledPublicationRecordMetadata[]=[];
+  const seenRecordKeys=new Set<string>();
+  for (const item of raw.records) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw Error("受控发布元数据无效。");
+    const row=item as Record<string,unknown>;
+    if (!exactKeys(row,["dsKey","id","sourceVersion","authorizationRevision","publishedAt"]) ||
+        !boundedText(row.dsKey) || !boundedText(row.id,500) || !boundedText(row.sourceVersion,500) ||
+        !boundedText(row.authorizationRevision,500) || !isoDate(row.publishedAt) ||
+        seenRecordKeys.has(row.dsKey)) throw Error("受控发布元数据无效。");
+    seenRecordKeys.add(row.dsKey);
+    records.push({dsKey:row.dsKey,id:row.id,sourceVersion:row.sourceVersion,
+      authorizationRevision:row.authorizationRevision,publishedAt:row.publishedAt});
+  }
+  const revocations:ControlledPublicationRevocationMetadata[]=[];
+  for (const item of raw.revocations) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw Error("受控发布元数据无效。");
+    const row=item as Record<string,unknown>;
+    if (!exactKeys(row,["dsKey","id","revokedAt","sourceVersion","authorizationRevision"],
+      ["reason","restoredAt","restorationSourceVersion","restorationAuthorizationRevision"]) ||
+        !boundedText(row.dsKey) || !boundedText(row.id,500) || !isoDate(row.revokedAt) ||
+        !boundedText(row.sourceVersion,500) || !boundedText(row.authorizationRevision,500) ||
+        (row.reason !== undefined && typeof row.reason !== "string") ) throw Error("受控发布元数据无效。");
+    const restoredFields=[row.restoredAt,row.restorationSourceVersion,row.restorationAuthorizationRevision];
+    if (restoredFields.some(field=>field !== undefined) &&
+        (!isoDate(row.restoredAt) || !boundedText(row.restorationSourceVersion,500) ||
+         !boundedText(row.restorationAuthorizationRevision,500))) throw Error("受控发布元数据无效。");
+    revocations.push({
+      dsKey:row.dsKey,id:row.id,revokedAt:row.revokedAt,sourceVersion:row.sourceVersion,
+      authorizationRevision:row.authorizationRevision,
+      ...(row.reason !== undefined ? {reason:row.reason} : {}),
+      ...(row.restoredAt !== undefined ? {
+        restoredAt:row.restoredAt as string,
+        restorationSourceVersion:row.restorationSourceVersion as string,
+        restorationAuthorizationRevision:row.restorationAuthorizationRevision as string,
+      } : {}),
+    });
+  }
+  const rawRestorations=raw.restorations ?? [];
+  if (!Array.isArray(rawRestorations)) throw Error("受控发布元数据无效。");
+  const restorations:ControlledPublicationRestorationMetadata[]=[];
+  for (const item of rawRestorations) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw Error("受控发布元数据无效。");
+    const row=item as Record<string,unknown>;
+    if (!exactKeys(row,["dsKey","revokedId","restoredId","restoredAt","sourceVersion","authorizationRevision"]) ||
+        !boundedText(row.dsKey) || !boundedText(row.revokedId,500) || !boundedText(row.restoredId,500) ||
+        !isoDate(row.restoredAt) || !boundedText(row.sourceVersion,500) ||
+        !boundedText(row.authorizationRevision,500)) throw Error("受控发布元数据无效。");
+    restorations.push({dsKey:row.dsKey,revokedId:row.revokedId,restoredId:row.restoredId,
+      restoredAt:row.restoredAt,sourceVersion:row.sourceVersion,authorizationRevision:row.authorizationRevision});
+  }
+  return {schema:controlledPublicationSchema,sourceVersion:raw.sourceVersion,authorizationRevision:raw.authorizationRevision,
+    updatedAt:raw.updatedAt,records,revocations,restorations};
+}
+function publicCatalogStatus(catalog:InternalCatalogStatus):CatalogStatus {
+  const { [controlledPublicationMetadataKey]: _internal, ...visible }=catalog;
+  void _internal;
+  // Never expose unrecognized internal publication metadata through old readers.
+  const safe:Record<string,unknown>={};
+  for (const key of ["complete","source","sourceTotal","filteredOut","updatedAt","metadataSha"]) {
+    if (Object.prototype.hasOwnProperty.call(visible,key)) safe[key]=(visible as Record<string,unknown>)[key];
+  }
+  return safe as CatalogStatus;
+}
+function controlledPublicationEnabled(catalog:InternalCatalogStatus):boolean {
+  return Object.prototype.hasOwnProperty.call(catalog,controlledPublicationMetadataKey) ||
+    catalog.source === controlledPublicationCatalogSource;
+}
+export const paperCatalogSyncLock=7142533;
 const previousAssertionMetadataSource="public.dataset_metadata";
-const catalogueSyncLock=7142533;
+const catalogueSyncLock=paperCatalogSyncLock;
 export async function withPaperCatalogSync<T>(pool:Pool,work:()=>Promise<T>):
   Promise<{acquired:true;value:T}|{acquired:false}> {
   const db=await pool.connect();
@@ -20,7 +129,7 @@ export type PaperCatalogSnapshot = {records:PaperRecord[];published:{dsKey:strin
 const emptyStatus: CatalogStatus = {complete:false,source:"文献资料已查询记录",sourceTotal:null,filteredOut:0,updatedAt:null};
 type Head = {
   initialized:boolean; clock:string; floor:string; revision_token:string; generation_token:string; generation:string;
-  published_count:string; version_count:string; catalog:CatalogStatus; migration_id:string|null;
+  published_count:string; version_count:string; catalog:InternalCatalogStatus; migration_id:string|null;
 };
 export class PaperCatalogUninitialized extends Error {
   constructor() {super("论文发布目录尚未初始化，请先迁移旧目录或显式初始化新库。");}
@@ -53,7 +162,7 @@ export async function inspectPaperCatalog(pool:Pick<Pool,"query">) {
   const {rows} = await pool.query<{name:string|null}>("SELECT to_regclass('paper_catalog_head')::text AS name");
   if (rows[0].name) {
     const row = (await pool.query<Head>("SELECT * FROM paper_catalog_head WHERE singleton")).rows[0];
-    if (row?.initialized) return {initialized:true,...visibleHead(row),catalog:row.catalog};
+    if (row?.initialized) return {initialized:true,...visibleHead(row),catalog:publicCatalogStatus(row.catalog)};
   }
   return {initialized:false,revision:null,generation:null,publishedCount:0,versionCount:0};
 }
@@ -123,6 +232,8 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
     return inserted;
   }
   async function replacement(db:PoolClient,h:Head,snapshot:PaperCatalogSnapshot,migrationId?:string) {
+    if (controlledPublicationEnabled(h.catalog))
+      throw Error("受控发布已启用，旧全量目录替换已拒绝；当前目录与受控状态未修改。");
     const next=nextGeneration(h),versions = await archive(db,snapshot.records,next);
     const watermark = (BigInt(h.clock)+1n).toString();
     await db.query(`CREATE TEMP TABLE paper_replacement (
@@ -171,17 +282,27 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
         const h = await head(db,true);
         if (!/^\d+$/.test(stamp) || BigInt(stamp)<1n || BigInt(stamp)>BigInt(h.clock))
           throw Error("论文查询水位无效。");
-        const next=nextGeneration(h),versions = await archive(db,records,next);
+        const controlled=readControlledPublicationMetadata(h.catalog[controlledPublicationMetadataKey]);
+        if (!controlled && controlledPublicationEnabled(h.catalog)) throw Error("受控目录状态缺失");
+        const controlledKeys=new Set(controlled?.records.map(row=>row.dsKey)??[]);
+        const revokedKeys=new Set(controlled?.revocations.map(row=>row.dsKey)??[]);
+        // Authority/revocation protection precedes archive and current writes:
+        // query heat can never create history for, overwrite, or revive these keys.
+        const eligible=records.filter(record=>!controlledKeys.has(record.dsKey)&&!revokedKeys.has(record.dsKey));
+        if (!eligible.length) return;
+        if (eligible.some(r=>"questionPublication" in r)) throw Error("检索结果不能签发题目关联");
+        const next=nextGeneration(h),versions = await archive(db,eligible,next);
         const changes = new Set<string>();
         let added=0;
         if (BigInt(stamp)>BigInt(h.floor)) {
-          const unique = new Map(records.map(record=>[record.dsKey,record]));
+          const unique = new Map(eligible.map(record=>[record.dsKey,record]));
           const current = (await db.query<{ds_key:string;id:string;watermark:string;sourceOwned:boolean}>(`
             SELECT c.ds_key,c.id,c.watermark,v.record ? 'assertionCatalogKind' AS "sourceOwned"
             FROM paper_catalog_current c JOIN paper_catalog_versions v ON v.id=c.id WHERE c.ds_key=ANY($1::text[])`,[[...unique.keys()]])).rows;
           const byKey = new Map(current.map(row=>[row.ds_key,row]));
           for (const record of unique.values()) {
             const old=byKey.get(record.dsKey);
+            if (controlledKeys.has(record.dsKey)||revokedKeys.has(record.dsKey)) continue;
             if (old && (old.sourceOwned||BigInt(old.watermark)>=BigInt(stamp))) continue;
             await db.query(`INSERT INTO paper_catalog_current(ds_key,id,watermark) VALUES($1,$2,$3)
               ON CONFLICT(ds_key) DO UPDATE SET id=EXCLUDED.id,watermark=EXCLUDED.watermark`,[record.dsKey,record.id,stamp]);
@@ -229,6 +350,8 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
             FROM jsonb_to_recordset($1::jsonb) AS data(ds_key text,id text,record jsonb)`,[JSON.stringify(rows)]);
         }
         const h=await head(db,true);
+        if (controlledPublicationEnabled(h.catalog))
+          throw Error("受控发布已启用，旧断言元数据同步已拒绝；当前目录与受控状态未修改。");
         const {rows:[delta]}=await db.query<{changed:string;added:string;retired:string;conflict:boolean}>(`
           SELECT count(*) FILTER (WHERE c.id IS DISTINCT FROM s.id) AS changed,
             count(*) FILTER (WHERE c.id IS NULL) AS added,
@@ -320,12 +443,12 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
           WHERE c.ds_key>$1 ORDER BY c.ds_key LIMIT $2`,[cursor,limit+1]);
         const selected=rows.slice(0,limit);
         return {records:selected.map(row=>row.record),nextCursor:rows.length>limit ? selected.at(-1)!.ds_key : null,
-          total:current.publishedCount,catalog:{...h.catalog,total:current.publishedCount},cached:true,revision:current.revision};
+          total:current.publishedCount,catalog:{...publicCatalogStatus(h.catalog),total:current.publishedCount},cached:true,revision:current.revision};
       },true);
     },
     async status() {
       const row=await head(pool);
-      return {...row.catalog,total:Number(row.published_count),...visibleHead(row)};
+      return {...publicCatalogStatus(row.catalog),total:Number(row.published_count),...visibleHead(row)};
     },
     async projectionHead():Promise<PaperProjectionResult> {
       return {operation:"head",...visibleHead(await head(pool))};
@@ -350,7 +473,12 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
           return {id:record.id,dsKey:record.dsKey,title:record.need.product,type:record.need.type,
             source:record.need.source,points:record.points,profile:{area,areaBasis,coverage,extent,role,spatial,utcWindow,years},published};
         });
-        return {operation:"page",...current,...(baseGeneration!==undefined ? {baseGeneration} : {}),entries,
+        // Count the delta once under the first page's repeatable-read snapshot.
+        // A missing pair of change rows can leave both full-catalog counts intact.
+        const deltaTotal=base!==undefined && !cursor ? Number((await db.query<{total:string}>(
+          "SELECT count(*) AS total FROM paper_catalog_versions WHERE last_changed_generation>$1",[base])).rows[0].total) : undefined;
+        return {operation:"page",...current,...(baseGeneration!==undefined ? {baseGeneration} : {}),
+          ...(deltaTotal===undefined?{}:{deltaTotal}),entries,
           nextCursor:rows.length>limit ? entries.at(-1)!.id : null};
       },true);
     },
@@ -396,7 +524,7 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
         const h=await head(db);
         const versions=await db.query<{record:PaperRecord}>("SELECT record FROM paper_catalog_versions ORDER BY id");
         const links=await db.query<{dsKey:string;id:string}>('SELECT ds_key AS "dsKey",id FROM paper_catalog_current ORDER BY ds_key');
-        return {records:versions.rows.map(row=>row.record),published:links.rows,catalog:h.catalog};
+        return {records:versions.rows.map(row=>row.record),published:links.rows,catalog:publicCatalogStatus(h.catalog)};
       },true);
     },
   };

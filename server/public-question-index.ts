@@ -12,6 +12,7 @@ import {
 import {publicListedNameDigest, publicListedUsageIdentityDigest} from "./discovery-question-membership-public-listed";
 import {createCuratedQuestionPaperListedProvider} from "./discovery-question-membership-curated-provider";
 import {questionMembershipProductPolicy} from "./discovery-question-membership-policy";
+import {createQuestionBindingIndex} from "./question-publication-bindings";
 import type {PaperRecord} from "../src/domain/paper-record";
 
 type Head = {generation: string; revision: string; publishedCount: number};
@@ -19,7 +20,6 @@ type Candidate = {
   paperId: string; rqId: string;
   titles: Set<string>;
   grants: Map<string, CuratedQuestionGrant>;
-  datasetKeys: Set<string>;
 };
 type Published = CuratedQuestionRecord & {title: string};
 type Supplement = {record: Published; prefix: string};
@@ -66,7 +66,7 @@ export interface QuestionAnchorsClientOptions {
 }
 
 export interface QuestionAnchorsClient {
-  fetch(request: QuestionAnchorsRequest, signal?: AbortSignal): Promise<QuestionAnchorsResponse | undefined>;
+  fetch(request: QuestionAnchorsRequest, signal?: AbortSignal, context?: {cacheVariant?: string}): Promise<QuestionAnchorsResponse | undefined>;
 }
 
 const QUESTION_ANCHORS_TIMEOUT_MS = 5000;
@@ -232,7 +232,8 @@ export function createQuestionAnchorsClient(options: QuestionAnchorsClientOption
     pruneNegative(at);
   }
 
-  async function read(request: QuestionAnchorsRequest, signal?: AbortSignal): Promise<QuestionAnchorsResponse | undefined> {
+  async function read(request: QuestionAnchorsRequest, signal?: AbortSignal,
+    context?: {cacheVariant?: string}): Promise<QuestionAnchorsResponse | undefined> {
     const origin = loopbackSpatialOrigin(options.origin);
     if (!origin) return undefined;
     let body: string;
@@ -243,6 +244,7 @@ export function createQuestionAnchorsClient(options: QuestionAnchorsClientOption
     }
     const byteLength = Buffer.byteLength(body, "utf8");
     const requestKey = request.head.generation + "\n" + request.head.revision + "\n" +
+      (context?.cacheVariant ?? "") + "\n" +
       createHash("sha256").update(body, "utf8").digest("hex");
     const at = now();
     const cached = negative.get(requestKey);
@@ -325,7 +327,7 @@ function collect(record: PaperRecord, questions: Map<string, Candidate>) {
     if (!key || !valid(question.trim()) || !valid(datasetId) || !valid(dsKey) || !valid(name.trim())) return;
     let entry = questions.get(key);
     if (!entry) {
-      entry = {paperId, rqId, titles: new Set(), grants: new Map(), datasetKeys: new Set()};
+      entry = {paperId, rqId, titles: new Set(), grants: new Map()};
       questions.set(key, entry);
     }
     entry.titles.add(question.trim());
@@ -333,7 +335,6 @@ function collect(record: PaperRecord, questions: Map<string, Candidate>) {
     const usageIdentitySha256 = publicListedUsageIdentityDigest(paperId, datasetId, dsKey);
     const nameSha256 = publicListedNameDigest(publishedName);
     entry.grants.set(usageIdentitySha256 + ":" + nameSha256, {usageIdentitySha256, nameSha256, publishedName});
-    entry.datasetKeys.add(dsKey);
   }
   for (const path of record.researchPaths ?? []) {
     for (const member of path.members) {
@@ -345,15 +346,20 @@ function collect(record: PaperRecord, questions: Map<string, Candidate>) {
   }
 }
 
-async function additionalPublications(): Promise<Supplement[]> {
+type SupplementsSnapshot = {extras: Supplement[]; digest: string};
+
+async function readSupplements(signal?: AbortSignal): Promise<SupplementsSnapshot> {
+  signal?.throwIfAborted();
   const file = process.env.ONEEARTH_PUBLIC_QUESTION_GRANTS;
-  if (!file) return [];
+  if (!file) return {extras: [], digest: digest("")};
   if (!isAbsolute(file)) throw Error("Invalid question publication path");
-  const {catalog, prefixes} = JSON.parse(await readFile(file, "utf8"));
+  const raw = await readFile(file, "utf8");
+  signal?.throwIfAborted();
+  const {catalog, prefixes} = JSON.parse(raw);
   const parsed = parseCuratedQuestionCatalog(catalog);
   if (!parsed) throw Error("Invalid question publication");
   const keys = new Set<string>();
-  return parsed.records.map(record => {
+  const extras = parsed.records.map(record => {
     const title = record.title;
     if (!title || !valid(title) || keys.has(record.questionKey) || record.grants.some(grant => grant.publishedName !== undefined)) {
       throw Error("Invalid or duplicate supplementary question");
@@ -363,11 +369,12 @@ async function additionalPublications(): Promise<Supplement[]> {
     if (typeof prefix !== "string" || !/^[a-f0-9]{64}$/.test(prefix)) throw Error("Invalid publication digest");
     return {record: {...record, title}, prefix};
   });
+  return {extras, digest: digest(raw)};
 }
 
 async function readPublished(head: Head, signal: AbortSignal) {
   const questions = new Map<string, Candidate>();
-  const byDataset = new Map<string, string | undefined>();
+  const bindings = createQuestionBindingIndex();
   const visited = new Set<string>();
   const records = new Set<string>();
   let cursor: string | null = "";
@@ -375,19 +382,19 @@ async function readPublished(head: Head, signal: AbortSignal) {
     signal.throwIfAborted();
     if (visited.has(cursor)) throw Error("Repeated paper catalogue cursor");
     visited.add(cursor);
-    const page: PaperQueryOutput["list"] = await queryPapers({operation: "list", view: "catalog", cursor, limit: 250}, signal);
+    const page: PaperQueryOutput["list"] = await queryPapers({operation: "list", view: "question-index", cursor, limit: 250}, signal);
     if (page.catalog.revision !== head.revision || page.total !== head.publishedCount ||
         (page.nextCursor !== null && !page.records.length)) throw Error("Inconsistent paper catalogue");
     for (const record of page.records) {
       if (records.has(record.id) || records.size >= head.publishedCount) throw Error("Invalid paper publication");
       records.add(record.id);
-      byDataset.set(record.dsKey, byDataset.has(record.dsKey) ? undefined : record.id);
+      bindings.add(record);
       collect(record, questions);
     }
     cursor = page.nextCursor;
   } while (cursor !== null);
   if (records.size !== head.publishedCount) throw Error("Incomplete paper catalogue");
-  return {questions, byDataset};
+  return {questions, bindings};
 }
 
 function combine(questions: Map<string, Candidate>, extras: Supplement[]) {
@@ -446,37 +453,66 @@ type QuestionSnapshot = {
   entries: IndexedQuestionEntry[];
 };
 
+type ReadySnapshot = {snapshot: QuestionSnapshot; watermarkKey: string; baseRevision: string};
 type BasePublication = {
   start: Head;
   records: Published[];
-  questions: Map<string, Candidate>;
-  byDataset: Map<string, string | undefined>;
+  bindings: ReturnType<typeof createQuestionBindingIndex>;
+  supplementsDigest: string;
   catalog: NonNullable<ReturnType<typeof parseCuratedQuestionCatalog>>;
   read: ReturnType<typeof createCuratedQuestionPaperListedProvider>;
   fallback: {snapshot: QuestionSnapshot};
-  ready?: QuestionSnapshot;
-  loading?: Promise<QuestionSnapshot | undefined>;
+  ready?: ReadySnapshot;
+  loading?: {watermarkKey: string; baseRevision: string; promise: Promise<QuestionSnapshot | undefined>};
 };
 
-function questionAnchorsRequest(base: Pick<BasePublication, "start" | "records" | "questions" | "byDataset">): QuestionAnchorsRequest {
-  const questions: QuestionAnchorsRequestQuestion[] = [];
-  for (const record of base.records) {
-    const members: {dsKey: string; id: string}[] = [];
-    for (const dsKey of base.questions.get(record.questionKey)?.datasetKeys ?? []) {
-      const id = base.byDataset.get(dsKey);
-      if (id && valid(id)) members.push({dsKey, id});
-    }
-    if (members.length) questions.push({questionKey: record.questionKey, members});
+function questionAnchorsRequest(base: Pick<BasePublication, "records" | "bindings">):
+  {questions: QuestionAnchorsRequest["questions"]; metrics: Record<string, number>} {
+  const request = base.bindings.resolve(base.records);
+  return {questions: request.questions, metrics: request.metrics};
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (isRecord(value)) {
+    return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
   }
+  return JSON.stringify(value) ?? "null";
+}
+
+function watermarkHead(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null;
   return {
-    head: {generation: base.start.generation, revision: base.start.revision},
-    questions,
+    generation: value.generation,
+    revision: value.revision,
+    publishedCount: value.publishedCount,
+    versionCount: value.versionCount,
   };
 }
 
-async function spatialProjectionCurrent(expected: Head, signal?: AbortSignal) {
+/** Stable semantic watermark identity; timestamps, durations and per-check volatile fields are excluded. */
+function watermarkIdentity(value: Record<string, unknown>): Record<string, unknown> {
+  const error = isRecord(value.lastError)
+    ? {code: value.lastError.code, stage: value.lastError.stage}
+    : null;
+  return {
+    schema: value.schema,
+    version: value.version,
+    syncState: value.syncState,
+    lagKind: value.lagKind,
+    freshness: value.freshness,
+    coverageRevision: value.coverageRevision,
+    upstreamReachable: value.upstreamReachable,
+    local: watermarkHead(value.local),
+    upstream: watermarkHead(value.upstream),
+    lastError: error,
+  };
+}
+
+async function spatialProjectionCurrent(expected: Head, signal?: AbortSignal):
+  Promise<{current: true; key: string} | {current: false}> {
   const origin = loopbackSpatialOrigin();
-  if (!origin) return false;
+  if (!origin) return {current: false};
   const timeout = AbortSignal.timeout(1200);
   try {
     const response = await fetch(origin + "/api/health", {
@@ -485,14 +521,21 @@ async function spatialProjectionCurrent(expected: Head, signal?: AbortSignal) {
     });
     if (!response.ok || response.headers.get("x-oneearth-service") !== "spatial") {
       await response.body?.cancel();
-      return false;
+      return {current: false};
     }
     const status = await response.json();
-    return status.service === "spatial" && status.status === "ok" &&
-      status.watermark?.freshness === "current" && status.watermark.upstreamReachable === true &&
-      sameHead(expected, status.paperProjection);
+    if (!isRecord(status) || status.service !== "spatial" || status.status !== "ok" ||
+        !isRecord(status.watermark) || status.watermark.freshness !== "current" ||
+        status.watermark.upstreamReachable !== true || !isRecord(status.paperProjection) ||
+        typeof status.paperProjection.generation !== "string" ||
+        typeof status.paperProjection.revision !== "string" ||
+        typeof status.paperProjection.publishedCount !== "number" ||
+        !sameHead(expected, status.paperProjection as Head)) {
+      return {current: false};
+    }
+    return {current: true, key: digest(canonicalJson(watermarkIdentity(status.watermark)))};
   } catch {
-    return false;
+    return {current: false};
   }
 }
 
@@ -501,17 +544,34 @@ export function publicQuestionIndex() {
   const head = async (signal?: AbortSignal) => await source.current(signal) as Head;
   const anchorsClient = createQuestionAnchorsClient();
 
-  async function refresh(start: Head): Promise<BasePublication> {
+  async function baseStillCurrent(base: BasePublication): Promise<boolean> {
+    try {
+      const active = await head();
+      if (!sameHead(base.start, active)) return false;
+      const supplements = await readSupplements();
+      return supplements.digest === base.supplementsDigest;
+    } catch {
+      return false;
+    }
+  }
+
+  async function refresh(start: Head, expectedSupplements: SupplementsSnapshot): Promise<BasePublication> {
     const signal = AbortSignal.timeout(20000);
-    const {questions, byDataset} = await readPublished(start, signal);
-    const records = combine(questions, await additionalPublications());
+    const initial = await readSupplements(signal);
+    if (initial.digest !== expectedSupplements.digest) throw Error("Question publication changed");
+    const {questions, bindings} = await readPublished(start, signal);
+    const afterRead = await readSupplements(signal);
+    if (afterRead.digest !== initial.digest) throw Error("Question publication changed");
+    const records = combine(questions, initial.extras);
     const catalog = parseCuratedQuestionCatalog({schema: curatedQuestionCatalogSchema, records});
     if (!catalog || !records.length || !sameHead(start, await head(signal))) throw Error("Unstable question publication");
+    const finalSupplements = await readSupplements(signal);
+    if (finalSupplements.digest !== initial.digest) throw Error("Question publication changed");
     const entries = records.map(({questionKey, questionVersion, title, paperId, rqId}) =>
       ({questionKey, questionVersion, title, paperId, rqId}));
-    const revision = digest(JSON.stringify(["spatial-publication-v1", start, records]));
+    const revision = digest(JSON.stringify(["spatial-publication-v1", start, records, initial.digest]));
     return {
-      start, records, questions, byDataset, catalog,
+      start, records, bindings, supplementsDigest: initial.digest, catalog,
       read: createCuratedQuestionPaperListedProvider({catalog}),
       fallback: {
         snapshot: {
@@ -523,11 +583,23 @@ export function publicQuestionIndex() {
     };
   }
 
-  async function hydrateAnchors(base: BasePublication, signal?: AbortSignal): Promise<QuestionSnapshot | undefined> {
-    const request = questionAnchorsRequest(base);
-    if (!request.questions.length) return undefined;
-    const response = await anchorsClient.fetch(request, signal);
-    if (!response || signal?.aborted) return undefined;
+  async function hydrateAnchors(base: BasePublication, watermarkKey: string): Promise<QuestionSnapshot | undefined> {
+    const resolved = questionAnchorsRequest(base);
+    console.info("question-publication", {head:base.start, ...resolved.metrics});
+    if (!resolved.questions.length) return undefined;
+    const request: QuestionAnchorsRequest = {
+      head: {generation: base.start.generation, revision: base.start.revision},
+      questions: resolved.questions,
+    };
+    const cacheVariant = digest(JSON.stringify([base.fallback.snapshot.revision, watermarkKey]));
+    const response = await anchorsClient.fetch(request, undefined, {cacheVariant});
+    if (!response) return undefined;
+    if (response.head.generation !== request.head.generation || response.head.revision !== request.head.revision) {
+      return undefined;
+    }
+    const spatial = await spatialProjectionCurrent(base.start);
+    if (!spatial.current || spatial.key !== watermarkKey) return undefined;
+    if (!await baseStillCurrent(base)) return undefined;
     const anchorsByKey = new Map(response.questions.map(item => [item.questionKey, item.anchors]));
     const entries: IndexedQuestionEntry[] = base.records.map(record => {
       const anchors = anchorsByKey.get(record.questionKey);
@@ -548,47 +620,122 @@ export function publicQuestionIndex() {
     });
     return {
       head: {generation: base.start.generation, revision: base.start.revision},
-      revision: base.fallback.snapshot.revision,
+      revision: digest(JSON.stringify([
+        "spatial-publication-anchors-v1",
+        base.fallback.snapshot.revision,
+        watermarkKey,
+        entries,
+      ])),
       entries,
     };
   }
 
   let current: BasePublication | undefined;
-  let pending: Promise<BasePublication> | undefined;
+  let pending: {key: string; seq: number; promise: Promise<BasePublication>} | undefined;
+  let refreshSeq = 0;
+  let committedSeq = 0;
+
+  function publicationKey(start: Head, supplementsDigest: string): string {
+    return JSON.stringify([start.generation, start.revision, start.publishedCount, supplementsDigest]);
+  }
 
   async function latestBase(signal?: AbortSignal): Promise<BasePublication> {
     const active = await head(signal);
-    if (current && sameHead(current.start, active)) return current;
-    pending ??= refresh(active).finally(() => {pending = undefined;});
-    const base = await pending;
     signal?.throwIfAborted();
-    if (!sameHead(active, base.start)) throw Error("Question publication changed");
+    const supplements = await readSupplements(signal);
+    signal?.throwIfAborted();
+    const key = publicationKey(active, supplements.digest);
+    if (current && sameHead(current.start, active) && current.supplementsDigest === supplements.digest) return current;
+    if (!pending || pending.key !== key) {
+      const seq = ++refreshSeq;
+      const promise = refresh(active, supplements).finally(() => {
+        if (pending?.promise === promise) pending = undefined;
+      });
+      pending = {key, seq, promise};
+    }
+    const activePending = pending;
+    const base = await activePending.promise;
+    signal?.throwIfAborted();
+    if (!sameHead(active, base.start) || base.supplementsDigest !== supplements.digest) {
+      throw Error("Question publication changed");
+    }
+    const confirmed = await head(signal);
+    signal?.throwIfAborted();
+    if (!sameHead(active, confirmed)) throw Error("Question publication changed");
+    const confirmedSupplements = await readSupplements(signal);
+    signal?.throwIfAborted();
+    if (confirmedSupplements.digest !== base.supplementsDigest) throw Error("Question publication changed");
+    if (activePending.seq < committedSeq) {
+      if (current && sameHead(current.start, active) && current.supplementsDigest === base.supplementsDigest) return current;
+      throw Error("Question publication changed");
+    }
     current = base;
+    committedSeq = activePending.seq;
     return base;
   }
 
-  async function latestWithAnchors(signal?: AbortSignal): Promise<{base: BasePublication; snapshot: QuestionSnapshot}> {
+  async function latestWithAnchors(signal?: AbortSignal, attempt = 0): Promise<{base: BasePublication; snapshot: QuestionSnapshot}> {
     const base = await latestBase(signal);
-    const cached = base.ready;
-    if (cached) {
-      if (await spatialProjectionCurrent(base.start, signal)) return {base, snapshot: cached};
-      signal?.throwIfAborted();
-      if (base.ready === cached) base.ready = undefined;
+    const state = await spatialProjectionCurrent(base.start, signal);
+    signal?.throwIfAborted();
+    if (!state.current) {
+      if (base.ready) base.ready = undefined;
+      if (!await baseStillCurrent(base)) {
+        if (attempt < 1) return latestWithAnchors(signal, attempt + 1);
+        throw Error("Question publication changed");
+      }
       return {base, snapshot: base.fallback.snapshot};
     }
-    base.loading ??= hydrateAnchors(base).then(snapshot => {
-      base.ready = snapshot;
-      return snapshot;
-    }).finally(() => {base.loading = undefined;});
-    const ready = await base.loading;
+    const cached = base.ready;
+    if (cached && cached.watermarkKey === state.key && cached.baseRevision === base.fallback.snapshot.revision) {
+      if (!await baseStillCurrent(base)) {
+        if (attempt < 1) return latestWithAnchors(signal, attempt + 1);
+        throw Error("Question publication changed");
+      }
+      if (base.ready === cached) return {base, snapshot: cached.snapshot};
+    }
+    if (base.ready) base.ready = undefined;
+    let loading = base.loading;
+    if (!loading || loading.watermarkKey !== state.key || loading.baseRevision !== base.fallback.snapshot.revision) {
+      const entry: NonNullable<BasePublication["loading"]> = {
+        watermarkKey: state.key,
+        baseRevision: base.fallback.snapshot.revision,
+        promise: Promise.resolve(undefined),
+      };
+      entry.promise = hydrateAnchors(base, state.key).then(snapshot => {
+        if (snapshot && base.loading === entry) {
+          base.ready = {snapshot, watermarkKey: state.key, baseRevision: base.fallback.snapshot.revision};
+        }
+        return snapshot;
+      }).finally(() => {
+        if (base.loading === entry) base.loading = undefined;
+      });
+      base.loading = entry;
+      loading = entry;
+    }
+    const ready = await loading.promise;
     signal?.throwIfAborted();
-    return {base, snapshot: ready ?? base.fallback.snapshot};
+    const fresh = await latestBase(signal);
+    if (fresh !== base) {
+      if (attempt < 1) return latestWithAnchors(signal, attempt + 1);
+      throw Error("Question publication changed");
+    }
+    const accepted = base.ready as ReadySnapshot | undefined;
+    if (ready && accepted?.snapshot === ready && accepted.watermarkKey === state.key) {
+      return {base, snapshot: ready};
+    }
+    return {base, snapshot: base.fallback.snapshot};
   }
 
   return {
     entriesSource: async (signal?: AbortSignal) => (await latestWithAnchors(signal)).snapshot,
     entriesSourceWithoutAnchors: async (signal?: AbortSignal) => (await latestBase(signal)).fallback.snapshot,
-    provider: async (selected: {questionKey: string; questionVersion: string; title: string}, options?: {signal?: AbortSignal}) =>
-      (await latestBase(options?.signal)).read(selected, options),
+    provider: async (selected: {questionKey: string; questionVersion: string; title: string}, options?: {signal?: AbortSignal}) => {
+      const base = await latestBase(options?.signal);
+      const result = await base.read(selected, options);
+      options?.signal?.throwIfAborted();
+      if (!await baseStillCurrent(base)) throw Error("Question permission changed");
+      return result;
+    },
   };
 }

@@ -424,7 +424,7 @@ function paperQuery(input:PaperQuery):PaperQuery{
       if(!Array.isArray(input.ids)||!input.ids.length||input.ids.length>20||!input.ids.every(paperId))break;
       return {operation:"records",ids:[...input.ids]};
     case "list":
-      if(!["full","catalog","map"].includes(input.view)||typeof input.cursor!=="string"||input.cursor.length>1000||!Number.isInteger(input.limit)||input.limit<1||input.limit>500)break;
+      if(!["full","catalog","map","question-index"].includes(input.view)||typeof input.cursor!=="string"||input.cursor.length>1000||!Number.isInteger(input.limit)||input.limit<1||input.limit>500)break;
       return {operation:"list",view:input.view,cursor:input.cursor,limit:input.limit};
     case "questions":
       if(!paperId(input.id)||typeof input.cursor!=="string"||input.cursor.length>3000)break;

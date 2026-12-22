@@ -59,7 +59,7 @@ export interface PaperQueryOutput {
 
 export type PaperQuery =
   | { operation: "records"; ids: string[] }
-  | { operation: "list"; view: "full" | "catalog" | "map"; cursor: string; limit: number }
+  | { operation: "list"; view: "full" | "catalog" | "map" | "question-index"; cursor: string; limit: number }
   | { operation: "questions"; id: string; cursor: string }
   | { operation: "evidence"; id: string }
   | { operation: "search"; query: string };
