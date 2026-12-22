@@ -155,12 +155,7 @@ export function discoveryPaperProjection(
   };
 }
 
-export async function fetchSpatialPaperUpdate(
-  query: ProjectionQuery,
-  current: PaperProjectionHead | null,
-  signal: AbortSignal,
-  options?: { onHead?: (observed: PaperProjectionHead) => void },
-): Promise<SpatialPaperUpdate | null> {
+async function readProjectionHead(query: ProjectionQuery, signal: AbortSignal): Promise<PaperProjectionHead> {
   let reply: unknown;
   try {
     reply = await query({ operation: "head" }, signal);
@@ -171,14 +166,22 @@ export async function fetchSpatialPaperUpdate(
       ? "DISCOVERY_UNINITIALIZED" : "DISCOVERY_UNREACHABLE";
     throw new SpatialPaperSyncError(message, code, "head", null);
   }
-  let target: PaperProjectionHead;
   try {
     if (!object(reply)) throw Error("Invalid paper coverage projection head");
-    target = head(reply, "head");
+    return head(reply, "head");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new SpatialPaperSyncError(message, "PROJECTION_VALIDATION_FAILED", "head", null);
   }
+}
+
+export async function fetchSpatialPaperUpdate(
+  query: ProjectionQuery,
+  current: PaperProjectionHead | null,
+  signal: AbortSignal,
+  options?: { onHead?: (observed: PaperProjectionHead) => void },
+): Promise<SpatialPaperUpdate | null> {
+  const target=await readProjectionHead(query,signal);
   if (current?.generation === target.generation) {
     if (!samePaperProjectionHead(current, target)) {
       throw new SpatialPaperSyncError(
@@ -250,8 +253,8 @@ export async function fetchSpatialPaperUpdate(
     if (baseGeneration === undefined && (entries.length !== target.versionCount || published.size !== target.publishedCount))
       throw new SpatialPaperSyncError("Full paper coverage projection is incomplete", "PROJECTION_VALIDATION_FAILED", "validate", target);
     signal.throwIfAborted();
-    const latest=await query({operation:"head"},signal);
-    if (!object(latest) || !samePaperProjectionHead(target,head(latest,"head")))
+    const latest=await readProjectionHead(query,signal);
+    if (!samePaperProjectionHead(target,latest))
       throw new SpatialPaperSyncError("Paper catalogue changed during transfer","CATALOG_GENERATION_CHANGED","page",null);
     return { ...target, entries, ...(baseGeneration === undefined ? {} : { baseGeneration }) };
   }

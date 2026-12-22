@@ -396,7 +396,7 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
     // AC-05: Catch up to G1 -> old scope 410 and old-revision scope 409 both carry G1 watermark.
     await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
       ? { ...headG1, operation: "head" }
-      : { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: sorted([{ ...moving, published: false }, moved]), nextCursor: null }, signal);
+      : { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: sorted([{ ...moving, published: false }, moved]), nextCursor: null }, signal);
 
     const expiredG0 = await call("cells", { id: scopeG0.body.id, revision: revG0.body.revision, grid, cells: [cell], requireSelection: true });
     assert.equal(expiredG0.status, 410);
@@ -427,7 +427,7 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
 
     await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
       ? { ...headG2, operation: "head" }
-      : { ...headG2, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...historical, published: false }], nextCursor: null }, signal);
+      : { ...headG2, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 1, entries: [{ ...historical, published: false }], nextCursor: null }, signal);
 
     // Existing G1 scope stays valid (200) and reports G2 current watermark; historical batch now succeeds (200).
     const g1ScopeOnG2 = await call("cells", { id: scopeG1.body.id, revision: revG1, grid, cells: [cell], requireSelection: true });

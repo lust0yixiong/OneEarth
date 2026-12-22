@@ -9,7 +9,31 @@ import { assets } from "../src/domain/datasets";
 import type { SpatialPaperSnapshot, SpatialPaperUpdate } from "./spatial-paper-store";
 import { fetchSpatialPaperUpdate, SpatialPaperSyncError, type ProjectionQuery } from "./spatial-paper-sync";
 
-const signal = AbortSignal.timeout(5000);
+const signal = new AbortController().signal;
+
+test("final head failures are classified as reads, never commits", async()=>{
+  const h={generation:"new",revision:"r",versionCount:0,publishedCount:0};
+  for(const invalid of [false,true]){
+    let count=0;
+    await assert.rejects(fetchSpatialPaperUpdate(async input=>{
+      if(input.operation==="page")return {...h,operation:"page",entries:[],nextCursor:null};
+      if(++count===1)return {...h,operation:"head"};
+      if(invalid)return {};
+      throw Error("read interrupted");
+    },null,signal),e=>e instanceof SpatialPaperSyncError && e.stage==="head" &&
+      e.code===(invalid?"PROJECTION_VALIDATION_FAILED":"DISCOVERY_UNREACHABLE"));
+    assert.equal(count,2);
+  }
+});
+
+test("process-local generation guard retains the last 128 retired heads only",()=>{
+  const view=coveragePublication();
+  for(let n=0;n<=129;n++)view.activate({generation:"g"+n,revision:"r"+n,publishedCount:0,versionCount:0,entries:[]});
+  assert.equal(view.isRetiredGeneration("g0"),false);
+  assert.equal(view.isRetiredGeneration("g1"),true);
+  assert.equal(view.isRetiredGeneration("g128"),true);
+  assert.equal(view.isRetiredGeneration("g129"),false);
+});
 
 function entry(name: string, dsKey: string, published: boolean): PaperMapEntry {
   const digest = createHash("sha256").update(name).digest("hex");
