@@ -1,3 +1,5 @@
+import {historicalCases,type HistorySelection} from "./domain/desktop-historical-flight";
+import {DesktopHistoryBrowse} from "./shell/DesktopHistoryBrowse";
 import { OneEarthLogo } from "./components/OneEarthLogo";
 import {AccountButton} from "./components/AccountGate";
 import {usePresentation} from "./shell/use-presentation";
@@ -6,7 +8,6 @@ import {DesktopDiscovery, type DesktopDiscoveryEntry} from './shell/DesktopDisco
 import {DesktopQuestionBrowse} from './shell/DesktopQuestionBrowse';
 import {desktopPlace} from './shell/desktop-place';
 import {randomId} from './domain/id';
-import {useChatHome} from './components/use-chat-home';
 import type {PublishedHomeQuestion} from './domain/chat-home';
 import "./shell/desktop-entry.css";
 import {Split,Surface,useShell} from './shell/Surface';
@@ -71,7 +72,7 @@ function Workspace() {
   },[]);
   const desktopLanding=desktop && shell.atHome;
   const [desktopEntry,setDesktopEntry]=useState<null|({session:string}&(
-    {kind:"directory";discovery:DesktopDiscoveryEntry} | {kind:"question";title:string;activation:string;published?:PublishedHomeQuestion}
+    {kind:"directory";discovery:DesktopDiscoveryEntry} | {kind:"question";title:string;activation:string;published?:PublishedHomeQuestion;history?:HistorySelection}
   ))>(null);
   const entry=desktop&&desktopEntry?.session===s.sessionId?desktopEntry:null;
   const discovery=entry?.kind==="directory"?entry.discovery:null;
@@ -110,8 +111,6 @@ function Workspace() {
       return [element.animate([{transform:start},{transform:"none"}],{duration:420,easing:"cubic-bezier(.22,1,.36,1)"})];
     });
   },[desktop,desktopLanding]);
-  const homeQuestions=useChatHome();
-  const publishedQuestions=homeQuestions.error?undefined:homeQuestions.config?.questionItems;
   const activePublication=question?.published;
   const [invalidPositionActivation,setInvalidPositionActivation]=useState<string>();
   const onPositionRead=useCallback((valid:boolean)=>{
@@ -164,7 +163,7 @@ function Workspace() {
     shell.activateDesktop();
     if(resumeCamera.current) moveCamera(resumeCamera.current,"layer-control");
   }
-  function chooseQuestion(title:string,published?:PublishedHomeQuestion) {
+  function chooseQuestion(title:string,published?:PublishedHomeQuestion,history?:HistorySelection) {
     if(!desktopLanding) return;
     saveStagePosition();
     if(s.view!=="earth")patch({view:"earth"});
@@ -173,7 +172,7 @@ function Workspace() {
     if(hasPreviewContent)
       setPreviewOverride({sessionId:s.sessionId,inspector:s.inspector,evidence:s.evidence,visible:false});
     resumeCamera.current=null;
-    setDesktopEntry({session:s.sessionId,kind:"question",title,activation:randomId(),published});
+    setDesktopEntry({session:s.sessionId,kind:"question",title,activation:randomId(),published,history});
     shell.activateDesktop();
   }
   function closeQuestion() {
@@ -275,6 +274,7 @@ function Workspace() {
     <div {...shell.targets} inert={settings||(!desktop&&shell.atHome)} aria-hidden={settings||(!desktop&&shell.atHome)||undefined}
       data-desktop-entry={desktop||undefined} data-global={desktopLanding||undefined}
       data-discovery={Boolean(discovery)&&!desktopLanding||undefined} data-question-browse={questionOpen||undefined}
+      data-history-browse={Boolean(questionOpen&&question?.history)||undefined}
       data-paired={shell.value.paired && docked} data-landing={!desktop&&shell.atHome} data-layout={shell.value.layout} data-view={s.view} data-overlay={!!shell.value.active}
       className={[
         "app oe-shell",
@@ -370,9 +370,10 @@ function Workspace() {
                 compactCanvas={stacked || (shell.value.layout==="both" && innerWidth<1150)}
                 compactWindControls={chatLayout.overlay || docked}
                 rightInset={0} toolsHost={mapToolsHost} desktopEntry={desktop} desktopLanding={desktopLanding}
-                onDesktopSelect={desktopSelect} desktopQuestions={homeQuestions.config?.questions} desktopQuestionItems={publishedQuestions}
-                desktopQuestionRotation={homeQuestions.config?.rotation} selectedQuestionPositions={selectedQuestionPositions}
-                onDesktopQuestion={chooseQuestion} desktopDirectory={discovery?.place} desktopQuestionBrowse={questionOpen}
+                onDesktopSelect={desktopSelect} selectedQuestionPositions={selectedQuestionPositions}
+                selectedHistory={questionOpen?question?.history:undefined}
+                onHistoricalCase={item=>chooseQuestion(historicalCases[item.id].title,undefined,item)}
+                desktopDirectory={discovery?.place} desktopQuestionBrowse={questionOpen}
                 desktopDirectoryStatusRef={setDirectoryStatusHost}/>
             )}
           </Suspense>
@@ -393,7 +394,8 @@ function Workspace() {
         </section>}
       </div></SourcePreviewOutlet>}
       <ChatPanel desktopLanding={desktopLanding} onDesktopSubmit={desktop?desktopSubmit:undefined} onDesktopPreview={desktop?desktopPreview:undefined}
-        desktopDiscovery={question
+        desktopDiscovery={question?.history?<DesktopHistoryBrowse key={question.activation} selection={question.history} active={questionOpen} close={closeQuestion}
+            onRelated={id=>setDesktopEntry({...question,title:historicalCases[id].title,history:{id},activation:randomId()})}/>:question
           ? <DesktopQuestionBrowse key={question.activation} title={activePublication?.title??question.title}
               active={questionOpen} published={activePublication} close={closeQuestion} statusHost={directoryStatusHost}
               onPositionRead={onPositionRead}/>

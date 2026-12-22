@@ -1,6 +1,7 @@
-import {defaultHomeQuestions,type PublishedHomeQuestion,type QuestionRotationPage} from "../domain/chat-home";
+import {DesktopHistoricalFlight} from "./DesktopHistoricalFlight";
+import type {HistorySelection} from "../domain/desktop-historical-flight";
+import type {PublishedHomeQuestion} from "../domain/chat-home";
 import {paintQuestionAnchors,questionAnchorArcs,questionAnchorRadius,type QuestionAnchorFrame} from "../globe/desktop-question-anchors";
-import {useHomeQuestionRotation} from "./use-home-question-rotation";
 import type {DesktopPlace} from "../shell/desktop-place";
 import {desktopPlace} from "../shell/desktop-place";
 import {emptyFilters as desktopEmptyFilters} from "../domain/spatial";
@@ -87,7 +88,7 @@ import {
   selectedStation,
   ctdSamples,
 } from "../domain/visualization";
-import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Globe,
   RefreshCw,
@@ -149,13 +150,12 @@ function rasterSelection(id:string,cities:ReturnType<typeof useC40Layer>,dates:R
 
 const desktopFilters=desktopEmptyFilters();
 export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCanvas=false,compactWindControls=false,toolsHost,
-  desktopEntry=false,desktopLanding=false,onDesktopSelect,desktopQuestions,desktopQuestionItems,desktopQuestionRotation,selectedQuestionPositions,onDesktopQuestion,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
+  desktopEntry=false,desktopLanding=false,onDesktopSelect,selectedQuestionPositions,selectedHistory,onHistoricalCase,desktopDirectory,desktopQuestionBrowse=false,desktopDirectoryStatusRef}:{
   haina:HainaPublicLayer;onLayerHaina?:(haina:HainaPublicLayer|null)=>void;rightInset?:number;compactCanvas?:boolean;compactWindControls?:boolean;toolsHost?:HTMLElement|null;
   desktopEntry?:boolean;desktopLanding?:boolean;onDesktopSelect?:(selection:NonNullable<Scene["selection"]>)=>void;
-  desktopQuestions?:readonly string[];desktopQuestionItems?:readonly PublishedHomeQuestion[];
-  desktopQuestionRotation?:QuestionRotationPage;
   selectedQuestionPositions?:PublishedHomeQuestion;
-  onDesktopQuestion?:(query:string,published?:PublishedHomeQuestion)=>void;
+  selectedHistory?:HistorySelection;
+  onHistoricalCase?:(item:HistorySelection)=>void;
   desktopDirectory?:DesktopPlace;desktopQuestionBrowse?:boolean;desktopDirectoryStatusRef?:(node:HTMLDivElement|null)=>void;
 }) {
   const {
@@ -256,30 +256,12 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   const [frame,setFrame]=useState<FrameInfo>({gridLabel:"H3 R2",level:2,visibleCells:0,loading:"",anchor:null});
   const desktopClick=useRef(onDesktopSelect);
   desktopClick.current=desktopLanding?onDesktopSelect:undefined;
-  const questionCard=useRef<HTMLButtonElement>(null);
   const globeReady=desktopLanding&&(frame.desktopOpening===false||
     (cesiumProof&&canvas.current?.dataset.painted==="true"));
-  const hasPublishedRound=!!desktopQuestionRotation?.total;
-  const rotationQuestion=useHomeQuestionRotation(desktopQuestionRotation,globeReady,questionCard);
-  const [questionIndex,setQuestionIndex]=useState(0);
-  useEffect(()=>{
-    if(!globeReady||hasPublishedRound||!(desktopQuestions?.length||desktopQuestionItems?.length))return;
-    const timer=window.setInterval(()=>{
-      if(document.visibilityState==="visible"&&!questionCard.current?.matches(":hover,:focus"))
-        setQuestionIndex(i=>i+1);
-    },5500);
-    return ()=>clearInterval(timer);
-  },[globeReady,hasPublishedRound,desktopQuestions,desktopQuestionItems]);
-  const legacyFlightQuestions:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}[]=desktopQuestionItems?.length
-    ? desktopQuestionItems.map(published=>({query:published.title,published}))
-    : (desktopQuestions??[]).flatMap(query=>{
-      const place=desktopPlace(query);
-      return place?[{query,point:place.center}]:[];
-    });
-  const flightQuestion:{query:string;point?:Coordinate;published?:PublishedHomeQuestion}|undefined=!globeReady?undefined
-    :hasPublishedRound?rotationQuestion&&{query:rotationQuestion.title,published:rotationQuestion}
-    :legacyFlightQuestions[questionIndex%legacyFlightQuestions.length];
-  const anchoredQuestion=desktopLanding?flightQuestion?.published:selectedQuestionPositions;
+  const historyDemo=globeReady;
+  const historyFrame=useRef<QuestionAnchorFrame|null>(null);
+  const scheduleHistory=useCallback(()=>renderer.current?.render(),[]);
+  const anchoredQuestion=selectedQuestionPositions;
   const publishedAnchors=anchoredQuestion?.anchors;
   const anchorIdentity=anchoredQuestion?JSON.stringify([anchoredQuestion.questionKey,anchoredQuestion.questionVersion,
     anchoredQuestion.source.namespace,anchoredQuestion.source.revision,anchoredQuestion.catalogue?.generation,anchoredQuestion.catalogue?.revision]):undefined;
@@ -294,7 +276,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
     const animation={arcStarts:new WeakMap()};
     const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
     desktopQuestionPaint.current=(project,width,height)=>paintQuestionAnchors(
-      layer,questionCard.current,publishedAnchors,arcs,project,width,height,animation,performance.now(),reduceMotion.matches,
+      layer,null,publishedAnchors,arcs,project,width,height,animation,performance.now(),reduceMotion.matches,
     );
     renderer.current?.render();
     return ()=>{
@@ -302,10 +284,6 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       layer.setAttribute("opacity","0");
     };
   },[publishedAnchors,anchorIdentity,cesiumProof]);
-  const questionPoint=flightQuestion?.point&&renderer.current?.projectVisible(flightQuestion.point);
-  const viewWidth=canvas.current?.clientWidth??0;
-  const questionX=questionPoint?Math.max(8,Math.min(viewWidth-222,questionPoint[0]+34)):0;
-  const questionY=questionPoint?Math.max(14,questionPoint[1]-100):0;
   const legacyViirs=useHainaViirsTiles(!cesiumProof&&!stackMode?viirsPublication:undefined,frame.publicViewport);
   const decodedViirs=focusedResource?.kind==="public"?focusedResource.viirs:legacyViirs;
   const viirs=cesiumProof&&viirsPublication ? {
@@ -595,8 +573,9 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
   };
   const scene={...s,datasetLayers:drawLayers,datasetFocus:s.globeLayerFocus,onDatasetPick,
     desktopEntry, desktopLanding, desktopAtlas:desktopLanding||desktopCatalogue, catalogueVisible:!catalogueControls||directoryVisible,
-    desktopQuestionFrame:publishedAnchors?.length?
-      (...args:Parameters<QuestionAnchorFrame>)=>desktopQuestionPaint.current?.(...args)??false:undefined,
+    desktopQuestionFrame:historyDemo||selectedHistory
+      ? (...args:Parameters<QuestionAnchorFrame>)=>historyFrame.current?.(...args)??false
+      : publishedAnchors?.length?(...args:Parameters<QuestionAnchorFrame>)=>desktopQuestionPaint.current?.(...args)??false:undefined,
     researchRegion:publicLayer?null:s.researchRegion,publicPoints,publicImage,publicRaster,publicSample,publicPick,
     publicPatches:hainaCoverage?.patches,publicViirs:viirs.raster,publicViirsPublication:viirsPublication,
     catalogStyle:distributionStyle,rightInset,compactCanvas,windTheme,answerReferences,
@@ -1646,6 +1625,7 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
       <GlobeLayerResources layers={visibleLayers} focus={s.globeLayerFocus} playing={animate} catalogues={s.publishedFieldCatalogues}
         viewport={cesiumProof?undefined:frame.publicViewport} report={report}/>
       <div className="earth-canvas-wrap">
+        <DesktopHistoricalFlight demo={historyDemo} selected={selectedHistory} frame={historyFrame} schedule={scheduleHistory} open={onHistoricalCase}/>
         {!!publishedAnchors?.length&&<svg ref={publishedAnchorLayer} key={anchorIdentity}
             className="desktop-question-line desktop-question-anchors" aria-hidden="true" opacity="0"
             data-valid-anchors={publishedAnchors.length} data-anchor-state="pending">
@@ -1660,34 +1640,6 @@ export function GlobeView({haina:legacyHaina,onLayerHaina,rightInset=0,compactCa
               <circle data-kind={kind} data-group={group} cx="0" cy="0" r={questionAnchorRadius[kind]} visibility="hidden"/>
             </g>)}
           </svg>}
-        {flightQuestion && (flightQuestion.published || questionPoint && questionPoint[0] > 0 && questionPoint[0] < viewWidth &&
-          questionPoint[1] > 0 && questionPoint[1] < (canvas.current?.clientHeight ?? 0)) && <>
-          {questionPoint && <svg className="desktop-question-line" aria-hidden="true">
-            <path d={`M${questionPoint.join(" ")} Q${questionPoint[0]-25} ${questionY}, ${questionX+8} ${questionY+26}`}/>
-            <circle cx={questionPoint[0]} cy={questionPoint[1]} r="3"/>
-          </svg>}
-          <button ref={questionCard} key={flightQuestion.published?.questionKey} type="button" className="desktop-question-flight"
-            data-question-key={flightQuestion.published?.questionKey} aria-label={flightQuestion.query}
-            data-valid-anchors={flightQuestion.published?publishedAnchors?.length??0:undefined}
-            data-anchor-state={flightQuestion.published?publishedAnchors?.length?"pending":"unlocated":undefined}
-            style={questionPoint?{left:questionX,top:questionY}:{left:"auto",right:18,top:"24%"}}
-            onClick={()=>{
-              if(!onDesktopQuestion)return;
-              onDesktopQuestion(flightQuestion.query,flightQuestion.published);
-            }}>
-            {flightQuestion.published&&<span className="desktop-question-card-dot" aria-hidden="true"/>}
-            <span className="desktop-question-card-title">{flightQuestion.query}</span>
-            {flightQuestion.published&&<ArrowUpRight size={13} aria-hidden="true"/>}
-          </button>
-        </>}
-        {globeReady&&!!desktopQuestions?.length&&<details className="desktop-legacy-questions">
-          <summary className="desktop-resume">首页推荐问题</summary>
-          <ul className="desktop-material-suggestions">
-            {desktopQuestions.slice(0,defaultHomeQuestions.length).map(query=><li key={query}>
-              <button type="button" onClick={()=>onDesktopQuestion?.(query)}>{query}</button>
-            </li>)}
-          </ul>
-        </details>}
         {cesiumProof ? <div className="cesium-proof-host" ref={cesiumHost} style={{left:-rightInset}}/> :
           <canvas ref={canvas} role="img"
             aria-label={publicLayer?"海纳公开图层的数据地球":"可旋转、缩放与点选网格的数据地球"}/> }

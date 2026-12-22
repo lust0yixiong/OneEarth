@@ -20,6 +20,22 @@ export function atlasLight(ctx: CanvasRenderingContext2D, x: number, y: number, 
   return ocean;
 }
 
+export function atlasSurfaceShade(ctx:CanvasRenderingContext2D,x:number,y:number,radius:number) {
+  const shade=ctx.createLinearGradient(x+radius*.50,y-radius,x-radius*.67,y+radius*.95);
+  shade.addColorStop(.03,"#ffffff74");
+  shade.addColorStop(.54,"#f3f9ff00");
+  shade.addColorStop(1,"#1246701e");
+  return shade;
+}
+
+export function atlasEdgeLight(ctx:CanvasRenderingContext2D,x:number,y:number,radius:number) {
+  const light=ctx.createRadialGradient(x,y,radius*.72,x,y,radius);
+  light.addColorStop(0,"#a5cce400");
+  light.addColorStop(.77,"#9ac2de0f");
+  light.addColorStop(1,"#e3f8ff89");
+  return light;
+}
+
 const front = (ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, phase: number) => {
   const lightX = x+radius*.60, lightY = y-radius*.80;
   const gradient = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, 3.2*radius);

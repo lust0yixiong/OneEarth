@@ -2,7 +2,7 @@ import type {QuestionAnchorFrame} from "./desktop-question-anchors";
 import type {ViirsPublication} from "../domain/haina-published-raster";
 import type {CesiumDatasetPick} from "./cesium-dataset-layers";
 import type {PublishedRasterTarget} from "../domain/published-raster-observation";
-import {atlasLight,atlasOpeningMesh} from "./desktop-atlas-style";
+import {atlasEdgeLight,atlasLight,atlasOpeningMesh,atlasSurfaceShade} from "./desktop-atlas-style";
 import {loadDesktopRelief} from "./desktop-relief";
 import {createViirsPainter,type ViirsRaster} from "./haina-viirs-painter";
 import {hainaBoundsOnScreen,type HainaViewport} from "./haina-viewport";
@@ -515,7 +515,7 @@ export function createRenderer(
     const ambient=current.desktopLanding&&(!reliefRequested||reliefSettled)&&!reduceMotion.matches&&!ambientHeld&&!document.hidden&&
       canvas.dataset.flying!=="true"&&!interacting&&!canvas.parentElement?.matches(":hover")&&
       !(document.activeElement instanceof HTMLTextAreaElement)&&
-      !document.activeElement?.classList.contains("desktop-question-flight");
+      !document.activeElement?.matches(".desktop-question-flight,.desktop-history-card,[data-history-hit],[data-history-node-hit]");
     if(ambient){
       const elapsed=lastAmbientTime===undefined?0:Math.min(46,now-lastAmbientTime);
       lastAmbientTime=now;
@@ -726,8 +726,10 @@ export function createRenderer(
       const [atlasX,atlasY]=projection.translate();
       const atlasRadius=projection.scale();
       const atlasTheme=scene.desktopAtlas&&catalog&&!scene.basemap;
-      paint({ type: "Sphere" }, atlasTheme?atlasLight(ctx!,atlasX,atlasY,atlasRadius):"#dcebf2", "#9bb6c3");
+      const landingOptics=atlasTheme&&scene.desktopLanding&&!opening&&!zoomedLanding;
+      paint({ type: "Sphere" }, atlasTheme?atlasLight(ctx!,atlasX,atlasY,atlasRadius):"#dcebf2", landingOptics?null:"#9bb6c3");
       ctx!.restore();
+      if(landingOptics)paint({type:"Sphere"},atlasSurfaceShade(ctx!,atlasX,atlasY,atlasRadius),null);
       paint(land, atlasTheme?"#91b2ad39":"#f5f8f4", atlasTheme?null:"#b4c6bf");
       // The raster basemap covers the visible cap; vector coastlines and graticule
       // stay on top so orientation does not depend on imagery being available.
@@ -1149,6 +1151,17 @@ export function createRenderer(
           {width:.78,stroke:atlasOpeningMesh(ctx!,x,y,r,openingTime)});
         ctx!.restore();
       }
+    }
+    if(scene.desktopLanding&&scene.desktopAtlas&&catalog&&!scene.basemap&&!opening&&!zoomedLanding){
+      const [x,y]=projection.translate(),r=projection.scale();
+      ctx!.save();
+      ctx!.globalAlpha=1;
+      ctx!.beginPath();ctx!.arc(x,y,r,0,Math.PI*2);
+      ctx!.fillStyle=atlasEdgeLight(ctx!,x,y,r);
+      ctx!.fill();
+      ctx!.beginPath();ctx!.arc(x,y,Math.max(0,r-.5),0,Math.PI*2);
+      ctx!.lineWidth=1.1;ctx!.strokeStyle="#eaf7ffbd";ctx!.stroke();
+      ctx!.restore();
     }
     if(hovered)paint(cellShape(hovered.selection.id,hovered.selection.grid).geometry,"#eef8f222","#38785b",1,1.4);
     let anchor = null;
