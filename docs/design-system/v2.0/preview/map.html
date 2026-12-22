@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="oneearth-release" content="2.0.0-agy"><meta name="viewport" content="width=device-width,initial-scale=1"><title>数据分布 · GeoView · OneEarth V2.0-agy</title>
+<link rel="stylesheet" href="kit/oneearth-v17.css"><link rel="stylesheet" href="kit/role-tokens-v20.css"><link rel="stylesheet" href="kit/composer-optical-v19.css"><link rel="stylesheet" href="map/globe.css">
+<body data-visual-review="v20">
+<header><a href="index.html#08" aria-label="返回设计系统第 08 章"><img src="assets/light-transparent.svg" alt="OneEarth"></a>
+<div><a href="地图选项.html">设计说明</a><select class="oe-select" aria-label="演示场景" id="scene"><option value="catalog">目录</option><option value="account">已登录</option><option value="strict">受限模式</option><option value="fixed">固定网格</option><option value="scenes">逐景结果</option><option value="proof">验证视图</option><option value="expert">专家推荐</option><option value="result">结果</option><option value="return">结果回看</option><option value="discover">数据触达</option><option value="public">公开图层</option></select></div></header>
+<section id="intro"><h1 class="sr-only">GeoView 数据分布地球</h1><output id="answer"></output></section>
+<main aria-label="地球地图，离线示意">
+<canvas id="sphere" width="1450" height="1450" aria-label="模拟的资料分布"></canvas>
+<div id="cluster"><button class="oe-btn entry" id="leave" hidden></button><button class="oe-btn entry" aria-controls="options" aria-expanded="false" id="trigger"></button></div>
+<section hidden id="options" class="oe-popover" data-options></section>
+<div class="oe-geo-tools" id="tools" role="group" aria-label="地图工具"></div>
+<div id="place"></div>
+<aside id="legend"></aside>
+</main>
+<section id="desk" data-composer-width="compact" data-composer-surface="optical" aria-label="提问，离线演示"><div class="oe-composer"><div class="oe-context-shelf" id="extra" hidden><button class="oe-btn oe-text" id="insert">带入当前范围</button><button class="oe-btn oe-square" id="fold" aria-label="收起操作区"></button></div>
+<div class="oe-composer-bar"><button class="oe-composer-circle oe-composer-add" id="add" aria-label="操作区" aria-expanded="false" aria-controls="extra"></button><textarea rows="1" class="oe-composer-input" id="ask" aria-label="研究问题" placeholder="你想研究什么？"></textarea><button id="send" class="oe-composer-circle oe-composer-send" aria-label="发送（演示）"></button></div></div></section>
+<div role="status" id="notice"></div>
+<script src="map/base/geometry.js"></script><script src="kit/option-panel.js"></script><script src="kit/view-status.js"></script><script src="kit/writing.js"></script><script src="map/app.js"></script></body></html>

@@ -1,0 +1,74 @@
+{
+  "version": "1.8.3-rc.1",
+  "type": "view-composition",
+  "title": "首屏与研究关联",
+  "entry": "home.html",
+  "spec": "首屏接入.md",
+  "guide": "首屏.html",
+  "chapter": "index.html#06",
+  "components": [
+    {
+      "name": "全局输入",
+      "selector": ".oe-composer",
+      "guide": "index.html#05/0"
+    },
+    {
+      "name": "操作按钮",
+      "selector": ".oe-btn",
+      "guide": "index.html#05/10"
+    },
+    {
+      "name": "文本输入",
+      "selector": ".oe-field",
+      "guide": "index.html#05/11"
+    },
+    {
+      "name": "选项选择",
+      "selector": ".oe-select",
+      "guide": "index.html#05/12"
+    },
+    {
+      "name": "轻量菜单",
+      "selector": ".oe-popover",
+      "guide": "index.html#05/14"
+    }
+  ],
+  "roles": [
+    "ResourceList",
+    "DatasetView",
+    "EvidenceView"
+  ],
+  "styles": "kit/discovery.css",
+  "script": "kit/atlas-v18.js",
+  "scope": "[data-oe-discovery]",
+  "tokens": {
+    "--oe-discovery-title": "linear-gradient(105deg,#115077 0%,#09677b 55%,#087964 100%)",
+    "--oe-discovery-line": "#b2c8d5",
+    "--oe-discovery-placeholder": "#586f80",
+    "--oe-discovery-shadow": "0 2px 4px #13335404,0 8px 22px #13335408"
+  },
+  "evidence": "landing/pixels.js",
+  "logo": {
+    "file": "assets/light-transparent.svg",
+    "sha256": "b32b0a02993088c4cdd389f22807e49eb02b60444cd26a233ed7132b8e15e787"
+  },
+  "reference": {
+    "name": "OneEarth-12.html",
+    "sha256": "5f7ff9efc9d57bf7c78b691ac5b213e37fe6702276c3038422f27a5ff865b8d4",
+    "usage": "offline internal design review only",
+    "snapshotDate": "2026-12-12"
+  },
+  "bindings": {
+    "question": "paper + question",
+    "record": "versioned stable dataset ID",
+    "coverage": "same revision H3 R2",
+    "unmatched": "retain permitted metadata only",
+    "profile": "regional weight 0.42, inverse sqrt of cells, logarithmic 72 steps"
+  },
+  "breakpoints": [
+    1100,
+    780,
+    360
+  ],
+  "workbenchBreakpoint": 900
+}

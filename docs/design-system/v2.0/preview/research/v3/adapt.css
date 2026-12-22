@@ -1,0 +1,28 @@
+body .top{display:none!important}
+:focus-visible{outline:2px solid #126f91;outline-offset:1px}
+@media(max-width:900px),(pointer:coarse){
+body .head .ops button.ib,body .head .id button.ib{min-height:44px;min-width:44px}
+body .head .id{min-width:0}
+body .head .id>span:not(.done){min-width:0}
+body .head .ops{flex-shrink:0}
+body .head .ops .sep{margin-inline:1px}
+}
+@media(max-width:360px){
+body .canvas .head .ops,body .head .ops{gap:0}
+body .head{gap:2px}
+body .head .id{gap:5px}
+body .head .ops .sep{display:none}
+}
+@media(max-width:900px),(pointer:coarse){
+body .card .foot button:not([hidden]){min-width:44px!important;min-height:44px!important}
+body .card .foot .ops{flex-shrink:0;gap:0;margin-right:-7px}
+body .card .foot .ib:after{inset:0}
+body .card .foot .source{padding-inline:0}
+body .card .foot{gap:0}
+body #pop.sampleOrigin .dismiss,body #pop.sampleOrigin button{min-height:44px;min-width:44px}
+body button.cite{position:relative}
+body button.cite:after{content:'';position:absolute;inset:-9px 0}
+body .thread strong{white-space:normal}
+}
+body .scrollHint.rows{--edge:10px}
+@media(max-width:360px){body .card .foot .source{font-size:11px}}

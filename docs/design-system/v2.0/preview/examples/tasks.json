@@ -1,0 +1,1992 @@
+[
+  {
+    "id": "bench",
+    "title": "模型评估",
+    "controls": [
+      {
+        "id": "metric",
+        "type": "choice",
+        "label": "指标",
+        "icon": "compare",
+        "options": [
+          "准确率",
+          "响应时间",
+          "得分差"
+        ],
+        "confirm": false
+      },
+      {
+        "id": "group",
+        "type": "choice",
+        "label": "样本组",
+        "icon": "filter",
+        "options": [
+          "验证集",
+          "测试集"
+        ],
+        "confirm": true
+      }
+    ],
+    "results": [
+      {
+        "match": {
+          "metric": 0,
+          "group": 0
+        },
+        "title": "准确率",
+        "scope": "验证集",
+        "unit": "%",
+        "digits": 1,
+        "axis": "方案",
+        "subtitle": "5 个方案",
+        "chart": "bar",
+        "focus": 1,
+        "labels": [
+          "基线",
+          "模型 A",
+          "模型 B",
+          "模型 C",
+          "模型 D"
+        ],
+        "short": [
+          "基线",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "values": [
+          86.2,
+          93.8,
+          90.7,
+          82.4,
+          88.6
+        ],
+        "source": "模型对照样本",
+        "version": "示例 01",
+        "question": "在验证集中，哪个方案的准确率最高？",
+        "answer": "**模型 A** 的准确率最高，为 **93.8 %**。",
+        "method": "以每组 1,000 个标注样本为分母。数值均为合成演示数据。",
+        "prompt": "比较所选方案",
+        "response": "可通过表格勾选方案，随问题带入。",
+        "provenance": {
+          "id": "demo-bench-1-示例 01",
+          "aggregation": "以每组 1,000 个标注样本为分母"
+        },
+        "materials": [
+          {
+            "title": "模型对照样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-bench-1-示例 01",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "验证集 · 5 个方案 · 准确率",
+            "meta": "版本 示例 01",
+            "used": true
+          },
+          {
+            "title": "准确率计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-bench-1-示例 01-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "以每组 1,000 个标注样本为分母",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "模型评估中的样本划分",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-bench-1-示例 01-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "模型对照样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-bench-1-示例 01-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "方案对照",
+          "display": "93.8 %",
+          "context": "5 个方案",
+          "indices": [
+            1,
+            0
+          ],
+          "explain": "可通过表格勾选方案，随问题带入。",
+          "method": "以每组 1,000 个标注样本为分母。数值均为合成演示数据。"
+        },
+        "evidenceSummary": {
+          "title": "准确率 · 模型 A",
+          "display": "93.8 %",
+          "context": "5 个方案",
+          "indices": [
+            1,
+            0
+          ],
+          "explain": "模型 A 的准确率最高，为 93.8 %。",
+          "method": "以每组 1,000 个标注样本为分母。数值均为合成演示数据。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      },
+      {
+        "match": {
+          "metric": 1,
+          "group": 0
+        },
+        "title": "响应时间",
+        "scope": "验证集",
+        "unit": "ms",
+        "digits": 0,
+        "axis": "方案",
+        "subtitle": "5 个方案",
+        "chart": "bar",
+        "focus": 4,
+        "labels": [
+          "基线",
+          "模型 A",
+          "模型 B",
+          "模型 C",
+          "模型 D"
+        ],
+        "short": [
+          "基线",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "values": [
+          42,
+          57,
+          31,
+          64,
+          29
+        ],
+        "source": "模型对照样本",
+        "version": "示例 01",
+        "question": "在验证集中，哪个方案的响应时间最短？",
+        "answer": "**模型 D** 的响应时间最短，为 **29 ms**。",
+        "method": "同一批请求的响应时间中位数。数值均为合成演示数据。",
+        "prompt": "比较所选方案",
+        "response": "可通过表格勾选方案，随问题带入。",
+        "provenance": {
+          "id": "demo-bench-2-示例 01",
+          "aggregation": "同一批请求的响应时间中位数"
+        },
+        "materials": [
+          {
+            "title": "模型对照样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-bench-2-示例 01",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "验证集 · 5 个方案 · 响应时间",
+            "meta": "版本 示例 01",
+            "used": true
+          },
+          {
+            "title": "响应时间计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-bench-2-示例 01-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "同一批请求的响应时间中位数",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "模型评估中的样本划分",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-bench-2-示例 01-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "模型对照样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-bench-2-示例 01-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "方案对照",
+          "display": "29 ms",
+          "context": "5 个方案",
+          "indices": [
+            4,
+            0
+          ],
+          "explain": "可通过表格勾选方案，随问题带入。",
+          "method": "同一批请求的响应时间中位数。数值均为合成演示数据。"
+        },
+        "evidenceSummary": {
+          "title": "响应时间 · 模型 D",
+          "display": "29 ms",
+          "context": "5 个方案",
+          "indices": [
+            4,
+            0
+          ],
+          "explain": "模型 D 的响应时间最短，为 29 ms。",
+          "method": "同一批请求的响应时间中位数。数值均为合成演示数据。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      },
+      {
+        "match": {
+          "metric": 2,
+          "group": 0
+        },
+        "title": "相对基线得分差",
+        "scope": "验证集",
+        "unit": "百分点",
+        "digits": 1,
+        "axis": "方案",
+        "subtitle": "5 个方案",
+        "chart": "bar",
+        "focus": 1,
+        "labels": [
+          "基线",
+          "模型 A",
+          "模型 B",
+          "模型 C",
+          "模型 D"
+        ],
+        "short": [
+          "基线",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "values": [
+          0,
+          7.6,
+          4.5,
+          -3.8,
+          2.4
+        ],
+        "source": "模型对照样本",
+        "version": "示例 01",
+        "question": "在验证集中，哪个方案的相对基线得分差最大？",
+        "answer": "**模型 A** 的相对基线得分差最大，为 **7.6 百分点**。",
+        "method": "各方案准确率减去本组基线准确率。数值均为合成演示数据。",
+        "prompt": "比较所选方案",
+        "response": "可通过表格勾选方案，随问题带入。",
+        "provenance": {
+          "id": "demo-bench-3-示例 01",
+          "aggregation": "各方案准确率减去本组基线准确率"
+        },
+        "materials": [
+          {
+            "title": "模型对照样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-bench-3-示例 01",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "验证集 · 5 个方案 · 相对基线得分差",
+            "meta": "版本 示例 01",
+            "used": true
+          },
+          {
+            "title": "相对基线得分差计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-bench-3-示例 01-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "各方案准确率减去本组基线准确率",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "模型评估中的样本划分",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-bench-3-示例 01-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "模型对照样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-bench-3-示例 01-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "方案对照",
+          "display": "7.6 百分点",
+          "context": "5 个方案",
+          "indices": [
+            1,
+            0
+          ],
+          "explain": "可通过表格勾选方案，随问题带入。",
+          "method": "各方案准确率减去本组基线准确率。数值均为合成演示数据。"
+        },
+        "evidenceSummary": {
+          "title": "相对基线得分差 · 模型 A",
+          "display": "7.6 百分点",
+          "context": "5 个方案",
+          "indices": [
+            1,
+            0
+          ],
+          "explain": "模型 A 的相对基线得分差最大，为 7.6 百分点。",
+          "method": "各方案准确率减去本组基线准确率。数值均为合成演示数据。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      },
+      {
+        "match": {
+          "metric": 0,
+          "group": 1
+        },
+        "title": "准确率",
+        "scope": "测试集",
+        "unit": "%",
+        "digits": 1,
+        "axis": "方案",
+        "subtitle": "5 个方案",
+        "chart": "bar",
+        "focus": 2,
+        "labels": [
+          "基线",
+          "模型 A",
+          "模型 B",
+          "模型 C",
+          "模型 D"
+        ],
+        "short": [
+          "基线",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "values": [
+          82.2,
+          88.3,
+          89.7,
+          76.1,
+          82.8
+        ],
+        "source": "模型对照样本",
+        "version": "示例 01",
+        "question": "在测试集中，哪个方案的准确率最高？",
+        "answer": "**模型 B** 的准确率最高，为 **89.7 %**。",
+        "method": "以每组 1,000 个标注样本为分母。数值均为合成演示数据。",
+        "prompt": "比较所选方案",
+        "response": "可通过表格勾选方案，随问题带入。",
+        "provenance": {
+          "id": "demo-bench-4-示例 01",
+          "aggregation": "以每组 1,000 个标注样本为分母"
+        },
+        "materials": [
+          {
+            "title": "模型对照样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-bench-4-示例 01",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "测试集 · 5 个方案 · 准确率",
+            "meta": "版本 示例 01",
+            "used": true
+          },
+          {
+            "title": "准确率计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-bench-4-示例 01-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "以每组 1,000 个标注样本为分母",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "模型评估中的样本划分",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-bench-4-示例 01-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "模型对照样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-bench-4-示例 01-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "方案对照",
+          "display": "89.7 %",
+          "context": "5 个方案",
+          "indices": [
+            2,
+            0
+          ],
+          "explain": "可通过表格勾选方案，随问题带入。",
+          "method": "以每组 1,000 个标注样本为分母。数值均为合成演示数据。"
+        },
+        "evidenceSummary": {
+          "title": "准确率 · 模型 B",
+          "display": "89.7 %",
+          "context": "5 个方案",
+          "indices": [
+            2,
+            0
+          ],
+          "explain": "模型 B 的准确率最高，为 89.7 %。",
+          "method": "以每组 1,000 个标注样本为分母。数值均为合成演示数据。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      },
+      {
+        "match": {
+          "metric": 1,
+          "group": 1
+        },
+        "title": "响应时间",
+        "scope": "测试集",
+        "unit": "ms",
+        "digits": 0,
+        "axis": "方案",
+        "subtitle": "5 个方案",
+        "chart": "bar",
+        "focus": 4,
+        "labels": [
+          "基线",
+          "模型 A",
+          "模型 B",
+          "模型 C",
+          "模型 D"
+        ],
+        "short": [
+          "基线",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "values": [
+          58,
+          61,
+          44,
+          79,
+          41
+        ],
+        "source": "模型对照样本",
+        "version": "示例 01",
+        "question": "在测试集中，哪个方案的响应时间最短？",
+        "answer": "**模型 D** 的响应时间最短，为 **41 ms**。",
+        "method": "同一批请求的响应时间中位数。数值均为合成演示数据。",
+        "prompt": "比较所选方案",
+        "response": "可通过表格勾选方案，随问题带入。",
+        "provenance": {
+          "id": "demo-bench-5-示例 01",
+          "aggregation": "同一批请求的响应时间中位数"
+        },
+        "materials": [
+          {
+            "title": "模型对照样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-bench-5-示例 01",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "测试集 · 5 个方案 · 响应时间",
+            "meta": "版本 示例 01",
+            "used": true
+          },
+          {
+            "title": "响应时间计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-bench-5-示例 01-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "同一批请求的响应时间中位数",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "模型评估中的样本划分",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-bench-5-示例 01-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "模型对照样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-bench-5-示例 01-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "方案对照",
+          "display": "41 ms",
+          "context": "5 个方案",
+          "indices": [
+            4,
+            0
+          ],
+          "explain": "可通过表格勾选方案，随问题带入。",
+          "method": "同一批请求的响应时间中位数。数值均为合成演示数据。"
+        },
+        "evidenceSummary": {
+          "title": "响应时间 · 模型 D",
+          "display": "41 ms",
+          "context": "5 个方案",
+          "indices": [
+            4,
+            0
+          ],
+          "explain": "模型 D 的响应时间最短，为 41 ms。",
+          "method": "同一批请求的响应时间中位数。数值均为合成演示数据。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      },
+      {
+        "match": {
+          "metric": 2,
+          "group": 1
+        },
+        "title": "相对基线得分差",
+        "scope": "测试集",
+        "unit": "百分点",
+        "digits": 1,
+        "axis": "方案",
+        "subtitle": "5 个方案",
+        "chart": "bar",
+        "focus": 2,
+        "labels": [
+          "基线",
+          "模型 A",
+          "模型 B",
+          "模型 C",
+          "模型 D"
+        ],
+        "short": [
+          "基线",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "values": [
+          0,
+          6.1,
+          7.5,
+          -6.1,
+          0.6
+        ],
+        "source": "模型对照样本",
+        "version": "示例 01",
+        "question": "在测试集中，哪个方案的相对基线得分差最大？",
+        "answer": "**模型 B** 的相对基线得分差最大，为 **7.5 百分点**。",
+        "method": "各方案准确率减去本组基线准确率。数值均为合成演示数据。",
+        "prompt": "比较所选方案",
+        "response": "可通过表格勾选方案，随问题带入。",
+        "provenance": {
+          "id": "demo-bench-6-示例 01",
+          "aggregation": "各方案准确率减去本组基线准确率"
+        },
+        "materials": [
+          {
+            "title": "模型对照样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-bench-6-示例 01",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "测试集 · 5 个方案 · 相对基线得分差",
+            "meta": "版本 示例 01",
+            "used": true
+          },
+          {
+            "title": "相对基线得分差计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-bench-6-示例 01-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "各方案准确率减去本组基线准确率",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "模型评估中的样本划分",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-bench-6-示例 01-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "模型对照样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-bench-6-示例 01-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "方案对照",
+          "display": "7.5 百分点",
+          "context": "5 个方案",
+          "indices": [
+            2,
+            0
+          ],
+          "explain": "可通过表格勾选方案，随问题带入。",
+          "method": "各方案准确率减去本组基线准确率。数值均为合成演示数据。"
+        },
+        "evidenceSummary": {
+          "title": "相对基线得分差 · 模型 B",
+          "display": "7.5 百分点",
+          "context": "5 个方案",
+          "indices": [
+            2,
+            0
+          ],
+          "explain": "模型 B 的相对基线得分差最大，为 7.5 百分点。",
+          "method": "各方案准确率减去本组基线准确率。数值均为合成演示数据。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "rain",
+    "title": "逐时降水",
+    "controls": [
+      {
+        "id": "time",
+        "type": "sequence",
+        "label": "时间",
+        "icon": "clock",
+        "play": true
+      },
+      {
+        "id": "region",
+        "type": "choice",
+        "label": "空间",
+        "icon": "pin",
+        "options": [
+          "长三角",
+          "上海附近格点"
+        ],
+        "confirm": true
+      }
+    ],
+    "results": [
+      {
+        "match": {
+          "region": 0
+        },
+        "title": "逐时降水量",
+        "scope": "长三角",
+        "unit": "mm",
+        "digits": 2,
+        "axis": "北京时间",
+        "subtitle": "9 月 16 日",
+        "chart": "bar",
+        "domain": [
+          0,
+          7
+        ],
+        "focus": 16,
+        "labels": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ],
+        "short": [
+          "00",
+          "01",
+          "02",
+          "03",
+          "04",
+          "05",
+          "06",
+          "07",
+          "08",
+          "09",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15",
+          "16",
+          "17",
+          "18",
+          "19",
+          "20",
+          "21",
+          "22",
+          "23"
+        ],
+        "values": [
+          0.12,
+          0.18,
+          0.35,
+          0.58,
+          0.86,
+          1.08,
+          1.29,
+          1.48,
+          1.41,
+          1.52,
+          1.84,
+          2.19,
+          2.86,
+          3.28,
+          5.75,
+          5.97,
+          5.38,
+          4.76,
+          4.18,
+          3.66,
+          3.24,
+          2.68,
+          2.08,
+          1.35
+        ],
+        "source": "降水演示序列",
+        "version": "c295c8cb",
+        "box": [
+          315,
+          250,
+          265,
+          245
+        ],
+        "question": "9 月 16 日，长三角降水最集中的是哪几个小时？",
+        "answer": "**14:00–17:00** 降水最集中，累计 **17.10 mm**。",
+        "prompt": "这三小时占全天多少？",
+        "response": "14–17 时占全天 29.4%。",
+        "method": "北京时间 2024 年 9 月 16 日，逐时累计。全天 58.09 mm，14–17 时 17.10 mm。",
+        "provenance": {
+          "id": "demo-rain-1-c295c8cb",
+          "aggregation": "区域均值 · 逐时累计（示例）",
+          "bbox": "示意范围 WGS84 · 118.4436 / 30.2895 / 121.8410 / 32.9973",
+          "zone": "UTC+08:00",
+          "intervals": [
+            "2024-09-16T00:00",
+            "2024-09-16T01:00",
+            "2024-09-16T02:00",
+            "2024-09-16T03:00",
+            "2024-09-16T04:00",
+            "2024-09-16T05:00",
+            "2024-09-16T06:00",
+            "2024-09-16T07:00",
+            "2024-09-16T08:00",
+            "2024-09-16T09:00",
+            "2024-09-16T10:00",
+            "2024-09-16T11:00",
+            "2024-09-16T12:00",
+            "2024-09-16T13:00",
+            "2024-09-16T14:00",
+            "2024-09-16T15:00",
+            "2024-09-16T16:00",
+            "2024-09-16T17:00",
+            "2024-09-16T18:00",
+            "2024-09-16T19:00",
+            "2024-09-16T20:00",
+            "2024-09-16T21:00",
+            "2024-09-16T22:00",
+            "2024-09-16T23:00",
+            "2024-09-17T00:00"
+          ]
+        },
+        "summary": "sum",
+        "materials": [
+          {
+            "title": "降水演示序列",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-rain-1-c295c8cb",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "长三角 · 9 月 16 日 · 逐时降水量",
+            "meta": "版本 c295c8cb",
+            "used": true
+          },
+          {
+            "title": "逐时降水累计计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-rain-1-c295c8cb-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "比较连续 3 小时降水总量，找出峰值时段。",
+            "meta": "北京时间 · 22 个时段",
+            "used": true
+          },
+          {
+            "title": "区域逐时降水的集中时段识别",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-rain-1-c295c8cb-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "降水演示序列 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-rain-1-c295c8cb-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "14:00–17:00 占全天降水量",
+          "display": "29.4%",
+          "context": "2024 年 9 月 16 日 · 北京时间",
+          "indices": [
+            14,
+            15,
+            16
+          ],
+          "labels": [
+            "14:00–15:00",
+            "15:00–16:00",
+            "16:00–17:00"
+          ],
+          "bars": false,
+          "totalLabel": "14:00–17:00 合计",
+          "total": "17.10",
+          "explain": "17.10 mm ÷ 58.09 mm × 100% ≈ 29.4%",
+          "method": "以峰值时段降水总量除以全天降水总量，百分比取一位小数。",
+          "ranking": [
+            [
+              "14:00–17:00",
+              "17.10"
+            ],
+            [
+              "15:00–18:00",
+              "16.11"
+            ],
+            [
+              "13:00–16:00",
+              "15.00"
+            ]
+          ],
+          "rankingTitle": "累计降水量 · mm"
+        },
+        "evidenceSummary": {
+          "title": "14:00–17:00 累计降水量",
+          "display": "17.10 mm",
+          "context": "2024 年 9 月 16 日 · 北京时间",
+          "indices": [
+            14,
+            15,
+            16
+          ],
+          "labels": [
+            "14:00–15:00",
+            "15:00–16:00",
+            "16:00–17:00"
+          ],
+          "bars": true,
+          "totalLabel": "14:00–17:00 合计",
+          "total": "17.10",
+          "explain": "北京时间 2024 年 9 月 16 日，逐时累计。全天 58.09 mm，14–17 时 17.10 mm。",
+          "method": "将 24 个逐时读数按连续 3 小时求和，每次移动 1 小时，比较全部 22 个时段。",
+          "ranking": [
+            [
+              "14:00–17:00",
+              "17.10"
+            ],
+            [
+              "15:00–18:00",
+              "16.11"
+            ],
+            [
+              "13:00–16:00",
+              "15.00"
+            ]
+          ],
+          "rankingTitle": "累计降水量 · mm"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      },
+      {
+        "match": {
+          "region": 1
+        },
+        "title": "逐时降水量",
+        "scope": "上海附近格点",
+        "unit": "mm",
+        "digits": 2,
+        "axis": "北京时间",
+        "subtitle": "9 月 16 日",
+        "chart": "bar",
+        "domain": [
+          0,
+          7
+        ],
+        "focus": 16,
+        "labels": [
+          "00:00",
+          "01:00",
+          "02:00",
+          "03:00",
+          "04:00",
+          "05:00",
+          "06:00",
+          "07:00",
+          "08:00",
+          "09:00",
+          "10:00",
+          "11:00",
+          "12:00",
+          "13:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00",
+          "18:00",
+          "19:00",
+          "20:00",
+          "21:00",
+          "22:00",
+          "23:00"
+        ],
+        "short": [
+          "00",
+          "01",
+          "02",
+          "03",
+          "04",
+          "05",
+          "06",
+          "07",
+          "08",
+          "09",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15",
+          "16",
+          "17",
+          "18",
+          "19",
+          "20",
+          "21",
+          "22",
+          "23"
+        ],
+        "values": [
+          0.13,
+          0.2,
+          0.39,
+          0.65,
+          0.96,
+          1.21,
+          1.44,
+          1.66,
+          1.58,
+          1.7,
+          2.06,
+          2.45,
+          3.2,
+          3.67,
+          6.44,
+          6.69,
+          6.03,
+          5.33,
+          4.68,
+          4.1,
+          3.63,
+          3.0,
+          2.33,
+          1.51
+        ],
+        "source": "降水演示序列",
+        "version": "c295c8cb",
+        "box": [
+          553,
+          410,
+          19,
+          19
+        ],
+        "question": "9 月 16 日，上海附近格点降水最集中的是哪几个小时？",
+        "answer": "**14:00–17:00** 降水最集中，累计 **19.16 mm**。",
+        "prompt": "这三小时占全天多少？",
+        "response": "14–17 时占全天 29.5%。",
+        "method": "北京时间 2024 年 9 月 16 日，逐时累计。全天 65.04 mm，14–17 时 19.16 mm。上海样本由原序列逐项乘 1.12 并保留两位小数。",
+        "provenance": {
+          "id": "demo-rain-2-c295c8cb",
+          "aggregation": "单格点 · 逐时累计（示例）",
+          "bbox": "示意范围 WGS84 · 121.4949 / 31.0190 / 121.7385 / 31.2290",
+          "zone": "UTC+08:00",
+          "intervals": [
+            "2024-09-16T00:00",
+            "2024-09-16T01:00",
+            "2024-09-16T02:00",
+            "2024-09-16T03:00",
+            "2024-09-16T04:00",
+            "2024-09-16T05:00",
+            "2024-09-16T06:00",
+            "2024-09-16T07:00",
+            "2024-09-16T08:00",
+            "2024-09-16T09:00",
+            "2024-09-16T10:00",
+            "2024-09-16T11:00",
+            "2024-09-16T12:00",
+            "2024-09-16T13:00",
+            "2024-09-16T14:00",
+            "2024-09-16T15:00",
+            "2024-09-16T16:00",
+            "2024-09-16T17:00",
+            "2024-09-16T18:00",
+            "2024-09-16T19:00",
+            "2024-09-16T20:00",
+            "2024-09-16T21:00",
+            "2024-09-16T22:00",
+            "2024-09-16T23:00",
+            "2024-09-17T00:00"
+          ]
+        },
+        "summary": "sum",
+        "materials": [
+          {
+            "title": "降水演示序列",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-rain-2-c295c8cb",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "上海附近格点 · 9 月 16 日 · 逐时降水量",
+            "meta": "版本 c295c8cb",
+            "used": true
+          },
+          {
+            "title": "逐时降水累计计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-rain-2-c295c8cb-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "比较连续 3 小时降水总量，找出峰值时段。",
+            "meta": "北京时间 · 22 个时段",
+            "used": true
+          },
+          {
+            "title": "区域逐时降水的集中时段识别",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-rain-2-c295c8cb-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "降水演示序列 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-rain-2-c295c8cb-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "14:00–17:00 占全天降水量",
+          "display": "29.5%",
+          "context": "2024 年 9 月 16 日 · 北京时间",
+          "indices": [
+            14,
+            15,
+            16
+          ],
+          "labels": [
+            "14:00–15:00",
+            "15:00–16:00",
+            "16:00–17:00"
+          ],
+          "bars": false,
+          "totalLabel": "14:00–17:00 合计",
+          "total": "19.16",
+          "explain": "19.16 mm ÷ 65.04 mm × 100% ≈ 29.5%",
+          "method": "以峰值时段降水总量除以全天降水总量，百分比取一位小数。",
+          "ranking": [
+            [
+              "14:00–17:00",
+              "19.16"
+            ],
+            [
+              "15:00–18:00",
+              "18.05"
+            ],
+            [
+              "13:00–16:00",
+              "16.80"
+            ]
+          ],
+          "rankingTitle": "累计降水量 · mm"
+        },
+        "evidenceSummary": {
+          "title": "14:00–17:00 累计降水量",
+          "display": "19.16 mm",
+          "context": "2024 年 9 月 16 日 · 北京时间",
+          "indices": [
+            14,
+            15,
+            16
+          ],
+          "labels": [
+            "14:00–15:00",
+            "15:00–16:00",
+            "16:00–17:00"
+          ],
+          "bars": true,
+          "totalLabel": "14:00–17:00 合计",
+          "total": "19.16",
+          "explain": "北京时间 2024 年 9 月 16 日，逐时累计。全天 65.04 mm，14–17 时 19.16 mm。上海样本由原序列逐项乘 1.12 并保留两位小数。",
+          "method": "将 24 个逐时读数按连续 3 小时求和，每次移动 1 小时，比较全部 22 个时段。",
+          "ranking": [
+            [
+              "14:00–17:00",
+              "19.16"
+            ],
+            [
+              "15:00–18:00",
+              "18.05"
+            ],
+            [
+              "13:00–16:00",
+              "16.80"
+            ]
+          ],
+          "rankingTitle": "累计降水量 · mm"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      }
+    ],
+    "map": {
+      "cities": [
+        [
+          "南京",
+          118.79,
+          32.06
+        ],
+        [
+          "杭州",
+          120.15,
+          30.27
+        ],
+        [
+          "上海",
+          121.47,
+          31.23
+        ],
+        [
+          "苏州",
+          120.6,
+          31.3
+        ],
+        [
+          "南通",
+          120.9,
+          32
+        ],
+        [
+          "盐城",
+          120.16,
+          33.35
+        ],
+        [
+          "宁波",
+          121.55,
+          29.87
+        ],
+        [
+          "嘉兴",
+          120.75,
+          30.75
+        ],
+        [
+          "合肥",
+          117.23,
+          31.82
+        ],
+        [
+          "金华",
+          119.65,
+          29.1
+        ],
+        [
+          "湖州",
+          120.08,
+          30.88
+        ]
+      ],
+      "path": "yangtze-map",
+      "projection": [
+        120.2,
+        31.45,
+        78
+      ],
+      "palette": "sequential",
+      "scaleMax": 7,
+      "title": "小时降水"
+    }
+  },
+  {
+    "id": "grace",
+    "title": "GRACE 地下水",
+    "controls": [
+      {
+        "id": "time",
+        "type": "sequence",
+        "label": "时间",
+        "icon": "clock",
+        "play": true
+      }
+    ],
+    "results": [
+      {
+        "match": {},
+        "title": "地下水月距平",
+        "scope": "华北",
+        "unit": "mm",
+        "digits": 1,
+        "axis": "月份",
+        "subtitle": "月距平",
+        "chart": "line",
+        "domain": [
+          -300,
+          0
+        ],
+        "focus": 30,
+        "labels": [
+          "2018 年 1 月",
+          "2018 年 2 月",
+          "2018 年 3 月",
+          "2018 年 4 月",
+          "2018 年 5 月",
+          "2018 年 6 月",
+          "2018 年 7 月",
+          "2018 年 8 月",
+          "2018 年 9 月",
+          "2018 年 10 月",
+          "2018 年 11 月",
+          "2018 年 12 月",
+          "2019 年 1 月",
+          "2019 年 2 月",
+          "2019 年 3 月",
+          "2019 年 4 月",
+          "2019 年 5 月",
+          "2019 年 6 月",
+          "2019 年 7 月",
+          "2019 年 8 月",
+          "2019 年 9 月",
+          "2019 年 10 月",
+          "2019 年 11 月",
+          "2019 年 12 月",
+          "2020 年 1 月",
+          "2020 年 2 月",
+          "2020 年 3 月",
+          "2020 年 4 月",
+          "2020 年 5 月",
+          "2020 年 6 月",
+          "2020 年 7 月",
+          "2020 年 8 月",
+          "2020 年 9 月",
+          "2020 年 10 月",
+          "2020 年 11 月",
+          "2020 年 12 月"
+        ],
+        "short": [
+          "2018.01",
+          "2018.02",
+          "2018.03",
+          "2018.04",
+          "2018.05",
+          "2018.06",
+          "2018.07",
+          "2018.08",
+          "2018.09",
+          "2018.10",
+          "2018.11",
+          "2018.12",
+          "2019.01",
+          "2019.02",
+          "2019.03",
+          "2019.04",
+          "2019.05",
+          "2019.06",
+          "2019.07",
+          "2019.08",
+          "2019.09",
+          "2019.10",
+          "2019.11",
+          "2019.12",
+          "2020.01",
+          "2020.02",
+          "2020.03",
+          "2020.04",
+          "2020.05",
+          "2020.06",
+          "2020.07",
+          "2020.08",
+          "2020.09",
+          "2020.10",
+          "2020.11",
+          "2020.12"
+        ],
+        "values": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          -118.2,
+          -105.4,
+          null,
+          null,
+          -112.0,
+          -96.4,
+          -88.2,
+          -91.5,
+          -99.0,
+          -128.4,
+          -161.2,
+          -192.0,
+          -198.5,
+          -112.4,
+          -128.9,
+          -199.2,
+          -156.0,
+          -178.4,
+          -140.2,
+          -188.0,
+          -210.5,
+          -221.3,
+          -234.0,
+          -241.2,
+          -246.0,
+          -252.1,
+          -236.4,
+          -218.0,
+          -212.4,
+          -201.0,
+          -193.6
+        ],
+        "source": "GRACE 演示序列",
+        "version": "c295c8cb",
+        "box": [
+          374,
+          299,
+          156,
+          182
+        ],
+        "question": "华北地下水储量月距平在 2020 年 7 月有何变化？",
+        "answer": "7 月距平为 **−252.1 mm**，比上年同期低 **139.7 mm**。",
+        "prompt": "哪些月份缺测？",
+        "response": "2018 年 1–5 月、8 月及 9 月缺测。",
+        "method": "2018–2020 年月距平。36 个月中 7 个月缺测，基准期与误差未知。",
+        "provenance": {
+          "id": "demo-grace-1-c295c8cb",
+          "aggregation": "月距平 · 基准期未提供",
+          "bbox": "示意范围 WGS84 · 114.0000 / 34.9885 / 118.0000 / 39.0115",
+          "zone": "月尺度 · 未提供时区",
+          "intervals": [
+            "2018-01",
+            "2018-02",
+            "2018-03",
+            "2018-04",
+            "2018-05",
+            "2018-06",
+            "2018-07",
+            "2018-08",
+            "2018-09",
+            "2018-10",
+            "2018-11",
+            "2018-12",
+            "2019-01",
+            "2019-02",
+            "2019-03",
+            "2019-04",
+            "2019-05",
+            "2019-06",
+            "2019-07",
+            "2019-08",
+            "2019-09",
+            "2019-10",
+            "2019-11",
+            "2019-12",
+            "2020-01",
+            "2020-02",
+            "2020-03",
+            "2020-04",
+            "2020-05",
+            "2020-06",
+            "2020-07",
+            "2020-08",
+            "2020-09",
+            "2020-10",
+            "2020-11",
+            "2020-12",
+            "2021-01"
+          ]
+        },
+        "materials": [
+          {
+            "title": "GRACE 演示序列",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-grace-1-c295c8cb",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "华北 · 月距平 · 地下水月距平",
+            "meta": "版本 c295c8cb",
+            "used": true
+          },
+          {
+            "title": "地下水月距平计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-grace-1-c295c8cb-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "月距平 · 基准期未提供",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "地下水月距平的估算与不确定性",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-grace-1-c295c8cb-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "GRACE 演示序列 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-grace-1-c295c8cb-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "followUp": {
+          "title": "缺测月份",
+          "display": "7 个月",
+          "context": "月距平",
+          "indices": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            7,
+            8
+          ],
+          "explain": "2018 年 1–5 月、8 月及 9 月缺测。",
+          "method": "2018–2020 年月距平。36 个月中 7 个月缺测，基准期与误差未知。"
+        },
+        "evidenceSummary": {
+          "title": "地下水月距平 · 2020 年 7 月",
+          "display": "-252.1 mm",
+          "context": "月距平",
+          "indices": [
+            30,
+            18
+          ],
+          "explain": "7 月距平为 −252.1 mm，比上年同期低 139.7 mm。",
+          "method": "2018–2020 年月距平。36 个月中 7 个月缺测，基准期与误差未知。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      }
+    ],
+    "map": {
+      "cities": [
+        [
+          "北京",
+          116.4,
+          39.9
+        ],
+        [
+          "石家庄",
+          114.5,
+          38.04
+        ],
+        [
+          "太原",
+          112.55,
+          37.87
+        ],
+        [
+          "济南",
+          117,
+          36.65
+        ],
+        [
+          "天津",
+          117.21,
+          39.13
+        ],
+        [
+          "郑州",
+          113.62,
+          34.75
+        ],
+        [
+          "青岛",
+          120.38,
+          36.07
+        ],
+        [
+          "保定",
+          115.46,
+          38.87
+        ]
+      ],
+      "path": "g3p-base",
+      "projection": [
+        116,
+        37,
+        39
+      ],
+      "palette": "diverging",
+      "scaleMax": 300,
+      "title": "地下水距平"
+    }
+  },
+  {
+    "id": "audit",
+    "title": "资料清点",
+    "controls": [],
+    "results": [
+      {
+        "match": {},
+        "title": "资料清点结果",
+        "scope": "目录清单",
+        "axis": "类别",
+        "unit": "份",
+        "digits": 0,
+        "chart": "table",
+        "focus": 0,
+        "labels": [
+          "期刊论文",
+          "数据说明",
+          "实地记录",
+          "补充材料"
+        ],
+        "values": [
+          12,
+          4,
+          null,
+          0
+        ],
+        "source": "目录样本",
+        "version": "示例 02",
+        "question": "哪些类别已有资料？",
+        "answer": "有 **12 份**期刊论文和 **4 份**数据说明。实地记录待核对。",
+        "method": "按资料类别计数，未核对项保留缺测。",
+        "provenance": {
+          "id": "demo-audit-1-示例 02",
+          "aggregation": "按资料类别计数，未核对项保留缺测"
+        },
+        "summary": "sum",
+        "materials": [
+          {
+            "title": "目录样本",
+            "state": "已采用",
+            "category": "数据",
+            "key": "demo-audit-1-示例 02",
+            "group": "data",
+            "icon": "database",
+            "tone": "ok",
+            "role": "dataset",
+            "number": 1,
+            "desc": "目录清单 · 资料清点结果",
+            "meta": "版本 示例 02",
+            "used": true
+          },
+          {
+            "title": "资料清点结果计算说明",
+            "state": "已读",
+            "category": "说明",
+            "key": "demo-audit-1-示例 02-method",
+            "group": "data",
+            "icon": "file-search",
+            "tone": "read",
+            "role": "method",
+            "number": 2,
+            "desc": "按资料类别计数，未核对项保留缺测",
+            "meta": "计算说明",
+            "used": true
+          },
+          {
+            "title": "资料目录的分类与清点",
+            "state": "仅题录",
+            "category": "论文",
+            "key": "demo-audit-1-示例 02-catalogue",
+            "group": "paper",
+            "icon": "paper",
+            "tone": "neutral",
+            "role": "candidate",
+            "desc": "示例文献索引 · 本轮未读取摘要和正文",
+            "meta": "候选资料",
+            "saved": "示例题录，无全文或 DOI",
+            "used": false
+          },
+          {
+            "title": "目录样本 · 版本附录",
+            "state": "读取失败",
+            "category": "网页",
+            "key": "demo-audit-1-示例 02-extra",
+            "group": "web",
+            "icon": "link",
+            "tone": "warn",
+            "role": "candidate",
+            "desc": "仅保留检索条目。未取得网页正文，未用于本轮计算。",
+            "meta": "演示目录",
+            "saved": "检索条目，无保存的网页摘录",
+            "used": false
+          }
+        ],
+        "evidenceSummary": {
+          "title": "已核实资料",
+          "display": "12 份论文 · 4 份说明",
+          "context": "",
+          "indices": [
+            0,
+            1,
+            2
+          ],
+          "explain": "有 12 份期刊论文和 4 份数据说明。实地记录待核对。",
+          "method": "按资料类别计数，未核对项保留缺测。"
+        },
+        "receipts": {
+          "web": {
+            "title": "网页检索回执",
+            "status": "部分返回",
+            "detail": "找到 1 项候选，未能读取正文。"
+          },
+          "paper": {
+            "title": "文献索引",
+            "status": "1 份候选",
+            "detail": "只查到题录，未作为这条回答的论据。"
+          }
+        }
+      }
+    ]
+  }
+]

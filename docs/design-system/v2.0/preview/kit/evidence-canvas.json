@@ -1,0 +1,96 @@
+{
+  "version": "1.8.2",
+  "title": "来源与依据",
+  "section": "index.html#09",
+  "type": "composition",
+  "workbench": "study.html?open=sources#rain",
+  "entryPoints": {
+    "sources": "最近完成的回答",
+    "basis": "对应回答",
+    "evidence": "对应的已提交结果",
+    "proof": "当轮追问"
+  },
+  "components": {
+    "ResourceList": "同一批来源行的目录、搜索、筛选、排序和目录导出",
+    "DatasetView": "完整序列、数据范围、版本、缺测及元数据导出",
+    "EvidenceView": "来源查阅状态、本轮关键读数与计算方法"
+  },
+  "shared": [
+    "资料行与编号",
+    "状态标签",
+    "查找输入",
+    "返回位置与焦点"
+  ],
+  "count": "当前回答的来源条目数，含候选、失败，不计回执及历史回答。仅有回执时入口仍可用。",
+  "channels": [
+    "专区数据",
+    "文献依据",
+    "网页来源"
+  ],
+  "outputs": {
+    "trace": "当前回答依据 TXT",
+    "directory": "当前筛选与排序后的目录 JSON",
+    "citation": "仅回答级概览可引用整轮，须先处理确认、澄清或附件复核",
+    "dataset": "完整记录 CSV",
+    "metadata": "元数据 JSON"
+  },
+  "states": {
+    "overview": {
+      "name": "来源与依据",
+      "url": "study.html?open=sources#rain",
+      "image": "evidence/overview-1440.png"
+    },
+    "list": {
+      "name": "关联资料",
+      "url": "study.html?open=sources&mode=list#rain",
+      "image": "evidence/list-1440.png"
+    },
+    "dataset": {
+      "name": "数据集",
+      "url": "study.html?open=sources&mode=dataset#rain",
+      "image": "evidence/dataset-1440.png"
+    },
+    "detail": {
+      "name": "读数核对",
+      "url": "study.html?open=sources&mode=detail#rain",
+      "image": "evidence/detail-1440.png"
+    },
+    "method": {
+      "name": "计算说明",
+      "url": "study.html?open=sources&mode=method#rain",
+      "image": "evidence/method-1440.png"
+    },
+    "paper": {
+      "name": "仅有题录",
+      "url": "study.html?open=sources&tab=paper#rain",
+      "image": "evidence/paper-1440.png"
+    },
+    "web": {
+      "name": "网页回执",
+      "url": "study.html?open=sources&tab=web#rain",
+      "image": "evidence/web-1440.png"
+    },
+    "zero": {
+      "name": "零命中",
+      "url": "study.html?open=sources&receipt=zero#rain",
+      "image": "evidence/zero-1440.png"
+    }
+  },
+  "measurements": "evidence/sizes.csv",
+  "scripts": [
+    "kit/evidence-canvas.js",
+    "study.js"
+  ],
+  "styles": "kit/oneearth-v17.css",
+  "scope": "本地模拟来源与回执。未接真实检索或逐句证据关系。",
+  "moduleStyle": "kit/evidence-canvas.css",
+  "samples": "examples/tasks.json",
+  "navigation": "两个入口中的数据行都先打开来源核对。标题栏的“查看数据集”和“核对本轮计算”可双向切换，返回还原上一层。重复点击已选的画布标签保留原视图。",
+  "footer": "来源组合按当前对象提供操作栏。目录导出筛选后的 JSON，数据集导出完整 CSV 或元数据 JSON，核对页下载整轮依据 TXT。只在有已采用依据的专区数据概览显示“引用本轮回答”。引用保留草稿，遇到待确认、澄清或附件复核时先处理原操作。",
+  "contract": {
+    "materials": "每条记录包含 title、category、state、key 或 doi，可显式指定 group、role、used、icon、number、desc、meta 和 saved。",
+    "receipts": "独立的渠道回执，字段为 title、status 和 detail。",
+    "evidenceSummary": "主结论快照，title、display、indices 为必填。",
+    "followUp": "推荐追问独立结论，结构同 evidenceSummary。光标、选择、条件与引用另存。"
+  }
+}

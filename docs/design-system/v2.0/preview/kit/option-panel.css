@@ -1,0 +1,50 @@
+/* Shared compact field groups. The view places the host and sets its available block size. */
+.oe-popover[data-options]{box-sizing:border-box;min-width:0;width:min(272px,100%);padding:var(--oe-space-8) var(--oe-space-12);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding:6px;background:var(--oe-paper)}
+.oe-popover[data-options] :is(button,input,label){cursor:pointer}
+.oe-popover[data-options] :focus-visible{outline:2px solid var(--oe-focus);outline-offset:-2px}
+.oe-popover[data-options] .op-line{display:flex;gap:8px;min-width:0;min-height:48px;align-items:center;justify-content:space-between;width:100%;font:var(--oe-meta);color:var(--oe-muted);padding:2px 0}
+.op-line .oe-select{display:flex;align-items:center;gap:6px;min-height:44px;min-width:44px;max-width:70%;padding-left:12px;font:var(--oe-action)}
+.op-line strong{overflow-wrap:anywhere;font-weight:500;color:var(--oe-ink);font-variant-numeric:tabular-nums}
+.op-line strong svg{margin-left:4px;color:var(--oe-link)}
+.op-line .oe-switch{padding:2px;gap:2px}
+.op-line .oe-switch button{min-width:52px;min-height:44px;padding-inline:10px}
+.op-line .oe-switch button[aria-pressed=true]{color:var(--oe-primary);font-weight:600}
+.op-line .oe-select:has(svg) svg{color:var(--oe-primary)}
+.oe-popover[data-options] .op-check{border-top:1px solid var(--oe-rule);margin-top:4px;color:var(--oe-copy)}
+.op-check input{width:18px;height:18px;margin:0 5px;accent-color:var(--oe-primary)}
+.op-check:has(:focus-visible){outline:2px solid var(--oe-focus);outline-offset:-2px;border-radius:8px}
+.op-check input:focus-visible{outline:none!important}
+.oe-popover[data-options] :is(.op-item,.op-command,.op-back){text-align:left;justify-content:flex-start;width:100%;white-space:normal;min-height:44px;gap:10px;font:var(--oe-action);color:var(--oe-ink);padding:8px}
+.oe-popover[data-options] .op-item[aria-checked=true]{background:var(--oe-selected);color:var(--oe-primary);font-weight:600}
+.op-item>svg:last-child{margin-left:auto}
+.oe-popover[data-options] .op-item:disabled{cursor:not-allowed;background:var(--oe-canvas);color:var(--oe-muted);opacity:1}
+.oe-popover[data-options] .op-item:disabled span{color:var(--oe-muted)}
+.op-item small,.op-help{display:block;font:var(--oe-meta);color:var(--oe-muted);line-height:1.5}
+.op-item small{font-size:12px;margin-top:3px}
+.oe-popover[data-options] .op-back{font-weight:600;padding-left:4px;margin-bottom:4px}
+.op-help{padding:0 6px 4px;overflow-wrap:anywhere}
+.op-help p{margin:6px 0 10px}
+.op-help p:first-child{font:var(--oe-action);color:var(--oe-primary)}
+
+.oe-popover[data-options] .oe-select{width:min(144px,68%);text-align:left;justify-content:flex-start}
+.oe-popover[data-options] .oe-switch{min-width:min(144px,68%)}
+.oe-popover[data-options] .oe-switch button{flex:1}
+.oe-popover[data-options] .op-item span{min-width:0;overflow-wrap:anywhere}
+.oe-popover[data-options] .op-item>svg{align-self:flex-start;margin-top:3px}
+.oe-popover[data-options] .op-command:hover,.oe-popover[data-options] .op-back:hover,.oe-popover[data-options] .op-item:enabled:hover{background:var(--oe-selected)}
+
+.oe-popover[data-options] .op-help p:not(:first-child){font:var(--oe-meta);line-height:1.55;color:var(--oe-muted)}
+
+/* Avoid transparent text surfaces when a high-contrast preference is active. */
+@media(prefers-contrast:more){
+ .oe-geo-tools,.oe-popover[data-options]{
+  background:var(--oe-paper);border-color:var(--oe-muted);
+  box-shadow:none;backdrop-filter:none
+ }
+}
+@media(forced-colors:active){
+ .oe-geo-tools,.oe-popover[data-options]{border-color:ButtonText}
+ .oe-geo-tools button[aria-pressed="true"],.oe-popover[data-options] :is([aria-pressed=true],[aria-checked=true]){
+  outline:2px solid Highlight;outline-offset:-2px
+ }
+}

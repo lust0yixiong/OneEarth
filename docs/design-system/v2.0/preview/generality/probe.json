@@ -1,0 +1,636 @@
+[
+  {
+    "engine": "chromium",
+    "version": "159.0.8154.58",
+    "size": [
+      1024,
+      768
+    ],
+    "tests": [
+      {
+        "config": {
+          "id": "quality",
+          "title": "质检任务",
+          "controls": [
+            {
+              "type": "choice",
+              "id": "measure",
+              "icon": "compare",
+              "label": "指标",
+              "options": [
+                "长度",
+                "质量"
+              ],
+              "confirm": false
+            },
+            {
+              "type": "choice",
+              "id": "lineName",
+              "icon": "filter",
+              "label": "产线",
+              "options": [
+                "甲线",
+                "乙线"
+              ],
+              "confirm": true
+            }
+          ],
+          "results": [
+            {
+              "match": {
+                "measure": 0,
+                "lineName": 0
+              },
+              "scope": "甲线",
+              "question": "比较不同批次",
+              "title": "长度",
+              "unit": "cm",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "measure": 0,
+                "lineName": 1
+              },
+              "scope": "乙线",
+              "question": "比较不同批次",
+              "title": "长度",
+              "unit": "cm",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "measure": 1,
+                "lineName": 0
+              },
+              "scope": "甲线",
+              "question": "比较不同批次",
+              "title": "质量",
+              "unit": "g",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "measure": 1,
+                "lineName": 1
+              },
+              "scope": "乙线",
+              "question": "比较不同批次",
+              "title": "质量",
+              "unit": "g",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            }
+          ]
+        },
+        "tabNames": [
+          "长度",
+          "甲线"
+        ],
+        "mapHidden": true,
+        "readout": "甲线\n批次A\n0.00 cm",
+        "slider": false,
+        "preview": "甲线 → 质量 · 0.00 g\n将移除限定\n详情\n取消\n应用",
+        "cancel": "对所有指标均保留两位小数",
+        "applied": {
+          "detail": null,
+          "scope": "甲线",
+          "metric": "质量",
+          "unit": "g"
+        }
+      },
+      {
+        "config": {
+          "id": "sampleSet",
+          "title": "样本分组",
+          "controls": [
+            {
+              "type": "choice",
+              "id": "grouping",
+              "icon": "filter",
+              "label": "分组",
+              "options": [
+                "组一",
+                "组二"
+              ],
+              "confirm": true
+            },
+            {
+              "type": "choice",
+              "id": "amount",
+              "icon": "compare",
+              "label": "测量量",
+              "options": [
+                "能耗",
+                "时长"
+              ],
+              "confirm": false
+            }
+          ],
+          "results": [
+            {
+              "match": {
+                "amount": 0,
+                "grouping": 0
+              },
+              "scope": "组一",
+              "question": "比较不同批次",
+              "title": "能耗",
+              "unit": "kWh",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "amount": 0,
+                "grouping": 1
+              },
+              "scope": "组二",
+              "question": "比较不同批次",
+              "title": "能耗",
+              "unit": "kWh",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "amount": 1,
+                "grouping": 0
+              },
+              "scope": "组一",
+              "question": "比较不同批次",
+              "title": "时长",
+              "unit": "min",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "amount": 1,
+                "grouping": 1
+              },
+              "scope": "组二",
+              "question": "比较不同批次",
+              "title": "时长",
+              "unit": "min",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            }
+          ]
+        },
+        "tabNames": [
+          "组一",
+          "能耗"
+        ],
+        "mapHidden": true,
+        "readout": "组一\n批次A\n0.00 kWh",
+        "slider": false,
+        "preview": "组一 → 时长 · 0.00 min\n将移除限定\n详情\n取消\n应用",
+        "cancel": "对所有指标均保留两位小数",
+        "applied": {
+          "detail": null,
+          "scope": "组一",
+          "metric": "时长",
+          "unit": "min"
+        }
+      }
+    ],
+    "errors": [],
+    "empty": {
+      "shelfHidden": true,
+      "mapHidden": true
+    }
+  },
+  {
+    "engine": "webkit",
+    "version": "26.4",
+    "size": [
+      1024,
+      768
+    ],
+    "tests": [
+      {
+        "config": {
+          "id": "quality",
+          "title": "质检任务",
+          "controls": [
+            {
+              "type": "choice",
+              "id": "measure",
+              "icon": "compare",
+              "label": "指标",
+              "options": [
+                "长度",
+                "质量"
+              ],
+              "confirm": false
+            },
+            {
+              "type": "choice",
+              "id": "lineName",
+              "icon": "filter",
+              "label": "产线",
+              "options": [
+                "甲线",
+                "乙线"
+              ],
+              "confirm": true
+            }
+          ],
+          "results": [
+            {
+              "match": {
+                "measure": 0,
+                "lineName": 0
+              },
+              "scope": "甲线",
+              "question": "比较不同批次",
+              "title": "长度",
+              "unit": "cm",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "measure": 0,
+                "lineName": 1
+              },
+              "scope": "乙线",
+              "question": "比较不同批次",
+              "title": "长度",
+              "unit": "cm",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "measure": 1,
+                "lineName": 0
+              },
+              "scope": "甲线",
+              "question": "比较不同批次",
+              "title": "质量",
+              "unit": "g",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "measure": 1,
+                "lineName": 1
+              },
+              "scope": "乙线",
+              "question": "比较不同批次",
+              "title": "质量",
+              "unit": "g",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            }
+          ]
+        },
+        "tabNames": [
+          "长度",
+          "甲线"
+        ],
+        "mapHidden": true,
+        "readout": "甲线\n批次A\n0.00 cm",
+        "slider": false,
+        "preview": "甲线 → 质量 · 0.00 g\n将移除限定\n详情\n取消\n应用",
+        "cancel": "对所有指标均保留两位小数",
+        "applied": {
+          "detail": null,
+          "scope": "甲线",
+          "metric": "质量",
+          "unit": "g"
+        }
+      },
+      {
+        "config": {
+          "id": "sampleSet",
+          "title": "样本分组",
+          "controls": [
+            {
+              "type": "choice",
+              "id": "grouping",
+              "icon": "filter",
+              "label": "分组",
+              "options": [
+                "组一",
+                "组二"
+              ],
+              "confirm": true
+            },
+            {
+              "type": "choice",
+              "id": "amount",
+              "icon": "compare",
+              "label": "测量量",
+              "options": [
+                "能耗",
+                "时长"
+              ],
+              "confirm": false
+            }
+          ],
+          "results": [
+            {
+              "match": {
+                "amount": 0,
+                "grouping": 0
+              },
+              "scope": "组一",
+              "question": "比较不同批次",
+              "title": "能耗",
+              "unit": "kWh",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "amount": 0,
+                "grouping": 1
+              },
+              "scope": "组二",
+              "question": "比较不同批次",
+              "title": "能耗",
+              "unit": "kWh",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "amount": 1,
+                "grouping": 0
+              },
+              "scope": "组一",
+              "question": "比较不同批次",
+              "title": "时长",
+              "unit": "min",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            },
+            {
+              "match": {
+                "amount": 1,
+                "grouping": 1
+              },
+              "scope": "组二",
+              "question": "比较不同批次",
+              "title": "时长",
+              "unit": "min",
+              "chart": "bar",
+              "axis": "批次",
+              "values": [
+                0,
+                2.8,
+                null
+              ],
+              "labels": [
+                "批次A",
+                "批次B",
+                "批次C"
+              ],
+              "source": "离线测试",
+              "version": "test",
+              "answer": "本地模拟",
+              "method": "抽样"
+            }
+          ]
+        },
+        "tabNames": [
+          "组一",
+          "能耗"
+        ],
+        "mapHidden": true,
+        "readout": "组一\n批次A\n0.00 kWh",
+        "slider": false,
+        "preview": "组一 → 时长 · 0.00 min\n将移除限定\n详情\n取消\n应用",
+        "cancel": "对所有指标均保留两位小数",
+        "applied": {
+          "detail": null,
+          "scope": "组一",
+          "metric": "时长",
+          "unit": "min"
+        }
+      }
+    ],
+    "errors": [],
+    "empty": {
+      "shelfHidden": true,
+      "mapHidden": true
+    }
+  }
+]

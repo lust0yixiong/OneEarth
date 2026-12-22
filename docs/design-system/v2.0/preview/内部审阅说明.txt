@@ -1,0 +1,1 @@
+OneEarth V2.0 桌面设计正式基线（2.0.0）。打开 index.html 查看设计手册，打开 app.html 体验工作台。仅供内部使用，研究快照请勿公开分发、提交或部署。详见 BASELINE.md。

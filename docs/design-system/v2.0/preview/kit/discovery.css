@@ -1,0 +1,7 @@
+/* Optional branded entry treatment. Scope opt-in to avoid changing workbench fields. */
+[data-oe-discovery]{
+  --oe-discovery-title:linear-gradient(105deg,#115077 0%,#09677b 55%,#087964 100%);
+  --oe-discovery-line:#b2c8d5;
+  --oe-discovery-placeholder:#586f80;
+  --oe-discovery-shadow:0 2px 4px #13335404,0 8px 22px #13335408;
+}

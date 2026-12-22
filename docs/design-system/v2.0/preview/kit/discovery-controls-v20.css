@@ -1,0 +1,26 @@
+/* V2.0 optical review: real touch height from unused vertical space.
+   Portrait only: short landscape scroll clipping is independent of filter styling.
+   Deliberately no effect on the untouched initial globe and on fine-pointer hosts. */
+@media (orientation:portrait) and (max-width:780px) and (pointer:coarse),
+       (orientation:portrait) and (max-width:780px) and (any-pointer:coarse) {
+ body[data-visual-review="v20"] #network[data-catalog] .listTools{padding-block:0 1px}
+ body[data-visual-review="v20"] #network[data-catalog] .listTools .facets>button{
+   min-block-size:44px;min-inline-size:44px;padding-block:0;
+   background:transparent;position:relative;isolation:isolate;border-radius:var(--oe-v20-compact-control-radius)
+ }
+ body[data-visual-review="v20"] #network[data-catalog] .listTools .facets>button::before{
+   content:"";position:absolute;inset:7px 0;z-index:-1;background:var(--hover);
+   border-radius:var(--oe-v20-compact-control-radius);pointer-events:none
+ }
+ body[data-visual-review="v20"] #network[data-catalog] .listTools .facets>button[aria-pressed=true]{
+   color:var(--action);background:transparent
+ }
+ body[data-visual-review="v20"] #network[data-catalog] .listTools .facets>button[aria-pressed=true]::before{
+   background:var(--selected)
+ }
+}
+@media (forced-colors:active) {
+ body[data-visual-review="v20"] #network[data-catalog] .listTools .facets>button[aria-pressed=true]{
+   text-decoration:underline;text-underline-offset:3px
+ }
+}

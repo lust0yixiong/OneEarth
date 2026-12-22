@@ -1,0 +1,118 @@
+{
+  "BASELINE.md": {
+    "before": null,
+    "after": "0f0dfa7376b7660257b6eda84adc0ae4bb553e0e722fa868612b44cfca0ccb18"
+  },
+  "RC7.md": {
+    "before": "f9cf5609c4587cd95f828595c7fcb436994c45185e68a5dc0bb54b332a097911",
+    "after": null
+  },
+  "README.md": {
+    "before": "ebcf0c423d95b809c13b3fa1c4eefe3ab6bd9732b57b176aa97c56c2d0bff1de",
+    "after": "eeadad21022291f7d73c6a6947d1cc23d5833986469204abe5843ed2c040b793"
+  },
+  "SHA256SUMS.rc7": {
+    "before": "27599c59d2ab065547cc2d66b75f2b141e0fd77f32037e024930cb688b7bf0f6",
+    "after": null
+  },
+  "SHA256SUMS.v2.0": {
+    "before": null,
+    "after": "799afc5ff94c9244a6361ccb01d2f68b143589622bc467d15ae95e65a6e9f443"
+  },
+  "V2.0-AGY-SPEC.md": {
+    "before": "3708c3e02d86e00e1bff233dad2581115b7ab133475588e6434f76f2b1ec1dcf",
+    "after": "91e8d68f4a1ee8886bcec88eb84cf6e4d42a8f3640530474913cf60a117856bc"
+  },
+  "V20.json": {
+    "before": "b5451bed310407455e2d44eeeefaf5875851fb34553ed07a63f43c66cdf0128a",
+    "after": "7f6ca46375cc53835f1a599a8dc8265ca53190702c34a2f0d9d28b774635ab9d"
+  },
+  "app.html": {
+    "before": "fe24e123f1a0f4915c67458668c9d5d48735aefdbc56a57448075642a6d5ab7b",
+    "after": "26e92bfd5e7cf06745dc31f68b070656ba9a533206c220598101b95e8cf99396"
+  },
+  "index.html": {
+    "before": "3484e429b0a00a6fb8869fcc2191ecec90ad1e1cb974a26cfc5d6bbc7aa3ec9d",
+    "after": "2544f08bfb1dedb999bd1eff009078b5b204053c8603a9ad4d40ad52df4dc51b"
+  },
+  "kit/tokens-v20.json": {
+    "before": "d36701b6af5009947e0a2d1044c8b12066ccc87c57b36d6cb2d6243b4ae3eba2",
+    "after": "7feeb09dabeefb7f29b692acbadc97efa4f521f88acd8406e51e972484cbe185"
+  },
+  "v20/action-hints.js": {
+    "before": "c7f8546d80cd3e0369d0081ffb90d1887c0ee2b52d35927e2b10e8c4324c4535",
+    "after": "8151ae7a634155640603e4e79c2633c97624f437ae61657f735a0dca4c4a706d"
+  },
+  "v20/app.css": {
+    "before": "756904fbc72fe74ebe49fa5496349285085b5c7ee86495a76455e1be515f9fee",
+    "after": "a383330681da2fea8e1899d1272f2354c464fb958296d141aa3a02c42179a2f5"
+  },
+  "v20/app.js": {
+    "before": "6359d0d411bfce81e578ee82a6a9a40ba5006c3644b10e6ab6ab5c557a8d304a",
+    "after": "037d5bac5c41b235fbeb8b9eabdd193743f432618293fd79ea4570474be45b9b"
+  },
+  "v20/cases-rc7.js": {
+    "before": "5756ce4def33ab3acb7a5ec665c3a1a2e92a81138d76c5e1c11fcec21e91d942",
+    "after": null
+  },
+  "v20/cases-v20.js": {
+    "before": null,
+    "after": "d38417fbffb1739bd70304fabc330a7a72782609b71b80fc1d38b479875225fc"
+  },
+  "v20/components.html": {
+    "before": "d8dc3c4919d79aeca72941536f2be5e2c6114e6ef39fdedfcf48a7eaa15e2d03",
+    "after": "2978966f2fda94c42b98740909bb38bb810bd1bdd4390bb12460016d0cc8856c"
+  },
+  "v20/composer.css": {
+    "before": "e3fdee4531e3f0f818a1284356dbaceaff877d3a2f354f28433be6a2a1550931",
+    "after": "da55c6242e4dd83d987865b5b2c2348ae54a88c3d790d19d810957ff1e5be4d0"
+  },
+  "v20/composer.js": {
+    "before": "72cd4a93f61873259e758e4e53abf3183c625c8f9c9a4d2071cc39abb39c9914",
+    "after": "333b4015b0b44e2e99045d3f18dd9068ac0e9d83229b46912e7858f858d3051a"
+  },
+  "v20/home-engine.js": {
+    "before": "6fdf9e5fc1fd609847024653094bd435e5050c952099fbdaac1b4bee10c54af1",
+    "after": "8d42bad68fced8f58fb63df8c4b83a773617e4ea578a63ef2bc578128652f5b1"
+  },
+  "v20/index.html": {
+    "before": "e15fe51246df215cdb053efe7a9f36873751caa7a03f034f4e7a26a62f428e1b",
+    "after": "5685a54ade778dd4d3841e9ae83056967eb650a4bee813a3c34188f88eb05d65"
+  },
+  "v20/manual-fusion.css": {
+    "before": "c915b21ea13fdc6021cfb9f72ab33fb51d68aba107535f615c1b8fde969d8ed9",
+    "after": "4302b58c14b10095fc98254c3a6c9b6cd997ba9f43dc1d3ae34f9d545554e5fa"
+  },
+  "v20/manual-fusion.js": {
+    "before": "7104b61013fe6fc43258ee95bc1fb30687653796b97d5b7d05589ee8b2aecf26",
+    "after": "083b4e10a35fe2ce0b4300d1f8e49a1af7ec13fcc6e883aa0395d301a4a32b94"
+  },
+  "v20/research-rc7.css": {
+    "before": "261a373d9a6769c3d15b458856b4c7c637c07c0dc2c1f26b10b3274e31d63b7f",
+    "after": null
+  },
+  "v20/research-rc7.js": {
+    "before": "34873da15b6d9c37399c42a92e342c54a7c7b0150ddf81226de3eae2536cf285",
+    "after": null
+  },
+  "v20/research-v20.css": {
+    "before": null,
+    "after": "79aba1dea3d83778f82ff8d0037337483a1ae142579f22b3428ac6b89c05c69a"
+  },
+  "v20/research-v20.js": {
+    "before": null,
+    "after": "98901baa468d71dedc9c303c772cdd46367527d63f8084a60acea64ad71af01f"
+  },
+  "内部审阅说明.txt": {
+    "before": "b0f0918359e0497ebfa20f2931cd5347c36bd3f6e87ed378a10fe6d290657153",
+    "after": "9d0195bfb41492cd087e063cf7dd4f139b2c69c2d051ee8471aaa6993f6823ac"
+  },
+  "版本说明.md": {
+    "before": "8e47b8c700c5dec86ca8a605447038a3082dd264da2c803355cbf848ce53e6b2",
+    "after": "90843eb9219625a774716eaf84f737aa4eebdfd481ffe4e813899c7911356b80"
+  },
+  "设计系统规范.md": {
+    "before": "b2947a785cb60938cf766b6de54e6da4736f93b8ec38ed0c272ad8e6c84aa2c8",
+    "after": "3787b96c6736f53171e9804454c40f3f89b24d54caa2d35ecec84e0800f76092"
+  }
+}

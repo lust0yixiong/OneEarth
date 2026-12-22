@@ -1,0 +1,113 @@
+﻿组件,名称,形态或目标,视口宽,视口高,内容栏宽,实框宽,实框高,浮层宽,浮层高,来源,预览,整屏,定宽试用,自适应试用,手册
+Chart,图表,对话缩略,1440,900,780,780,48,,,Components 0.1,views/chart-0-1440.png,frames/chart-0-1440.png,viewer.html#chart/0/1440,index.html#chart/0/1440,../../index.html#05A/chart/0/1440
+Chart,图表,对话展开,1440,900,780,780,357.4,,,Components 0.1,views/chart-1-1440.png,frames/chart-1-1440.png,viewer.html#chart/1/1440,index.html#chart/1/1440,../../index.html#05A/chart/1/1440
+Chart,图表,操作画布,1440,900,1320,1320,691.1,,,Components 0.1,views/chart-2-1440.png,frames/chart-2-1440.png,viewer.html#chart/2/1440,index.html#chart/2/1440,../../index.html#05A/chart/2/1440
+Chart,图表,对话缩略,1024,740,780,780,48,,,Components 0.1,views/chart-0-1024.png,frames/chart-0-1024.png,viewer.html#chart/0/1024,index.html#chart/0/1024,../../index.html#05A/chart/0/1024
+Chart,图表,对话展开,1024,740,780,780,306.2,,,Components 0.1,views/chart-1-1024.png,frames/chart-1-1024.png,viewer.html#chart/1/1024,index.html#chart/1/1024,../../index.html#05A/chart/1/1024
+Chart,图表,操作画布,1024,740,928,928,567.1,,,Components 0.1,views/chart-2-1024.png,frames/chart-2-1024.png,viewer.html#chart/2/1024,index.html#chart/2/1024,../../index.html#05A/chart/2/1024
+Chart,图表,对话缩略,390,844,358,358,48,,,Components 0.1,views/chart-0-390.png,frames/chart-0-390.png,viewer.html#chart/0/390,index.html#chart/0/390,../../index.html#05A/chart/0/390
+Chart,图表,对话展开,390,844,358,358,315.9,,,Components 0.1,views/chart-1-390.png,frames/chart-1-390.png,viewer.html#chart/1/390,index.html#chart/1/390,../../index.html#05A/chart/1/390
+Chart,图表,操作画布,390,844,358,358,657.4,,,Components 0.1,views/chart-2-390.png,frames/chart-2-390.png,viewer.html#chart/2/390,index.html#chart/2/390,../../index.html#05A/chart/2/390
+Chart,图表,对话缩略,320,690,288,288,48,,,Components 0.1,views/chart-0-320.png,frames/chart-0-320.png,viewer.html#chart/0/320,index.html#chart/0/320,../../index.html#05A/chart/0/320
+Chart,图表,对话展开,320,690,288,288,278,,,Components 0.1,views/chart-1-320.png,frames/chart-1-320.png,viewer.html#chart/1/320,index.html#chart/1/320,../../index.html#05A/chart/1/320
+Chart,图表,操作画布,320,690,288,288,511.4,,,Components 0.1,views/chart-2-320.png,frames/chart-2-320.png,viewer.html#chart/2/320,index.html#chart/2/320,../../index.html#05A/chart/2/320
+DataTable,数据表,对话缩略,1440,900,780,780,48,,,Components 0.1,views/table-0-1440.png,frames/table-0-1440.png,viewer.html#table/0/1440,index.html#table/0/1440,../../index.html#05A/table/0/1440
+DataTable,数据表,对话展开,1440,900,780,780,385,,,Components 0.1,views/table-1-1440.png,frames/table-1-1440.png,viewer.html#table/1/1440,index.html#table/1/1440,../../index.html#05A/table/1/1440
+DataTable,数据表,操作画布,1440,900,1320,1320,691.1,,,Components 0.1,views/table-2-1440.png,frames/table-2-1440.png,viewer.html#table/2/1440,index.html#table/2/1440,../../index.html#05A/table/2/1440
+DataTable,数据表,对话缩略,1024,740,780,780,48,,,Components 0.1,views/table-0-1024.png,frames/table-0-1024.png,viewer.html#table/0/1024,index.html#table/0/1024,../../index.html#05A/table/0/1024
+DataTable,数据表,对话展开,1024,740,780,780,311,,,Components 0.1,views/table-1-1024.png,frames/table-1-1024.png,viewer.html#table/1/1024,index.html#table/1/1024,../../index.html#05A/table/1/1024
+DataTable,数据表,操作画布,1024,740,928,928,567.1,,,Components 0.1,views/table-2-1024.png,frames/table-2-1024.png,viewer.html#table/2/1024,index.html#table/2/1024,../../index.html#05A/table/2/1024
+DataTable,数据表,对话缩略,390,844,358,358,48,,,Components 0.1,views/table-0-390.png,frames/table-0-390.png,viewer.html#table/0/390,index.html#table/0/390,../../index.html#05A/table/0/390
+DataTable,数据表,对话展开,390,844,358,358,323,,,Components 0.1,views/table-1-390.png,frames/table-1-390.png,viewer.html#table/1/390,index.html#table/1/390,../../index.html#05A/table/1/390
+DataTable,数据表,操作画布,390,844,358,358,657.4,,,Components 0.1,views/table-2-390.png,frames/table-2-390.png,viewer.html#table/2/390,index.html#table/2/390,../../index.html#05A/table/2/390
+DataTable,数据表,对话缩略,320,690,288,288,48,,,Components 0.1,views/table-0-320.png,frames/table-0-320.png,viewer.html#table/0/320,index.html#table/0/320,../../index.html#05A/table/0/320
+DataTable,数据表,对话展开,320,690,288,288,323,,,Components 0.1,views/table-1-320.png,frames/table-1-320.png,viewer.html#table/1/320,index.html#table/1/320,../../index.html#05A/table/1/320
+DataTable,数据表,操作画布,320,690,288,288,511.4,,,Components 0.1,views/table-2-320.png,frames/table-2-320.png,viewer.html#table/2/320,index.html#table/2/320,../../index.html#05A/table/2/320
+ResourceList,研究材料列表,对话缩略,1440,900,780,780,48,,,Components 0.1,views/resources-0-1440.png,frames/resources-0-1440.png,viewer.html#resources/0/1440,index.html#resources/0/1440,../../index.html#05A/resources/0/1440
+ResourceList,研究材料列表,对话展开,1440,900,780,780,523,,,Components 0.1,views/resources-1-1440.png,frames/resources-1-1440.png,viewer.html#resources/1/1440,index.html#resources/1/1440,../../index.html#05A/resources/1/1440
+ResourceList,研究材料列表,操作画布,1440,900,686.9,686.9,724,,,Components 0.1,views/resources-2-1440.png,frames/resources-2-1440.png,viewer.html#resources/2/1440,index.html#resources/2/1440,../../index.html#05A/resources/2/1440
+ResourceList,研究材料列表,对话缩略,1024,740,780,780,48,,,Components 0.1,views/resources-0-1024.png,frames/resources-0-1024.png,viewer.html#resources/0/1024,index.html#resources/0/1024,../../index.html#05A/resources/0/1024
+ResourceList,研究材料列表,对话展开,1024,740,780,780,374,,,Components 0.1,views/resources-1-1024.png,frames/resources-1-1024.png,viewer.html#resources/1/1024,index.html#resources/1/1024,../../index.html#05A/resources/1/1024
+ResourceList,研究材料列表,操作画布,1024,740,486.6,486.6,564,,,Components 0.1,views/resources-2-1024.png,frames/resources-2-1024.png,viewer.html#resources/2/1024,index.html#resources/2/1024,../../index.html#05A/resources/2/1024
+ResourceList,研究材料列表,对话缩略,390,844,366,366,48,,,Components 0.1,views/resources-0-390.png,frames/resources-0-390.png,viewer.html#resources/0/390,index.html#resources/0/390,../../index.html#05A/resources/0/390
+ResourceList,研究材料列表,对话展开,390,844,366,366,501,,,Components 0.1,views/resources-1-390.png,frames/resources-1-390.png,viewer.html#resources/1/390,index.html#resources/1/390,../../index.html#05A/resources/1/390
+ResourceList,研究材料列表,操作画布,390,844,366,366,556.4,,,Components 0.1,views/resources-2-390.png,frames/resources-2-390.png,viewer.html#resources/2/390,index.html#resources/2/390,../../index.html#05A/resources/2/390
+ResourceList,研究材料列表,对话缩略,320,690,296,296,48,,,Components 0.1,views/resources-0-320.png,frames/resources-0-320.png,viewer.html#resources/0/320,index.html#resources/0/320,../../index.html#05A/resources/0/320
+ResourceList,研究材料列表,对话展开,320,690,296,296,467,,,Components 0.1,views/resources-1-320.png,frames/resources-1-320.png,viewer.html#resources/1/320,index.html#resources/1/320,../../index.html#05A/resources/1/320
+ResourceList,研究材料列表,操作画布,320,690,296,296,429,,,Components 0.1,views/resources-2-320.png,frames/resources-2-320.png,viewer.html#resources/2/320,index.html#resources/2/320,../../index.html#05A/resources/2/320
+DatasetView,单份数据集,对话缩略,1440,900,609.1,609.1,48,,,Components 0.1,views/dataset-0-1440.png,frames/dataset-0-1440.png,viewer.html#dataset/0/1440,index.html#dataset/0/1440,../../index.html#05A/dataset/0/1440
+DatasetView,单份数据集,对话展开,1440,900,609.1,609.1,547.3,,,Components 0.1,views/dataset-1-1440.png,frames/dataset-1-1440.png,viewer.html#dataset/1/1440,index.html#dataset/1/1440,../../index.html#05A/dataset/1/1440
+DatasetView,单份数据集,操作画布,1440,900,686.9,686.9,724,,,Components 0.1,views/dataset-2-1440.png,frames/dataset-2-1440.png,viewer.html#dataset/2/1440,index.html#dataset/2/1440,../../index.html#05A/dataset/2/1440
+DatasetView,单份数据集,对话缩略,1024,740,435,435,48,,,Components 0.1,views/dataset-0-1024.png,frames/dataset-0-1024.png,viewer.html#dataset/0/1024,index.html#dataset/0/1024,../../index.html#05A/dataset/0/1024
+DatasetView,单份数据集,对话展开,1024,740,435,435,443.3,,,Components 0.1,views/dataset-1-1024.png,frames/dataset-1-1024.png,viewer.html#dataset/1/1024,index.html#dataset/1/1024,../../index.html#05A/dataset/1/1024
+DatasetView,单份数据集,操作画布,1024,740,486.6,486.6,564,,,Components 0.1,views/dataset-2-1024.png,frames/dataset-2-1024.png,viewer.html#dataset/2/1024,index.html#dataset/2/1024,../../index.html#05A/dataset/2/1024
+DatasetView,单份数据集,对话缩略,390,844,366,366,48,,,Components 0.1,views/dataset-0-390.png,frames/dataset-0-390.png,viewer.html#dataset/0/390,index.html#dataset/0/390,../../index.html#05A/dataset/0/390
+DatasetView,单份数据集,对话展开,390,844,366,366,448,,,Components 0.1,views/dataset-1-390.png,frames/dataset-1-390.png,viewer.html#dataset/1/390,index.html#dataset/1/390,../../index.html#05A/dataset/1/390
+DatasetView,单份数据集,操作画布,390,844,366,366,578.8,,,Components 0.1,views/dataset-2-390.png,frames/dataset-2-390.png,viewer.html#dataset/2/390,index.html#dataset/2/390,../../index.html#05A/dataset/2/390
+DatasetView,单份数据集,对话缩略,320,690,296,296,48,,,Components 0.1,views/dataset-0-320.png,frames/dataset-0-320.png,viewer.html#dataset/0/320,index.html#dataset/0/320,../../index.html#05A/dataset/0/320
+DatasetView,单份数据集,对话展开,320,690,296,296,358.4,,,Components 0.1,views/dataset-1-320.png,frames/dataset-1-320.png,viewer.html#dataset/1/320,index.html#dataset/1/320,../../index.html#05A/dataset/1/320
+DatasetView,单份数据集,操作画布,320,690,296,296,468.8,,,Components 0.1,views/dataset-2-320.png,frames/dataset-2-320.png,viewer.html#dataset/2/320,index.html#dataset/2/320,../../index.html#05A/dataset/2/320
+EvidenceView,研究依据,对话缩略,1440,900,780,780,48,,,Components 0.1,views/evidence-0-1440.png,frames/evidence-0-1440.png,viewer.html#evidence/0/1440,index.html#evidence/0/1440,../../index.html#05A/evidence/0/1440
+EvidenceView,研究依据,对话展开,1440,900,780,780,366.9,,,Components 0.1,views/evidence-1-1440.png,frames/evidence-1-1440.png,viewer.html#evidence/1/1440,index.html#evidence/1/1440,../../index.html#05A/evidence/1/1440
+EvidenceView,研究依据,操作画布,1440,900,686.9,686.9,718,,,Components 0.1,views/evidence-2-1440.png,frames/evidence-2-1440.png,viewer.html#evidence/2/1440,index.html#evidence/2/1440,../../index.html#05A/evidence/2/1440
+EvidenceView,研究依据,对话缩略,1024,740,780,780,48,,,Components 0.1,views/evidence-0-1024.png,frames/evidence-0-1024.png,viewer.html#evidence/0/1024,index.html#evidence/0/1024,../../index.html#05A/evidence/0/1024
+EvidenceView,研究依据,对话展开,1024,740,780,780,366.9,,,Components 0.1,views/evidence-1-1024.png,frames/evidence-1-1024.png,viewer.html#evidence/1/1024,index.html#evidence/1/1024,../../index.html#05A/evidence/1/1024
+EvidenceView,研究依据,操作画布,1024,740,488.5,488.5,580,,,Components 0.1,views/evidence-2-1024.png,frames/evidence-2-1024.png,viewer.html#evidence/2/1024,index.html#evidence/2/1024,../../index.html#05A/evidence/2/1024
+EvidenceView,研究依据,对话缩略,390,844,358,358,48,,,Components 0.1,views/evidence-0-390.png,frames/evidence-0-390.png,viewer.html#evidence/0/390,index.html#evidence/0/390,../../index.html#05A/evidence/0/390
+EvidenceView,研究依据,对话展开,390,844,358,358,393.2,,,Components 0.1,views/evidence-1-390.png,frames/evidence-1-390.png,viewer.html#evidence/1/390,index.html#evidence/1/390,../../index.html#05A/evidence/1/390
+EvidenceView,研究依据,操作画布,390,844,358,358,493.4,,,Components 0.1,views/evidence-2-390.png,frames/evidence-2-390.png,viewer.html#evidence/2/390,index.html#evidence/2/390,../../index.html#05A/evidence/2/390
+EvidenceView,研究依据,对话缩略,320,690,288,288,48,,,Components 0.1,views/evidence-0-320.png,frames/evidence-0-320.png,viewer.html#evidence/0/320,index.html#evidence/0/320,../../index.html#05A/evidence/0/320
+EvidenceView,研究依据,对话展开,320,690,288,288,379.2,,,Components 0.1,views/evidence-1-320.png,frames/evidence-1-320.png,viewer.html#evidence/1/320,index.html#evidence/1/320,../../index.html#05A/evidence/1/320
+EvidenceView,研究依据,操作画布,320,690,288,288,380,,,Components 0.1,views/evidence-2-320.png,frames/evidence-2-320.png,viewer.html#evidence/2/320,index.html#evidence/2/320,../../index.html#05A/evidence/2/320
+DocumentView,文档阅读,对话缩略,1440,900,780,776,50,,,工作台 · 63dbc28,views/document-0-1440.png,frames/document-0-1440.png,viewer.html#document/0/1440,index.html#document/0/1440,../../index.html#05A/document/0/1440
+DocumentView,文档阅读,对话展开,1440,900,780,776,460.5,,,工作台 · 63dbc28,views/document-1-1440.png,frames/document-1-1440.png,viewer.html#document/1/1440,index.html#document/1/1440,../../index.html#05A/document/1/1440
+DocumentView,文档阅读,操作画布,1440,900,899,899,730,,,工作台 · 63dbc28,views/document-2-1440.png,frames/document-2-1440.png,viewer.html#document/2/1440,index.html#document/2/1440,../../index.html#05A/document/2/1440
+DocumentView,文档阅读,对话缩略,1024,740,780,776,50,,,工作台 · 63dbc28,views/document-0-1024.png,frames/document-0-1024.png,viewer.html#document/0/1024,index.html#document/0/1024,../../index.html#05A/document/0/1024
+DocumentView,文档阅读,对话展开,1024,740,780,776,390.1,,,工作台 · 63dbc28,views/document-1-1024.png,frames/document-1-1024.png,viewer.html#document/1/1024,index.html#document/1/1024,../../index.html#05A/document/1/1024
+DocumentView,文档阅读,操作画布,1024,740,635.4,635.4,570,,,工作台 · 63dbc28,views/document-2-1024.png,frames/document-2-1024.png,viewer.html#document/2/1024,index.html#document/2/1024,../../index.html#05A/document/2/1024
+DocumentView,文档阅读,对话缩略,390,844,370,366,50,,,工作台 · 63dbc28,views/document-0-390.png,frames/document-0-390.png,viewer.html#document/0/390,index.html#document/0/390,../../index.html#05A/document/0/390
+DocumentView,文档阅读,对话展开,390,844,370,366,441.8,,,工作台 · 63dbc28,views/document-1-390.png,frames/document-1-390.png,viewer.html#document/1/390,index.html#document/1/390,../../index.html#05A/document/1/390
+DocumentView,文档阅读,操作画布,390,844,370,370,702,,,工作台 · 63dbc28,views/document-2-390.png,frames/document-2-390.png,viewer.html#document/2/390,index.html#document/2/390,../../index.html#05A/document/2/390
+DocumentView,文档阅读,对话缩略,320,690,300,296,50,,,工作台 · 63dbc28,views/document-0-320.png,frames/document-0-320.png,viewer.html#document/0/320,index.html#document/0/320,../../index.html#05A/document/0/320
+DocumentView,文档阅读,对话展开,320,690,300,296,374.1,,,工作台 · 63dbc28,views/document-1-320.png,frames/document-1-320.png,viewer.html#document/1/320,index.html#document/1/320,../../index.html#05A/document/1/320
+DocumentView,文档阅读,操作画布,320,690,300,300,548,,,工作台 · 63dbc28,views/document-2-320.png,frames/document-2-320.png,viewer.html#document/2/320,index.html#document/2/320,../../index.html#05A/document/2/320
+WebView,网页浏览,对话缩略,1440,900,780,776,50,,,工作台 · 63dbc28,views/web-0-1440.png,frames/web-0-1440.png,viewer.html#web/0/1440,index.html#web/0/1440,../../index.html#05A/web/0/1440
+WebView,网页浏览,对话展开,1440,900,780,776,304.6,,,工作台 · 63dbc28,views/web-1-1440.png,frames/web-1-1440.png,viewer.html#web/1/1440,index.html#web/1/1440,../../index.html#05A/web/1/1440
+WebView,网页浏览,操作画布,1440,900,899,899,730,,,工作台 · 63dbc28,views/web-2-1440.png,frames/web-2-1440.png,viewer.html#web/2/1440,index.html#web/2/1440,../../index.html#05A/web/2/1440
+WebView,网页浏览,对话缩略,1024,740,780,776,50,,,工作台 · 63dbc28,views/web-0-1024.png,frames/web-0-1024.png,viewer.html#web/0/1024,index.html#web/0/1024,../../index.html#05A/web/0/1024
+WebView,网页浏览,对话展开,1024,740,780,776,304.6,,,工作台 · 63dbc28,views/web-1-1024.png,frames/web-1-1024.png,viewer.html#web/1/1024,index.html#web/1/1024,../../index.html#05A/web/1/1024
+WebView,网页浏览,操作画布,1024,740,635.4,635.4,570,,,工作台 · 63dbc28,views/web-2-1024.png,frames/web-2-1024.png,viewer.html#web/2/1024,index.html#web/2/1024,../../index.html#05A/web/2/1024
+WebView,网页浏览,对话缩略,390,844,370,366,50,,,工作台 · 63dbc28,views/web-0-390.png,frames/web-0-390.png,viewer.html#web/0/390,index.html#web/0/390,../../index.html#05A/web/0/390
+WebView,网页浏览,对话展开,390,844,370,366,396.1,,,工作台 · 63dbc28,views/web-1-390.png,frames/web-1-390.png,viewer.html#web/1/390,index.html#web/1/390,../../index.html#05A/web/1/390
+WebView,网页浏览,操作画布,390,844,370,370,702,,,工作台 · 63dbc28,views/web-2-390.png,frames/web-2-390.png,viewer.html#web/2/390,index.html#web/2/390,../../index.html#05A/web/2/390
+WebView,网页浏览,对话缩略,320,690,300,296,50,,,工作台 · 63dbc28,views/web-0-320.png,frames/web-0-320.png,viewer.html#web/0/320,index.html#web/0/320,../../index.html#05A/web/0/320
+WebView,网页浏览,对话展开,320,690,300,296,374.1,,,工作台 · 63dbc28,views/web-1-320.png,frames/web-1-320.png,viewer.html#web/1/320,index.html#web/1/320,../../index.html#05A/web/1/320
+WebView,网页浏览,操作画布,320,690,300,300,548,,,工作台 · 63dbc28,views/web-2-320.png,frames/web-2-320.png,viewer.html#web/2/320,index.html#web/2/320,../../index.html#05A/web/2/320
+Inline,行内入口,图表,1440,900,740,740,274.6,340,238,工作台 · InlineObject,views/inline-0-1440.png,frames/inline-0-1440.png,viewer.html#inline/0/1440,index.html#inline/0/1440,../../index.html#05A/inline/0/1440
+Inline,行内入口,数据表,1440,900,740,740,301.1,340,264.5,工作台 · InlineObject,views/inline-1-1440.png,frames/inline-1-1440.png,viewer.html#inline/1/1440,index.html#inline/1/1440,../../index.html#05A/inline/1/1440
+Inline,行内入口,研究材料列表,1440,900,740,740,271.2,340,234.6,工作台 · InlineObject,views/inline-2-1440.png,frames/inline-2-1440.png,viewer.html#inline/2/1440,index.html#inline/2/1440,../../index.html#05A/inline/2/1440
+Inline,行内入口,单份数据集,1440,900,740,740,232.8,340,196.3,工作台 · InlineObject,views/inline-3-1440.png,frames/inline-3-1440.png,viewer.html#inline/3/1440,index.html#inline/3/1440,../../index.html#05A/inline/3/1440
+Inline,行内入口,研究依据,1440,900,780,780,415.6,388,280.5,0.1 · 行内来源,views/inline-4-1440.png,frames/inline-4-1440.png,viewer.html#inline/4/1440,index.html#inline/4/1440,../../index.html#05A/inline/4/1440
+Inline,行内入口,文档阅读,1440,900,740,740,184.6,340,148,工作台 · InlineObject,views/inline-5-1440.png,frames/inline-5-1440.png,viewer.html#inline/5/1440,index.html#inline/5/1440,../../index.html#05A/inline/5/1440
+Inline,行内入口,网页浏览,1440,900,740,740,164.4,340,127.8,工作台 · InlineObject,views/inline-6-1440.png,frames/inline-6-1440.png,viewer.html#inline/6/1440,index.html#inline/6/1440,../../index.html#05A/inline/6/1440
+Inline,行内入口,图表,1024,740,740,740,274.6,340,238,工作台 · InlineObject,views/inline-0-1024.png,frames/inline-0-1024.png,viewer.html#inline/0/1024,index.html#inline/0/1024,../../index.html#05A/inline/0/1024
+Inline,行内入口,数据表,1024,740,740,740,301.1,340,264.5,工作台 · InlineObject,views/inline-1-1024.png,frames/inline-1-1024.png,viewer.html#inline/1/1024,index.html#inline/1/1024,../../index.html#05A/inline/1/1024
+Inline,行内入口,研究材料列表,1024,740,740,740,271.2,340,234.6,工作台 · InlineObject,views/inline-2-1024.png,frames/inline-2-1024.png,viewer.html#inline/2/1024,index.html#inline/2/1024,../../index.html#05A/inline/2/1024
+Inline,行内入口,单份数据集,1024,740,740,740,232.8,340,196.3,工作台 · InlineObject,views/inline-3-1024.png,frames/inline-3-1024.png,viewer.html#inline/3/1024,index.html#inline/3/1024,../../index.html#05A/inline/3/1024
+Inline,行内入口,研究依据,1024,740,780,780,385.5,388,280.5,0.1 · 行内来源,views/inline-4-1024.png,frames/inline-4-1024.png,viewer.html#inline/4/1024,index.html#inline/4/1024,../../index.html#05A/inline/4/1024
+Inline,行内入口,文档阅读,1024,740,740,740,184.6,340,148,工作台 · InlineObject,views/inline-5-1024.png,frames/inline-5-1024.png,viewer.html#inline/5/1024,index.html#inline/5/1024,../../index.html#05A/inline/5/1024
+Inline,行内入口,网页浏览,1024,740,740,740,164.4,340,127.8,工作台 · InlineObject,views/inline-6-1024.png,frames/inline-6-1024.png,viewer.html#inline/6/1024,index.html#inline/6/1024,../../index.html#05A/inline/6/1024
+Inline,行内入口,图表,390,844,358,364,274.6,340,238,工作台 · InlineObject,views/inline-0-390.png,frames/inline-0-390.png,viewer.html#inline/0/390,index.html#inline/0/390,../../index.html#05A/inline/0/390
+Inline,行内入口,数据表,390,844,358,364,301.1,340,264.5,工作台 · InlineObject,views/inline-1-390.png,frames/inline-1-390.png,viewer.html#inline/1/390,index.html#inline/1/390,../../index.html#05A/inline/1/390
+Inline,行内入口,研究材料列表,390,844,358,364,271.2,340,234.6,工作台 · InlineObject,views/inline-2-390.png,frames/inline-2-390.png,viewer.html#inline/2/390,index.html#inline/2/390,../../index.html#05A/inline/2/390
+Inline,行内入口,单份数据集,390,844,358,364,232.8,340,196.3,工作台 · InlineObject,views/inline-3-390.png,frames/inline-3-390.png,viewer.html#inline/3/390,index.html#inline/3/390,../../index.html#05A/inline/3/390
+Inline,行内入口,研究依据,390,844,358,364,405,362,284.5,0.1 · 行内来源,views/inline-4-390.png,frames/inline-4-390.png,viewer.html#inline/4/390,index.html#inline/4/390,../../index.html#05A/inline/4/390
+Inline,行内入口,文档阅读,390,844,358,364,184.6,340,148,工作台 · InlineObject,views/inline-5-390.png,frames/inline-5-390.png,viewer.html#inline/5/390,index.html#inline/5/390,../../index.html#05A/inline/5/390
+Inline,行内入口,网页浏览,390,844,358,364,164.4,340,127.8,工作台 · InlineObject,views/inline-6-390.png,frames/inline-6-390.png,viewer.html#inline/6/390,index.html#inline/6/390,../../index.html#05A/inline/6/390
+Inline,行内入口,图表,320,690,288,300,274.6,300,238,工作台 · InlineObject,views/inline-0-320.png,frames/inline-0-320.png,viewer.html#inline/0/320,index.html#inline/0/320,../../index.html#05A/inline/0/320
+Inline,行内入口,数据表,320,690,288,300,301.1,300,264.5,工作台 · InlineObject,views/inline-1-320.png,frames/inline-1-320.png,viewer.html#inline/1/320,index.html#inline/1/320,../../index.html#05A/inline/1/320
+Inline,行内入口,研究材料列表,320,690,288,300,313,300,276.4,工作台 · InlineObject,views/inline-2-320.png,frames/inline-2-320.png,viewer.html#inline/2/320,index.html#inline/2/320,../../index.html#05A/inline/2/320
+Inline,行内入口,单份数据集,320,690,288,300,232.8,300,196.3,工作台 · InlineObject,views/inline-3-320.png,frames/inline-3-320.png,viewer.html#inline/3/320,index.html#inline/3/320,../../index.html#05A/inline/3/320
+Inline,行内入口,研究依据,320,690,288,294,450.9,292,277.9,0.1 · 行内来源,views/inline-4-320.png,frames/inline-4-320.png,viewer.html#inline/4/320,index.html#inline/4/320,../../index.html#05A/inline/4/320
+Inline,行内入口,文档阅读,320,690,288,300,184.6,300,148,工作台 · InlineObject,views/inline-5-320.png,frames/inline-5-320.png,viewer.html#inline/5/320,index.html#inline/5/320,../../index.html#05A/inline/5/320
+Inline,行内入口,网页浏览,320,690,288,300,184.6,300,148,工作台 · InlineObject,views/inline-6-320.png,frames/inline-6-320.png,viewer.html#inline/6/320,index.html#inline/6/320,../../index.html#05A/inline/6/320

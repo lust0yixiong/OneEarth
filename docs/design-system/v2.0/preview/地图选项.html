@@ -1,0 +1,30 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="kit/oneearth-v17.css"><title>地图选项图册 · OneEarth</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:20px clamp(12px,4vw,64px);max-width:1420px;color:var(--oe-ink);font:var(--oe-body)}header,nav,section{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}a{color:var(--oe-link);text-decoration:none;min-height:44px;display:inline-flex;align-items:center;padding-inline:6px;font:var(--oe-action)}img.logo{width:118px}h1{font-size:clamp(24px,3vw,32px);line-height:1.25;margin:22px 0 10px}p{font:var(--oe-body);color:var(--oe-copy);line-height:1.6;margin:8px 0 16px}section{margin-top:18px}select.oe-select{font:var(--oe-action);min-height:44px;flex:0 1 auto;max-width:100%;color:var(--oe-ink)}.oe-btn{min-height:44px}#caption{font:var(--oe-meta);color:var(--oe-muted);font-variant-numeric:tabular-nums;margin-left:auto}figure{margin:12px 0 20px;display:grid;place-items:center;padding:16px;border-radius:var(--oe-radius-card);background:var(--oe-canvas)}#origin{padding:0;max-width:100%;min-width:0}#photo{display:block;max-width:100%;max-height:74vh;object-fit:contain;box-shadow:var(--oe-shadow-sm);border-radius:8px}footer{padding-bottom:24px}footer a{text-decoration:underline}summary{cursor:pointer;min-height:44px;font:var(--oe-action);padding:12px 0}details{border-top:1px solid var(--oe-rule)}@media(max-width:580px){body{padding-top:10px}header img.logo{width:96px}nav a{padding:0}h1{margin-top:14px}p{font-size:14px}section{display:grid;grid-template-columns:1fr 1fr}#caption{margin:0;grid-column:1/-1}figure{padding:6px}#origin{display:block}#photo{max-height:none}}
+</style>
+<header><a href="index.html#08"><img class="logo" alt="OneEarth · 第 08 章" src="assets/light-transparent.svg"></a><nav><a href="index.html#08">手册 08</a><a class="oe-btn oe-primary" href="map.html">试用原型 ↗</a></nav></header>
+<h1>数据分布 · 地图选项</h1>
+<p>左上选择数据与呈现方式，右上调整视图，右下查看范围和读数。点击整屏图可核对原尺寸。</p>
+<section><select id="width" class="oe-select" aria-label="视口"></select><select id="state" class="oe-select" aria-label="展示状态"></select><span id="caption" aria-live="polite"></span></section>
+<figure><a id="origin"><img id="photo" alt=""></a></figure>
+<details open><summary>布局与避让</summary><p>桌面向下展开，保留右侧地图工具。窄屏面板位于地球和状态卡之间，与状态详情互斥。短横屏把面板放在左列，级别与网格线并排。输入框展开时，状态卡按可用空间上移。需要更多空间时仅菜单内部滚动。</p></details>
+<details><summary>交互与键盘</summary><p>选择立即生效。用方向键浏览，按 Enter 确定。按 Esc 返回原字段，再按一次回到入口。网格级别随视野变化，点击该行可查看选级规则。右上角场景选择器可试用受限模式、普通结果与公开图层。</p><nav><a href="map.html?scene=strict&amp;open=source">受限来源 ↗</a><a href="map.html?scene=fixed&amp;open=mode">固定单格 ↗</a><a href="map.html?scene=result&amp;open=options">结果网格 ↗</a><a href="map.html?scene=discover">返回数据触达 ↗</a></nav></details>
+<footer><nav><a href="地图选项接入.md">接入说明</a><a href="kit/map-options.json">复用清单</a><a href="map/sizes.csv">尺寸实测</a><a href="核验记录.md">核验记录</a></nav><p>V1.8.2 增补 RC1　·　离线示意数据，地图未经审定。已保留来源画布和八类研究组件。</p></footer>
+<script>
+const sizes=[[1440,900,272,266],[1024,740,243,266],[390,844,320,266],[320,690,296,266],[844,390,306,194]]
+const states={rest:'默认收起',open:'地图选项',source:'数据来源',mode:'显示方式',policy:'选级规则',layers:'图层与底图',legend:'状态详情',writing:'输入聚焦',combined:'同时展开',return:'返回结果'}
+const by=id=>document.getElementById(id),w=by('width'),s=by('state')
+for(const [x,y] of sizes)w.add(new Option(x+' × '+y,x))
+for(const [key,v] of Object.entries(states))s.add(new Option(v,key))
+function paint(){
+ const [a,b]=location.hash.slice(1).split('/')
+ w.value=sizes.some(row=>row[0]==a)?a:innerWidth>1100?'1440':innerWidth>900?'1024':innerHeight<540&&innerWidth>600?'844':innerWidth>350?'390':'320'
+ s.value=Object.hasOwn(states,b)?b:'open'
+ const [x,y,p,q]=sizes[w.selectedIndex]
+ by('caption').textContent=s.value==='open'?'主面板实框　'+p+' × '+q+' px':'Chrome　·　'+states[s.value]
+ by('photo').alt=x+' × '+y+'　'+states[s.value]
+ by('origin').href=by('photo').src='map/views/'+s.value+'-'+x+'.png'
+}
+w.onchange=s.onchange=()=>location.hash=w.value+'/'+s.value
+window.onhashchange=paint;paint()
+</script></html>

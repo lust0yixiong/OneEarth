@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>模型评估 · 动态 Composer 方案 B · OneEarth</title>
+  <link rel="stylesheet" href="../../kit/oneearth-v17.css">
+  <link rel="stylesheet" href="composer-b.css">
+</head>
+<body>
+  <header class="oeb-header">
+    <a class="oeb-brand" target="_top" href="../../index.html#06" title="返回设计手册">
+      <picture><source media="(max-width:420px)" srcset="../../assets/symbol.png"><img src="../../assets/light-transparent.svg" alt="OneEarth"></picture>
+    </a>
+
+    <div class="oeb-task-pill" aria-label="当前研究任务">
+      <span class="oeb-task-dot" aria-hidden="true"></span>
+      <span>模型评估</span>
+    </div>
+
+    <div class="oeb-header-right">
+      <button type="button" id="specBtn" class="oeb-spec-badge" title="查看方案 B 宽度与过渡说明">
+        <span class="oeb-spec-full">方案 B ·</span>
+        <strong id="specStateText">收起 432px</strong>
+      </button>
+      <button type="button" id="motionBtn" class="oeb-header-btn" aria-pressed="false" title="切换减弱动效预览">
+        <span class="oeb-btn-label">减弱动效</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="oeb-workspace">
+    <!-- Full-height desktop conversation canvas: extends to bottom: 0, text never yields -->
+    <section class="oeb-chat" id="chat" aria-label="模型评估对话">
+      <div class="oeb-scroll" id="scroll" tabindex="0">
+        <div class="oeb-stream" id="stream">
+          <div class="oeb-meta-row">
+            <span class="oeb-scope-tag" id="scopeMeta">验证集 · 演示样本</span>
+            <div class="oeb-meta-actions" id="metaActions"></div>
+          </div>
+
+          <div id="primaryTurn"></div>
+          <div id="chartSlot"></div>
+          <div class="oeb-followups" id="followups"></div>
+
+          <article class="oeb-readthrough" id="readthrough" aria-label="连续分析正文"></article>
+          <div class="oeb-user-turns" id="userTurns" aria-live="polite"></div>
+        </div>
+      </div>
+      <aside id="source" aria-label="对话状态" class="oe-conversation-content"></aside>
+    </section>
+
+    <!-- Floating Centered Two-Tier Dynamic Composer (Proposal B: 640px <-> 432px) -->
+    <section class="oeb-dock" id="dock" data-state="compact" aria-label="全局动态输入区">
+      <div class="oeb-composer">
+        <div class="oeb-shelf" id="shelf">
+          <div class="oeb-shelf-head">
+            <div class="oeb-tabs-rail" id="tabsRail" role="group" aria-label="评估条件标签">
+              <span class="oeb-tab-slider" id="tabSlider" aria-hidden="true"></span>
+              <!-- Tabs rendered & updated in place -->
+            </div>
+            <button
+              type="button"
+              id="collapseBtn"
+              class="oeb-fold-btn"
+              aria-controls="shelfTray"
+              aria-expanded="true"
+              aria-label="收起操控区"
+              title="收起操控区"
+            ></button>
+          </div>
+
+          <div class="oeb-tray" id="shelfTray" role="region" aria-label="当前条件选项">
+            <div class="oeb-tray-inner">
+              <div class="oeb-panel" id="panel"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Persistent input bar: DOM node never destroyed on expand/collapse -->
+        <div class="oeb-bar">
+          <button
+            type="button"
+            id="addBtn"
+            class="oeb-circle-btn oeb-add-btn"
+            aria-label="添加上下文或快捷操作"
+            aria-expanded="false"
+            title="添加上下文或快捷操作"
+          ></button>
+          <textarea rows="1"
+            
+            id="ask"
+            class="oeb-input"
+            aria-label="继续提问"
+            placeholder="继续提问…"
+            autocomplete="off"
+          ></textarea>
+          <button
+            type="button"
+            id="sendBtn"
+            class="oeb-circle-btn oeb-send-btn"
+            aria-label="发送问题"
+            title="发送"
+            disabled
+          ></button>
+        </div>
+
+
+      </div>
+    </section>
+  </main>
+
+  <dialog id="modal" class="oe-dialog" aria-labelledby="modalTitle">
+    <div id="modalBody"></div>
+  </dialog>
+
+  <div id="toast" class="oeb-toast-pill" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="../../kit/view-status.js"></script><script src="../../kit/activity/content.js"></script>
+  <script src="../../kit/writing.js"></script><script src="composer-b.js"></script>
+</body>
+</html>
