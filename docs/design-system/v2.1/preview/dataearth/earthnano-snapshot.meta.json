@@ -1,0 +1,61 @@
+{
+  "dataset": "EarthNano Assertion Snapshot",
+  "snapshotDate": "2026-12-23",
+  "counts": {
+    "catalogDois": 65679,
+    "locatedDois": 17484,
+    "locatedPapers": 16486,
+    "locatedRecords": 21726,
+    "centerCells": 2477,
+    "bboxCells": 5473
+  },
+  "files": {
+    "tier1": {
+      "path": "dataearth/earthnano-tier1.js",
+      "bytes": 931776,
+      "sha256": "2a44ac3cbc41c9a817475d98ad6c3e1fd49af3f6a04de1f2985623794052d27a"
+    },
+    "blobs": {
+      "path": "dataearth/earthnano-blobs.js",
+      "bytes": 42000069,
+      "sha256": "520a1a017498968406c7e2bb6bffd682065a7b8d99201667f5fca3ed76afbb9c"
+    }
+  },
+  "blobs": {
+    "full": {
+      "base64Bytes": 17900240,
+      "gzipBytes": 13425179,
+      "rawBytes": 37945363,
+      "sha256": "456e23ca24900a47740337c3f4d1d44622ca8bd1993399b5c3001ef76aedee9c",
+      "count": 21726
+    },
+    "catalog": {
+      "base64Bytes": 3876332,
+      "gzipBytes": 2907247,
+      "rawBytes": 7983311,
+      "sha256": "adf6b311ada6f1c4aba0481919141808a0abe8ac969b7a9b681cae15d9b2236a",
+      "count": 65679
+    },
+    "qmeta": {
+      "base64Bytes": 355324,
+      "gzipBytes": 266493,
+      "rawBytes": 1129513,
+      "sha256": "515ecde53340c8ea8b144688ea5f77a89ab04e73b765c7e97b02b2da6f4f5529",
+      "count": 2
+    },
+    "meta": {
+      "base64Bytes": 16030328,
+      "gzipBytes": 12022744,
+      "rawBytes": 40161576,
+      "sha256": "16b17150eccae8d9ef265b673f2dec6cb1d692dfe82d56f4d9e6836e8353646e",
+      "count": 65678
+    },
+    "extra": {
+      "base64Bytes": 3837660,
+      "gzipBytes": 2878244,
+      "rawBytes": 7903675,
+      "sha256": "80d28fdd9bf9168fba28b5db87e9af8c712323b5c13031090265dbbe9ee1a1d1",
+      "count": 21713
+    }
+  }
+}

@@ -1,0 +1,282 @@
+/* V2.0 visual study only. Shell routes, layout ownership, data, component IDs
+   and behaviour are unchanged. Some dimensions differ by host/viewport. */
+body[data-visual-review="v20"] {
+  --oe-study-paper:var(--oe-paper);
+  --oe-study-rule:var(--oe-rule);
+  --oe-study-neutral:var(--oe-canvas);
+  --oe-study-copy:var(--oe-ink);
+  --oe-study-secondary:var(--oe-muted);
+  --oe-study-active:var(--oe-selected);
+  --oe-study-focus:var(--oe-focus);
+  --oe-study-work-radius:var(--oe-v20-result-surface-radius);
+  --oe-study-control-radius:var(--oe-v20-compact-control-radius);
+  --oe-study-inset:16px;
+  --oe-study-module-title:var(--oe-v20-module-title);
+  --oe-study-module-meta:var(--oe-v20-module-meta);
+}
+[data-visual-review="v20"] :is(.oe-chart-card,.source-canvas){
+  background:var(--oe-study-paper);
+  border-color:var(--oe-study-rule);
+  border-radius:var(--oe-study-work-radius);
+  box-shadow:none;
+}
+[data-visual-review="v20"] :is(.oe-result-title b,.sc-bar h1,.sc-section-head h3){font:var(--oe-study-module-title);color:var(--oe-study-copy)}
+[data-visual-review="v20"] :is(.oe-result-title>span,.oe-chart-card .foot>span,.sc-kicker){
+  font:var(--oe-study-module-meta);color:var(--oe-study-secondary);
+}
+[data-visual-review="v20"] .oe-result-title{gap:4px}
+[data-visual-review="v20"] .oe-chart-card :is(.bar,.foot){padding-inline:var(--oe-study-inset)}
+[data-visual-review="v20"] .oe-chart-card .mark{color:var(--oe-study-secondary)}
+[data-visual-review="v20"] .oe-chart-card .mark strong>span{font-weight:500;color:var(--oe-study-copy)}
+[data-visual-review="v20"] .oe-chart-card :is(.oe-reading-unit,.oe-missing-count){color:var(--oe-study-secondary)}
+/* Embedded table belongs to the diagram frame: no second outlined box. */
+[data-visual-review="v20"] .oe-chart-card .grid.oe-table-wrap{
+  border:0;border-radius:0;background:var(--oe-study-paper);
+  padding-inline:var(--oe-study-inset);
+}
+[data-visual-review="v20"] .oe-chart-card .oe-table{font-variant-numeric:tabular-nums}
+[data-visual-review="v20"] .oe-chart-card .oe-table th{color:var(--oe-study-copy);background:var(--oe-study-neutral)}
+/* Missing data is legible evidence. The controls stay disabled and are not
+   styled as links; the existing missing text, mark and disabled checkbox remain. */
+[data-visual-review="v20"] .oe-chart-card .oe-table td>button:disabled{
+  opacity:1;color:var(--oe-study-secondary);cursor:default;
+}
+[data-visual-review="v20"] .oe-chart-card .oe-table tr:has(td>button:disabled)>td:nth-child(2){color:var(--oe-study-secondary)}
+[data-visual-review="v20"] :is(.oe-chart-card .bar,.oe-chart-card .foot,.sc-bar,.sc-footer,.oe-geo-tools) .oe-btn:enabled{
+  border-radius:var(--oe-study-control-radius);
+}
+[data-visual-review="v20"] :is(.oe-chart-card .bar,.oe-chart-card .foot,.sc-bar,.sc-footer,.oe-geo-tools) .oe-btn.oe-quiet:not(.primary):enabled{
+  color:var(--oe-study-secondary);
+}
+[data-visual-review="v20"] :is(.oe-chart-card .bar,.oe-chart-card .foot,.sc-bar,.sc-footer,.oe-geo-tools) .oe-btn.oe-quiet:not(.primary):is([aria-pressed="true"],:hover):enabled{
+  color:var(--oe-primary);background:var(--oe-study-active);
+}
+[data-visual-review="v20"] :is(.oe-chart-card .bar,.oe-chart-card .foot,.source-canvas,.oe-geo-tools,.oe-view-status) button:focus-visible{
+  outline:2px solid var(--oe-study-focus);outline-offset:-3px;
+}
+/* Inset focus is inside the filled action, not against the paper surface. */
+[data-visual-review="v20"] .sc-footer #take.primary:focus-visible{
+  outline-color:var(--oe-paper);
+}
+[data-visual-review="v20"] .source-canvas .sc-bar #scMode:enabled{color:var(--oe-primary)}
+[data-visual-review="v20"] .source-canvas .sc-summary{
+  /* One quiet region, not a visually raised card inside another card. */
+  background:var(--oe-study-neutral);border-radius:var(--oe-study-control-radius);
+}
+[data-visual-review="v20"] .sc-copy strong{font:var(--oe-study-module-title);color:var(--oe-study-copy)}
+[data-visual-review="v20"] .source-canvas .sc-symbol{background:transparent;color:var(--oe-study-secondary)}
+[data-visual-review="v20"] .source-canvas .sc-tabs :is(button,span){font-variant-numeric:tabular-nums}
+@container (max-width:420px){
+  [data-visual-review="v20"] .oe-chart-card :is(.bar,.foot,.grid.oe-table-wrap){padding-inline:10px}
+}
+@container sc (max-width:580px){
+  [data-visual-review="v20"] .source-canvas .sc-copy strong{font-size:13px;line-height:20px}
+}
+@media(forced-colors:active){
+  [data-visual-review="v20"] .oe-chart-card .oe-table td>button:disabled{color:GrayText}
+  [data-visual-review="v20"] :is(.oe-chart-card .bar,.oe-chart-card .foot,.source-canvas,.oe-geo-tools,.oe-view-status) button:focus-visible{outline-color:Highlight}
+  [data-visual-review="v20"] .sc-footer #take.primary:focus-visible{outline-color:Highlight}
+}
+
+/* One field can be invalid and focused simultaneously. Keep the actual
+   associated label and warning as independent visible elements. */
+[data-visual-review="v20"] :is(.source-canvas #materialQuery,#desk #criterion){
+ border-radius:var(--oe-study-control-radius);
+}
+[data-visual-review="v20"] #desk #criterion[aria-invalid="true"]:focus-visible{
+ outline-color:var(--oe-study-focus);
+}
+
+[data-visual-review="v20"] .oe-criterion-meta {
+ grid-column:1/-1;
+ min-inline-size:0;
+ display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;
+ gap:2px 8px;padding-inline:3px;
+}
+[data-visual-review="v20"] #desk .choices .oe-criterion-meta label[for=criterion]{
+ display:block;min-inline-size:0;padding:0;
+}
+[data-visual-review="v20"] #desk .oe-criterion-meta #criterionError{
+ color:var(--oe-error);min-inline-size:0;max-inline-size:100%;
+}
+
+/* Execution failure is persistent and distinguishable from stop and empty.
+   Existing words/causes/attempt identities are not changed. */
+[data-visual-review="v20"] #follow .oe-answer>.oe-status[data-tone="error"]{
+ color:var(--oe-copy);border-radius:var(--oe-study-control-radius);box-shadow:inset 2px 0 var(--oe-error);
+}
+@media(forced-colors:active){
+ [data-visual-review="v20"] #follow .oe-answer>.oe-status[data-tone="error"]{
+  border-inline-start:2px solid ButtonText;padding-inline-start:8px;
+ }
+}
+
+/* A short confirmation rail has to retain its current scope and pending identity.
+   Recover whitespace only here; don't change type, touch heights or the scroll model. */
+@media (orientation:landscape) and (min-width:460px) and (max-width:900px) and (max-height:450px){
+ @container oe-shelf (max-width:270px){
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"] #tabs:has(#tab-confirm[aria-expanded="true"]){gap:3px}
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"] #tabs:has(#tab-confirm[aria-expanded="true"]) .oe-context-tab{padding-inline:4px;gap:3px}
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"] #tabs:has(#tab-confirm[aria-expanded="true"]) .oe-context-tab::after{margin-inline:2px 1px}
+  /* Other tabs cannot expand until this decision is resolved. Keep their values, not a misleading chevron. */
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"] #tabs:has(#tab-confirm[aria-expanded="true"]) .oe-context-tab:not(#tab-confirm)::after{display:none}
+ }
+}
+
+/* In short panorama, expose the complete short question without shrinking type. */
+@media (orientation:landscape) and (max-width:780px) and (max-height:450px){
+ [data-visual-review="v20"] .source-canvas .sc-question h2{
+  white-space:normal;text-overflow:clip;overflow:auto;text-wrap:balance;
+ }
+}
+
+/* Existing edit glyphs close to an unambiguous object. A visual-only label
+   avoids a duplicate accessible name; native button hit area remains intact. */
+[data-visual-review="v20"] [data-workbench-edit-icon]{flex-shrink:0}
+[data-visual-review="v20"] > [data-workbench-edit-tip]:not([hidden]){
+ position:fixed;z-index:var(--oe-z-toast);pointer-events:none;white-space:nowrap;
+ max-inline-size:calc(100vw - 16px);padding:3px 7px;color:var(--oe-paper);background:var(--oe-ink);
+ border-radius:5px;font:var(--oe-meta);
+}
+@media(forced-colors:active){
+ [data-visual-review="v20"] > [data-workbench-edit-tip]:not([hidden]){
+  color:CanvasText;background:Canvas;border:1px solid CanvasText;
+ }
+}
+
+/* Separate the current panel from writing only when the study drawer is visibly
+   expanded, on a roomy desktop. The compact optical tray, width logic, touch
+   layout, and research / ask state all stay in the shipped implementation. */
+@media (min-width:901px) and (min-height:680px){
+ [data-visual-review="v20"] #desk[data-composer-surface="optical"][data-composer-width="expanded"]>.oe-composer:has(#rack:not([hidden]) #panel:not([hidden]))::before{content:none}
+ [data-visual-review="v20"] #desk[data-composer-surface="optical"][data-composer-width="expanded"] #rack:has(#panel:not([hidden])){
+  margin-block-end:6px;background:var(--oe-tray);border-radius:16px;
+  box-shadow:0 0 0 1px var(--oe-tray-edge),0 4px 16px rgb(32 60 72 / 5%);
+ }
+ [data-visual-review="v20"] #desk[data-composer-surface="optical"][data-composer-width="expanded"] #panel .oe-decision{
+  border-inline-start-color:transparent;
+ }
+ [data-visual-review="v20"] #desk[data-composer-surface="optical"][data-composer-width="expanded"] #panel .oe-decision b{
+  font-size:14px;font-weight:600;line-height:21px;
+ }
+ [data-visual-review="v20"] #desk[data-composer-surface="optical"][data-composer-width="expanded"] #panel .oe-decision span{
+  font-size:12px;line-height:18px;
+ }
+
+ /* A reading cue, not a new layout: data and evidence rows should lead;
+    the original question and filter stay visible in their existing places. */
+ [data-visual-review="v20"] .source-canvas .sc-question{padding-block:17px 10px}
+ [data-visual-review="v20"] .source-canvas .sc-question h2{
+  font-size:16px;line-height:24px;font-weight:560;color:var(--oe-study-copy)
+ }
+ [data-visual-review="v20"] .source-canvas .sc-summary{
+  padding-block:17px;margin-block:16px 12px
+ }
+ [data-visual-review="v20"] .source-canvas .sc-section-head .sc-search #materialQuery{
+  height:44px;min-height:44px;background:var(--oe-study-neutral);
+ }
+ [data-visual-review="v20"] .source-canvas .sc-section-head .sc-search #materialQuery:focus{
+  background:var(--oe-study-paper);border-color:var(--oe-study-focus)
+ }
+ @media(forced-colors:active){
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"][data-composer-width="expanded"] #rack:has(#panel:not([hidden])){
+   outline:1px solid ButtonText;box-shadow:none
+  }
+ }
+}
+
+/* Three ordinary study groups in a short landscape dock: reclaim padding before
+   scrolling. Keep all labels and chevrons, the independent collapse button and
+   44px touch boxes. A longer label can still use the existing scroll rail. */
+@media (orientation:landscape) and (min-width:460px) and (max-width:900px) and (max-height:450px){
+ @container oe-shelf (max-width:270px){
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"]
+  #tabs:has(> .oe-context-slot:nth-child(3):last-child):has(#tab-time):has(#tab-region):has(#tab-selection){
+   gap:2px;
+  }
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"]
+  #tabs:has(> .oe-context-slot:nth-child(3):last-child):has(#tab-time):has(#tab-region):has(#tab-selection) .oe-context-tab{
+   padding-inline:3px;
+   gap:2px;
+  }
+  [data-visual-review="v20"] #desk[data-composer-surface="optical"]
+  #tabs:has(> .oe-context-slot:nth-child(3):last-child):has(#tab-time):has(#tab-region):has(#tab-selection) .oe-context-tab::after{
+   margin-inline:1px 0;
+  }
+ }
+}
+
+/* 116 approved: mark proposed scope readout with dashed left bar + pending ink. */
+[data-visual-review="v20"] #legend[data-scope-preview] :is(.oe-map-detail,.oe-legend-title){position:relative}
+[data-visual-review="v20"] #legend[data-scope-preview] .oe-map-detail::before,
+[data-visual-review="v20"] #legend[data-scope-preview]:not(:has(.oe-map-detail)) .oe-legend-title::before{
+ content:"";position:absolute;inset-block:10px;inset-inline-start:5px;
+ border-inline-start:2px dashed var(--oe-pending);pointer-events:none;
+}
+[data-visual-review="v20"] #legend[data-scope-preview]:not(:has(.oe-map-detail)) .oe-legend-title::before{
+ inset-block:1px;inset-inline-start:-5px;
+}
+[data-visual-review="v20"] #legend[data-scope-preview] .oe-map-detail>div:first-child>span{
+ color:var(--oe-pending);font-weight:600;
+}
+[data-visual-review="v20"] #legend[data-scope-preview] .oe-map-detail>div+div>strong{color:var(--oe-ink)}
+@media(forced-colors:active){
+ [data-visual-review="v20"] #legend[data-scope-preview] :is(.oe-map-detail,.oe-legend-title)::before{border-inline-start-color:CanvasText}
+}
+
+/* Round 1 (V2.0-agy): align topnav task buttons with 8px compact control radius. */
+[data-visual-review="v20"] :is(header,.oe-top) .oe-btn{border-radius:var(--oe-v20-compact-control-radius)}
+
+/* Round 1 (V2.0-agy): readable interval labels in evidence summary breakdown. */
+[data-visual-review="v20"] .source-canvas .sc-breakdown>div{
+ grid-template-columns:max-content minmax(0,1fr) max-content;gap:10px;
+}
+[data-visual-review="v20"] .source-canvas .sc-breakdown>div>span{white-space:nowrap}
+
+/* Round 1 (V2.0-agy): clear touch-safe label for editing the previous prompt. */
+[data-visual-review="v20"] .oe-edit-question{
+ display:inline-flex;align-items:center;gap:5px;padding-inline:10px;
+ font:var(--oe-meta);color:var(--oe-muted);border-radius:var(--oe-v20-compact-control-radius);
+}
+[data-visual-review="v20"] .oe-edit-question:hover{color:var(--oe-primary);background:var(--oe-selected)}
+[data-visual-review="v20"] .oe-edit-question .oe-icon{width:15px;height:15px}
+
+/* Round 1 (V2.0-agy): visually mark source status card when source canvas is open. */
+body[data-visual-review="v20"][data-sources] #source.oe-view-status #sources{
+ box-shadow:inset 3px 0 var(--oe-primary);font-weight:600;
+}
+
+/* Round 1 (V2.0-agy): center splitter handle cleanly between conversation and source canvas. */
+@media(min-width:901px){
+ body[data-visual-review="v20"][data-sources] #divider{left:calc(var(--split) + 2px)}
+}
+
+/* Round 1 (V2.0-agy): fix short-landscape (568x320) overlap.
+   Anchor Conversation status card cleanly inside the left dock lane above Composer,
+   instead of floating over the conversation card on the right. */
+@media(min-width:460px) and (max-width:900px) and (max-height:540px){
+ body[data-visual-review="v20"][data-view] #chat #source.oe-view-status{
+  position:fixed;left:7px;right:auto;width:calc(var(--side) - 14px);
+  bottom:calc(var(--reserve,80px) + 6px);max-height:calc(100dvh - var(--reserve,80px) - 70px);
+  z-index:calc(var(--oe-z-composer) - 1);
+ }
+ body[data-visual-review="v20"][data-view] #desk[data-composer-surface="optical"]{
+  left:7px;right:auto;width:calc(var(--side) - 14px);max-inline-size:calc(var(--side) - 14px);transform:none;
+ }
+ body[data-visual-review="v20"][data-view] #scroll .answer{margin-top:4px}
+ body[data-visual-review="v20"][data-view] #scroll .answer .oe-btn{margin-left:6px}
+ body[data-visual-review="v20"][data-view] #desk .oe-composer-bar{gap:3px;padding-inline:3px}
+ body[data-visual-review="v20"][data-view] #desk #ask{font-size:13px;padding-inline:2px}
+}
+[data-visual-review="v20"] #notice a{color:var(--oe-paper);font-weight:600;text-decoration:underline;text-underline-offset:2px;pointer-events:auto}
+[data-visual-review="v20"] #notice a:focus-visible{outline:2px solid var(--oe-paper);outline-offset:2px;border-radius:4px}
+[data-visual-review="v20"] #notice:has(a){pointer-events:auto}
+[data-visual-review="v20"] .oe-chart-card .foot .oe-btn{
+ display:inline-flex;align-items:center;gap:4px;padding-inline:8px;font:var(--oe-meta);white-space:nowrap;
+}
+[data-visual-review="v20"] .oe-chart-card .foot .oe-btn[aria-pressed="true"]{
+ color:var(--oe-primary);background:var(--oe-selected);
+}
+@container (max-width:340px){
+ [data-visual-review="v20"] .oe-chart-card .foot .oe-btn{padding-inline:6px;font-size:0;gap:0}
+}

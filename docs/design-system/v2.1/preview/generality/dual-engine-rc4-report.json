@@ -1,0 +1,652 @@
+{
+  "chrome": {
+    "engine": "chrome",
+    "DOCS_INDEX_RC4": {
+      "idx": {
+        "fonts": [
+          "Inter",
+          "Noto Sans SC"
+        ],
+        "imgs": 55,
+        "broken": [],
+        "qaCount": 55,
+        "hasS01": true,
+        "hasR12": true,
+        "overflow": false
+      },
+      "rc4DimsCount": 10,
+      "rc4Broken": [],
+      "rc4Ov": false,
+      "errs": []
+    },
+    "R06_R07_R09_R12": {
+      "afterBrowse": {
+        "mark": "14:005.75 mm",
+        "hasSelTab": false,
+        "summary": "降水演示序列"
+      },
+      "afterCheck1": {
+        "selTab": "选中1行",
+        "summary": "已选 1 行 · 合计 5.97 mm",
+        "dlTitle": "导出所选 1 行 CSV"
+      },
+      "afterCarry": {
+        "selTab": "带入1行",
+        "summary": "已选 1 行 · 合计 5.97 mm · 已带入"
+      },
+      "afterRecheck": {
+        "selTab": "选中2行",
+        "summary": "已选 2 行 · 合计 11.72 mm"
+      },
+      "confirmText": "长三角 → 上海附近格点 · 6.44 mm将移除1 行选区、引用、限定详情取消应用",
+      "impactText": "返回当前 长三角 · 14:00 · 5.75 mm · 示意范围 WGS84 · 118.4436 / 30.2895 / 121.8410 / 32.9973 · demo-rain-1-c295c8cb · c295c8cb拟采用 上海附近格点 · 14:00 · 6.44",
+      "backFromImpact": {
+        "activeId": "impact",
+        "hasApply": true
+      },
+      "afterCancelRegion": {
+        "scope": "长三角 · 演示样本",
+        "tabs": [
+          "限定",
+          "附件",
+          "对照",
+          "14:00",
+          "长三角",
+          "带入1行",
+          "引用"
+        ],
+        "regionPanelStillOpen": true,
+        "askVal": "保留草稿用于上海验证"
+      },
+      "failDlgLabel": "下载未完成长三角 · 逐时降水量 · 所选1行未能创建下载。保留了本次选择，可再次尝试。重试下载",
+      "afterApplyRegion": {
+        "scope": "上海附近格点 · 演示样本",
+        "tabs": [
+          "附件",
+          "对照",
+          "14:00",
+          "上海附近格点"
+        ],
+        "askVal": "保留草稿用于上海验证",
+        "pastCount": 1
+      },
+      "hasPendingBtn": true,
+      "retryCsvCount": 2,
+      "retryCsvName": "OneEarth-demo-rain-1-c295c8cb-所选1行.csv",
+      "retryRow1": "demo-rain-1-c295c8cb,选区,16,长三角,15:00,2024-09-16T15:00,2024-09-16T16:00,UTC+08:00,示意范围 WGS84 · 118.4436 / 30.2895 / 121.8410 / 32.9973,逐时降水量,5.97,mm,区域均值 · 逐时累计（示例）,降水演示序列,c295c8cb,北京时间 2024 年 9 月 16 日，逐时累计。全天 58.09 mm，14–17 时 17.10 mm。",
+      "allCsvCount": 25,
+      "allCsvName": "OneEarth-demo-rain-2-c295c8cb-全部24行.csv",
+      "allRow1": "demo-rain-2-c295c8cb,全部,1,上海附近格点,00:00,2024-09-16T00:00,2024-09-16T01:00,UTC+08:00,示意范围 WGS84 · 121.4949 / 31.0190 / 121.7385 / 31.2290,逐时降水量,0.13,mm,单格点 · 逐时累计（示例）,降水演示序列,c295c8cb,北京时间 2024 年 9 月 16 日，逐时累计。全天 65.04 mm，14–17 时 19.16 mm。上海样本由原序列逐项乘 1.12 并保留两位小数。",
+      "r06Answer": {
+        "latest": "演示结果 · 上海附近格点，14:00 为 6.44 mm。14–17 时占全天 29.5%。 附件 · 研究说明.txt（本地演示，未参与计算）依据",
+        "totalAnswers": 2
+      },
+      "latestHasOldDetail": false,
+      "latestHasFile": true,
+      "rec0HasYangtze": true,
+      "matCountAll": 4,
+      "matByDoi": {
+        "visible": 0,
+        "matches": "匹配 0 条"
+      },
+      "matByFail": {
+        "visible": 1,
+        "matches": "匹配 1 条"
+      },
+      "pinHasYangtze": true,
+      "errs": []
+    },
+    "R08_RUN_STOP_RETRY": {
+      "stageQueued": "排队中 · 本地演示",
+      "stageReading": "读取材料 · 已读 0 / 2",
+      "stageStreaming": "已读 2 / 2 · 正在整理回答",
+      "afterStop": {
+        "runStateHidden": true,
+        "statusText": "已停止 · 已读 2 份。保留问题和材料，重试沿用原条件。",
+        "hasRetry": true
+      },
+      "afterStaleWait": {
+        "statusStillStopped": true,
+        "recordsLen": "本轮来源与依据 · 1"
+      },
+      "afterRetry": {
+        "askVal": "R08新草稿必须保留",
+        "pastHeadings": 1,
+        "questionsInFollow": [
+          "R08第一轮问题",
+          "R08第一轮问题"
+        ],
+        "answersInFollow": [
+          "已停止 · 已读 2 份。保留问题和材料，重试沿用原条件。",
+          "演示结果 · 长三角，16:00 为 5.38 mm。14–17 时占全天 29.4%。依据"
+        ]
+      }
+    },
+    "R07_AUDIT_ZERO": {
+      "auditZeroSummary": "已选 1 行 · 合计 0 份",
+      "auditCsvCount": 2,
+      "header": "结果ID,导出范围,原行号,对象,类别,区间起点,区间终点（不含）,时区,范围（西、南、东、北）,指标,读数,单位,统计口径,来源,版本,方法",
+      "row1": "demo-audit-1-示例 02,选区,4,目录清单,补充材料,,,,,资料清点结果,0,份,按资料类别计数，未核对项保留缺测,目录样本,示例 02,按资料类别计数，未核对项保留缺测。"
+    },
+    "R10_RC3_P2_AND_REPLACE": {
+      "r10EditEscGuard": {
+        "panelHidden": true,
+        "guardHidden": false,
+        "guardText": "正在编辑 · 取消编辑",
+        "hasLeaveInGuard": true
+      },
+      "r10AfterGuardCancel": {
+        "askVal": "R10原始草稿",
+        "guardHidden": true
+      },
+      "r10Replace": {
+        "tabs": [
+          "替换",
+          "16:00",
+          "长三角"
+        ],
+        "bs": [
+          {
+            "text": "OneEa…v1-alpha.txt",
+            "title": "OneEarth-共享长前缀说明文档-20261215-v1-alpha.txt",
+            "aria": "OneEarth-共享长前缀说明文档-20261215-v1-alpha.txt"
+          },
+          {
+            "text": "OneEa…-v2-beta.txt",
+            "title": "OneEarth-共享长前缀说明文档-20261215-v2-beta.txt",
+            "aria": "OneEarth-共享长前缀说明文档-20261215-v2-beta.txt"
+          }
+        ]
+      },
+      "fullHasBothNames": true
+    },
+    "R04_DIVIDER_PAN": {
+      "split64": {
+        "val": "64",
+        "varSplit": "64%"
+      },
+      "panChanged": true,
+      "centerRestored": true
+    },
+    "R11_CUSTOM_NONMAP": {
+      "cust": {
+        "geoHidden": true,
+        "hasPlay": false,
+        "tabText": "#2",
+        "mark": "#2 · 批次二-2026-0212.50 kWh",
+        "axisTicks": [
+          "#1",
+          "#3",
+          "#5"
+        ]
+      },
+      "custMean": "已选 2 行 · 均值 6.25 kWh",
+      "custConfirm": true,
+      "custAllMissing": {
+        "hasFormat": false,
+        "hasPreviewTag": false,
+        "hasBatchTab": false,
+        "pinDisabled": true,
+        "mark": "暂无有效值"
+      }
+    },
+    "VP_1024x660": {
+      "overflow": false,
+      "geoHidden": false,
+      "panelHidden": false,
+      "pickerW": null,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 351,
+      "smallBtns": [],
+      "mobileViews": null
+    },
+    "VP_901x768": {
+      "overflow": false,
+      "geoHidden": false,
+      "panelHidden": false,
+      "pickerW": null,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 459,
+      "smallBtns": [],
+      "mobileViews": null
+    },
+    "VP_900x768": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 190,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 506,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 8,
+          "stageH": 544
+        },
+        "backId": "analysis"
+      }
+    },
+    "VP_390x844": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 152,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 582,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 10,
+          "stageH": 620
+        },
+        "backId": "analysis"
+      }
+    },
+    "VP_320x568": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 91,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 306,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 4,
+          "stageH": 344
+        },
+        "backId": "analysis"
+      }
+    },
+    "VP_568x320": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 190,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 212,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 2,
+          "stageH": 256
+        },
+        "backId": "analysis"
+      }
+    },
+    "REDUCED_MOTION": {
+      "matches": true,
+      "btnTrans": "0s",
+      "panelAnim": "0s"
+    }
+  },
+  "webkit": {
+    "engine": "webkit",
+    "DOCS_INDEX_RC4": {
+      "idx": {
+        "fonts": [
+          "Inter",
+          "\"Noto Sans SC\""
+        ],
+        "imgs": 55,
+        "broken": [],
+        "qaCount": 55,
+        "hasS01": true,
+        "hasR12": true,
+        "overflow": false
+      },
+      "rc4DimsCount": 10,
+      "rc4Broken": [],
+      "rc4Ov": false,
+      "errs": []
+    },
+    "R06_R07_R09_R12": {
+      "afterBrowse": {
+        "mark": "14:005.75 mm",
+        "hasSelTab": false,
+        "summary": "降水演示序列"
+      },
+      "afterCheck1": {
+        "selTab": "选中1行",
+        "summary": "已选 1 行 · 合计 5.97 mm",
+        "dlTitle": "导出所选 1 行 CSV"
+      },
+      "afterCarry": {
+        "selTab": "带入1行",
+        "summary": "已选 1 行 · 合计 5.97 mm · 已带入"
+      },
+      "afterRecheck": {
+        "selTab": "选中2行",
+        "summary": "已选 2 行 · 合计 11.72 mm"
+      },
+      "confirmText": "长三角 → 上海附近格点 · 6.44 mm将移除1 行选区、引用、限定详情取消应用",
+      "impactText": "返回当前 长三角 · 14:00 · 5.75 mm · 示意范围 WGS84 · 118.4436 / 30.2895 / 121.8410 / 32.9973 · demo-rain-1-c295c8cb · c295c8cb拟采用 上海附近格点 · 14:00 · 6.44",
+      "backFromImpact": {
+        "activeId": "impact",
+        "hasApply": true
+      },
+      "afterCancelRegion": {
+        "scope": "长三角 · 演示样本",
+        "tabs": [
+          "限定",
+          "附件",
+          "对照",
+          "14:00",
+          "长三角",
+          "带入1行",
+          "引用"
+        ],
+        "regionPanelStillOpen": true,
+        "askVal": "保留草稿用于上海验证"
+      },
+      "failDlgLabel": "下载未完成长三角 · 逐时降水量 · 所选1行未能创建下载。保留了本次选择，可再次尝试。重试下载",
+      "afterApplyRegion": {
+        "scope": "上海附近格点 · 演示样本",
+        "tabs": [
+          "附件",
+          "对照",
+          "14:00",
+          "上海附近格点"
+        ],
+        "askVal": "保留草稿用于上海验证",
+        "pastCount": 1
+      },
+      "hasPendingBtn": true,
+      "retryCsvCount": 2,
+      "retryCsvName": "OneEarth-demo-rain-1-c295c8cb-所选1行.csv",
+      "retryRow1": "demo-rain-1-c295c8cb,选区,16,长三角,15:00,2024-09-16T15:00,2024-09-16T16:00,UTC+08:00,示意范围 WGS84 · 118.4436 / 30.2895 / 121.8410 / 32.9973,逐时降水量,5.97,mm,区域均值 · 逐时累计（示例）,降水演示序列,c295c8cb,北京时间 2024 年 9 月 16 日，逐时累计。全天 58.09 mm，14–17 时 17.10 mm。",
+      "allCsvCount": 25,
+      "allCsvName": "OneEarth-demo-rain-2-c295c8cb-全部24行.csv",
+      "allRow1": "demo-rain-2-c295c8cb,全部,1,上海附近格点,00:00,2024-09-16T00:00,2024-09-16T01:00,UTC+08:00,示意范围 WGS84 · 121.4949 / 31.0190 / 121.7385 / 31.2290,逐时降水量,0.13,mm,单格点 · 逐时累计（示例）,降水演示序列,c295c8cb,北京时间 2024 年 9 月 16 日，逐时累计。全天 65.04 mm，14–17 时 19.16 mm。上海样本由原序列逐项乘 1.12 并保留两位小数。",
+      "r06Answer": {
+        "latest": "演示结果 · 上海附近格点，14:00 为 6.44 mm。14–17 时占全天 29.5%。 附件 · 研究说明.txt（本地演示，未参与计算）依据",
+        "totalAnswers": 2
+      },
+      "latestHasOldDetail": false,
+      "latestHasFile": true,
+      "rec0HasYangtze": true,
+      "matCountAll": 4,
+      "matByDoi": {
+        "visible": 0,
+        "matches": "匹配 0 条"
+      },
+      "matByFail": {
+        "visible": 1,
+        "matches": "匹配 1 条"
+      },
+      "pinHasYangtze": true,
+      "errs": []
+    },
+    "R08_RUN_STOP_RETRY": {
+      "stageQueued": "排队中 · 本地演示",
+      "stageReading": "读取材料 · 已读 0 / 2",
+      "stageStreaming": "已读 2 / 2 · 正在整理回答",
+      "afterStop": {
+        "runStateHidden": true,
+        "statusText": "已停止 · 已读 2 份。保留问题和材料，重试沿用原条件。",
+        "hasRetry": true
+      },
+      "afterStaleWait": {
+        "statusStillStopped": true,
+        "recordsLen": "本轮来源与依据 · 1"
+      },
+      "afterRetry": {
+        "askVal": "R08新草稿必须保留",
+        "pastHeadings": 1,
+        "questionsInFollow": [
+          "R08第一轮问题",
+          "R08第一轮问题"
+        ],
+        "answersInFollow": [
+          "已停止 · 已读 2 份。保留问题和材料，重试沿用原条件。",
+          "演示结果 · 长三角，16:00 为 5.38 mm。14–17 时占全天 29.4%。依据"
+        ]
+      }
+    },
+    "R07_AUDIT_ZERO": {
+      "auditZeroSummary": "已选 1 行 · 合计 0 份",
+      "auditCsvCount": 2,
+      "header": "结果ID,导出范围,原行号,对象,类别,区间起点,区间终点（不含）,时区,范围（西、南、东、北）,指标,读数,单位,统计口径,来源,版本,方法",
+      "row1": "demo-audit-1-示例 02,选区,4,目录清单,补充材料,,,,,资料清点结果,0,份,按资料类别计数，未核对项保留缺测,目录样本,示例 02,按资料类别计数，未核对项保留缺测。"
+    },
+    "R10_RC3_P2_AND_REPLACE": {
+      "r10EditEscGuard": {
+        "panelHidden": true,
+        "guardHidden": false,
+        "guardText": "正在编辑 · 取消编辑",
+        "hasLeaveInGuard": true
+      },
+      "r10AfterGuardCancel": {
+        "askVal": "R10原始草稿",
+        "guardHidden": true
+      },
+      "r10Replace": {
+        "tabs": [
+          "替换",
+          "16:00",
+          "长三角"
+        ],
+        "bs": [
+          {
+            "text": "OneEa…v1-alpha.txt",
+            "title": "OneEarth-共享长前缀说明文档-20261215-v1-alpha.txt",
+            "aria": "OneEarth-共享长前缀说明文档-20261215-v1-alpha.txt"
+          },
+          {
+            "text": "OneEa…-v2-beta.txt",
+            "title": "OneEarth-共享长前缀说明文档-20261215-v2-beta.txt",
+            "aria": "OneEarth-共享长前缀说明文档-20261215-v2-beta.txt"
+          }
+        ]
+      },
+      "fullHasBothNames": true
+    },
+    "R04_DIVIDER_PAN": {
+      "split64": {
+        "val": "64",
+        "varSplit": "64%"
+      },
+      "panChanged": true,
+      "centerRestored": true
+    },
+    "R11_CUSTOM_NONMAP": {
+      "cust": {
+        "geoHidden": true,
+        "hasPlay": false,
+        "tabText": "#2",
+        "mark": "#2 · 批次二-2026-0212.50 kWh",
+        "axisTicks": [
+          "#1",
+          "#3",
+          "#5"
+        ]
+      },
+      "custMean": "已选 2 行 · 均值 6.25 kWh",
+      "custConfirm": true,
+      "custAllMissing": {
+        "hasFormat": false,
+        "hasPreviewTag": false,
+        "hasBatchTab": false,
+        "pinDisabled": true,
+        "mark": "暂无有效值"
+      }
+    },
+    "VP_1024x660": {
+      "overflow": false,
+      "geoHidden": false,
+      "panelHidden": false,
+      "pickerW": null,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 351,
+      "smallBtns": [],
+      "mobileViews": null
+    },
+    "VP_901x768": {
+      "overflow": false,
+      "geoHidden": false,
+      "panelHidden": false,
+      "pickerW": null,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 459,
+      "smallBtns": [],
+      "mobileViews": null
+    },
+    "VP_900x768": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 190,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 506,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 8,
+          "stageH": 544
+        },
+        "backId": "analysis"
+      }
+    },
+    "VP_390x844": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 152,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 582,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 10,
+          "stageH": 620
+        },
+        "backId": "analysis"
+      }
+    },
+    "VP_320x568": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 91,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 306,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 4,
+          "stageH": 344
+        },
+        "backId": "analysis"
+      }
+    },
+    "VP_568x320": {
+      "overflow": false,
+      "geoHidden": true,
+      "panelHidden": true,
+      "pickerW": 190,
+      "ovLogoPicker": 0,
+      "ovPickerViews": 0,
+      "ovViewsActions": 0,
+      "ovDeskLegend": 0,
+      "ovToolsLegend": 0,
+      "chatH": 212,
+      "smallBtns": [],
+      "mobileViews": {
+        "mapCheck": {
+          "ovDeskLegend": 0,
+          "ovToolsLegend": 0,
+          "ovDeskTools": 0
+        },
+        "canvasTableCheck": {
+          "visRows": 2,
+          "stageH": 256
+        },
+        "backId": "analysis"
+      }
+    },
+    "REDUCED_MOTION": {
+      "matches": true,
+      "btnTrans": "0s",
+      "panelAnim": "0s"
+    }
+  }
+}

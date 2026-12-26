@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="oneearth-release" content="2.0.0-agy"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>研究工作台 · OneEarth V2.0-agy</title>
+<link rel="stylesheet" href="kit/oneearth.css"><link rel="stylesheet" href="study.css"><link rel="stylesheet" href="kit/composer-optical.css"><link rel="stylesheet" href="kit/role-tokens.css"><link rel="stylesheet" href="kit/study-surface.css">
+<body data-visual-review="v20">
+<header><a target="_top" href="index.html#06" title="返回设计手册"><img src="assets/light-transparent.svg" alt="OneEarth 设计手册"></a><div id="cases"></div><select id="picker" class="oe-select" aria-label="切换任务"></select><div id="views" role="group" aria-label="切换视图"></div><div class="right"><small>V2.0-agy</small><div id="actions"></div></div></header>
+<main><section id="geo" aria-label="地理视图"><div id="atlas"></div><div id="tools" class="oe-geo-tools" role="group" aria-label="研究地图工具"></div><div id="legend" class="oe-view-status"></div></section>
+<section id="chat" aria-label="对话"><div id="ctop"></div><div id="scroll"><div id="story"></div><div id="slot"></div><div id="follow"></div></div><aside id="source" aria-label="对话状态" class="oe-conversation-content"></aside></section>
+<section id="stage" aria-label="画布" hidden></section><div role="separator" id="divider" tabindex="0" aria-label="调整对话宽度" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="64"></div></main>
+<section id="desk" data-composer-surface="optical" aria-label="全局输入"><div class="oe-composer">
+<div class="oe-context-shelf" id="rack" hidden><div class="oe-shelf-head"><div id="tabs" role="group" aria-label="研究条件与附带项" class="oe-shelf-tabs"></div><div id="collapseBox"></div></div><div id="panel" role="region" class="oe-shelf-panel"></div><div id="guard" hidden></div></div><div id="runState" hidden></div><div class="oe-composer-bar"><button class="oe-composer-circle oe-composer-add" id="add" aria-label="添加条件"></button><textarea rows="1" class="oe-composer-input" id="ask" aria-label="研究问题" placeholder="继续提问…" autocomplete="off"></textarea><button id="send" class="oe-composer-circle oe-composer-send"></button></div>
+</div></section><div id="notice" aria-atomic="true" class="oe-toast" role="status"></div>
+<div class="oe-live-text" id="phase" role="status" aria-atomic="true"></div><dialog class="oe-dialog" aria-labelledby="dlgTitle"><div id="dialogContent"></div></dialog>
+<script>
+(()=>{
+ const input=document.getElementById('ask')
+ input.dataset.bootTask=location.hash.slice(1)
+ const entered=()=>{if(document.activeElement===input)input.dataset.bootFocus='true'}
+ const clear=()=>delete input.dataset.bootFocus
+ const keyboard=e=>{if(!e.isComposing&&(e.key==='Tab'||e.key==='Escape'))clear()}
+ const pointer=e=>{if(e.target!==input)clear()}
+ input.addEventListener('input',entered)
+ document.addEventListener('keydown',keyboard,true)
+ document.addEventListener('pointerdown',pointer,true)
+ input.oeEndColdDraft=()=>{
+   input.removeEventListener('input',entered)
+   document.removeEventListener('keydown',keyboard,true)
+   document.removeEventListener('pointerdown',pointer,true)
+   delete input.dataset.bootFocus
+   delete input.dataset.bootTask
+   delete input.oeEndColdDraft
+ }
+})()
+</script><script src="study-data.js"></script><script src="kit/activity/core.js"></script><script src="kit/activity/results.js"></script><script src="kit/view-status.js"></script><script src="kit/activity/content.js"></script><script src="kit/activity/context.js"></script><script src="kit/activity/geo.js"></script><input hidden id="localFile" accept=".txt,.csv,.md" type="file"><script src="kit/activity/workflow.js"></script><script src="kit/activity/session.js"></script><script src="composer/live.js"></script><script src="kit/writing.js"></script><script src="kit/evidence-canvas.js"></script><script src="study.js"></script></body></html>

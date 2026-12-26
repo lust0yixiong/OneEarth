@@ -1,0 +1,71 @@
+/* OneEarth V2.1 — unified role tokens (extends V2.0 without breaking 149-token baseline).
+ * Machine-readable mirror: kit/role-tokens.json.
+ * Cool slate neutral baseline (#133354 / #506779 / #DBE5EB / #F5F9FB).
+ * Does not alter scientific colormaps or brand logo geometry.
+ */
+:root {
+  --oe-sans: Inter,"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+  --oe-stroke-icon: 1.7;
+  --oe-blur-md: 16px;
+  --oe-v20-compact-control-radius: 8px;
+  --oe-v20-result-surface-radius: 14px;
+  --oe-v20-composer-radius: 20px;
+  --oe-v20-composer-tray-radius: 25px;
+  --oe-v20-composer-radius-mobile: 18px;
+  --oe-v20-composer-tray-radius-mobile: 23px;
+  --oe-radius-modal: 18px;
+  --oe-landing-hero-gap: 37px;
+  /* Research workspace only. */
+  --oe-read-input: 15px; --oe-read-input-line: 23px;
+  --oe-read-text: 15px; --oe-read-text-line: 24px;
+  --oe-read-title: 16px; --oe-read-title-line: 25px;
+  --oe-read-data: 14px; --oe-read-data-line: 22px;
+  --oe-read-paper: 20px; --oe-read-paper-line: 28px;
+  --oe-read-note: 13px; --oe-read-note-line: 20px;
+  --oe-read-section: 16px; --oe-read-section-line: 24px;
+  --oe-read-quote: var(--oe-read-text); --oe-read-quote-line: var(--oe-read-text-line);
+  --oe-composer-compact: 520px;
+  --oe-composer-expanded: 640px;
+  --oe-composer-bar: 50px;
+  --oe-composer-gap: 32px;
+  --oe-composer-tight-gap: 12px;
+  --oe-composer-summary: 39px;
+  --oe-v20-module-title: 600 0.875rem/1.375rem var(--oe-sans);
+  --oe-v20-module-meta: 400 0.8125rem/1.25rem var(--oe-sans);
+  /* Unified neutral optical drawer tokens (adopted Option 1-A). */
+  --oe-tray: var(--oe-canvas, #F5F9FB);
+  --oe-tray-edge: var(--oe-rule, #DBE5EB);
+  --oe-writer-edge: var(--oe-glass-border, rgb(122 146 166 / 22%));
+  --oe-tray-shadow: var(--oe-shadow-sm, 0 2px 8px rgb(19 51 84 / 6%));
+  /* V2.1 DataEarth local semantic tokens */
+  --oe-gold-border: rgb(214 138 47 / 42%);
+  --oe-bar-fill: rgb(8 115 118 / 52%);
+  --oe-ramp-heat: linear-gradient(90deg, #a3d2db, #8ecfc5, #4ab391, #188f7e, #106a71, #104d67);
+}
+body[data-visual-review="v20"],
+body[data-visual-review="v21"] {
+  --oe-v20-compact-control-radius: 8px;
+  --oe-v20-result-surface-radius: 14px;
+  --oe-v20-module-title: 600 0.875rem/1.375rem var(--oe-sans);
+  --oe-v20-module-meta: 400 0.8125rem/1.25rem var(--oe-sans);
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-visual-review="v20"] *,
+  body[data-visual-review="v20"] *::before,
+  body[data-visual-review="v20"] *::after,
+  body[data-visual-review="v21"] *,
+  body[data-visual-review="v21"] *::before,
+  body[data-visual-review="v21"] *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+@media (max-width:780px) {
+  :root {
+    --oe-read-input: 16px; --oe-read-input-line: 24px;
+    --oe-read-text: 16px; --oe-read-text-line: 25px;
+    --oe-read-paper: 18px; --oe-read-paper-line: 25px;
+    --oe-read-quote: 14px; --oe-read-quote-line: 22px;
+  }
+}

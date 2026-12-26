@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>研究组件接入样例 · OneEarth V1.9-RC1 内部预审</title>
+<link rel="stylesheet" href="../kit/oneearth.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--oe-paper);color:var(--oe-ink);font:var(--oe-body)}
+main{width:min(720px,calc(100% - 32px));margin:24px auto 48px}
+p{color:var(--oe-copy);max-width:64ch}
+a{color:var(--oe-link);text-underline-offset:3px}
+h1{font:var(--oe-title);margin:12px 0}
+h2{font:var(--oe-heading);margin:0}
+.review{margin:16px 0;padding:16px;border:1px solid var(--oe-rule);border-radius:var(--oe-radius-card)}
+.inputs{display:grid;grid-template-columns:1fr;gap:8px}
+label{font:var(--oe-action)}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:12px}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:8px;border-bottom:1px solid var(--oe-rule);text-align:start}
+td:nth-child(2){font-variant-numeric:tabular-nums}
+#exported{font:var(--oe-meta)}
+@media(max-width:380px){.review{padding:12px}th,td{padding:6px}}
+@media(forced-colors:active){[data-state=adopted] .oe-status{border:1px solid CanvasText}}
+</style>
+</head>
+<body>
+<main>
+<a href="review.html">返回预审目录</a>
+<h1>合成接入样例</h1>
+<section class="review inputs" aria-label="输入与状态">
+<label for="draftText">研究草稿（不提交）</label>
+<input id="draftText" class="oe-field">
+<label for="adapterScope">预览样本组</label>
+<select id="adapterScope" class="oe-field"><option value="0">样本组 A</option><option value="1">样本组 B</option></select>
+<div id="contextTransition" class="row" hidden>
+<span class="oe-status" data-tone="pending">待确认</span>
+<span id="decisionCopy"></span>
+<button id="stayAdopted" type="button" class="oe-btn">取消预览</button>
+<button id="acceptScope" type="button" class="oe-btn oe-primary">采用新条件</button>
+</div>
+</section>
+<section class="review" data-state="adopted" aria-labelledby="adoptedTitle">
+<div class="row"><span class="oe-status" data-tone="verified">已采用</span><h2 id="adoptedTitle"></h2></div>
+<table aria-labelledby="adoptedTitle">
+<thead><tr><th scope="col">观测项</th><th scope="col">读数/状态</th><th scope="col">选择</th></tr></thead>
+<tbody id="values"></tbody>
+</table>
+<button id="adapterDownload" type="button" class="oe-btn oe-primary">下载已采用结果 CSV</button>
+<p id="exported" role="status"></p>
+</section>
+</main>
+<script src="../kit/activity/core.js"></script>
+<script src="integration-example.js"></script>
+</body></html>

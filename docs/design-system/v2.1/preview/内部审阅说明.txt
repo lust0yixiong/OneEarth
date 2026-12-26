@@ -1,0 +1,8 @@
+OneEarth V2.1 桌面设计系统正式基线（2.1.0）
+冻结日期 2026 年 12 月 26 日
+设计手册 preview/index.html
+工作台 preview/app.html
+离线包 OneEarth-V2.1.html
+设计规范 preview/BASELINE.md
+冻结范围、验收边界与已知问题见 FREEZE.md。
+V2.0 已废弃，仅供历史追溯。研究快照限内部使用，不得公开分发。

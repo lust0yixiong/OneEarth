@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>定宽试用 · OneEarth</title><link rel="stylesheet" href="../../kit/oneearth.css">
+<style>*{box-sizing:border-box}body{margin:0;background:var(--oe-canvas);font:var(--oe-meta);color:var(--oe-muted)}header{display:flex;align-items:center;gap:8px;padding:4px 8px;justify-content:space-between;background:white;border-bottom:1px solid var(--oe-rule)}header .oe-btn{min-height:44px;padding:4px 8px}span{text-align:center}main{height:calc(100dvh - 54px);overflow:auto}iframe{border:0;background:white;display:block;margin:auto;box-shadow:var(--oe-shadow-md)}</style>
+<header><a id="back" class="oe-btn oe-quiet">回图册</a><span></span><a class="oe-btn oe-quiet" id="fluid">适应窗口</a></header>
+<main><iframe title="按选定视口操作"></iframe></main>
+<script src="../catalog.js"></script><script>
+const frame=document.querySelector('iframe')
+function show(path,init){
+ const [k,l,w]=path.split('/'),item=RESEARCH.components.find(c=>c.key===k)
+ if(!item||!RESEARCH.widths.includes(+w)||!item.labels[+l])return
+ const height=RESEARCH.columns[w].height
+ document.querySelector('span').textContent=w+' × '+height
+ document.title=item.name+' · '+item.labels[+l]+' · '+w
+ document.querySelector('#back').href='../../index.html#05A/'+path
+ document.querySelector('#fluid').href='index.html#'+path
+ if(init){frame.width=w;frame.height=height;frame.src='index.html#'+path}
+ else if(location.hash!=='#'+path)history.replaceState(null,'','#'+path)
+}
+window.addEventListener('message',e=>{if(e.source===frame.contentWindow&&typeof e.data?.path==='string')show(e.data.path,false)})
+show(location.hash.slice(1)||'chart/0/1440',true)
+</script></html>

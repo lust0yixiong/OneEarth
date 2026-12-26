@@ -1,0 +1,32 @@
+/* Browser-readable, deterministic views of current local Markdown guides. */
+.guide{max-width:1000px}
+.guide-intro{padding:16px 0 8px}
+.guide-intro h1{font:var(--oe-title);margin:0;line-height:1.25}
+.guide-intro p{margin:.6rem 0}
+.guide-outline{display:flex;gap:.35rem .6rem;flex-wrap:wrap}
+.guide-article{color:var(--oe-copy);font:var(--oe-body);overflow-wrap:anywhere}
+.guide-article h2{font:var(--oe-heading);line-height:1.45;margin:1.4em 0 .4em;color:var(--oe-ink);scroll-margin-top:12px}
+.guide-article h3{font:var(--oe-action);line-height:1.5;margin:1.2em 0 .3em;color:var(--oe-ink);scroll-margin-top:12px}
+.guide-article p,.guide-article ol,.guide-article ul{max-width:70ch}
+.guide-table{max-width:100%;margin:12px 0 18px;overflow:auto;border:1px solid var(--oe-rule);border-radius:8px}
+.guide-table table{width:100%;min-width:575px;border-spacing:0}
+.guide-table :is(td,th){text-align:start;padding:9px 10px;vertical-align:top;border-bottom:1px solid var(--oe-rule)}
+.guide-table th{color:var(--oe-ink);font-weight:650}
+.guide-table thead{background:var(--oe-canvas)}
+.guide-table tbody tr:last-child :is(td,th){border-bottom:0}
+.guide-table:focus-visible,.guide a:focus-visible{outline:2px solid var(--oe-focus);outline-offset:2px}
+.guide a[aria-current=page]{color:var(--oe-ink);border-color:var(--oe-control);text-decoration:none}
+@media(max-width:568px){.guide-outline a{display:inline-flex;align-items:center;min-height:40px}.guide-table table{min-width:550px}}
+
+.guide-nav-narrow,.table-pan{display:none}
+.guide-outline a:not(:last-child){margin-inline-end:8px}
+@media(max-width:568px){
+  .guide-nav-wide{display:none}
+  .guide-nav-narrow{display:grid;grid-template-columns:max-content max-content max-content;justify-content:start;column-gap:12px}
+  .guide-nav-narrow details{display:contents}
+  .guide-nav-narrow summary{grid-column:3;grid-row:1;margin:0;padding:0;font-size:14px;line-height:44px;white-space:nowrap}
+  .guide-nav-list{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 14px}
+  .guide-nav-list a{min-height:44px}
+  .table-pan{display:block;font:var(--oe-meta);color:var(--oe-copy);margin:10px 0 0}
+  .guide-table{margin-top:6px}
+}

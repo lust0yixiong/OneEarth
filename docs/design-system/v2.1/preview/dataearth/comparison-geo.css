@@ -1,0 +1,86 @@
+/* OneEarth V2.1 · 05A.2 DataTable / Comparison (variant="comparison-geo")
+ * Card/Head/Foot shell inherited from kit/research-shell.css (.oe-object-card / .oe-object-head / .oe-object-foot).
+ * Decoupled cues: Locate = 3px left teal bar (.is-focused) | Check = light blue fill (.is-marked)
+ */
+.rc-comparison-geo.is-canvas .rl-sel { margin: 0 -20px 10px; padding: 6px 20px; border-top: 1px solid var(--oe-rule); }
+.rc-comparison-geo.is-canvas .rc-comparison {
+  border: 1px solid var(--oe-rule);
+  border-radius: var(--oe-v20-result-surface-radius);
+  overflow: hidden;
+}
+.rc-cmp-ep-top .rl-check { margin: -6px -4px -6px -8px; flex: none; }
+.cmp-canvas-others { margin-top: 14px; }
+.cmp-canvas-others .rl-results { margin: 0; }
+
+.cmp-ctrl {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
+  margin: 0 16px; padding: 7px 0; min-height: 42px;
+  border-bottom: 1px solid var(--oe-rule); background: var(--oe-paper);
+}
+.rc-comparison-geo.is-canvas .cmp-ctrl { margin: 0; padding: 8px 0; }
+.cmp-ctrl-meta { font: var(--oe-meta); color: var(--oe-ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+.cmp-ctrl-acts { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+.rc-comparison {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 228px), 1fr));
+  gap: 0; background: var(--oe-paper);
+}
+.rc-cmp-ep {
+  position: relative;
+  padding: 13px 16px; display: flex; flex-direction: column; gap: 7px;
+  border-bottom: 1px solid var(--oe-rule); background: var(--oe-paper);
+  transition: background 120ms, box-shadow 120ms;
+}
+.rc-cmp-ep:last-child { border-bottom: 0; }
+@container rcstream (min-width: 472px) {
+  .rc-cmp-ep { border-bottom: 0; }
+  .rc-cmp-ep[data-side="A"] { border-right: 1px solid var(--oe-rule); }
+}
+.rc-cmp-ep:hover { background: var(--oe-canvas); }
+.rc-cmp-ep.is-focused { box-shadow: inset 3px 0 var(--oe-primary); }
+.rc-cmp-ep.is-marked { background: var(--oe-selected); }
+.rc-cmp-ep.is-marked:hover { background: var(--oe-selected); }
+.rc-cmp-ep:focus-visible { outline: 2px solid var(--oe-focus); outline-offset: -2px; }
+
+.rc-cmp-ep-top {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  font: var(--oe-metric); color: var(--oe-ink);
+}
+.cmp-side-tag {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 999px; flex: none;
+  font: 700 12px/1 var(--oe-sans); color: var(--oe-paper); background: var(--oe-primary);
+}
+.rc-cmp-ep[data-side="B"] .cmp-side-tag { background: var(--oe-focus); }
+.cmp-region { font: var(--oe-metric); font-weight: 600; color: var(--oe-ink); min-width: 0; overflow-wrap: anywhere; }
+.cmp-role { font: var(--oe-meta); color: var(--oe-muted); }
+
+.rc-cmp-q {
+  margin: 0; font: var(--oe-v20-module-title); color: var(--oe-ink);
+  line-height: 1.5; overflow-wrap: anywhere;
+}
+.rc-cmp-dl {
+  display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 4px 8px;
+  margin: 0; font: var(--oe-meta); color: var(--oe-copy); line-height: 1.5;
+}
+.rc-cmp-dl dt { color: var(--oe-muted); font-weight: 500; }
+.rc-cmp-dl dd { margin: 0; overflow-wrap: anywhere; }
+.ep-details { margin-top: 2px; }
+.ep-details > summary {
+  cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px;
+  min-height: 28px; color: var(--oe-link); font: var(--oe-meta); font-weight: 500;
+}
+.ep-details > summary::-webkit-details-marker { display: none; }
+.ep-details > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ep-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 2px;
+  margin-top: auto; padding-top: 6px; border-top: 1px dashed var(--oe-rule);
+}
+.ep-actions .oe-action-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
+.ep-actions .oe-action-icon .oe-icon { width: 16px; height: 16px; }
+
+@media (max-width: 780px) {
+  body.oe-app .ep-actions .oe-action-icon { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  body.oe-app .ep-details > summary { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
+  body.oe-app .rc-comparison-geo.is-canvas .rl-sel { margin: 0 -16px 10px; padding: 6px 16px; }
+}

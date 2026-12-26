@@ -1,0 +1,1460 @@
+{
+  "version": "26.4",
+  "errors": [],
+  "log": [
+    {
+      "kind": "grace",
+      "w": 568,
+      "before": "2020.07",
+      "after": "2020.08",
+      "btn": [
+        56,
+        174,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "prev": [
+        6,
+        "预览 华北 · 月距平\n#7 · 2018 年 7 月\n-105.4 mm",
+        "已跳过 2 个缺测项"
+      ],
+      "next": [
+        9,
+        "预览 华北 · 月距平\n#10 · 2018 年 10 月\n-112.0 mm"
+      ]
+    },
+    {
+      "kind": "clip",
+      "w": 568,
+      "hit": [
+        274.59375,
+        316,
+        null
+      ],
+      "draft": "原文XYZ",
+      "anchor0": 1277,
+      "anchor1": 1277,
+      "focus": "analysis"
+    },
+    {
+      "kind": "many",
+      "w": 568,
+      "paused": [
+        108,
+        174,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "taken": [
+        -122,
+        174,
+        44,
+        44,
+        0,
+        44,
+        "-"
+      ],
+      "after": [
+        -122,
+        174,
+        44,
+        44,
+        0,
+        44,
+        "-"
+      ],
+      "playing": true,
+      "t1": "16:00",
+      "t2": "17:00"
+    },
+    {
+      "kind": "cancel",
+      "w": 568,
+      "preserved": [
+        [
+          0
+        ],
+        1,
+        "5.38 mm",
+        "原文XYZ",
+        null,
+        false
+      ]
+    },
+    {
+      "kind": "grace",
+      "w": 480,
+      "before": "2020.07",
+      "after": "2020.08",
+      "btn": [
+        56,
+        174,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "prev": [
+        6,
+        "预览 华北 · 月距平\n#7 · 2018 年 7 月\n-105.4 mm",
+        "已跳过 2 个缺测项"
+      ],
+      "next": [
+        9,
+        "预览 华北 · 月距平\n#10 · 2018 年 10 月\n-112.0 mm"
+      ]
+    },
+    {
+      "kind": "clip",
+      "w": 480,
+      "hit": [
+        247,
+        316,
+        null
+      ],
+      "draft": "原文XYZ",
+      "anchor0": 1551,
+      "anchor1": 1551,
+      "focus": "analysis"
+    },
+    {
+      "kind": "many",
+      "w": 480,
+      "paused": [
+        94,
+        174,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "taken": [
+        -150,
+        174,
+        44,
+        44,
+        0,
+        44,
+        "-"
+      ],
+      "after": [
+        -150,
+        174,
+        44,
+        44,
+        0,
+        44,
+        "-"
+      ],
+      "playing": true,
+      "t1": "16:00",
+      "t2": "17:00"
+    },
+    {
+      "kind": "cancel",
+      "w": 480,
+      "preserved": [
+        [
+          0
+        ],
+        1,
+        "5.38 mm",
+        "原文XYZ",
+        null,
+        false
+      ]
+    },
+    {
+      "kind": "grace",
+      "w": 320,
+      "before": "2020.07",
+      "after": "2020.08",
+      "btn": [
+        67,
+        418,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "prev": [
+        6,
+        "预览 华北 · 月距平\n#7 · 2018 年 7 月\n-105.4 mm",
+        "已跳过 2 个缺测项"
+      ],
+      "next": [
+        9,
+        "预览 华北 · 月距平\n#10 · 2018 年 10 月\n-112.0 mm"
+      ]
+    },
+    {
+      "kind": "clip",
+      "w": 320,
+      "hit": [
+        27,
+        410,
+        null
+      ],
+      "draft": "原文XYZ",
+      "anchor0": 1053,
+      "anchor1": 1053,
+      "focus": "analysis"
+    },
+    {
+      "kind": "many",
+      "w": 320,
+      "paused": [
+        137,
+        418,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "taken": [
+        -81,
+        418,
+        44,
+        44,
+        0,
+        44,
+        "-"
+      ],
+      "after": [
+        -81,
+        418,
+        44,
+        44,
+        0,
+        44,
+        "-"
+      ],
+      "playing": true,
+      "t1": "16:00",
+      "t2": "17:00"
+    },
+    {
+      "kind": "cancel",
+      "w": 320,
+      "preserved": [
+        [
+          0
+        ],
+        1,
+        "5.38 mm",
+        "原文XYZ",
+        null,
+        false
+      ]
+    },
+    {
+      "kind": "grace",
+      "w": 390,
+      "before": "2020.07",
+      "after": "2020.08",
+      "btn": [
+        72,
+        694,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "prev": [
+        6,
+        "预览 华北 · 月距平\n#7 · 2018 年 7 月\n-105.4 mm",
+        "已跳过 2 个缺测项"
+      ],
+      "next": [
+        9,
+        "预览 华北 · 月距平\n#10 · 2018 年 10 月\n-112.0 mm"
+      ]
+    },
+    {
+      "kind": "clip",
+      "w": 390,
+      "hit": [
+        27,
+        685.984375,
+        null
+      ],
+      "draft": "原文XYZ",
+      "anchor0": 716,
+      "anchor1": 716,
+      "focus": "analysis"
+    },
+    {
+      "kind": "many",
+      "w": 390,
+      "paused": [
+        174,
+        694,
+        44,
+        44,
+        44,
+        44,
+        "ok"
+      ],
+      "taken": [
+        -27,
+        694,
+        44,
+        44,
+        2,
+        44,
+        "-"
+      ],
+      "after": [
+        -27,
+        694,
+        44,
+        44,
+        2,
+        44,
+        "-"
+      ],
+      "playing": true,
+      "t1": "16:00",
+      "t2": "17:00"
+    },
+    {
+      "kind": "cancel",
+      "w": 390,
+      "preserved": [
+        [
+          0
+        ],
+        1,
+        "5.38 mm",
+        "原文XYZ",
+        null,
+        false
+      ]
+    },
+    {
+      "kind": "grace",
+      "w": 1024,
+      "before": "2020.07",
+      "after": "2020.08",
+      "btn": [
+        376,
+        638,
+        32,
+        32,
+        32,
+        32,
+        "ok"
+      ],
+      "prev": [
+        6,
+        "预览 华北 · 月距平\n#7 · 2018 年 7 月\n-105.4 mm",
+        "已跳过 2 个缺测项"
+      ],
+      "next": [
+        9,
+        "预览 华北 · 月距平\n#10 · 2018 年 10 月\n-112.0 mm"
+      ]
+    },
+    {
+      "kind": "clip",
+      "w": 1024,
+      "hit": [
+        47,
+        575,
+        null
+      ],
+      "draft": "原文XYZ",
+      "anchor0": 781,
+      "anchor1": 781,
+      "focus": "canvas"
+    },
+    {
+      "kind": "nav",
+      "w": 390,
+      "i": 17,
+      "now": {
+        "size": [
+          390,
+          844
+        ],
+        "view": "both",
+        "active": "time",
+        "focus": "analysis",
+        "focused": [
+          290,
+          7,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "draft": "保持预览",
+        "scrollTop": 0,
+        "tab": "17:00",
+        "readout": "4.76 mm",
+        "rows": [],
+        "preview": false,
+        "overflow": 0,
+        "fullRows": null,
+        "scroll": [
+          2,
+          102,
+          386,
+          534,
+          386,
+          534,
+          "ok"
+        ],
+        "desk": [
+          8,
+          642,
+          374,
+          197,
+          374,
+          197,
+          "ok"
+        ],
+        "chat": [
+          8,
+          58,
+          374,
+          578,
+          374,
+          578,
+          "ok"
+        ],
+        "legend": null,
+        "tools": null,
+        "slider": [
+          106,
+          692,
+          162,
+          44,
+          162,
+          44,
+          "ok"
+        ],
+        "panel": [
+          15,
+          691,
+          360,
+          48,
+          360,
+          48,
+          "ok"
+        ],
+        "tab-time": [
+          19,
+          646,
+          97,
+          44,
+          97,
+          44,
+          "ok"
+        ],
+        "ask": [
+          69,
+          750,
+          252,
+          36,
+          252,
+          36,
+          "ok"
+        ],
+        "send": [
+          329,
+          746,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "cancel": null,
+        "apply": null,
+        "impact": null,
+        "stage": null,
+        "back": null,
+        "picker": [
+          46,
+          7,
+          152,
+          44,
+          152,
+          44,
+          "ok"
+        ],
+        "views": [
+          202,
+          7,
+          132,
+          44,
+          132,
+          44,
+          "ok"
+        ],
+        "pause": null,
+        "divider": null,
+        "mapMore": null,
+        "legendInfo": null,
+        "leaveEdit": null,
+        ".points": [
+          44,
+          287,
+          325,
+          143,
+          325,
+          143,
+          "ok"
+        ],
+        ".grid": null,
+        "thead": null,
+        ".oe-decision": null,
+        "#panel strong": [
+          315,
+          705,
+          60,
+          18,
+          60,
+          18,
+          "ok"
+        ],
+        "#atlas rect": null,
+        ".oe-legend-title": null,
+        ".oe-timeline": [
+          15,
+          691,
+          360,
+          46,
+          360,
+          46,
+          "ok"
+        ]
+      }
+    },
+    {
+      "kind": "stop",
+      "w": 390,
+      "state": [
+        "stopped",
+        "both",
+        false,
+        17
+      ],
+      "rect": [
+        8,
+        635,
+        57,
+        44,
+        57,
+        44,
+        "ok"
+      ]
+    },
+    {
+      "kind": "nav",
+      "w": 568,
+      "i": 17,
+      "now": {
+        "size": [
+          568,
+          320
+        ],
+        "view": "both",
+        "active": "time",
+        "focus": "analysis",
+        "focused": [
+          464,
+          7,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "draft": "保持预览",
+        "scrollTop": 0,
+        "tab": "17:00",
+        "readout": "4.76 mm",
+        "rows": [],
+        "preview": false,
+        "overflow": 0,
+        "fullRows": null,
+        "scroll": [
+          250,
+          102,
+          318,
+          212,
+          318,
+          212,
+          "ok"
+        ],
+        "desk": [
+          5,
+          122,
+          246,
+          193,
+          246,
+          193,
+          "ok"
+        ],
+        "chat": [
+          256,
+          58,
+          306,
+          256,
+          306,
+          256,
+          "ok"
+        ],
+        "legend": null,
+        "tools": null,
+        "slider": [
+          99,
+          172,
+          102,
+          44,
+          102,
+          44,
+          "ok"
+        ],
+        "panel": [
+          8,
+          171,
+          240,
+          48,
+          240,
+          48,
+          "ok"
+        ],
+        "tab-time": [
+          8,
+          126,
+          92,
+          44,
+          92,
+          44,
+          "ok"
+        ],
+        "ask": [
+          63,
+          228,
+          130,
+          36,
+          130,
+          36,
+          "ok"
+        ],
+        "send": [
+          201,
+          224,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "cancel": null,
+        "apply": null,
+        "impact": null,
+        "stage": null,
+        "back": null,
+        "picker": [
+          124,
+          7,
+          190,
+          44,
+          190,
+          44,
+          "ok"
+        ],
+        "views": [
+          376,
+          7,
+          132,
+          44,
+          132,
+          44,
+          "ok"
+        ],
+        "pause": null,
+        "divider": null,
+        "mapMore": null,
+        "legendInfo": null,
+        "leaveEdit": null,
+        ".points": [
+          292,
+          326,
+          257,
+          100,
+          257,
+          0,
+          "-"
+        ],
+        ".grid": null,
+        "thead": null,
+        ".oe-decision": null,
+        "#panel strong": null,
+        "#atlas rect": null,
+        ".oe-legend-title": null,
+        ".oe-timeline": [
+          8,
+          171,
+          240,
+          46,
+          240,
+          46,
+          "ok"
+        ]
+      }
+    },
+    {
+      "kind": "stop",
+      "w": 568,
+      "state": [
+        "stopped",
+        "both",
+        false,
+        17
+      ],
+      "rect": [
+        256,
+        265,
+        57,
+        44,
+        57,
+        44,
+        "ok"
+      ]
+    },
+    {
+      "kind": "touch",
+      "w": 1024,
+      "details": {
+        "size": [
+          1024,
+          768
+        ],
+        "view": "both",
+        "active": "time",
+        "focus": "divider",
+        "focused": [
+          646,
+          84,
+          18,
+          457,
+          18,
+          457,
+          "ok"
+        ],
+        "draft": "",
+        "scrollTop": 0,
+        "tab": "16:00",
+        "readout": "5.38 mm",
+        "rows": [],
+        "preview": false,
+        "overflow": 0,
+        "sample": {
+          "points": 1600,
+          "corners": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "fullRows": null,
+        "scroll": [
+          22,
+          126,
+          621,
+          419,
+          621,
+          419,
+          "ok"
+        ],
+        "desk": [
+          250,
+          555,
+          524,
+          203,
+          524,
+          203,
+          "ok"
+        ],
+        "chat": [
+          28,
+          82,
+          609,
+          463,
+          609,
+          463,
+          "ok"
+        ],
+        "legend": [
+          792,
+          692,
+          210,
+          50,
+          210,
+          50,
+          "ok"
+        ],
+        "tools": [
+          956,
+          86,
+          46,
+          222,
+          46,
+          222,
+          "ok"
+        ],
+        "slider": [
+          348,
+          611,
+          307,
+          44,
+          307,
+          44,
+          "ok"
+        ],
+        "panel": [
+          257,
+          610,
+          510,
+          48,
+          510,
+          48,
+          "ok"
+        ],
+        "tab-time": [
+          261,
+          562,
+          112,
+          44,
+          112,
+          44,
+          "ok"
+        ],
+        "ask": [
+          311,
+          669,
+          402,
+          36,
+          402,
+          36,
+          "ok"
+        ],
+        "send": [
+          721,
+          665,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "cancel": null,
+        "apply": null,
+        "impact": null,
+        "stage": null,
+        "back": null,
+        "picker": null,
+        "views": null,
+        "pause": null,
+        "divider": [
+          646,
+          84,
+          18,
+          457,
+          18,
+          457,
+          "ok"
+        ],
+        "mapMore": null,
+        "legendInfo": [
+          955,
+          695,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "leaveEdit": null,
+        ".points": [
+          73,
+          349,
+          545,
+          122,
+          545,
+          122,
+          "ok"
+        ],
+        ".grid": null,
+        "thead": null,
+        ".oe-decision": null,
+        "#panel strong": [
+          702,
+          623,
+          65,
+          20,
+          65,
+          20,
+          "ok"
+        ],
+        "#atlas rect": [
+          707,
+          219,
+          218,
+          202,
+          218,
+          202,
+          "ellipse"
+        ],
+        ".oe-legend-title": [
+          801,
+          700,
+          66,
+          34,
+          66,
+          34,
+          "ok"
+        ],
+        ".oe-timeline": [
+          257,
+          610,
+          510,
+          46,
+          510,
+          46,
+          "ok"
+        ]
+      },
+      "split": "64",
+      "tools": [
+        [
+          "mapMax",
+          44,
+          44
+        ],
+        [
+          "layer",
+          44,
+          44
+        ],
+        [
+          "center",
+          44,
+          44
+        ],
+        [
+          "zin",
+          44,
+          44
+        ],
+        [
+          "zout",
+          44,
+          44
+        ]
+      ]
+    },
+    {
+      "kind": "to901",
+      "state": {
+        "size": [
+          901,
+          768
+        ],
+        "view": "wide",
+        "active": "time",
+        "focus": "back",
+        "focused": [
+          808,
+          93,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "draft": "断点草稿",
+        "scrollTop": 0,
+        "tab": "17:00",
+        "readout": "4.76 mm",
+        "rows": [],
+        "preview": false,
+        "overflow": 0,
+        "fullRows": null,
+        "scroll": null,
+        "desk": [
+          79,
+          555,
+          744,
+          203,
+          744,
+          203,
+          "ok"
+        ],
+        "chat": null,
+        "legend": null,
+        "tools": null,
+        "slider": [
+          177,
+          611,
+          527,
+          44,
+          527,
+          44,
+          "ok"
+        ],
+        "panel": [
+          86,
+          610,
+          730,
+          48,
+          730,
+          48,
+          "ok"
+        ],
+        "tab-time": [
+          90,
+          562,
+          112,
+          44,
+          112,
+          44,
+          "ok"
+        ],
+        "ask": [
+          140,
+          669,
+          622,
+          36,
+          622,
+          36,
+          "ok"
+        ],
+        "send": [
+          770,
+          665,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "cancel": null,
+        "apply": null,
+        "impact": null,
+        "stage": [
+          36,
+          92,
+          829,
+          451,
+          829,
+          451,
+          "ok"
+        ],
+        "back": [
+          808,
+          93,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "picker": null,
+        "views": null,
+        "pause": null,
+        "divider": null,
+        "mapMore": null,
+        "legendInfo": null,
+        "leaveEdit": null,
+        ".points": [
+          81,
+          180,
+          765,
+          286,
+          765,
+          286,
+          "ok"
+        ],
+        ".grid": null,
+        "thead": null,
+        ".oe-decision": null,
+        "#panel strong": [
+          751,
+          623,
+          65,
+          20,
+          65,
+          20,
+          "ok"
+        ],
+        "#atlas rect": null,
+        ".oe-legend-title": null,
+        ".oe-timeline": [
+          86,
+          610,
+          730,
+          46,
+          730,
+          46,
+          "ok"
+        ]
+      }
+    },
+    {
+      "kind": "to900",
+      "state": {
+        "size": [
+          900,
+          768
+        ],
+        "view": "wide",
+        "active": "time",
+        "focus": "",
+        "focused": [
+          0,
+          0,
+          900,
+          768,
+          900,
+          768,
+          "ok"
+        ],
+        "draft": "断点草稿",
+        "scrollTop": 0,
+        "tab": "17:00",
+        "readout": "4.76 mm",
+        "rows": [],
+        "preview": false,
+        "overflow": 0,
+        "fullRows": null,
+        "scroll": null,
+        "desk": [
+          120,
+          566,
+          660,
+          197,
+          660,
+          197,
+          "ok"
+        ],
+        "chat": null,
+        "legend": null,
+        "tools": null,
+        "slider": [
+          218,
+          616,
+          443,
+          44,
+          443,
+          44,
+          "ok"
+        ],
+        "panel": [
+          127,
+          615,
+          646,
+          48,
+          646,
+          48,
+          "ok"
+        ],
+        "tab-time": [
+          131,
+          570,
+          112,
+          44,
+          112,
+          44,
+          "ok"
+        ],
+        "ask": [
+          181,
+          674,
+          538,
+          36,
+          538,
+          36,
+          "ok"
+        ],
+        "send": [
+          727,
+          670,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "cancel": null,
+        "apply": null,
+        "impact": null,
+        "stage": [
+          9,
+          62,
+          882,
+          496,
+          882,
+          496,
+          "ok"
+        ],
+        "back": [
+          834,
+          63,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "picker": [
+          132,
+          7,
+          190,
+          44,
+          190,
+          44,
+          "ok"
+        ],
+        "views": [
+          708,
+          7,
+          132,
+          44,
+          132,
+          44,
+          "ok"
+        ],
+        "pause": null,
+        "divider": null,
+        "mapMore": null,
+        "legendInfo": null,
+        "leaveEdit": null,
+        ".points": [
+          54,
+          143,
+          818,
+          345,
+          818,
+          345,
+          "ok"
+        ],
+        ".grid": null,
+        "thead": null,
+        ".oe-decision": null,
+        "#panel strong": [
+          708,
+          628,
+          65,
+          20,
+          65,
+          20,
+          "ok"
+        ],
+        "#atlas rect": null,
+        ".oe-legend-title": null,
+        ".oe-timeline": [
+          127,
+          615,
+          646,
+          46,
+          646,
+          46,
+          "ok"
+        ]
+      }
+    },
+    {
+      "kind": "mapTo901",
+      "state": {
+        "size": [
+          901,
+          768
+        ],
+        "view": "map",
+        "active": "time",
+        "focus": "",
+        "focused": [
+          0,
+          0,
+          901,
+          768,
+          901,
+          768,
+          "ok"
+        ],
+        "draft": "断点草稿",
+        "scrollTop": 0,
+        "tab": "17:00",
+        "readout": "4.76 mm",
+        "rows": [],
+        "preview": false,
+        "overflow": 0,
+        "sample": {
+          "points": 1600,
+          "corners": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "fullRows": null,
+        "scroll": null,
+        "desk": [
+          250,
+          555,
+          401,
+          203,
+          401,
+          203,
+          "ok"
+        ],
+        "chat": null,
+        "legend": [
+          669,
+          692,
+          210,
+          50,
+          210,
+          50,
+          "ok"
+        ],
+        "tools": [
+          833,
+          86,
+          46,
+          222,
+          46,
+          222,
+          "ok"
+        ],
+        "slider": [
+          348,
+          611,
+          184,
+          44,
+          184,
+          44,
+          "ok"
+        ],
+        "panel": [
+          257,
+          610,
+          387,
+          48,
+          387,
+          48,
+          "ok"
+        ],
+        "tab-time": [
+          261,
+          562,
+          106,
+          44,
+          106,
+          44,
+          "ok"
+        ],
+        "ask": [
+          311,
+          669,
+          279,
+          36,
+          279,
+          36,
+          "ok"
+        ],
+        "send": [
+          598,
+          665,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "cancel": null,
+        "apply": null,
+        "impact": null,
+        "stage": null,
+        "back": null,
+        "picker": null,
+        "views": null,
+        "pause": null,
+        "divider": null,
+        "mapMore": null,
+        "legendInfo": [
+          832,
+          695,
+          44,
+          44,
+          44,
+          44,
+          "ok"
+        ],
+        "leaveEdit": null,
+        ".points": null,
+        ".grid": null,
+        "thead": null,
+        ".oe-decision": null,
+        "#panel strong": [
+          579,
+          623,
+          65,
+          20,
+          65,
+          20,
+          "ok"
+        ],
+        "#atlas rect": [
+          219,
+          132,
+          406,
+          375,
+          406,
+          375,
+          "ellipse"
+        ],
+        ".oe-legend-title": [
+          678,
+          700,
+          66,
+          34,
+          66,
+          34,
+          "ok"
+        ],
+        ".oe-timeline": [
+          257,
+          610,
+          387,
+          46,
+          387,
+          46,
+          "ok"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,250 @@
+{
+  "schema": "oneearth-tokens-v2",
+  "version": "2.1.0",
+  "display": "OneEarth V2.1",
+  "status": "frozen",
+  "baseVersion": "2.0.0",
+  "neutralBaseline": "cool-slate (adopted option 1-A)",
+  "font": {
+    "sans": "Inter, \"Noto Sans SC\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", system-ui, sans-serif",
+    "workbench": {
+      "input": {
+        "desktop": [
+          15,
+          23
+        ],
+        "mobile": [
+          16,
+          24
+        ]
+      },
+      "text": {
+        "desktop": [
+          15,
+          24
+        ],
+        "mobile": [
+          16,
+          25
+        ]
+      },
+      "title": {
+        "desktop": [
+          16,
+          25
+        ]
+      },
+      "data": {
+        "desktop": [
+          14,
+          22
+        ]
+      },
+      "paper": {
+        "desktop": [
+          20,
+          28
+        ],
+        "mobile": [
+          18,
+          25
+        ]
+      },
+      "note": {
+        "desktop": [
+          13,
+          20
+        ]
+      },
+      "section": {
+        "desktop": [
+          16,
+          24
+        ]
+      },
+      "quote": {
+        "desktop": [
+          15,
+          24
+        ],
+        "mobile": [
+          14,
+          22
+        ]
+      }
+    },
+    "roles": {
+      "display": {
+        "desktop": "500 clamp(1.6875rem, 3.2vw, 2.875rem)/1.3913",
+        "mobile": "500 clamp(1.375rem, 7.7vw, 2.5rem)/1.4"
+      },
+      "title": {
+        "desktop": "600 clamp(1.375rem, 2vw, 1.625rem)/1.4615",
+        "mobile": "600 1.25rem/1.4"
+      },
+      "heading": {
+        "desktop": "500 1rem/1.5rem",
+        "mobile": "500 0.9375rem/1.375rem"
+      },
+      "moduleTitle": {
+        "all": "600 0.875rem/1.375rem"
+      },
+      "body": {
+        "all": "400 0.875rem/1.375rem"
+      },
+      "action": {
+        "desktop": "500 0.875rem/1.375rem",
+        "mobile": "500 0.8125rem/1.25rem"
+      },
+      "meta": {
+        "desktop": "400 0.8125rem/1.25rem",
+        "mobile": "400 0.75rem/1.125rem"
+      },
+      "metric": {
+        "desktop": "500 0.8125rem/1.25rem",
+        "mobile": "500 0.75rem/1.125rem",
+        "numeric": "lining-nums tabular-nums"
+      },
+      "chartTick": {
+        "all": "400 0.75rem/1rem",
+        "compact360": "400 0.6875rem/0.9375rem"
+      }
+    }
+  },
+  "color": {
+    "ink": "#133354",
+    "copy": "#304C63",
+    "muted": "#506779",
+    "paper": "#FFFFFF",
+    "canvas": "#F5F9FB",
+    "rule": "#DBE5EB",
+    "control": "#7A92A6",
+    "primary": "#087376",
+    "hover": "#08686E",
+    "pressed": "#075660",
+    "link": "#10547A",
+    "selected": "#EAF3FA",
+    "focus": "#126F91",
+    "gold": "#D68A2F",
+    "arc": "#C48236",
+    "halo": "#FEF0D9",
+    "goldBorder": "rgb(214 138 47 / 42%)",
+    "barFill": "rgb(8 115 118 / 52%)",
+    "verified": "#176A50",
+    "verifiedBg": "#E9F6F0",
+    "pending": "#715319",
+    "pendingBg": "#FCF5E7",
+    "error": "#A13D45",
+    "errorBg": "#FFF0F1",
+    "unlocated": "#506779",
+    "unlocatedBg": "#EEF3F6",
+    "tray": "#F5F9FB",
+    "trayEdge": "#DBE5EB",
+    "writerEdge": "rgb(122 146 166 / 22%)",
+    "shadowSm": "0 2px 8px rgb(19 51 84 / 6%)",
+    "shadowMd": "0 5px 18px rgb(19 51 84 / 9%)",
+    "shadowLg": "0 14px 44px rgb(19 51 84 / 14%)"
+  },
+  "radius": {
+    "compactControl": 8,
+    "resultSurface": 14,
+    "modal": 18,
+    "composerInputDesktop": 20,
+    "composerTrayDesktop": 25,
+    "composerInputMobile": 18,
+    "composerTrayMobile": 23,
+    "round": 999
+  },
+  "blur": {
+    "md": 16
+  },
+  "layout": {
+    "landingHeroGap": 37,
+    "composer": {
+      "compact": 520,
+      "expanded": 640,
+      "bar": 50,
+      "gap": 32,
+      "tightGap": 12,
+      "summary": 39
+    }
+  },
+  "stroke": {
+    "icon": 1.7,
+    "rule": 1,
+    "focus": 2
+  },
+  "space": [
+    4,
+    8,
+    12,
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64
+  ],
+  "targetSize": {
+    "compactRowAction": 28,
+    "compactDesktop": 32,
+    "regular": 40,
+    "touchMinimum": 44,
+    "wcagEnhancedTouch": "WCAG 2.5.5 (>=44x44 CSS px for <=780px standalone controls)",
+    "wcagMinimumTouch": "WCAG 2.5.8 (24x24 CSS px baseline; prose inline links explicitly exempted)"
+  },
+  "zIndex": {
+    "base": 0,
+    "panel": 12,
+    "stage": 22,
+    "divider": 29,
+    "composer": 30,
+    "nav": 45,
+    "popover": 65,
+    "modal": 80,
+    "toast": 95
+  },
+  "breakpoints": {
+    "primary": {
+      "compact": {
+        "query": "(max-width: 360px)",
+        "role": "超窄手机刻度/标签降级"
+      },
+      "split": {
+        "query": "(max-width: 780px)",
+        "role": "工作台双栏（≥781px）↔ 单一主视图（≤780px）、字阶与 44px 独立控件触控底线（对齐 design-system.json minDesktop=781）"
+      },
+      "narrowDesktop": {
+        "query": "(min-width: 781px) and (max-width: 900px)",
+        "role": "窄桌面分栏收紧与底部状态卡/输入区宽度适配（仍保持双栏）"
+      },
+      "wide": {
+        "query": "(min-width: 1280px)",
+        "role": "宽桌面展开态边界"
+      },
+      "shortLandscape": {
+        "query": "(orientation: landscape) and (max-width: 900px) and (max-height: 540px)",
+        "role": "短横屏左栏 Composer+来源状态、右栏对话正文"
+      }
+    },
+    "container": {
+      "resultCard": "@container (max-width: 420px)",
+      "sourceCanvas": "@container sc (max-width: 580px) / (max-width: 450px)",
+      "contextShelf": "@container oe-shelf (max-width: 270px)",
+      "conversationStatus": "@container oe-content (max-width: 175px) / (max-width: 138px)"
+    },
+    "legacyKept": [
+      "850px (V1.6 workspace)",
+      "480/540/620/680/740/1100px (component-local polish)"
+    ]
+  },
+  "motion": {
+    "microMs": 120,
+    "shelfMs": 240,
+    "stageMs": 320,
+    "flyMs": 720,
+    "easeOut": "cubic-bezier(.2, .8, .2, 1)",
+    "reducedMotion": "0.01ms forced in prefers-reduced-motion: reduce"
+  }
+}

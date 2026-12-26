@@ -1,0 +1,75 @@
+/* OneEarth V2.1 · Embedded Fusion Styles for Root index.html */
+/* Override reference.css hardcoded badge on chapter 00 */
+article[data-id="00"] .mark:before{content:'V2.1'}
+article[data-id="00"]{max-width:1120px}
+@media(min-width:901px){main{padding:36px clamp(20px,3.2vw,44px) 64px}}
+article[data-id="00"] h1 .v20-pill{display:none}
+.v20-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:var(--oe-v20-compact-control-radius,8px);background:var(--oe-selected);color:var(--oe-primary);font:600 12px/1.3 var(--oe-sans);vertical-align:middle}
+.v20-pill-ok{display:inline-block;padding:1px 7px;border-radius:6px;background:var(--oe-verified-bg);color:var(--oe-verified);font-weight:600;font-size:12px;white-space:nowrap}
+.v20-pill-pend{display:inline-block;padding:1px 7px;border-radius:6px;background:var(--oe-pending-bg);color:var(--oe-pending);font-weight:600;font-size:12px;white-space:nowrap}
+
+/* Embedded live fused Home <-> Discovery <-> Study <-> Sources Workbench */
+.v20-stage{margin:20px 0 24px;border:1px solid var(--oe-rule);border-radius:var(--oe-v20-result-surface-radius,14px);background:var(--oe-paper);box-shadow:var(--oe-shadow-sm);overflow:hidden}
+.v20-stage-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--oe-rule);background:var(--oe-canvas);flex-wrap:wrap}
+.v20-stage-tabs{display:flex;gap:4px;flex-wrap:wrap}
+.v20-stage-tabs button{min-height:32px;padding:0 11px;border:0;border-radius:var(--oe-v20-compact-control-radius,8px);background:none;color:var(--oe-copy);font:500 13px/1 var(--oe-sans);cursor:pointer;white-space:nowrap}
+.v20-stage-tabs button:hover{background:var(--oe-paper);color:var(--oe-primary)}
+.v20-stage-tabs button[aria-pressed="true"]{background:var(--oe-primary);color:var(--oe-paper)}
+.v20-stage-meta{display:flex;align-items:center;gap:10px;font:var(--oe-meta);color:var(--oe-muted)}
+.v20-stage-meta a{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border:1px solid var(--oe-rule);border-radius:var(--oe-v20-compact-control-radius,8px);background:var(--oe-paper);color:var(--oe-primary);font-weight:500;text-decoration:none;white-space:nowrap}
+.v20-stage-meta a:hover{border-color:var(--oe-focus);background:var(--oe-selected);text-decoration:none}
+.v20-stage-frame{display:block;width:100%;height:clamp(600px,74vh,720px);border:0;background:var(--oe-paper)}
+
+/* Inline chapter update callouts */
+.v20-note{margin:14px 0 18px;padding:12px 16px;border:1px solid var(--oe-rule);border-left:3px solid var(--oe-primary);border-radius:var(--oe-v20-compact-control-radius,8px);background:var(--oe-canvas);font-size:14px;line-height:1.65;color:var(--oe-copy)}
+.v20-note b{color:var(--oe-ink)}
+.v20-note a{font-weight:500}
+
+/* Historical gallery folded neatly */
+details.v20-hist{margin:20px 0;border:1px solid var(--oe-rule);border-radius:var(--oe-v20-result-surface-radius,14px);background:var(--oe-paper);padding:12px 16px}
+details.v20-hist summary{cursor:pointer;font:600 14px/1.5 var(--oe-sans);color:var(--oe-copy);list-style-position:outside}
+details.v20-hist[open] summary{margin-bottom:12px;color:var(--oe-ink)}
+
+/* Merged L0-L3 Component Contract Cards inside chapter 05 */
+.v20-contracts{margin:20px 0 28px;display:grid;gap:12px}
+.v20-contract{border:1px solid var(--oe-rule);border-radius:var(--oe-v20-result-surface-radius,14px);padding:14px 16px;background:var(--oe-paper)}
+.v20-contract-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.v20-contract-head h3{margin:0;color:var(--oe-ink);font:600 15px/1.35 var(--oe-sans)}
+.v20-contract-head code{font-size:12px;color:var(--oe-primary);background:var(--oe-selected);padding:2px 7px;border-radius:6px}
+.v20-contract dl{display:grid;grid-template-columns:94px minmax(0,1fr);gap:4px 12px;margin:0;font-size:13px;line-height:1.55}
+.v20-contract dt{color:var(--oe-muted);font-weight:600}
+.v20-contract dd{margin:0;color:var(--oe-copy)}
+.v20-layer{display:inline-block;padding:1px 6px;border-radius:5px;background:var(--oe-canvas);border:1px solid var(--oe-rule);color:var(--oe-ink);font:600 11px/1.3 var(--oe-sans);margin-right:6px}
+.v20-states{display:flex;flex-wrap:wrap;gap:4px}
+.v20-states span{padding:1px 6px;border-radius:5px;background:var(--oe-canvas);border:1px solid var(--oe-rule);font-size:11px;color:var(--oe-ink)}
+
+/* Tighten sidebar & button radii to V2.0 unified scale */
+nav a{border-radius:var(--oe-v20-compact-control-radius,8px)}
+.switch button,.links a{border-radius:var(--oe-v20-compact-control-radius,8px)}
+select,#search{border-radius:var(--oe-v20-compact-control-radius,8px)}
+
+@media(max-width:900px){
+  .v20-stage-frame{height:580px}
+  .v20-contract dl{grid-template-columns:1fr;gap:2px}
+}
+@media(max-width:680px){
+  .v20-stage-tabs button{min-height:36px;padding:0 9px;font-size:12px}
+  .v20-stage-meta a{min-height:36px}
+  .v20-stage-frame{height:540px}
+}
+
+/* Keep the desktop demo above its phone breakpoint when the manual is narrow. */
+@media(min-width:901px) and (max-width:1140px){
+  body:has([data-id="00"]:not([hidden]))>aside{position:sticky;top:0;width:auto;border:0;border-bottom:var(--line);padding:6px 18px;max-height:88dvh}
+  body:has([data-id="00"]:not([hidden]))>main{margin-left:0;padding:20px}
+  body:has([data-id="00"]:not([hidden]))>aside .logo{display:flex;align-items:center;justify-content:space-between}
+  body:has([data-id="00"]:not([hidden]))>aside .logo img{width:116px;margin:0}
+  body:has([data-id="00"]:not([hidden])) #menu{display:block;min-height:44px}
+  body:has([data-id="00"]:not([hidden]))>aside:not(.open) :is(nav,p){display:none}
+}
+.v20-stage-tabs{width:100%}
+.v20-stage-meta{width:100%;justify-content:space-between}
+.v20-stage-frame{min-height:660px}
+@media(min-width:901px){.v20-stage-frame{height:clamp(680px,78vh,920px)}}
+
+#rc-examples{font:var(--oe-meta);background:var(--oe-paper);color:var(--oe-primary);border:1px solid var(--oe-rule);padding:0 8px;border-radius:var(--oe-v20-compact-control-radius,8px);max-width:168px;min-height:32px;cursor:pointer}

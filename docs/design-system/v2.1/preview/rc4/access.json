@@ -1,0 +1,82 @@
+[
+  {
+    "engine": "chromium",
+    "width": 1366,
+    "height": 768,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "chromium",
+    "width": 320,
+    "height": 568,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "chromium",
+    "width": 390,
+    "height": 844,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "chromium",
+    "width": 568,
+    "height": 320,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "chromium",
+    "width": 932,
+    "height": 430,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "webkit",
+    "width": 390,
+    "height": 844,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "webkit",
+    "width": 932,
+    "height": 430,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "webkit",
+    "width": 320,
+    "height": 568,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "webkit",
+    "width": 568,
+    "height": 320,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  },
+  {
+    "engine": "webkit",
+    "width": 1366,
+    "height": 768,
+    "clip": true,
+    "keyboard": true,
+    "empty": true
+  }
+]

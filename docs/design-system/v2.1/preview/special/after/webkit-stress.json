@@ -1,0 +1,1109 @@
+{
+  "bad": [],
+  "report": [
+    {
+      "width": 320,
+      "height": 400,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 166,
+          "slider": 131.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 177,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 177,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 166,
+          "slider": 131.234375,
+          "plot": 124
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 166,
+          "slider": 131.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 229,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 181,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 340
+        }
+      ]
+    },
+    {
+      "width": 320,
+      "height": 568,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 334,
+          "slider": 131.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 345,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 345,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 334,
+          "slider": 131.234375,
+          "plot": 110
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 334,
+          "slider": 131.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 397,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 349,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 508
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "height": 640,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 406,
+          "slider": 171.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 417,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 417,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 406,
+          "slider": 171.234375,
+          "plot": 182
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 406,
+          "slider": 171.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 469,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 421,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 580
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "height": 690,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 455,
+          "slider": 201.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 467,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 467,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 455,
+          "slider": 201.234375,
+          "plot": 221
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 455,
+          "slider": 201.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 519,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 471,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 630
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 609,
+          "slider": 201.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 621,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 621,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 609,
+          "slider": 201.234375,
+          "plot": 374.984375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 609,
+          "slider": 201.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 673,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 625,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 784
+        }
+      ]
+    },
+    {
+      "width": 459,
+      "height": 540,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 305,
+          "slider": 270.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 317,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 317,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 305,
+          "slider": 270.234375,
+          "plot": 124
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 305,
+          "slider": 270.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 369,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 321,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 480
+        }
+      ]
+    },
+    {
+      "width": 460,
+      "height": 320,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 111,
+          "slider": 82,
+          "plot": 44
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 113,
+          "plot": 44
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 78.21875,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 101,
+          "slider": 84,
+          "plot": 89.484375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 101,
+          "slider": 84
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 165,
+          "plot": 44
+        },
+        {
+          "mode": "editing",
+          "deskTop": 117,
+          "plot": 44
+        },
+        {
+          "mode": "empty",
+          "deskTop": 266
+        }
+      ]
+    },
+    {
+      "width": 480,
+      "height": 320,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 111,
+          "slider": 92,
+          "plot": 44
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 113,
+          "plot": 44
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 78.21875,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 101,
+          "slider": 84,
+          "plot": 104
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 101,
+          "slider": 84
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 165,
+          "plot": 44
+        },
+        {
+          "mode": "editing",
+          "deskTop": 117,
+          "plot": 44
+        },
+        {
+          "mode": "empty",
+          "deskTop": 266
+        }
+      ]
+    },
+    {
+      "width": 520,
+      "height": 320,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 111,
+          "slider": 99.234375,
+          "plot": 44
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 113,
+          "plot": 44
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 113,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 101,
+          "slider": 84,
+          "plot": 104
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 101,
+          "slider": 84
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 165,
+          "plot": 44
+        },
+        {
+          "mode": "editing",
+          "deskTop": 117,
+          "plot": 44
+        },
+        {
+          "mode": "empty",
+          "deskTop": 266
+        }
+      ]
+    },
+    {
+      "width": 568,
+      "height": 320,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 111,
+          "slider": 123.234375,
+          "plot": 44
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 113,
+          "plot": 44
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 113,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 101,
+          "slider": 96.234375,
+          "plot": 104
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 101,
+          "slider": 96.234375
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 165,
+          "plot": 44
+        },
+        {
+          "mode": "editing",
+          "deskTop": 117,
+          "plot": 44
+        },
+        {
+          "mode": "empty",
+          "deskTop": 266
+        }
+      ]
+    },
+    {
+      "width": 640,
+      "height": 356,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 137,
+          "slider": 159.234375,
+          "plot": 44
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 149,
+          "plot": 44
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 149,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 137,
+          "slider": 114.421875,
+          "plot": 140
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 137,
+          "slider": 114.421875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 201,
+          "plot": 44
+        },
+        {
+          "mode": "editing",
+          "deskTop": 153,
+          "plot": 44
+        },
+        {
+          "mode": "empty",
+          "deskTop": 302
+        }
+      ]
+    },
+    {
+      "width": 667,
+      "height": 375,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 156,
+          "slider": 172.734375,
+          "plot": 44
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 168,
+          "plot": 44
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 168,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 156,
+          "slider": 126.03125,
+          "plot": 159
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 156,
+          "slider": 126.03125
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 220,
+          "plot": 44
+        },
+        {
+          "mode": "editing",
+          "deskTop": 172,
+          "plot": 44
+        },
+        {
+          "mode": "empty",
+          "deskTop": 321
+        }
+      ]
+    },
+    {
+      "width": 780,
+      "height": 390,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 171,
+          "slider": 229.234375,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 183,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 183,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 171,
+          "slider": 174.625,
+          "plot": 174
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 171,
+          "slider": 174.625
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 235,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 187,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 336
+        }
+      ]
+    },
+    {
+      "width": 781,
+      "height": 600,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 365,
+          "slider": 490.171875,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 377,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 377,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 365,
+          "slider": 490.171875,
+          "plot": 141
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 365,
+          "slider": 490.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 429,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 381,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 540
+        }
+      ]
+    },
+    {
+      "width": 844,
+      "height": 390,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 171,
+          "slider": 260.171875,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 183,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 183,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 171,
+          "slider": 201.078125,
+          "plot": 174
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 171,
+          "slider": 201.078125
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 235,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 187,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 336
+        }
+      ]
+    },
+    {
+      "width": 850,
+      "height": 650,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 415,
+          "slider": 490.171875,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 427,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 427,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 415,
+          "slider": 490.171875,
+          "plot": 191
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 415,
+          "slider": 490.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 479,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 431,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 590
+        }
+      ]
+    },
+    {
+      "width": 851,
+      "height": 650,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 415,
+          "slider": 490.171875,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 427,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 427,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 415,
+          "slider": 490.171875,
+          "plot": 191
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 415,
+          "slider": 490.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 479,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 431,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 590
+        }
+      ]
+    },
+    {
+      "width": 900,
+      "height": 768,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 533,
+          "slider": 490.171875,
+          "plot": 92
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 545,
+          "plot": 92
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 545,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 533,
+          "slider": 490.171875,
+          "plot": 299
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 533,
+          "slider": 490.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 597,
+          "plot": 92
+        },
+        {
+          "mode": "editing",
+          "deskTop": 549,
+          "plot": 92
+        },
+        {
+          "mode": "empty",
+          "deskTop": 708
+        }
+      ]
+    },
+    {
+      "width": 901,
+      "height": 768,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 554,
+          "slider": 225.171875,
+          "plot": 122
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 560.3125,
+          "plot": 122
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 560.3125,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 554,
+          "slider": 568.171875,
+          "plot": 273.4375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 554,
+          "slider": 568.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 611,
+          "plot": 122
+        },
+        {
+          "mode": "editing",
+          "deskTop": 570,
+          "plot": 122
+        },
+        {
+          "mode": "empty",
+          "deskTop": 700
+        }
+      ]
+    },
+    {
+      "width": 932,
+      "height": 430,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 216,
+          "slider": 256.171875,
+          "plot": 122
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 222.3125,
+          "plot": 122
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 222.3125,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 216,
+          "slider": 234.25,
+          "plot": 187.4375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 216,
+          "slider": 234.25
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 273,
+          "plot": 122
+        },
+        {
+          "mode": "editing",
+          "deskTop": 232,
+          "plot": 122
+        },
+        {
+          "mode": "empty",
+          "deskTop": 362
+        }
+      ]
+    },
+    {
+      "width": 1024,
+      "height": 768,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 554,
+          "slider": 348.171875,
+          "plot": 122
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 560.3125,
+          "plot": 122
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 560.3125,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 554,
+          "slider": 568.171875,
+          "plot": 273.4375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 554,
+          "slider": 568.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 611,
+          "plot": 122
+        },
+        {
+          "mode": "editing",
+          "deskTop": 570,
+          "plot": 122
+        },
+        {
+          "mode": "empty",
+          "deskTop": 700
+        }
+      ]
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 586,
+          "slider": 464,
+          "plot": 122
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 592.3125,
+          "plot": 122
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 592.3125,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 586,
+          "slider": 568.171875,
+          "plot": 305.4375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 586,
+          "slider": 568.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 643,
+          "plot": 122
+        },
+        {
+          "mode": "editing",
+          "deskTop": 602,
+          "plot": 122
+        },
+        {
+          "mode": "empty",
+          "deskTop": 732
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "failures": [],
+      "measures": [
+        {
+          "mode": "normal",
+          "deskTop": 686,
+          "slider": 568.171875,
+          "plot": 137
+        },
+        {
+          "mode": "confirm",
+          "deskTop": 692.3125,
+          "plot": 137
+        },
+        {
+          "mode": "fullMap",
+          "deskTop": 692.3125,
+          "plot": 0
+        },
+        {
+          "mode": "wideTime",
+          "deskTop": 686,
+          "slider": 568.171875,
+          "plot": 405.4375
+        },
+        {
+          "mode": "wideTable",
+          "deskTop": 686,
+          "slider": 568.171875
+        },
+        {
+          "mode": "collapsed",
+          "deskTop": 743,
+          "plot": 137
+        },
+        {
+          "mode": "editing",
+          "deskTop": 702,
+          "plot": 137
+        },
+        {
+          "mode": "empty",
+          "deskTop": 832
+        }
+      ]
+    }
+  ]
+}

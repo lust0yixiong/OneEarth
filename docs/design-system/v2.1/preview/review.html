@@ -1,0 +1,91 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工作台细节对照 · OneEarth 专项优化稿</title>
+<link rel="stylesheet" href="kit/oneearth.css">
+<style>
+*{box-sizing:border-box}
+body{margin:auto;background:#f5f8fa;color:var(--oe-ink);font:14px/1.6 var(--oe-sans)}
+header,main{max-width:1416px;margin:auto;padding:0 clamp(12px,4vw,64px)}
+header{display:flex;gap:18px;align-items:center;padding-block:20px;border-bottom:1px solid var(--oe-rule)}
+header img{width:138px;margin-right:auto}
+a{color:var(--oe-primary);text-decoration:none}
+a:hover{text-decoration:underline}
+.intro,.actions,.toggle,figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.intro{margin:28px 0 16px}
+h1{margin:0;font-size:clamp(23px,3vw,32px);letter-spacing:-.02em}
+p{margin:5px 0;color:var(--oe-muted)}
+button,select,.go{font:inherit;color:inherit;background:white;min-height:44px;cursor:pointer;border:1px solid var(--oe-rule);border-radius:10px;padding:6px 13px}
+button:hover,select:hover{background:var(--oe-selected)}
+.toggle{gap:0;padding:3px;border:1px solid var(--oe-rule);background:white;border-radius:13px}
+.toggle button{border:0}
+button[aria-pressed=true],.go{background:var(--oe-primary);color:white}
+.actions{justify-content:flex-start;margin:16px 0}
+#scenario{max-width:100%;flex:1 1 290px;font-weight:600}
+#engine{font:var(--oe-meta)}
+#size{font-variant-numeric:tabular-nums;color:var(--oe-muted)}
+#pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;width:min(100%,var(--pair));margin:0 auto}
+figure{margin:0}
+figcaption{padding:8px 0;font-weight:600}
+figcaption span{font-weight:400;color:var(--oe-muted);font-size:13px}
+figure+figure figcaption{color:var(--oe-primary)}
+figure img{display:block;width:100%;border-radius:15px;outline:1px solid var(--oe-rule)}
+#live{overflow:auto;padding:4px 1px}
+iframe{display:block;margin:0 auto;border:0;outline:1px solid var(--oe-rule);border-radius:12px;background:white}
+footer{margin:28px 0 16px;border-top:1px solid var(--oe-rule);padding:16px 0;font:var(--oe-meta);color:var(--oe-muted)}
+:focus-visible{outline:3px solid var(--oe-focus);outline-offset:2px}
+@media(max-width:680px){#pair{grid-template-columns:1fr;max-width:var(--single)}header{gap:10px;flex-wrap:wrap;font-size:13px}header img{width:95px}header .go{padding-inline:6px}figure+figure{grid-row:1}.intro{margin-top:16px}}
+</style>
+<header><img src="assets/light-transparent.svg" alt="OneEarth"><a href="index.html#13">复验记录</a><a class="go" href="study.html#rain">打开工作台 ↗</a></header>
+<main>
+<div class="intro"><div><h1>工作台细节对照</h1><p>历史对照 · RC3 与专项稿　/　交互试用为 RC4</p></div>
+<div class="toggle"><button id="compare" aria-pressed="true">同尺寸对照</button><button id="try" aria-pressed="false">在 RC4 试用</button></div></div>
+<div class="actions"><select aria-label="选择场景" id="scenario"></select><select id="engine" aria-label="截图内核"><option value="chrome">Chrome</option><option value="webkit">WebKit</option></select>
+<span id="size"></span><button id="restart" hidden>重置场景</button></div>
+<p id="desc" aria-live="polite"></p>
+<section id="pair" aria-label="同尺寸实测">
+<figure><figcaption>RC3 基准<span id="old"></span></figcaption><a target="_blank"><img alt="优化前，打开原图"></a></figure>
+<figure><figcaption>专项优化稿<span id="now"></span></figcaption><a target="_blank"><img alt="优化后，打开原图"></a></figure>
+</section>
+<section id="live" hidden><iframe title="当前场景可操作样本"></iframe></section>
+<footer id="foot"></footer>
+</main>
+<script>
+const entries=[
+['series','长标签与滑块',320,568,'点图卡标题可查看完整读数和来源。缺少紧凑标签时，刻度按原表行号标记，滑块提供完整的可访问值。','滑块宽 0 px','滑块宽 124 px'],
+['short','短屏分栏',932,430,'展开时间面板，右侧画布保留坐标、来源和返回操作。','绘图区高 1 px','绘图区高 188 px'],
+['land','横屏多项确认',568,320,'保留固定读数，切换前列明会清除的选区和引用。取消、应用保持并列。','输入区覆盖对话','独立阅读空间'],
+['table','长行名与表格',568,320,'切换图表或勾选行。标题可展开，表格保留读数、单位和选择入口。','表格横向溢出 194 px','表格横向溢出 0 px'],
+['file','同名前缀的附件',320,568,'核对文件名末尾版本号，点预览查看两个全名。取消替换后仍保留原附件。','版本号在视口外','版本号直接可读'],
+['narrow','窄屏决策',320,568,'查看将被移除的对象。收齐后仍可从输入区返回决策。','对话区高 81 px','对话区高 121 px'],
+['map','横屏地图',568,320,'查看地图右侧工具、图例和左侧待确认条件。先取消，再按 Esc。'],
+['long','长图例与时刻',390,844,'核对时刻、单位和图例。点击图例说明可获取完整名称。'],
+['dense','紧凑分屏',901,768,'核对分屏临界宽度下的任务名称、图卡、时刻和图例。'],
+['decision','分屏决策',1024,768,'已选三行并引用旧依据。核对条件变化的影响，确认后再检查固定对照。'],
+['reflow','极窄短屏',320,400,'试着上下滚动地图和对话，再返回待确认项。'],
+['mini','小横屏',480,320,'检查短屏任务切换、对话工具和确认入口。'],
+['focus','滑块焦点',390,844,'用方向键移动，再试 Home、End。完整标签可从滑块访问。'],
+['compact','中等高度',390,690,'观察长内容下的图例和对话阅读空间。'],
+['zoom','紧凑画布',640,400,'这里展示固定视口。Chrome 原生 200% 实测另见复验记录。'],
+['overview','桌面总览',1280,800,'观察地图融合、全局悬浮输入区、右侧工具和图例。']
+]
+const el=id=>document.getElementById(id),list=el('scenario'),frame=document.querySelector('iframe')
+entries.forEach(([k,title],i)=>list.add(new Option(String(i+1).padStart(2,'0')+'　'+title,k)))
+if(entries.some(x=>x[0]===location.hash.slice(1)))list.value=location.hash.slice(1)
+function show(live,reset=false){
+ const [key,title,w,h,note,old='',now='']=entries[list.selectedIndex],engine=el('engine').value
+ el('compare').setAttribute('aria-pressed',!live);el('try').setAttribute('aria-pressed',live)
+ el('live').hidden=el('restart').hidden=!live;el('pair').hidden=el('engine').hidden=live
+ el('desc').textContent=note;el('size').textContent=w+' × '+h+' CSS px'
+ el('old').textContent=old;el('now').textContent=key==='short'&&engine==='webkit'?'绘图区高 187 px':now
+ el('pair').style.setProperty('--pair',w*2+20+'px');el('pair').style.setProperty('--single',w+'px')
+ document.querySelectorAll('figure img').forEach((im,i)=>{im.parentElement.href=im.src='special/'+(i?'after':'before')+'/'+engine+'-'+key+'.png'})
+ if(live&&(reset||frame.dataset.scene!==key)){
+ frame.dataset.scene=key;frame.width=w;frame.height=h;frame.src='lab.html?case='+key+'#rain'
+ }
+ el('foot').textContent=live?'RC4 离线交互 · 按标注尺寸运行，窗口较窄时可横向滚动。切换场景会重置试用状态。':'左右画面采用相同数据与视口，点击可看原图。窄屏上下排列，优化稿在前。数值按 CSS 像素四舍五入。'
+}
+el('try').onclick=()=>show(true);el('compare').onclick=()=>show(false)
+el('restart').onclick=()=>show(true,true)
+list.onchange=()=>{history.replaceState(null,'','#'+list.value);show(!el('live').hidden,true)}
+el('engine').onchange=()=>show(false)
+show(false)
+</script></html>

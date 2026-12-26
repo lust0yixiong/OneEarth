@@ -1,0 +1,1096 @@
+/* ==========================================================================
+   OneEarth Dynamic Composer · Proposal B ("Dual-Scale Precision Capsule")
+   Independent width scale (640px / 432px) & two-beat choreographed transition.
+   Conversation extends to viewport bottom with zero layout yield or reflow.
+   ========================================================================== */
+
+:root {
+  /* Proposal B independent width tiers (narrower than 744px & distinct from A's 640/480) */
+  --oeb-w-expanded: 640px;
+  --oeb-w-compact: 432px;
+  --oeb-margin-x: 24px;
+
+  /* Choreographed two-beat motion tokens */
+  --oeb-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --oeb-ease-tray: cubic-bezier(0.16, 1, 0.3, 1);
+  --oeb-ease-exit: cubic-bezier(0.4, 0, 0.2, 1);
+  --oeb-dur-width-open: 300ms;
+  --oeb-dur-width-close: 250ms;
+  --oeb-dur-tray-open: 280ms;
+  --oeb-dur-tray-close: 200ms;
+
+  /* Shell metrics */
+  --oeb-header-h: 64px;
+  --oeb-col-max: 740px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--oe-paper);
+  color: var(--oe-ink);
+  font: var(--oe-body);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--oe-focus);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   1. Top Header Bar (Clean OneEarth Chrome + Live Proposal B Spec Pill)
+   ========================================================================== */
+.oeb-header {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: var(--oe-z-nav);
+  height: var(--oeb-header-h);
+  padding: 0 clamp(16px, 4vw, 48px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(
+    to bottom,
+    var(--oe-paper) 0%,
+    rgb(255 255 255 / 92%) 72%,
+    rgb(255 255 255 / 0%) 100%
+  );
+  pointer-events: none;
+}
+
+.oeb-header > * {
+  pointer-events: auto;
+}
+
+.oeb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--oe-ink);
+  flex: none;
+}
+
+.oeb-brand img {
+  height: 28px;
+  width: auto;
+  display: block;
+}
+
+.oeb-task-pill {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 14px;
+  min-height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--oe-rule);
+  background: var(--oe-glass-bg-strong);
+  backdrop-filter: blur(var(--oe-blur-sm));
+  -webkit-backdrop-filter: blur(var(--oe-blur-sm));
+  font: var(--oe-meta);
+  font-weight: 600;
+  color: var(--oe-ink);
+  box-shadow: var(--oe-shadow-sm);
+  white-space: nowrap;
+}
+
+.oeb-task-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--oe-primary);
+  flex: none;
+}
+
+.oeb-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.oeb-spec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--oe-rule);
+  border-radius: 999px;
+  background: var(--oe-glass-bg-strong);
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 160ms var(--oeb-ease-spring),
+              border-color 160ms var(--oeb-ease-spring),
+              color 160ms var(--oeb-ease-spring);
+}
+
+.oeb-spec-badge:hover {
+  border-color: var(--oe-control);
+  background: var(--oe-selected);
+  color: var(--oe-primary);
+}
+
+.oeb-spec-badge strong {
+  color: var(--oe-primary);
+  font-weight: 600;
+}
+
+.oeb-header-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--oe-radius-button);
+  background: transparent;
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.oeb-header-btn:hover,
+.oeb-header-btn[aria-pressed="true"] {
+  background: var(--oe-selected);
+  color: var(--oe-primary);
+}
+
+.oeb-header-btn[aria-pressed="true"] {
+  border-color: rgb(8 115 118 / 24%);
+}
+
+/* ==========================================================================
+   2. Full-Height Conversation Scroll Area (Extends to Window Bottom, Zero Yield)
+   ========================================================================== */
+.oeb-workspace {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+}
+
+.oeb-chat {
+  position: absolute;
+  inset: var(--oeb-header-h) 0 0 0; /* Extends unconditionally to window bottom: 0 */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.oeb-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(122 146 166 / 38%) transparent;
+  padding: 8px clamp(16px, 4vw, 32px) 0;
+  scroll-padding-bottom: 180px;
+}
+
+/* Inner reading column: fixed max-width 740px, never shifts when Composer resizes */
+.oeb-stream {
+  width: min(var(--oeb-col-max), 100%);
+  margin: 0 auto;
+  /* Trailing scroll runway only at end of document so last lines can scroll clear */
+  padding-bottom: 196px;
+}
+
+.oeb-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+}
+
+.oeb-meta-row .oeb-scope-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oeb-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.oeb-stream .oe-bubble-user {
+  margin: 10px 0 14px auto;
+  overflow-wrap: anywhere;
+}
+
+.oeb-stream .oe-answer {
+  margin: 12px 0 16px;
+  overflow-wrap: anywhere;
+}
+
+/* Follow-up chips */
+.oeb-followups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 22px;
+}
+
+.oeb-followups .oe-followup-chip {
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.oeb-followups .oe-followup-chip:active {
+  transform: scale(0.98);
+}
+
+/* Analytical readthrough sections — ensures rich text visibly runs to window bottom */
+.oeb-readthrough {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--oe-rule);
+  color: var(--oe-copy);
+  line-height: 1.8;
+}
+
+.oeb-readthrough h3 {
+  margin: 18px 0 8px;
+  font: var(--oe-action);
+  font-weight: 600;
+  color: var(--oe-ink);
+}
+
+.oeb-readthrough h3:first-child {
+  margin-top: 0;
+}
+
+.oeb-readthrough p {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.oeb-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 18px;
+}
+
+.oeb-kpi-box {
+  padding: 10px 12px;
+  border-radius: var(--oe-radius-card);
+  border: 1px solid var(--oe-rule);
+  background: var(--oe-canvas);
+}
+
+.oeb-kpi-box span {
+  display: block;
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+
+.oeb-kpi-box strong {
+  display: block;
+  margin-top: 2px;
+  font: var(--oe-heading);
+  color: var(--oe-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.oeb-user-turns {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--oe-rule);
+}
+
+.oeb-user-turns:empty {
+  display: none;
+}
+
+.oeb-turn-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--oe-canvas);
+  border: 1px solid var(--oe-rule);
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+  vertical-align: middle;
+}
+
+/* Chart Card refinements */
+.oeb-card {
+  margin: 14px 0;
+  box-shadow: var(--oe-shadow-sm);
+}
+
+.oeb-card .oe-plot-frame .points i {
+  transition: height 280ms var(--oeb-ease-spring),
+              top 280ms var(--oeb-ease-spring),
+              background-color 180ms ease;
+}
+
+.oeb-card .bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* ==========================================================================
+   3. Proposal B Floating Dynamic Composer
+   Dual-Scale Width: 640px (expanded) <-> 432px (compact)
+   Two-Beat Asymmetric Transition:
+     - Expand:  Width + Tray open together -> Options glide up with stagger
+     - Collapse: Options fade & Tray folds first -> Width contracts smoothly
+   ========================================================================== */
+.oeb-dock {
+  position: fixed;
+  z-index: var(--oe-z-composer);
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  /* Dynamic width host */
+  width: min(var(--oeb-w-compact), calc(100vw - var(--oeb-margin-x) * 2));
+  pointer-events: none;
+  isolation: isolate;
+  will-change: width;
+}
+
+/* Collapse beat: slight 48ms delay on width contraction so option row clears first */
+.oeb-dock[data-ready="true"] {
+  transition: width var(--oeb-dur-width-close) var(--oeb-ease-spring) 48ms;
+}
+
+/* Expand beat: immediate horizontal opening (0ms delay) */
+.oeb-dock[data-state="expanded"] {
+  width: min(var(--oeb-w-expanded), calc(100vw - var(--oeb-margin-x) * 2));
+}
+
+.oeb-dock[data-ready="true"][data-state="expanded"] {
+  transition: width var(--oeb-dur-width-open) var(--oeb-ease-spring) 0ms;
+}
+
+.oeb-composer {
+  width: 100%;
+  position: relative;
+  color: var(--oe-ink);
+  font: var(--oe-body);
+}
+
+.oeb-composer :is(.oeb-shelf, .oeb-bar, .oeb-toast-pill) {
+  pointer-events: auto;
+}
+
+/* --- Upper Context Shelf --- */
+.oeb-shelf {
+  container: oeb-shelf / inline-size;
+  margin: 0 10px -18px;
+  padding: 5px 7px 22px;
+  background: rgb(245 249 251 / 92%);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+  border: 1px solid rgb(122 146 166 / 20%);
+  border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 4px 16px rgb(19 51 84 / 7%), inset 0 1px 0 rgb(255 255 255 / 88%);
+  transition: margin-inline var(--oeb-dur-width-open) var(--oeb-ease-spring),
+              background-color 200ms ease,
+              border-radius 220ms var(--oeb-ease-spring),
+              box-shadow 220ms ease;
+}
+
+/* When expanded, shelf aligns closer to bar shoulders (4px inset -> crisp architectural cap);
+   when collapsed, shelf tucks in 10px to create the tapered capsule silhouette */
+.oeb-dock[data-state="expanded"] .oeb-shelf {
+  margin: 0 4px -18px;
+  background: rgb(245 249 251 / 95%);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 6px 22px rgb(19 51 84 / 9%), inset 0 1px 0 rgb(255 255 255 / 94%);
+}
+
+.oeb-shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 34px;
+}
+
+/* Segmented tab rail with sliding highlight */
+.oeb-tabs-rail {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 12px;
+  background: rgb(19 51 84 / 3.5%);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.oeb-tabs-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.oeb-tab-slider {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: 10px;
+  background: var(--oe-paper);
+  border: 1px solid rgb(8 115 118 / 16%);
+  box-shadow: 0 1px 4px rgb(19 51 84 / 8%);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(0);
+  transition: transform 220ms var(--oeb-ease-spring),
+              width 220ms var(--oeb-ease-spring),
+              opacity 160ms ease;
+}
+
+.oeb-dock[data-state="expanded"] .oeb-tab-slider[data-visible="true"] {
+  opacity: 1;
+}
+
+.oeb-tab {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.oeb-tab:hover {
+  color: var(--oe-primary);
+  background: rgb(8 115 118 / 6%);
+}
+
+.oeb-tab[aria-expanded="true"] {
+  color: var(--oe-primary);
+  font-weight: 600;
+  background: transparent;
+}
+
+/* Compact state: subtle tint on tabs so active conditions read as crisp chips */
+.oeb-dock[data-state="compact"] .oeb-tab {
+  color: var(--oe-copy);
+}
+
+.oeb-dock[data-state="compact"] .oeb-tab:hover {
+  background: rgb(255 255 255 / 72%);
+  color: var(--oe-primary);
+}
+
+.oeb-tab .oe-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.oeb-tab-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.oeb-tab-key {
+  color: var(--oe-muted);
+  font-weight: 400;
+  font-size: 11px;
+  margin-right: -2px;
+  opacity: 0.85;
+  display: none;
+}
+
+@container oeb-shelf (min-width: 500px) {
+  .oeb-tab-key {
+    display: inline;
+  }
+}
+
+.oeb-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--oe-primary);
+  color: var(--oe-paper);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Right-side Expand / Collapse Button with smooth chevron rotation */
+.oeb-fold-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--oe-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.oeb-fold-btn:hover {
+  background: var(--oe-selected);
+  color: var(--oe-primary);
+}
+
+.oeb-dock[data-state="expanded"] .oeb-fold-btn {
+  background: var(--oe-selected);
+  color: var(--oe-primary);
+  border-color: rgb(8 115 118 / 14%);
+}
+
+.oeb-fold-btn .oe-icon {
+  transition: transform 260ms var(--oeb-ease-spring);
+  transform: rotate(180deg); /* Compact: points UP (expand) */
+}
+
+.oeb-dock[data-state="expanded"] .oeb-fold-btn .oe-icon {
+  transform: rotate(0deg); /* Expanded: points DOWN (collapse) */
+}
+
+/* --- Smooth CSS Grid Vertical Tray (0fr <-> 1fr, Zero Height Pop) --- */
+.oeb-tray {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--oeb-dur-tray-close) var(--oeb-ease-exit) 0ms,
+              opacity 110ms ease-out 0ms;
+}
+
+.oeb-dock[data-state="expanded"] .oeb-tray {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows var(--oeb-dur-tray-open) var(--oeb-ease-tray) 18ms,
+              opacity 200ms var(--oeb-ease-tray) 55ms;
+}
+
+.oeb-tray-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.oeb-panel {
+  padding: 7px 2px 3px;
+}
+
+/* Option Row (准确率 / 响应时间 / 得分差 or 验证集 / 测试集) */
+.oeb-options {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oeb-opt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--oe-copy);
+  font: var(--oe-meta);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transform: translateY(5px);
+  opacity: 0;
+  transition: background-color 140ms ease,
+              color 140ms ease,
+              border-color 140ms ease,
+              transform 220ms var(--oeb-ease-spring),
+              opacity 160ms ease;
+}
+
+/* Beat 2 Stagger when expanding */
+.oeb-dock[data-state="expanded"] .oeb-opt-btn {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.oeb-dock[data-state="expanded"] .oeb-opt-btn:nth-child(1) { transition-delay: 0ms, 0ms, 0ms, 55ms, 55ms; }
+.oeb-dock[data-state="expanded"] .oeb-opt-btn:nth-child(2) { transition-delay: 0ms, 0ms, 0ms, 82ms, 82ms; }
+.oeb-dock[data-state="expanded"] .oeb-opt-btn:nth-child(3) { transition-delay: 0ms, 0ms, 0ms, 108ms, 108ms; }
+.oeb-dock[data-state="expanded"] .oeb-opt-btn:nth-child(4) { transition-delay: 0ms, 0ms, 0ms, 130ms, 130ms; }
+
+/* Instant exit on collapse so options clear before width narrows */
+.oeb-dock[data-state="compact"] .oeb-opt-btn {
+  transition: transform 110ms ease-out 0ms, opacity 90ms ease-out 0ms;
+  transform: translateY(4px);
+  opacity: 0;
+}
+
+.oeb-opt-btn:hover {
+  background: rgb(8 115 118 / 8%);
+  color: var(--oe-primary);
+}
+
+.oeb-opt-btn[aria-pressed="true"] {
+  background: var(--oe-selected);
+  border-color: rgb(8 115 118 / 24%);
+  color: var(--oe-primary);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 70%);
+}
+
+.oeb-opt-btn .oe-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.oeb-opt-hint {
+  font-size: 11px;
+  color: var(--oe-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.oeb-opt-btn[aria-pressed="true"] .oeb-opt-hint {
+  color: var(--oe-primary);
+  opacity: 0.88;
+}
+
+/* Panel cross-fade when switching between tabs while already expanded */
+@keyframes oeb-panel-swap {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.oeb-options.is-swapping {
+  animation: oeb-panel-swap 160ms var(--oeb-ease-spring);
+}
+
+/* Selection summary bar inside panel */
+.oeb-selection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  font: var(--oe-meta);
+  color: var(--oe-copy);
+  flex-wrap: wrap;
+}
+
+.oeb-selection-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* --- Lower Persistent Input Core (Never recreated across state changes) --- */
+.oeb-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 24px; /* Sleek floating capsule when compact */
+  border: 1px solid rgb(122 146 166 / 26%);
+  background: rgb(255 255 255 / 96%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 8px 24px rgb(19 51 84 / 10%), inset 0 1px 0 rgb(255 255 255 / 96%);
+  transition: border-radius 240ms var(--oeb-ease-spring),
+              border-color 160ms ease,
+              box-shadow 220ms ease;
+}
+
+.oeb-dock[data-state="expanded"] .oeb-bar {
+  border-radius: 20px; /* Anchored workbench dock when expanded */
+  box-shadow: 0 10px 30px rgb(19 51 84 / 13%), inset 0 1px 0 rgb(255 255 255 / 96%);
+}
+
+.oeb-bar:focus-within {
+  border-color: var(--oe-focus);
+  box-shadow: 0 10px 30px rgb(19 51 84 / 13%), var(--oe-shadow-focus-ring);
+}
+
+.oeb-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--oe-ink);
+  font: var(--oe-input);
+  line-height: 24px;
+  padding: 6px 2px;
+}
+
+.oeb-input:focus-visible {
+  outline: none;
+}
+
+.oeb-input::placeholder {
+  color: var(--oe-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oeb-circle-btn {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  border: 0;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.oeb-circle-btn:active:enabled {
+  transform: scale(0.95);
+}
+
+.oeb-add-btn {
+  background: var(--oe-unlocated-bg);
+  color: var(--oe-muted);
+}
+
+.oeb-add-btn:hover,
+.oeb-add-btn[aria-expanded="true"] {
+  background: var(--oe-selected);
+  color: var(--oe-primary);
+}
+
+.oeb-send-btn {
+  background: var(--oe-primary);
+  color: var(--oe-paper);
+}
+
+.oeb-send-btn:hover:enabled {
+  background: var(--oe-hover);
+}
+
+.oeb-send-btn:disabled {
+  background: var(--oe-unlocated-bg);
+  color: var(--oe-muted);
+  cursor: not-allowed;
+}
+
+/* --- Composer Footer (Toast + Sources Pill) --- */
+
+
+.oeb-toast-pill {
+  margin-right: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--oe-selected);
+  border: 1px solid rgb(8 115 118 / 16%);
+  color: var(--oe-link);
+  font: var(--oe-meta);
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 180ms ease, transform 180ms var(--oeb-ease-spring);
+}
+
+.oeb-toast-pill[data-show="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.oeb-toast-pill:empty {
+  display: none;
+}
+
+
+
+
+
+/* ==========================================================================
+   4. Sources Drawer & Spec Info Dialog
+   ========================================================================== */
+.oeb-spec-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font: var(--oe-meta);
+}
+
+.oeb-spec-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--oe-canvas);
+}
+
+.oeb-spec-list strong {
+  color: var(--oe-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.oeb-materials {
+  list-style: none;
+  margin: 12px 0 16px;
+  padding: 0;
+}
+
+.oeb-materials li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--oe-rule);
+  font: var(--oe-meta);
+}
+
+.oeb-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.oeb-badge[data-tone="ok"] {
+  background: var(--oe-verified-bg);
+  color: var(--oe-verified);
+}
+
+.oeb-badge[data-tone="warn"] {
+  background: var(--oe-pending-bg);
+  color: var(--oe-pending);
+}
+
+.oeb-badge[data-tone="err"] {
+  background: var(--oe-error-bg);
+  color: var(--oe-error);
+}
+
+.oeb-badge[data-tone="muted"] {
+  background: var(--oe-unlocated-bg);
+  color: var(--oe-muted);
+}
+
+/* ==========================================================================
+   5. Responsive Mobile & Narrow Viewports (Touch >= 44px, Dual-Tier Preserved)
+   ========================================================================== */
+@media (max-width: 900px) {
+  :root {
+    --oeb-header-h: 56px;
+    --oeb-margin-x: 10px;
+  }
+
+  .oeb-brand img {
+    height: 22px;
+  }
+
+  .oeb-task-pill {
+    position: static;
+    transform: none;
+    padding: 3px 10px;
+    min-height: 30px;
+  }
+
+  .oeb-header-btn .oeb-btn-label {
+    display: none;
+  }
+
+  .oeb-spec-badge .oeb-spec-full {
+    display: none;
+  }
+
+  .oeb-kpi-strip {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .oeb-stream {
+    padding-bottom: 210px;
+  }
+
+  /* Mobile dual-tier: expanded nearly full-width; compact pulls in 14px per side */
+  .oeb-dock {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: min(420px, calc(100vw - 44px));
+  }
+
+  .oeb-dock[data-state="expanded"] {
+    width: min(560px, calc(100vw - 20px));
+  }
+
+  .oeb-shelf {
+    margin: 0 6px -18px;
+    padding: 4px 5px 22px;
+  }
+
+  .oeb-dock[data-state="expanded"] .oeb-shelf {
+    margin: 0 2px -18px;
+  }
+
+  /* Strict >= 44px touch targets */
+  .oeb-tab,
+  .oeb-fold-btn,
+  .oeb-opt-btn,
+  .oeb-circle-btn {
+    min-height: 44px;
+  }
+
+  .oeb-fold-btn,
+  .oeb-circle-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+
+  .oeb-bar {
+    padding: 5px 6px;
+    gap: 6px;
+  }
+
+  .oeb-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+    gap: 4px;
+  }
+
+  .oeb-opt-btn {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .oeb-opt-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .oeb-brand {
+    width: 30px;
+    overflow: hidden;
+  }
+
+  .oeb-brand img {
+    height: 24px;
+    max-width: none;
+  }
+
+  .oeb-dock {
+    width: calc(100vw - 32px);
+  }
+
+  .oeb-dock[data-state="expanded"] {
+    width: calc(100vw - 16px);
+  }
+
+  .oeb-opt-btn .oe-icon {
+    display: none;
+  }
+
+  
+}
+
+/* ==========================================================================
+   6. Reduced-Motion Parity (OS media query + interactive toggle)
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .oeb-dock,
+  .oeb-shelf,
+  .oeb-tab-slider,
+  .oeb-fold-btn .oe-icon,
+  .oeb-tray,
+  .oeb-opt-btn,
+  .oeb-bar,
+  .oeb-toast-pill,
+  .oeb-card .oe-plot-frame .points i {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-reduced-motion="true"] :is(
+  .oeb-dock,
+  .oeb-shelf,
+  .oeb-tab-slider,
+  .oeb-fold-btn .oe-icon,
+  .oeb-tray,
+  .oeb-opt-btn,
+  .oeb-bar,
+  .oeb-toast-pill,
+  .oeb-card .oe-plot-frame .points i
+) {
+  transition: none !important;
+  animation: none !important;
+}
+
+#toast{position:fixed;z-index:10;top:calc(var(--oeb-header-h) + 6px);left:50%;translate:-50% 0;pointer-events:none}
+@media(max-width:900px){
+ #toast{max-width:calc(100vw - 24px)}
+ #dock[data-state=compact]{width:min(432px,calc(100vw - 56px))}
+ #dock[data-state=expanded]{width:min(640px,calc(100vw - 24px))}
+}

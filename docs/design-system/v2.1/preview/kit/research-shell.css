@@ -1,0 +1,189 @@
+/* OneEarth V2.1 · Unified Kit 05A Research Object Shell
+ * Single source of truth for 05A conversation cards and Canvas sheets shared across
+ * both V2.0 78 research cases (research-v20.js) and V2.1 DataEarth modules (v21/*.js).
+ * Contract: 48px single head | 40px card foot (0 outer foot in Canvas) | 14px radius | 0 shadow.
+ */
+
+/* 1. Unified 05A Conversation Card Shell */
+.oe-object-card {
+  margin: 10px 0 14px;
+  border: 1px solid var(--oe-rule);
+  border-radius: var(--oe-v20-result-surface-radius);
+  background: var(--oe-paper);
+  box-shadow: none;
+  overflow: hidden;
+  container: rcstream / inline-size;
+}
+.oe-object-card.is-canvas {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* 2. Unified 48px Single Head (shared by Cards & Canvas Sheets) */
+.oe-object-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 11px 0 16px;
+  background: var(--oe-paper);
+  border-bottom: 1px solid var(--oe-rule);
+}
+.oe-object-card.is-folded > .oe-object-head {
+  border-bottom: 0;
+}
+.oe-object-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.oe-object-head > .oe-icon:first-child,
+.oe-object-lead > .oe-icon:first-child {
+  color: var(--oe-primary);
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.oe-object-head b,
+.oe-object-lead b {
+  font: var(--oe-v20-module-title);
+  color: var(--oe-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.oe-object-head > b {
+  margin-right: auto;
+}
+.oe-object-done {
+  color: var(--oe-verified);
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.oe-object-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.oe-object-spacer {
+  flex: 1;
+  min-width: 4px;
+}
+.oe-object-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--oe-rule);
+  margin: 0 2px;
+  flex: none;
+}
+.oe-object-crumb {
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+/* 3. Unified 40px Conversation Card Footer (never rendered on outer Canvas sheet) */
+.oe-object-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px 0 16px;
+  background: var(--oe-paper);
+  border-top: 1px solid var(--oe-rule);
+  font: var(--oe-meta);
+  color: var(--oe-muted);
+}
+.oe-object-foot > span {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.oe-object-foot-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+/* 4. Unified Canvas Sheet & Document Body (shared by .rc-sheet & .de-sheet) */
+.oe-object-sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  background: var(--oe-paper);
+  border: 1px solid var(--oe-rule);
+  border-radius: var(--oe-v20-result-surface-radius);
+  overflow: hidden;
+  outline: none;
+}
+.oe-object-doc {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 16px 20px 24px;
+  font: var(--oe-body);
+  line-height: 1.65;
+  color: var(--oe-copy);
+  overflow-wrap: anywhere;
+}
+.oe-object-doc > * {
+  max-width: 800px;
+}
+.oe-object-doc h2 {
+  margin: 4px 0 10px;
+  font: var(--oe-title);
+  color: var(--oe-ink);
+}
+.oe-object-doc h3 {
+  margin: 16px 0 6px;
+  font: var(--oe-v20-module-title);
+  color: var(--oe-ink);
+}
+.oe-object-doc dl {
+  display: grid;
+  grid-template-columns: minmax(104px, 24%) minmax(0, 1fr);
+  gap: 8px 12px;
+  padding: 12px 0;
+  margin: 10px 0;
+  border-block: 1px solid var(--oe-rule);
+  font: var(--oe-meta);
+}
+.oe-object-doc dt {
+  color: var(--oe-muted);
+}
+.oe-object-doc dd {
+  margin: 0;
+  color: var(--oe-ink);
+  font-variant-numeric: tabular-nums;
+}
+.oe-object-doc a {
+  color: var(--oe-link);
+  text-underline-offset: 3px;
+}
+
+@container rcstream (max-width: 520px) {
+  .oe-object-lead .oe-object-done { display: none; }
+}
+@container rcstream (max-width: 370px) {
+  .oe-object-lead > .oe-icon:first-child { display: none; }
+  .oe-object-lead b { font-size: 13px; }
+}
+@media (max-width: 780px) {
+  .oe-object-doc { padding: 14px 16px 24px; }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设计体系分层索引 · OneEarth V1.9-RC1</title><link rel="stylesheet" href="review.css"><style>
+.layers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px;list-style:none;padding:0;margin:9px 0 12px}
+.layers li{margin:0}.layers a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;min-height:44px;text-decoration:none;border:1px solid var(--oe-rule);border-radius:6px}
+.layers a:hover,.layers a:focus-visible{border-color:currentColor;background:var(--oe-canvas)}
+.layers code{font-size:11px;color:var(--oe-muted);text-align:right}
+.layer{scroll-margin-top:14px}
+@media(max-width:640px){.layers{grid-template-columns:1fr}.layers code{font-size:11px}}
+@media(forced-colors:active){.layers a{border-color:CanvasText}}
+</style></head>
+<body><main>
+<header class="head"><img src="../assets/light-transparent.svg" alt="OneEarth"><span class="meta">V1.9-RC1 · 内部离线设计体系 · 候选，未发布</span></header>
+<nav aria-label="预审路径" class="nav"><a href="review.html">预审首页</a><a href="review-engineering.html">接入与验证</a><span aria-current="page">组件分层</span></nav>
+<div class="top"><h1>组件分层索引</h1>
+<p>原先的 18 个通用名和 8 个研究名仍可查。这个索引区分基础规范、复合交互和内容对象，不代表改名、拆旧组件或删历史入口。<a href="guide-contract.html">先认动作对象</a>。</p>
+<nav class="nav" aria-label="四个组件层级"><a href="#l0">令牌</a><a href="#l1">基础控件</a><a href="#l2">复合交互</a><a href="#l3">领域呈现</a></nav></div>
+<section class="layer" id="l0"><h2>L0　令牌</h2>
+<p>先共用字号角色、交互前景和焦点，再看媒体和数据可视化需要哪个分支；品牌渐变与数值色标不要求同一套。</p>
+<ul class="layers"><li><a href="../kit/tokens.json"><b>Kit 令牌</b><code>149 个角色</code></a></li><li><a href="../kit/discovery.json"><b>数据发现局部令牌</b><code>4 个局部值</code></a></li></ul></section>
+<section class="layer unit" id="l1"><h2>L1　基础控件</h2>
+<p>用按钮承担动作、用字段承担输入、用选择角色表示状态。只读、禁用、无效是状态，不额外画成新卡。</p>
+<p><a href="guide-choice.html">分段与筛选规格</a></p><ul class="layers"><li><a href="../index.html#05/10"><b>操作按钮</b><code>.oe-btn</code></a></li><li><a href="../index.html#05/11"><b>文本输入</b><code>.oe-field</code></a></li><li><a href="../index.html#05/12"><b>选项选择</b><code>.oe-select</code></a></li><li><a href="../index.html#05/13"><b>状态反馈</b><code>.oe-status</code></a></li></ul></section>
+<section class="layer unit" id="l2"><h2>L2　复合交互</h2>
+<p>现有组合可共用归焦、退出、状态术语与可用视区，不把确认、轻量菜单、可继续阅读的详情强塞进一副外壳。</p>
+<p><a href="guide-links.html">链接、进入与返回规格</a></p><ul class="layers"><li><a href="../index.html#05/0"><b>全局输入</b><code>.oe-composer</code></a></li><li><a href="../index.html#05/1"><b>上下文操控区</b><code>.oe-context-shelf</code></a></li><li><a href="../index.html#05/2"><b>有序维度</b><code>.oe-timeline</code></a></li><li><a href="../index.html#05/3"><b>对话回答</b><code>.oe-answer</code></a></li><li><a href="../index.html#05/4"><b>来源入口</b><code>.oe-conversation-content</code></a></li><li><a href="../index.html#05/5"><b>结果卡</b><code>.oe-chart-card</code></a></li><li><a href="../index.html#05/14"><b>轻量菜单</b><code>.oe-popover</code></a></li><li><a href="../index.html#05/15"><b>确认对话框</b><code>.oe-dialog</code></a></li><li><a href="../index.html#05/16"><b>详情抽屉</b><code>.oe-drawer</code></a></li><li><a href="../index.html#05/17"><b>短时提示</b><code>.oe-toast</code></a></li><li><a href="../index.html#05A/inline/0/1440"><b>行内入口</b><code>Inline</code></a></li></ul></section>
+<section class="layer unit" id="l3"><h2>L3　领域呈现</h2>
+<p>基础领域规则和研究组合是两层用法：科学图表给轴、刻度和画法，研究图表还要承接完整对象与来源；同名不等于重复。地图科学图例也不是普通状态标签。</p>
+<h3>领域基础规格 · 旧手册原入口</h3><ul class="layers"><li><a href="../index.html#05/6"><b>科学图表</b><code>.oe-plot-frame</code></a></li><li><a href="../index.html#05/7"><b>数据表</b><code>.oe-table</code></a></li><li><a href="../index.html#05/8"><b>科学图例</b><code>.oe-legend</code></a></li><li><a href="../index.html#05/9"><b>地图工具</b><code>.oe-geo-tools</code></a></li></ul>
+<h3>领域视图 · 旧研究图册</h3><ul class="layers"><li><a href="../index.html#05A/chart/2/1440"><b>图表</b><code>Chart</code></a></li><li><a href="../index.html#05A/table/2/1440"><b>数据表</b><code>DataTable</code></a></li><li><a href="../index.html#05A/resources/2/1440"><b>研究材料列表</b><code>ResourceList</code></a></li><li><a href="../index.html#05A/dataset/2/1440"><b>单份数据集</b><code>DatasetView</code></a></li><li><a href="../index.html#05A/evidence/2/1440"><b>研究依据</b><code>EvidenceView</code></a></li><li><a href="../index.html#05A/document/2/1440"><b>文档阅读</b><code>DocumentView</code></a></li><li><a href="../index.html#05A/web/2/1440"><b>网页浏览</b><code>WebView</code></a></li></ul>
+<aside><strong>保留边界：</strong>以上链接只到本机已有文档与例子；其中旧图册保持旧版本，不是重拍验收。当前离线样例、卡片组件与宿主真实数据/许可不可互相替代。</aside></section>
+<footer class="meta"><p>单独的接入索引，不改变产品首页、研究入口与旧章节 hash。</p></footer></main></body></html>

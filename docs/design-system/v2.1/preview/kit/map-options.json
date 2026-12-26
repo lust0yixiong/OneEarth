@@ -1,0 +1,139 @@
+{
+  "status": "historical-example",
+  "purpose": "旧地图选项面板演示，使用模拟数据。现行地图见第 08 章。",
+  "currentEntry": "app.html?de=mangkhut",
+  "version": "2.1.0",
+  "title": "历史演示 · 地图选项",
+  "type": "composition",
+  "section": "index.html#08",
+  "entry": "map.html",
+  "guidance": "地图选项接入.md",
+  "gallery": "地图选项.html",
+  "measurements": "map/sizes.csv",
+  "components": [
+    {
+      "name": "地图工具",
+      "selector": ".oe-geo-tools",
+      "reference": "index.html#05/9"
+    },
+    {
+      "name": "操作按钮",
+      "selector": ".oe-btn",
+      "reference": "index.html#05/10"
+    },
+    {
+      "name": "选项选择",
+      "selector": ".oe-select",
+      "reference": "index.html#05/12"
+    },
+    {
+      "name": "轻量菜单",
+      "selector": ".oe-popover",
+      "reference": "index.html#05/14"
+    },
+    {
+      "name": "科学图例",
+      "selector": ".oe-legend",
+      "reference": "index.html#05/8"
+    },
+    {
+      "name": "全局输入",
+      "selector": ".oe-composer",
+      "reference": "index.html#05/0"
+    },
+    {
+      "name": "上下文操控区",
+      "selector": ".oe-context-shelf",
+      "reference": "index.html#05/1"
+    }
+  ],
+  "helper": {
+    "script": "kit/option-panel.js",
+    "stylesheet": "kit/oneearth.css",
+    "host": ".oe-popover[data-options]",
+    "hooks": [
+      "icon(name)",
+      "read()",
+      "change(id,value)",
+      "close()"
+    ],
+    "api": [
+      "open(fieldId?,focus?)",
+      "hide()",
+      "back()",
+      "refresh()"
+    ],
+    "fields": {
+      "pick": "oe-select → menuitemradio",
+      "segment": "oe-switch button[aria-pressed]",
+      "check": "label > input[type=checkbox]",
+      "info": "oe-btn → 说明",
+      "action": "oe-btn"
+    },
+    "optionKeys": [
+      "value",
+      "label",
+      "icon?",
+      "help?",
+      "disabled?"
+    ]
+  },
+  "examples": [
+    {
+      "page": "map.html?open=options",
+      "fields": [
+        "source",
+        "mode",
+        "system",
+        "policy",
+        "mesh"
+      ]
+    },
+    {
+      "page": "map.html?open=layers",
+      "fields": [
+        "base",
+        "layer",
+        "reset"
+      ]
+    }
+  ],
+  "sourceKeys": [
+    "",
+    "public",
+    "haina",
+    "constellation",
+    "paper"
+  ],
+  "displayOnly": [
+    "expert"
+  ],
+  "modeKeys": [
+    "grid",
+    "heatmap",
+    "contours"
+  ],
+  "gridKeys": [
+    "h3",
+    "s2"
+  ],
+  "layout": {
+    "stackMax": 900,
+    "sideMinWidth": 600,
+    "sideMaxHeight": 540,
+    "minTarget": 44
+  },
+  "keys": [
+    "Tab",
+    "Shift+Tab",
+    "Enter",
+    "Space",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "Escape"
+  ]
+}

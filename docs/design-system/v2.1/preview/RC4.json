@@ -1,0 +1,26 @@
+{
+  "version": "1.7-RC4",
+  "label": "OneEarth · V1.7 RC4",
+  "status": "internal-candidate",
+  "date": "2026-12-15",
+  "entry": "index.html",
+  "demo": "study.html",
+  "spec": "设计系统规范.md",
+  "css": "kit/oneearth-v17.css",
+  "tests": "验收清单.csv",
+  "inventory": {
+    "components": 18,
+    "icons": 88,
+    "tokens": 149,
+    "tasks": 4,
+    "tests": 55
+  },
+  "base": {
+    "revision": "1.6 R2",
+    "manifest": "df10158b98b821cdf6282aa14ca4217b7a24acf4e88ab669aa7e7480a80a8369"
+  },
+  "draft": "c295c8cba9d73f0ae091e3414e111d77828dae75ba03f0d4249d1ac521842d21",
+  "review": "rc4.html",
+  "baseline": "57c15e633816",
+  "baselineZipSHA256": "bff951857a3f9ef6bc27b88aa652b1831c9236f85d1391bd73f2f1d43b45fca7"
+}
