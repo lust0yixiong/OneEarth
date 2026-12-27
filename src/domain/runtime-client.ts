@@ -1,9 +1,12 @@
+import {readAnswerProjection} from "./answer-projection";
+import {archivedResearchObjects} from "./research-object-archive";
 import {historyReply,type HistoryReply} from "./history-reply";
 import {sameOriginRequest} from "./same-origin-request";
 import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
 import {matchesTaskIdentity,readTaskLifecycle,type TaskLifecycle} from "./task-lifecycle-client";
 import type {DiscoveryAttempt,DiscoveryResponse,Message,RunTrace} from "./types";
-import {validBrowserWorkspaceReceipt,type BrowserWorkspaceReceipt,type WorkspaceReceipt} from "./turn-context";
+import type {BrowserWorkspaceReceipt,WorkspaceReceipt} from "./turn-context";
+import {validBrowserWorkspaceReceipt} from "./workspace-receipt";
 
 import {workspaceToolCallId,workspaceToolReceiptPath} from "./native-workspace-tool";
 import {samePublishedRaster} from "./published-raster-observation";
@@ -85,6 +88,8 @@ export function displayedChatMessages(messages:Message[], recoverable:ReadonlySe
 }
 
 export interface ResearchRecord {
+  catalogueRead?:import("./answer-projection").CatalogueRead;
+  researchObjects?:import("./research-object").ResearchObject[];
   id:string;
   question:string;
   conversationId:string;
@@ -119,6 +124,23 @@ export async function completedResearch(signal:AbortSignal):Promise<AccountHisto
   }).sort((a,b)=>b.updated-a.updated);
 }
 
+/** Explicit owner action only. Keep the grant in the caller's in-memory
+ * operation and never add it to the persisted transcript or request URL. */
+export async function acquireTaskAccess(id:string,signal:AbortSignal):Promise<RunAccess>{
+  if(!hasAccount()||!researchRecordId.test(id))throw Error("无法核对原账号任务。");
+  const requestSignal=AbortSignal.any([signal,AbortSignal.timeout(10000)]),task="/api/tasks/"+id;
+  requestSignal.throwIfAborted();
+  const issued=await sameOriginRequest(task+"/access",{method:"POST",headers:workspaceHeaders(),
+    cache:"no-store",signal:requestSignal});
+  const grant:RunAccess=issued.ok && await issued.json();
+  requestSignal.throwIfAborted();
+  const now=Date.now();
+  if(grant?.runId!==id || !validWorkspaceDiscoveryKey(grant.accessKey) ||
+     !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt<=now || grant.expiresAt>now+15*60_000)
+    throw Error("无法读取此研究记录。");
+  return grant;
+}
+
 // Only an explicit archive navigation can request a single record reread.
 // Background hydration, tool recovery and other task operations never use this grant.
 export async function loadResearchRecord(id:string,signal?:AbortSignal,source?:"history-link",retain?:(reply:HistoryReply)=>void):Promise<ResearchRecord>{
@@ -133,18 +155,12 @@ export async function loadResearchRecord(id:string,signal?:AbortSignal,source?:"
   let response=await read(accessKey);
   if(historyLink && accessKey===undefined && response.status===404){
     requestSignal.throwIfAborted();
-    const issued=await sameOriginRequest(task+"/access",{method:"POST",headers:workspaceHeaders(),
-      cache:"no-store",signal:requestSignal});
-    const grant:RunAccess=issued.ok && await issued.json();
-    requestSignal.throwIfAborted();
-    const now=Date.now();
-    if(grant?.runId!==id || !validWorkspaceDiscoveryKey(grant.accessKey) ||
-       !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt<=now || grant.expiresAt>now+15*60_000)
-      throw Error("无法读取此研究记录。");
+    const grant=await acquireTaskAccess(id,requestSignal);
     response=await read(grant.accessKey);
     restored=grant;
   }
   const record=await parseResearchRecord(response,id);
+  requestSignal.throwIfAborted();
   if(restored && retain && !requestSignal.aborted){
     const reply=historyReply(record,restored);
     if(reply)retain(reply);
@@ -159,7 +175,15 @@ export async function parseResearchRecord(response:Response,id:string):Promise<R
     typeof record.turnId!=="string"||typeof record.result?.message!=="string")throw Error("研究记录格式无效。");
   const researchDelivery=readResearchDelivery(record.researchDelivery);
   if(record.researchDelivery!==undefined&&!researchDelivery)throw Error("研究交付记录格式无效。");
-  return {...record,...(researchDelivery?{researchDelivery}:{}),taskLifecycle:readTaskLifecycle(record)};
+  const checked={...record,...(researchDelivery?{researchDelivery}:{}),taskLifecycle:readTaskLifecycle(record)};
+  delete checked.researchObjects;
+  if(Object.hasOwn(checked.result,"answerProjection")&&!readAnswerProjection(checked)){
+    delete checked.result.answerProjection;
+    checked.result.answerProjectionInvalid=true;
+  }
+  if(checked.result.answerProjectionInvalid)delete checked.catalogueRead;
+  const researchObjects=archivedResearchObjects(checked);
+  return researchObjects.length?{...checked,researchObjects}:checked;
 }
 
 

@@ -1,5 +1,5 @@
-import {lookupDiscoveryDelegation} from "./discovery-delegation-recovery";
-import {stopAcceptedDiscovery} from "./discovery-a2a-client";
+import {OwnershipError,verifyOwner,delegationScope,type DelegationOwner} from "./discovery-delegation-owner";
+import {DiscoveryA2AError,lookupOwnedDiscovery,stopAcceptedDiscovery} from "./discovery-a2a-client";
 import {AsyncLocalStorage} from "node:async_hooks";
 import {createHash,randomUUID} from "node:crypto";
 import {TaskParked,type TaskStore,type Payload} from "./task-store";
@@ -11,8 +11,11 @@ import type {DiscoveryBinding,DiscoveryA2AOptions,MaterialEvent} from "./discove
 const hash=(value:unknown)=>createHash("sha256").update(JSON.stringify(value,(_k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)).digest("hex");
 const runtimeTurnStepKind="runtime-turn-step.v1";
 export const workspaceDiscoveryStepKind="workspace-discovery-step.v1";
-type CancellationCheck={reconciled?:boolean;nextCheckAt?:number;acceptedMessageIds?:string[]};
-export type DurableDelegation={operation:"discover"|"read";messageId:string;inputHash:string;grant?:string;reserved?:boolean;submitted?:boolean;submittedAt?:number;submissionAttempts?:number;binding?:DiscoveryBinding;lastSeq?:number;result?:unknown;events:MaterialEvent[];seen?:Record<string,{id:string;fingerprint:string}>;request?:{kind:string;input:Record<string,unknown>;taskId?:string};polls?:number;envelope?:string};
+type CancellationCheck={reconciled?:boolean;nextCheckAt?:number;checks?:Pick<DurableDelegation,"messageId"|"owner"|"receipt"|"issue">[]};
+export type DurableDelegation={
+ owner?:DelegationOwner;parent?:Pick<DiscoveryBinding,"discoveryId"|"contextId"|"owner">;
+ receipt?:{taskId:string;contextId?:string;state?:string};issue?:"unconfirmed"|"unavailable"|"denied"|"conflict";
+ operation:"discover"|"read";messageId:string;inputHash:string;grant?:string;reserved?:boolean;submitted?:boolean;submittedAt?:number;submissionAttempts?:number;binding?:DiscoveryBinding;lastSeq?:number;result?:unknown;events:MaterialEvent[];seen?:Record<string,{id:string;fingerprint:string}>;request?:{kind:string;input:Record<string,unknown>;taskId?:string};polls?:number;envelope?:string};
 export type WorkspaceDiscoveryStepState=Payload&{kind:typeof workspaceDiscoveryStepKind;delegation:DurableDelegation;cancellation?:CancellationCheck};
 function isWorkspaceDiscoveryStep(value:Payload|undefined):value is WorkspaceDiscoveryStepState {
  return value?.kind===workspaceDiscoveryStepKind;
@@ -36,7 +39,7 @@ export const runtimeStepContext=new AsyncLocalStorage<RuntimeStep>();
 export class RuntimeStep{
  replaying=false;private collecting=false;private materialEvent:Payload|undefined;
  private modelIndex=0;private delegationIndex=0;private windowIndex=0;
- constructor(readonly tasks:TaskStore,readonly taskId:string,readonly state:RuntimeStepState,readonly signal:AbortSignal,private emit:(payload:Payload)=>void){}
+ constructor(readonly tasks:TaskStore,readonly taskId:string,readonly state:RuntimeStepState,readonly signal:AbortSignal,private emit:(payload:Payload)=>void,private workspaceRef?:string){}
  async save(){this.signal.throwIfAborted();if(Buffer.byteLength(JSON.stringify(this.state))>8*1024*1024)throw Error("研究步骤超过持久恢复范围；已取得材料仍保留在原档。");if(!await this.tasks.saveStep?.(this.taskId,this.state,this.materialEvent))throw Error("研究步骤已结束或失去执行所有权，未继续执行。");this.materialEvent=undefined;}
  stableId(key:string){return this.state.ids[key]??=randomUUID();}
  budget(milliseconds:number){const i=this.windowIndex++;return this.state.windows[i]??=Date.now()+milliseconds;}
@@ -50,8 +53,10 @@ export class RuntimeStep{
  }
  async delegation(operation:DurableDelegation["operation"],messageId:string,input:unknown){
   const i=this.delegationIndex++,inputHash=hash(input);let entry=this.state.delegations[i];
-  if(entry){if(entry.operation!==operation||entry.inputHash!==inputHash)throw Error("恢复的委托与原授权输入不一致，未重新发送。");}
-  else{entry={operation,messageId,inputHash,events:[]};this.state.delegations[i]=entry;await this.save();}
+  if(entry&&(entry.operation!==operation||entry.inputHash!==inputHash)){
+   entry.issue="conflict";await this.save();throw Error("恢复的委托与原授权输入不一致，未重新发送。");
+  }
+  if(!entry){entry={operation,messageId,inputHash,events:[]};this.state.delegations[i]=entry;await this.save();}
   return entry;
  }
  async captureMaterial(material:NonNullable<MaterialEvent["sourceReadProgress"]>){if(this.replaying)return;this.retain({sourceReadProgress:material});this.materialEvent={researchMaterials:material};if(!this.collecting)await this.save();}
@@ -66,7 +71,8 @@ export class RuntimeStep{
   this.state.cancelledResult=retained;this.state.failedResult={...retained,message:"研究执行未完成；以下仅为已保存的材料。"};
  }
  options(entry:DurableDelegation,original:DiscoveryA2AOptions):DiscoveryA2AOptions{
-  return {...original,durable:entry,persist:()=>this.save(),authorizeReplay:async()=>{await this.save();return original.authorizeReplay?original.authorizeReplay():true;},park:()=>this.park("waiting-discovery",entry.operation),
+  return {...original,durable:entry,recovery:"lookup-only",
+   scope:delegationScope({runId:this.taskId,conversationId:this.workspaceRef!},entry.messageId,this.state.windows[this.windowIndex-1]),persist:()=>this.save(),authorizeReplay:async()=>{await this.save();return original.authorizeReplay?original.authorizeReplay():true;},park:()=>this.park("waiting-discovery",entry.operation),
    onAccepted:async binding=>{if(entry.binding){await this.hydrate(async()=>{await original.onAccepted?.(binding);});return;}await original.onAccepted?.(binding);entry.binding={...binding};await this.save();},
    onCheckpoint:async binding=>{if(hash(entry.binding)===hash(binding)){await this.hydrate(async()=>{await original.onCheckpoint?.(binding);});return;}await original.onCheckpoint?.(binding);entry.binding={...binding};await this.save();},
    onReplay:async event=>{await this.hydrate(async()=>{await original.onEvent?.(event);});},
@@ -85,7 +91,7 @@ export async function createRuntimeStep(tasks:TaskStore,id:string,body:RuntimeTu
  const fingerprint=runtimeTurnFingerprint(body);
  const state:RuntimeStepState=isRuntimeStep(checkpoint)?structuredClone(checkpoint):{kind:runtimeTurnStepKind,fingerprint,startedAt:Date.now(),models:[],delegations:[],ids:{},windows:[]};
  if(state.fingerprint!==fingerprint)throw Error("研究恢复输入与原步骤不一致。");
- const step=new RuntimeStep(tasks,id,state,signal,emit);await step.save();return step;
+ const step=new RuntimeStep(tasks,id,state,signal,emit,body.conversationId);await step.save();return step;
 }
 
 const localStopLocks=new Set<string>();
@@ -104,37 +110,71 @@ export async function reconcileRuntimeStops(
  const known=await tasks.dueRemoteStops?.(now()-stopRecheckIntervalMs)??[];
  const cancelled=await tasks.cancelledSteps?.({kinds:[runtimeTurnStepKind,workspaceDiscoveryStepKind],checkAt:now()})??[];
  for(const id of new Set([...known.map(stop=>stop.id),...cancelled.map(saved=>saved.id)]))await withStopLock(id,async()=>{
-  if((await tasks.get(id))?.status!=="cancelled")return;
-  // A different worker may have checked these receipts before this lock was acquired.
-  for(const {discoveryTaskId} of await tasks.dueRemoteStops?.(now()-stopRecheckIntervalMs,id)??[]){
-   const remoteState=await stopAcceptedDiscovery(discoveryTaskId);
-   await tasks.recordRemoteStop?.(id,{discoveryTaskId,state:remoteState?"confirmed":"unconfirmed",...(remoteState?{remoteState}:{})});
-  }
+  const task=await tasks.get(id);
+  if(task?.status!=="cancelled")return;
+  const due=new Set((await tasks.dueRemoteStops?.(now()-stopRecheckIntervalMs,id)??[]).map(s=>s.discoveryTaskId));
   const checkpoint=await tasks.step?.(id);
-  if(!isRuntimeStep(checkpoint)&&!isWorkspaceDiscoveryStep(checkpoint))return;
-  if(checkpoint.cancellation?.reconciled||(checkpoint.cancellation?.nextCheckAt??0)>now())return;
-  const entries=isRuntimeStep(checkpoint)?checkpoint.delegations:checkpoint.delegation?.operation==="discover"?[checkpoint.delegation]:[];
-  const tracked=new Set((await tasks.runtimeStatus?.(id))?.remoteStops?.map(stop=>stop.discoveryTaskId));
-  const accepted=new Set(checkpoint.cancellation?.acceptedMessageIds);
+  if(!isRuntimeStep(checkpoint)&&!isWorkspaceDiscoveryStep(checkpoint)){
+   for(const discoveryTaskId of due)await tasks.recordRemoteStop?.(id,{discoveryTaskId,state:"unconfirmed"});
+   return;
+  }
+  if(!due.size&&(checkpoint.cancellation?.reconciled||(checkpoint.cancellation?.nextCheckAt??0)>now()))return;
+  // Operation queue rows contain only a marker. The cancellation query
+  // supplies the original workspace/run references from runtime_operations.
+  const marker=JSON.parse(task.body);
+  const body=marker.type==="workspace-operation"?cancelled.find(row=>row.id===id)?.body:marker;
+  if(!body)return;
+  const entries=isRuntimeStep(checkpoint)?checkpoint.delegations:[checkpoint.delegation];
+  const tracked=new Map((await tasks.runtimeStatus?.(id))?.remoteStops?.map(stop=>[stop.discoveryTaskId,stop.state]));
+  const checks=checkpoint.cancellation?.checks??[];
   let reconciled=true;
   for(const entry of entries){
-   let binding=entry.binding;
-   if(!binding&&entry.submitted&&!accepted.has(entry.messageId)){
-    const found=entry.request?await lookupDiscoveryDelegation(process.env.ONEEARTH_DISCOVERY_URL||"http://127.0.0.1:5275",
-      {messageId:entry.messageId,...entry.request},AbortSignal.timeout(3000)):undefined;
-    // A lookup with no record does not settle whether the original submission was accepted.
-    if(found?.state!=="accepted"){reconciled=false;continue;}
-    binding={transport:"a2a",messageId:entry.messageId,discoveryId:found.taskId,state:"TASK_STATE_WORKING"};
+   if(!entry.binding&&!entry.submitted&&!entry.submissionAttempts&&!entry.receipt)continue;
+   const saved=checks.find(c=>c.messageId===entry.messageId);
+   if(saved)Object.assign(entry,saved);
+   let discoveryTaskId=entry.binding?.discoveryId??entry.receipt?.taskId;
+   if(discoveryTaskId&&tracked.get(discoveryTaskId)==="confirmed"){due.delete(discoveryTaskId);continue;}
+   const persist=async()=>{
+    const fact={messageId:entry.messageId,owner:entry.owner,receipt:entry.receipt,issue:entry.issue};
+    const index=checks.findIndex(c=>c.messageId===entry.messageId);
+    if(index<0)checks.push(fact);else checks[index]=fact;
+    if(!await tasks.cancelStep?.(id,{checks,reconciled:false}))throw Error("取消查证未能写入原步骤。");
+   };
+   try{
+    if(entry.issue==="conflict")throw new OwnershipError("conflict");
+    const scope=isRuntimeStep(checkpoint)?
+      delegationScope({runId:id,conversationId:body.conversationId},entry.messageId,entry.owner?.scope.deadline):
+      delegationScope({operationId:id,runId:body.runId,conversationId:body.conversationId},
+        String(checkpoint.stepId??""),typeof checkpoint.deadline==="number"?checkpoint.deadline:entry.owner?.scope.deadline);
+    verifyOwner(entry,scope,entry.parent?.owner,entry.owner?.parent?.afterSeq);
+    delete entry.issue;
+    if(!entry.binding&&!entry.receipt){
+     if((await lookupOwnedDiscovery(entry,AbortSignal.timeout(3000))).state!=="accepted")throw new OwnershipError("unconfirmed");
+    }
+    discoveryTaskId=entry.binding?.discoveryId??entry.receipt?.taskId;
+    if(!discoveryTaskId)throw new OwnershipError("unconfirmed");
+    await persist();
+    due.delete(discoveryTaskId);
+    if(tracked.get(discoveryTaskId)==="confirmed")continue;
+    if(!tracked.has(discoveryTaskId)&&tasks.recordRemoteStop&&
+      !await tasks.recordRemoteStop(id,{discoveryTaskId,state:"pending"})){reconciled=false;continue;}
+    const remoteState=await stopAcceptedDiscovery(entry,persist);
+    if(!remoteState)throw new OwnershipError("unconfirmed");
+    await tasks.recordRemoteStop?.(id,{discoveryTaskId,state:"confirmed",remoteState});
+    tracked.set(discoveryTaskId,"confirmed");
+   }catch(error){
+    reconciled=false;
+    entry.issue=error instanceof OwnershipError?error.reason:
+     error instanceof DiscoveryA2AError&&error.reason==="BINDING_CONFLICT"?"conflict":
+     error instanceof DiscoveryA2AError&&(error.status===401||error.status===403)?"denied":"unavailable";
+    await persist();
+    if(discoveryTaskId){
+     due.delete(discoveryTaskId);
+     await tasks.recordRemoteStop?.(id,{discoveryTaskId,state:"unconfirmed"});
+    }
    }
-   if(!binding)continue;
-   if(!tracked.has(binding.discoveryId)){
-    if(tasks.recordRemoteStop&&!await tasks.recordRemoteStop(id,{discoveryTaskId:binding.discoveryId,state:"pending"}))continue;
-    tracked.add(binding.discoveryId);
-    const remoteState=await stopAcceptedDiscovery(binding.discoveryId,binding.contextId);
-    await tasks.recordRemoteStop?.(id,{discoveryTaskId:binding.discoveryId,state:remoteState?"confirmed":"unconfirmed",...(remoteState?{remoteState}:{})});
-   }
-   if(!entry.binding)accepted.add(entry.messageId);
   }
-  await tasks.cancelStep?.(id,reconciled?{reconciled:true}:{reconciled:false,nextCheckAt:now()+stopRecheckIntervalMs,acceptedMessageIds:[...accepted]});
+  for(const discoveryTaskId of due)await tasks.recordRemoteStop?.(id,{discoveryTaskId,state:"unconfirmed"});
+  await tasks.cancelStep?.(id,{checks,reconciled,...(!reconciled?{nextCheckAt:now()+stopRecheckIntervalMs}:{})});
  });
 }

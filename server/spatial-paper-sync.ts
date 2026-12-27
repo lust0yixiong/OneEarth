@@ -1,17 +1,20 @@
+import {serviceCall} from "./service-access";
 import { randomUUID } from "node:crypto";
 import { paperId } from "../src/domain/paper-record";
 import type { Coordinate } from "../src/domain/types";
 import {
   paperProjectionPageLimit, paperProjectionQueryKind, paperProjectionResultKind,
-  type PaperMapEntry, type PaperProjectionHead, type PaperProjectionQuery, type PaperProjectionResult,
+  type PaperMapEntry, type PaperProjectionHead, type PaperProjectionQuery, type PaperProjectionResult, type SpatialGrantQuery,
 } from "./paper-projection-contract";
 import {
   samePaperProjectionHead,
   type PaperProjectionSyncErrorCode, type PaperProjectionSyncErrorStage,
 } from "./paper-projection-watermark";
-import type { SpatialPaperUpdate } from "./spatial-paper-store";
+import type { SpatialPaperEntry, SpatialPaperUpdate } from "./spatial-paper-store";
 
 export type ProjectionQuery = (input: PaperProjectionQuery, signal: AbortSignal) => Promise<unknown>;
+export type GrantQuery = (input: SpatialGrantQuery, signal: AbortSignal) => Promise<unknown>;
+export class ProjectionDenied extends Error {}
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -58,7 +61,7 @@ function boundedArea(shape: Area): Area {
     : { ...shape, ...bbox, coordinates: shape.coordinates.map(coordinates) };
 }
 
-function entry(value: unknown): PaperMapEntry {
+function entry(value: unknown): SpatialPaperEntry {
   if (!object(value) || !text(value.id) || !paperId(value.id) || !text(value.dsKey) ||
       !text(value.title) || !text(value.type) || !text(value.source) || typeof value.published !== "boolean" ||
       !Array.isArray(value.points) || !value.points.every(point) || !object(value.profile))
@@ -77,6 +80,7 @@ function entry(value: unknown): PaperMapEntry {
   return {
     id: value.id, dsKey: value.dsKey, title: value.title, type: value.type, source: value.source,
     points: value.points.map(boundedPoint), published: value.published,
+    ...(value.published && value.publicMap === true ? { publicMap: true } : {}),
     profile: { role, spatial, coverage, areaBasis, extent, area: shape === undefined ? undefined : boundedArea(shape), years, utcWindow } as PaperMapEntry["profile"],
   };
 }
@@ -117,19 +121,52 @@ function hasA2aReason(error: Record<string, unknown>, reason: string): boolean {
     error.details.some(detail => object(detail) && detail.domain === "a2a-protocol.org" && detail.reason === reason);
 }
 
+const ordinaryOrigins=new WeakMap<ProjectionQuery,string>();
 export function discoveryPaperProjection(
   origin = process.env.ONEEARTH_DISCOVERY_URL || "http://127.0.0.1:5275",
   fetcher: typeof fetch = fetch,
 ): ProjectionQuery {
+  const query:ProjectionQuery=(input,signal)=>projectionMessage(origin,fetcher,input,signal);
+  ordinaryOrigins.set(query,origin);
+  return query;
+}
+
+export function discoverySpatialGrants(
+  origin = process.env.ONEEARTH_DISCOVERY_URL || "http://127.0.0.1:5275",
+  token = process.env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN,
+  mapToken = process.env.ONEEARTH_SPATIAL_MAP_TOKEN,
+  fetcher: typeof fetch = fetch,
+): GrantQuery {
   return async (input, signal) => {
+    const url = new URL(origin);
+    if (url.origin !== origin || url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port ||
+        !token || token === mapToken || !/^[-A-Za-z0-9._~+/]{32,512}={0,2}$/u.test(token))
+      throw Error("Independent discovery projection channel unavailable");
+    return projectionMessage(origin, fetcher, input, signal, token);
+  };
+}
+
+async function projectionMessage(origin:string, fetcher:typeof fetch, input:PaperProjectionQuery|SpatialGrantQuery,
+  signal:AbortSignal, token?:string) {
+    signal.throwIfAborted();
+    if (("purpose" in input) !== !!token) throw Error("Invalid projection channel");
+    const call=token?undefined:serviceCall(input.operation==="page"?"projection-page":
+      process.env.ONEEARTH_ROLE==="spatial"?"projection-head":"catalogue-head",origin);
     const response = await fetcher(new URL("/message:send", origin), {
-      method: "POST", redirect: "error",
-      headers: { "A2A-Version": "1.0", "Content-Type": "application/a2a+json", Accept: "application/a2a+json" },
+      method: "POST", redirect: "error", credentials:"omit", cache:"no-store",
+      headers: { "A2A-Version": "1.0", "Content-Type": "application/a2a+json", Accept: "application/a2a+json",
+        ...(call&&{Authorization:call.authorization}),
+        ...("purpose" in input && {Authorization:"Bearer "+token, "X-OneEarth-Map-Purpose":input.purpose}) },
       body: JSON.stringify({ message: {
         messageId: randomUUID(), role: "ROLE_USER", parts: [{ data: { kind: paperProjectionQueryKind, input } }],
       } }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
     });
+    if (token && (response.status===403 || response.status===409)) {
+      await response.body?.cancel().catch(()=>{});
+      if (response.status===403) throw new ProjectionDenied();
+      throw new ProjectionGenerationChanged();
+    }
     const media = response.headers.get("content-type")?.split(";")[0].trim();
     if (media !== "application/json" && media !== "application/a2a+json") throw Error("Invalid paper projection response media");
     const result: unknown = await response.json();
@@ -151,19 +188,16 @@ export function discoveryPaperProjection(
     const part: unknown = message.parts[0];
     if (!object(part) || !object(part.data) || part.data.kind !== paperProjectionResultKind)
       throw Error("Invalid A2A paper projection result");
+    call?.check();
     return part.data.value;
-  };
 }
 
-export async function fetchSpatialPaperUpdate(
-  query: ProjectionQuery,
-  current: PaperProjectionHead | null,
-  signal: AbortSignal,
-  options?: { onHead?: (observed: PaperProjectionHead) => void },
-): Promise<SpatialPaperUpdate | null> {
+async function readProjectionHead(query: ProjectionQuery, signal: AbortSignal): Promise<PaperProjectionHead> {
+  signal.throwIfAborted();
   let reply: unknown;
   try {
     reply = await query({ operation: "head" }, signal);
+    signal.throwIfAborted();
   } catch (error) {
     if (signal.aborted || error instanceof SpatialPaperSyncError) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -171,14 +205,35 @@ export async function fetchSpatialPaperUpdate(
       ? "DISCOVERY_UNINITIALIZED" : "DISCOVERY_UNREACHABLE";
     throw new SpatialPaperSyncError(message, code, "head", null);
   }
-  let target: PaperProjectionHead;
   try {
     if (!object(reply)) throw Error("Invalid paper coverage projection head");
-    target = head(reply, "head");
+    return head(reply, "head");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new SpatialPaperSyncError(message, "PROJECTION_VALIDATION_FAILED", "head", null);
   }
+}
+
+export async function fetchSpatialPaperUpdate(
+  query: ProjectionQuery,
+  current: PaperProjectionHead | null,
+  signal: AbortSignal,
+  options?: { onHead?: (observed: PaperProjectionHead) => void; forceFull?: boolean },
+): Promise<SpatialPaperUpdate | null> {
+  const origin=ordinaryOrigins.get(query);
+  // Pin the ordinary sync grant across all pages, the full-read fallback and the last head.
+  if(origin){
+    const permit=serviceCall("projection-head",origin);
+    const issue=query;
+    query=async(input,signal)=>{
+      permit.check();signal.throwIfAborted();
+      const result=await issue(input,signal);
+      permit.check();signal.throwIfAborted();
+      return result;
+    };
+  }
+  const target=await readProjectionHead(query,signal);
+  signal.throwIfAborted();
   if (current?.generation === target.generation) {
     if (!samePaperProjectionHead(current, target)) {
       throw new SpatialPaperSyncError(
@@ -188,15 +243,19 @@ export async function fetchSpatialPaperUpdate(
         null,
       );
     }
-    options?.onHead?.(target);
-    return null;
+    if (!options?.forceFull) {
+      options?.onHead?.(target);
+      return null;
+    }
   }
   options?.onHead?.(target);
   async function pages(baseGeneration?: string): Promise<SpatialPaperUpdate> {
-    const entries: PaperMapEntry[] = [];
+    const entries: SpatialPaperEntry[] = [];
+    let expectedDelta:number|undefined;
     const published = new Set<string>();
     let cursor = "";
     do {
+      signal.throwIfAborted();
       let raw: unknown;
       try {
         raw = await query({
@@ -211,11 +270,21 @@ export async function fetchSpatialPaperUpdate(
         }
         throw new SpatialPaperSyncError(message, "PROJECTION_PAGE_FAILED", "page", target);
       }
+      signal.throwIfAborted();
       try {
         if (!object(raw) || !samePaperProjectionHead(target, head(raw, "page")) || raw.baseGeneration !== baseGeneration ||
             !Array.isArray(raw.entries) || raw.entries.length > paperProjectionPageLimit)
           throw Error("Paper coverage projection pages do not describe the same generation");
         const page = raw as unknown as Extract<PaperProjectionResult, { operation: "page" }>;
+        // A legacy sender cannot prove the completeness of a delta. Discard
+        // the entire reply, including its cursor, and use the pinned full read.
+        if (baseGeneration!==undefined && cursor==="" && page.deltaTotal===undefined)
+          throw new ProjectionBaseUnavailable("Missing change count on the first delta page");
+        if (page.deltaTotal!==undefined) {
+          if (baseGeneration===undefined || !count(page.deltaTotal) || page.deltaTotal>target.versionCount ||
+              (cursor!=="" && page.deltaTotal!==expectedDelta)) throw Error("Inconsistent paper projection delta count");
+          expectedDelta=page.deltaTotal;
+        }
         let last = cursor;
         for (const value of page.entries) {
           const row = entry(value);
@@ -230,20 +299,27 @@ export async function fetchSpatialPaperUpdate(
           throw Error("Paper coverage projection pagination did not advance");
         cursor = page.nextCursor ?? "";
       } catch (error) {
-        if (error instanceof SpatialPaperSyncError) throw error;
+        if (error instanceof SpatialPaperSyncError || error instanceof ProjectionBaseUnavailable) throw error;
         const message = error instanceof Error ? error.message : String(error);
         throw new SpatialPaperSyncError(message, "PROJECTION_VALIDATION_FAILED", "validate", target);
       }
     } while (cursor);
+    if (baseGeneration!==undefined && (expectedDelta===undefined || entries.length!==expectedDelta))
+      throw new SpatialPaperSyncError("Incomplete paper projection delta", "PROJECTION_VALIDATION_FAILED", "validate", target);
     if (baseGeneration === undefined && (entries.length !== target.versionCount || published.size !== target.publishedCount))
       throw new SpatialPaperSyncError("Full paper coverage projection is incomplete", "PROJECTION_VALIDATION_FAILED", "validate", target);
+    signal.throwIfAborted();
+    const latest=await readProjectionHead(query,signal);
+    signal.throwIfAborted();
+    if (!samePaperProjectionHead(target,latest))
+      throw new SpatialPaperSyncError("Paper catalogue changed during transfer","CATALOG_GENERATION_CHANGED","page",null);
     return { ...target, entries, ...(baseGeneration === undefined ? {} : { baseGeneration }) };
   }
   try {
-    return await pages(current?.generation);
+    return await pages(options?.forceFull ? undefined : current?.generation);
   } catch (error) {
     if (error instanceof ProjectionBaseUnavailable) {
-      if (!current) throw new SpatialPaperSyncError(error.message, "CATALOG_BASE_UNAVAILABLE", "page", target);
+      if (!current || options?.forceFull) throw new SpatialPaperSyncError(error.message, "CATALOG_BASE_UNAVAILABLE", "page", target);
       try {
         return await pages();
       } catch (fallbackError) {

@@ -2,7 +2,7 @@ import {sameOriginRequest} from "./same-origin-request";
 import {attachCoverageScope,isBoundCoverageSummary,type CoverageAttachment} from "./coverage-attachment";
 import {coverageBatchKey} from "./coverage";
 import type {ScopeItem} from "./question-scope";
-import {outsideMappedSelection} from "./results";
+import {outsideMappedSelection} from "./grid-input";
 import type {CandidateSet,Selection} from "./types";
 
 type GridScope = Extract<ScopeItem,{kind:"grid"}>;
@@ -58,9 +58,12 @@ export function readResearchRangeScope(value:unknown):ResearchRangeScope|undefin
 
 export async function prepareResearchRange({scope,batch}:ResearchRange,signal:AbortSignal):Promise<ResearchRangeScope> {
   const {id,revision,summary}=scope.coverageScope;
+  if (batch !== undefined && (batch ? new Set(batch.ids).size : null) !== summary.candidateCount)
+    throw Error("候选范围无法按原条件重新核对。");
   if (batch!==undefined || summary.candidateCount===null) {
     const bound=await attachCoverageScope(summary.filters,batch??null,scope.selection,revision,signal);
-    if (bound.coverageScope.summary.candidateIdentity!==summary.candidateIdentity)
+    if (bound.coverageScope.summary.candidateIdentity!==summary.candidateIdentity ||
+        bound.coverageScope.summary.metric!==summary.metric)
       throw Error("候选范围无法按原条件重新核对。");
     return {...scope,...bound};
   }
@@ -72,6 +75,8 @@ export async function prepareResearchRange({scope,batch}:ResearchRange,signal:Ab
   });
   const data=response.ok ? await response.json().catch(()=>null) : null;
   if (data?.revision!==revision || !isBoundCoverageSummary(data.scope,scope.selection.id,scope.selection.grid.key) ||
+      data.scope.candidateCount!==summary.candidateCount || data.scope.metric!==summary.metric ||
+      data.scope.selection.point[0]!==scope.selection.point[0] || data.scope.selection.point[1]!==scope.selection.point[1] ||
       data.scope.candidateIdentity!==summary.candidateIdentity)
     throw Error("旧覆盖范围已失效，请在地图上重新采用范围。");
   return scope;

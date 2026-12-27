@@ -52,6 +52,7 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
   const publication = coveragePublication();
   function apply(generation: string, entries: PaperMapEntry[], publishedCount: number, versionCount: number, baseGeneration?: string) {
     publication.activate({generation, revision:generation, entries, publishedCount, versionCount, baseGeneration});
+    publication.recordVerified(publication.head()!,true);
   }
   const app = express();
   app.use(express.json({limit:"2mb"}));
@@ -156,6 +157,7 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     const empty = await scope({ batch: { ...batch, ids: [] } });
     assert.equal(empty.scope.candidateCount, 0);
     assert.match(empty.scope.candidateIdentity, /^[0-9a-f]{64}$/);
+    assert.deepEqual((await ready(empty)).sourceIds,[[publicCell,[]]]);
 
     const legacyScope = await scope({selection:null});
     const legacy = await request("cells", { id: legacyScope.id, grid, cells: [publicCell], includeProducts: true });
@@ -233,17 +235,26 @@ test("coverage publishes committed inputs, binds the exact scope, and never reus
     assert.notEqual(next.id, original.id);
     assert.deepEqual((await ready(next)).members, [[publicCell, [anchor.dsKey]]]);
     assert.equal(assetById.has(historical.id), false);
-    const restored = await scope({batch:{...batch, ids:[historical.id]}});
-    assert.equal(restored.scope.candidateCount, 1);
-    assert.ok(assetById.has(historical.id));
-    assert.ok(!assets.some(asset => asset.id === historical.id), "restoring a saved input never publishes it");
-    const saved = await scope({batch:{...batch,ids:[moving.id]}});
-    assert.deepEqual((await ready(saved)).sourceIds,[[publicCell,[moving.id]]]);
+    for (const ids of [[historical.id],[moving.id],[historical.id,moving.id],[anchor.id,moving.id]]) {
+      const denied = await request("scopes",{filters,revision:next.revision,batch:{...batch,ids}});
+      assert.equal(denied.status,503);
+      assert.equal(denied.body.code,"coverage_inputs_unavailable");
+      assert.equal("id" in denied.body,false);
+      assert.doesNotMatch(JSON.stringify(denied.body),/earthnano:/);
+    }
+    assert.equal(assetById.has(historical.id),false);
+    assert.ok(!assets.some(asset => asset.id === historical.id));
+    const saved = await scope({batch:{...batch,ids:[anchor.id]}});
+    assert.deepEqual((await ready(saved)).sourceIds,[[publicCell,[anchor.id]]]);
     assert.deepEqual(assets.filter(asset=>asset.datasetId===moving.dsKey).map(asset=>asset.id),[moved.id]);
     const reopened = coveragePublication();
     reopened.activate({generation:"g3",revision:"g3",publishedCount:3,versionCount:5,
       entries:[moved,anchor,otherType,{...moving,published:false},{...historical,published:false}]});
     assert.equal(reopened.revision(), next.revision, "revision must be independent of in-process registration order");
+    assert.equal(reopened.batchAvailable([anchor.id]),false,"restart must verify the upstream head first");
+    reopened.recordVerified(reopened.head()!,false);
+    assert.equal(reopened.batchAvailable([anchor.id,moved.id]),true);
+    assert.equal(reopened.batchAvailable([moving.id]),false);
 
     apply("g4",[{...moved,published:false}],2,5,"g3");
     assert.notEqual((await request("revision")).body.revision, next.revision);
@@ -370,6 +381,12 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
     assert.equal(scopeG0.status, 200);
     assert.equal(scopeG0.body.watermark.local.generation, "http-g0");
     assert.equal(scopeG0.body.watermark.freshness, "current");
+    const exact={filters,selection,batch:{ids:[moving.id],caseId:null,layer:"all",selection}};
+    const explicit=await call("scopes",exact);
+    assert.equal(explicit.status,200);
+    const compute=()=>call("cells",{id:explicit.body.id,revision:explicit.body.revision,grid,cells:[cell],
+      includeProducts:true,includeReferences:true,requireSelection:true});
+    assert.equal((await compute()).status,200);
 
     // AC-03: G1 page failure -> G0 retained, read-only scopes still allowed, watermark reports lagging_published.
     const headG1 = { generation: "http-g1", revision: "http-rev-1", publishedCount: 2, versionCount: 3 };
@@ -392,11 +409,18 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
     assert.equal(cellsWhileLagging.status, 200);
     assert.equal(cellsWhileLagging.body.watermark.freshness, "lagging_published");
     assert.equal(cellsWhileLagging.body.watermark.local.generation, "http-g0");
+    assert.equal((await call("scopes",exact)).status,503,"cached scope registration must check freshness");
+    const staleRead=await compute();
+    assert.equal(staleRead.status,410);
+    assert.doesNotMatch(JSON.stringify(staleRead.body),/earthnano:/);
+    const stalePublic=await call("cells",{id:scopeG0.body.id,grid,cells:[cell],includeProducts:true,includeReferences:true});
+    assert.equal(stalePublic.status,503);
+    assert.doesNotMatch(JSON.stringify(stalePublic.body),/earthnano:/);
 
     // AC-05: Catch up to G1 -> old scope 410 and old-revision scope 409 both carry G1 watermark.
     await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
       ? { ...headG1, operation: "head" }
-      : { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: sorted([{ ...moving, published: false }, moved]), nextCursor: null }, signal);
+      : { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: sorted([{ ...moving, published: false }, moved]), nextCursor: null }, signal);
 
     const expiredG0 = await call("cells", { id: scopeG0.body.id, revision: revG0.body.revision, grid, cells: [cell], requireSelection: true });
     assert.equal(expiredG0.status, 410);
@@ -412,7 +436,7 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
     assert.equal(scopeG1.status, 200);
     const revG1 = scopeG1.body.revision;
 
-    // AC-06: History-only G1 -> G2: coverageRevision unchanged, batch missing new historical ID returns 503 with lagging_history, then 200 after catch-up.
+    // AC-06: history-only catch-up cannot grant an archived ID new coverage authority.
     const headG2 = { generation: "http-g2-history", revision: "http-rev-1", publishedCount: 2, versionCount: 4 };
     await assert.rejects(synchronizeSpatialPaperPublication(store, publication, async input => {
       if (input.operation === "head") return { ...headG2, operation: "head" };
@@ -427,9 +451,9 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
 
     await synchronizeSpatialPaperPublication(store, publication, async input => input.operation === "head"
       ? { ...headG2, operation: "head" }
-      : { ...headG2, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...historical, published: false }], nextCursor: null }, signal);
+      : { ...headG2, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 1, entries: [{ ...historical, published: false }], nextCursor: null }, signal);
 
-    // Existing G1 scope stays valid (200) and reports G2 current watermark; historical batch now succeeds (200).
+    // Existing G1 scope stays valid and reports G2 current watermark.
     const g1ScopeOnG2 = await call("cells", { id: scopeG1.body.id, revision: revG1, grid, cells: [cell], requireSelection: true });
     assert.equal(g1ScopeOnG2.status, 200);
     assert.equal(g1ScopeOnG2.body.revision, revG1);
@@ -437,7 +461,8 @@ test("coverage router returns versioned watermark on revision, scopes and cells,
     assert.equal(g1ScopeOnG2.body.watermark.freshness, "current");
 
     const presentHistBatch = await call("scopes", { filters, batch: { ids: [historical.id], caseId: null, layer: "all", selection } });
-    assert.equal(presentHistBatch.status, 200);
+    assert.equal(presentHistBatch.status, 503);
+    assert.equal(presentHistBatch.body.code, "coverage_inputs_unavailable");
     assert.equal(presentHistBatch.body.watermark.freshness, "current");
 
     // Q2 atomicity: if local generation advances mid-cells read, return 410 instead of mixing old data with new watermark.

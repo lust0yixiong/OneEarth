@@ -1,4 +1,5 @@
-import { accountKey, accountSignal } from "./account-runtime";
+import { randomId } from "./id";
+import { accountKey, accountLocal, accountSignal } from "./account-runtime";
 import {observationRestrictedMessage,observationRestrictedQuestion} from "./observation-delivery";
 import {readOneEarthAgUiInterruptRecord} from "./native-ag-ui";
 import {loadResearchRecord,readArchivedChatTrace} from "./runtime-client";
@@ -362,7 +363,7 @@ const operationArchiveKey=(runId:string)=>["discovery-archive-access",runId];
 const operationRunKey=(runId:string)=>["discovery-run",runId];
 const operationRunIndex=(session:string)=>["discovery-runs",session];
 export const chatOperationRunsChanged="oneearth-chat-operation-runs-changed";
-export type ChatOperationRun={runId:string;conversationId:string;turnId:string;query:string;created:number;accessVerified?:true};
+export type ChatOperationRun={runId:string;conversationId:string;turnId:string;query:string;created:number;accessVerified?:true;resumeParent?:{runId:string;turnId:string}};
 export type ChatOperationRunHandle=ChatOperationRun&{accessKey:string};
 
 function operationRun(value:unknown):ChatOperationRun|undefined{
@@ -370,8 +371,142 @@ function operationRun(value:unknown):ChatOperationRun|undefined{
   const row=value as ChatOperationRun;
   if(![row.runId,row.conversationId,row.turnId].every(id=>typeof id==="string"&&workspaceIdPattern.test(id))||
     typeof row.query!=="string"||!Number.isFinite(row.created))return;
+  if(row.resumeParent!==undefined&&(!row.resumeParent||![row.resumeParent.runId,row.resumeParent.turnId].every(id=>typeof id==="string"&&workspaceIdPattern.test(id))||
+    row.resumeParent.runId===row.runId||row.resumeParent.turnId===row.turnId))return;
   return {runId:row.runId,conversationId:row.conversationId,turnId:row.turnId,query:row.query,created:row.created,
+    ...(row.resumeParent?{resumeParent:{runId:row.resumeParent.runId,turnId:row.resumeParent.turnId}}:{}),
     ...(row.accessVerified===true?{accessVerified:true as const}:{})};
+}
+
+/** A resume handle is for read-only reconciliation, never a replayable
+ * submission. Only the newly generated child key is stored. */
+export async function saveNativeResumeDelivery(session:string,
+ delivery:{id:string;userMessageId:string;parentRunId:string;parentTurnId:string},accessKey:string):Promise<void>{
+ const {id,userMessageId,parentRunId,parentTurnId}=delivery;
+ const metadata=operationRun({runId:id,conversationId:session,turnId:userMessageId,query:"",created:Date.now(),
+  resumeParent:{runId:parentRunId,turnId:parentTurnId}});
+ if(!metadata||!validWorkspaceDiscoveryKey(accessKey))throw Error("原确认与本次续接身份无效。");
+ const db=await database(),tx=db.transaction("workspaces","readwrite"),store=tx.objectStore("workspaces");
+ // The same run cannot replace a prior delivery, parent link or capability.
+ store.add(metadata,operationRunKey(id));
+ store.add(accessKey,operationArchiveKey(id));
+ const index=store.get(operationRunIndex(session));
+ index.onsuccess=()=>{
+  const ids=Array.isArray(index.result)?index.result.filter((item:unknown)=>typeof item==="string"&&workspaceIdPattern.test(item)):[];
+  if(!ids.includes(id))ids.push(id);
+  store.put(ids,operationRunIndex(session));
+ };
+ await completed(tx);
+ if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(chatOperationRunsChanged,{detail:{conversationId:session}}));
+}
+
+export interface PreparedChatDelivery {
+  begin(): void;
+  discard(): Promise<void>;
+}
+
+// Keep the provisional envelope out of every historic [session, id] range.
+// Only an opaque, account-scoped dispatch bit crosses the synchronous boundary
+// between the caller's last check and invoking the transport.
+type PendingChat = { nonce: string; metadata: ChatOperationRun; attempt: ChatDelivery["attempt"]; accessKey: string };
+const pendingChatKey = (session: string, id: string) => [0, session, id];
+const dispatchBit = (nonce: string) => "oneearth.chat.dispatched." + nonce;
+
+async function settleChat(session: string, id: string, nonce: string, discard: boolean) {
+  const db = await database(), tx = db.transaction("workspaces", "readwrite");
+  const store = tx.objectStore("workspaces"), key = pendingChatKey(session, id);
+  const request = store.get(key);
+  let promoted = false;
+  request.onsuccess = () => {
+    const row: PendingChat | undefined = request.result;
+    if (!row || row.nonce !== nonce || row.metadata.runId !== id || row.metadata.conversationId !== session) return;
+    if (discard) {
+      // This nonce belongs to a single in-memory handle, closed before this transaction.
+      store.delete(key);
+      return;
+    }
+    if (accountLocal().getItem(dispatchBit(nonce)) !== "1" || !validWorkspaceDiscoveryKey(row.accessKey) || !operationRun(row.metadata) ||
+        row.metadata.turnId !== row.attempt.userMessageId) return;
+    // add, never put: another tab or an old writer may have claimed this run.
+    // Even a late collision rolls back the whole transfer, including the index.
+    store.add(row.metadata, operationRunKey(id));
+    store.add(row.accessKey, operationArchiveKey(id));
+    store.add({id, attempt: row.attempt}, [session, id]);
+    const index = store.get(operationRunIndex(session));
+    index.onsuccess = () => {
+      const ids: unknown = index.result ?? [];
+      if (!Array.isArray(ids) || ids.includes(id)) { tx.abort(); return; }
+      store.put([...ids, id], operationRunIndex(session));
+      store.delete(key);
+      promoted = true;
+    };
+  };
+  await completed(tx);
+  if (promoted) {
+    accountLocal().removeItem(dispatchBit(nonce));
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(chatOperationRunsChanged, {detail:{conversationId:session}}));
+  }
+}
+
+export async function prepareChatDelivery(session: string, delivery: ChatDelivery, accessKey: string): Promise<PreparedChatDelivery> {
+  const {id, attempt} = delivery;
+  const metadata = operationRun({runId:id, conversationId:session, turnId:attempt.userMessageId, created:Date.now(),
+    query:protectedScope(attempt.context.attachedScope) ? observationRestrictedQuestion : attempt.query.slice(0,800)});
+  if (!metadata || !validWorkspaceDiscoveryKey(accessKey) || attempt.workspaceKey !== session)
+    throw Error("本轮请求与会话不符。");
+  const nonce = randomId(), bit = dispatchBit(nonce);
+  const db = await database(), tx = db.transaction("workspaces", "readwrite"), store = tx.objectStore("workspaces");
+  const done = completed(tx);
+  try {
+    store.add({nonce, metadata, attempt, accessKey} satisfies PendingChat, pendingChatKey(session,id));
+    for (const key of [operationRunKey(id),operationArchiveKey(id),[session,id]]) {
+      const prior = store.get(key);
+      prior.onsuccess = () => { if (prior.result !== undefined) tx.abort(); };
+    }
+    const index = store.get(operationRunIndex(session));
+    index.onsuccess = () => {
+      if (index.result !== undefined && (!Array.isArray(index.result) || index.result.includes(id))) tx.abort();
+    };
+  } catch (error) {
+    tx.abort();
+    await done.catch(() => {});
+    throw error;
+  }
+  await done;
+  let state: "ready" | "dispatched" | "discarded" = "ready";
+  return {
+    begin() {
+      if (state !== "ready") throw Error("本次提交已处理。");
+      accountSignal.throwIfAborted();
+      const local = accountLocal();
+      if (local.getItem(bit) !== null) throw Error("本次提交状态冲突。");
+      local.setItem(bit,"1");
+      state = "dispatched";
+      // A crash or quota failure here leaves the original durable envelope
+      // plus the bit for reconciliation. Never retry a POST from recovery.
+      void settleChat(session,id,nonce,false).catch(() => {});
+    },
+    async discard() {
+      if (state === "dispatched") return;
+      state = "discarded";
+      await settleChat(session,id,nonce,true);
+    }
+  };
+}
+
+async function reconcilePendingChats(session: string) {
+  const db = await database(), store = db.transaction("workspaces").objectStore("workspaces");
+  const rows: PendingChat[] = await result(store.getAll(IDBKeyRange.bound([0,session],[0,session,[]])));
+  for (const row of rows) {
+    if (row?.metadata?.conversationId !== session || !workspaceIdPattern.test(row.nonce) ||
+        !workspaceIdPattern.test(row.metadata.runId)) continue;
+    try {
+      if (accountLocal().getItem(dispatchBit(row.nonce)) === "1")
+        await settleChat(session,row.metadata.runId,row.nonce,false);
+    } catch {
+      // A blocked promotion must not hide unrelated history. Keep the receipt for the next read.
+    }
+  }
 }
 
 export async function saveChatDelivery(session:string,delivery:ChatDelivery,accessKey=delivery.discoveryAccessKey) {
@@ -413,6 +548,7 @@ export async function confirmChatOperationRunAccess(runId:string){
 
 /** Navigation handles only: callers must still authorize each GET with the saved run key. */
 export async function savedChatOperationRuns(session:string,knownRuns:string[]=[]):Promise<ChatOperationRunHandle[]>{
+  await reconcilePendingChats(session);
   const db=await database();
   const tx=db.transaction(["workspaces","messages"]);
   const [saved,history]=await Promise.all([result<unknown>(tx.objectStore("workspaces").get(operationRunIndex(session))),messagesIn(tx,session)]);

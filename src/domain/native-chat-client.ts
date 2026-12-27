@@ -1,3 +1,5 @@
+import type {RunAccess} from "./account-history";
+import {hasAccount} from "./account-runtime";
 import type {HistoryReply} from "./history-reply";
 import {readResearchFocus,researchFocusEventName,type ResearchFocus} from "./research-region";
 import {modelProfileAccessHeader} from "./user-model-profile";
@@ -13,7 +15,7 @@ import type {RuntimePhase} from "./runtime-status";
 import {nativeAgUiPath, nativeAgUiProtocolVersion, oneEarthAgUiVersion, readOneEarthAgUiInterruptRecord, readOneEarthAgUiResult,readOneEarthAgUiEnding,
   type OneEarthAgUiForwardedProps, type OneEarthAgUiInterruptRecord} from "./native-ag-ui";
 import {readResearchDelivery,type ResearchDelivery} from "./research-delivery";
-import {parseResearchRecord,loadResearchRecord,readRecordWorkspaceReceipt,researchRecordId,type ResearchRecord} from "./runtime-client";
+import {acquireTaskAccess,parseResearchRecord,loadResearchRecord,readRecordWorkspaceReceipt,researchRecordId,type ResearchRecord} from "./runtime-client";
 import {matchesWorkspaceToolCall,nativeWorkspaceTool,nativeWorkspaceToolName,readPendingWorkspaceTools,readWorkspaceToolRecord,
   unverifiedWorkspaceToolResult,workspaceToolCall,workspaceToolCallId,workspaceToolCallsPath,workspaceToolResult} from "./native-workspace-tool";
 import {workspaceObservationTarget} from "./workspace-published-layer";
@@ -23,7 +25,7 @@ import type {DiscoveryResponse,ProviderReasoningSnapshot} from "./types";
 import {nativeSummaryReader} from "./native-summary-client";
 import {readWorkspaceActionEffect,workspacePageHeader,type WorkspaceActionEffect} from "./workspace-action-effect";
 import {readChatArchiveAccessKey} from "./session-storage";
-import {workspaceDiscoveryAccessHeader} from "./workspace-discovery";
+import {workspaceDiscoveryAccessHeader,validWorkspaceDiscoveryKey} from "./workspace-discovery";
 
 function boundWorkspaceActionEffect(value:unknown,run:ChatRun) {
   const effect=readWorkspaceActionEffect(value,run.runId);
@@ -65,7 +67,7 @@ type ChatProgress = {
   onLifecycle: (lifecycle: TaskLifecycle) => void;
 };
 
-const refusedStatuses = new Set([400, 401, 403, 404, 406, 413, 415, 422, 429]);
+const refusedStatuses = new Set([400, 401, 403, 404, 406, 410, 413, 415, 422, 429]);
 const taskStates = new Set(["queued", "running", "complete", "failed", "cancelled"]);
 const sourceRefusals:Readonly<Record<string,string>>={
   EXECUTOR_OBSERVATION_REATTACH_REQUIRED:"当前浏览器不能核验原观测读据的读取权限。原档仍可查看。请重新附加原观测文件和版本后提问。",
@@ -73,8 +75,10 @@ const sourceRefusals:Readonly<Record<string,string>>={
   EXECUTOR_SOURCE_NOT_AUTHORIZED:"无法核对所选原轮的读取权限，请从同一会话的原档重新引用。",
   EXECUTOR_ANSWER_REFERENCE_NOT_FOUND:"无法核对所选原出处，请从同一会话的原答复重新引用。",
   EXECUTOR_ANSWER_REFERENCE_CHANGED:"所选序号或出处与原答复不一致，请重新引用。",
+  EXECUTOR_DATASET_FORBIDDEN:"当前工作区已无法使用所选资料，请重新核对。",
   EXECUTOR_DATASET_NOT_FOUND:"无法核对所选数据集的已发布身份，请重新打开原资料后引用。",
   EXECUTOR_DATASET_CHANGED:"所选数据集的身份或版次已变化，请重新打开资料后引用。",
+  EXECUTOR_DATASET_AUTHORITY_UNCONFIRMED:"本轮暂时无法核实资料的使用资格，请先重新核对。",
   EXECUTOR_DATASET_UNAVAILABLE:"暂时无法核对数据集的发布记录，请稍后重试。",
   EXECUTOR_DATASET_BATCH_VERSION_UNCONFIRMED:"原批次没有保存版次，请从发布目录重新引用。",
   EXECUTOR_DATASET_VERSION_UNCONFIRMED:"无法核对所选资料的版次，请重新打开资料后引用。",
@@ -148,9 +152,11 @@ export async function submitNativeChat<T extends object>(
       // WebKit uses the referrer policy to determine Origin for same-origin POSTs.
       const response = await fetch(target, {...options,body, headers, mode: "same-origin", referrerPolicy:"same-origin", redirect: "error", cache: "no-store"});
       httpStatus = response.status;
-      if(httpStatus===409 || httpStatus===503 || httpStatus===422 || httpStatus===404){
+      if([401,403,404,409,410,422,503].includes(httpStatus)){
         const detail=await response.clone().json().catch(()=>undefined);
-        if((sourceRequested||detail?.code==="EXECUTOR_OBSERVATION_REATTACH_REQUIRED"||detail?.code==="WORKSPACE_COLLECTION_SNAPSHOT_NOT_FOUND") && typeof detail?.code==="string" && Object.hasOwn(sourceRefusals,detail.code)){
+        // A resumed run uses its saved dataset binding, without resending the attachment.
+        const datasetRefusal=resume&&typeof detail?.code==="string"&&detail.code.startsWith("EXECUTOR_DATASET_");
+        if((sourceRequested||datasetRefusal||detail?.code==="RUN_ID_CONFLICT"||detail?.code==="EXECUTOR_OBSERVATION_REATTACH_REQUIRED"||detail?.code==="WORKSPACE_COLLECTION_SNAPSHOT_NOT_FOUND") && typeof detail?.code==="string" && Object.hasOwn(sourceRefusals,detail.code)){
           sourceRefusal=new ChatResponseError(sourceRefusals[detail.code],detail.code);
         }else if(detail?.code==="WORKSPACE_TOOL_RESULTS_REQUIRED"){
           const pendingRuns=(Array.isArray(detail.pendingToolCallIds) ? detail.pendingToolCallIds.slice(0,64) : [])
@@ -167,8 +173,14 @@ export async function submitNativeChat<T extends object>(
             detail.code,
           );
         }else if(resume && httpStatus===409){
-          const match=/^\/api\/tasks\/([^/?#]+)$/u.exec(response.headers.get("Location")??"");
-          if(match && researchRecordId.test(match[1])) conflictLocation=match[1];
+          const location=response.headers.get("Location");
+          if(location!==null){
+            const prefix=new URL(url).origin;
+            const path=location.startsWith(prefix+"/")?location.slice(prefix.length):location;
+            const match=/^\/api\/tasks\/([^/?#]+)$/u.exec(path);
+            if(match&&researchRecordId.test(match[1]))conflictLocation=match[1];
+            else sourceRefusal=new ChatResponseError("无法核对原确认回执的位置。","RESUME_LOCATION_INVALID");
+          }
         }
       }
       return response;
@@ -355,9 +367,17 @@ async function readNativeTask(runId:string,signal:AbortSignal,workspacePageToken
   return response.json().catch(()=>undefined);
 }
 
-async function readNativeArchive(run:ChatRun,signal:AbortSignal,history?:HistoryReply):Promise<CompletedChat|undefined> {
-  const record=history ? await parseResearchRecord(await fetch("/api/tasks/"+run.runId+"/record",{
-    headers:{[workspaceDiscoveryAccessHeader]:history.check(run)},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),
+function accessFor(runId:string,access?:RunAccess){
+  if(!access)return;
+  if(!hasAccount()||access.runId!==runId||!validWorkspaceDiscoveryKey(access.accessKey)||
+     !Number.isSafeInteger(access.expiresAt)||access.expiresAt<=Date.now())throw Error("原任务临时访问已失效。");
+  return access.accessKey;
+}
+
+async function readNativeArchive(run:ChatRun,signal:AbortSignal,history?:HistoryReply,access?:RunAccess):Promise<CompletedChat|undefined> {
+  const key=history?.check(run)??accessFor(run.runId,access);
+  const record=key ? await parseResearchRecord(await fetch("/api/tasks/"+run.runId+"/record",{
+    headers:{[workspaceDiscoveryAccessHeader]:key},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),
     mode:"same-origin",cache:"no-store",redirect:"error",
   }),run.runId) : await loadResearchRecord(run.runId,signal).catch(()=>undefined);
   signal.throwIfAborted();
@@ -402,13 +422,13 @@ export async function loadNativeWorkspaceMessages(threadId:string,anchors:(strin
 }
 
 export async function readNativeInterrupt(run:ChatRun,signal:AbortSignal,expectedKind?:OneEarthAgUiInterruptRecord["kind"],
-  onRecord?:(record:ResearchRecord)=>void,history?:HistoryReply) {
-  const task=await readNativeTask(run.runId,signal,undefined,history?.begin(run));
+  onRecord?:(record:ResearchRecord)=>void,history?:HistoryReply,access?:RunAccess) {
+  const task=await readNativeTask(run.runId,signal,undefined,history?.begin(run)??accessFor(run.runId,access));
   if(!matchesTaskIdentity(task,identityOf(run)) || task.status!=="complete")
     throw Error("暂时无法核对原追问状态。");
   if(history && (task.workspaceEffect || task.workspaceEffects?.length || task.waitingForOriginalPage))
     throw Error("原页面操作仅供查看。");
-  const archive=await readNativeArchive(run,signal,history);
+  const archive=await readNativeArchive(run,signal,history,access);
   const interrupt=archive?.interrupt;
   if(!interrupt || (interrupt.kind==="question-check")!==(expectedKind==="question-check"))
     throw Error("原任务没有可核验的原生追问。");
@@ -416,31 +436,45 @@ export async function readNativeInterrupt(run:ChatRun,signal:AbortSignal,expecte
   return interrupt;
 }
 
+// A cross-device child grant is bound to the verified object returned here.
+// It must not enter navigation state, local history or a later submission.
+const childGrants=new WeakMap<ChatRun,RunAccess>();
 export async function readClaimedNativeTurn(parent:ChatRun,claim:OneEarthAgUiInterruptRecord,signal:AbortSignal,
-  attempted?:ChatRun,locationId?:string):Promise<ChatRun|undefined> {
+  attempted?:ChatRun,locationId?:string,access?:RunAccess):Promise<ChatRun|undefined> {
   const runId=claim.resumedBy;
-  if(!runId || (locationId && locationId!==runId) ||
+  if(!runId||!researchRecordId.test(runId)||runId===parent.runId||claim.id!==parent.runId||
+    attempted&&attempted.threadId!==parent.threadId||locationId!==undefined&&locationId!==runId||
     (claim.status!=="resolved" && claim.status!=="cancelled"))return;
-  const task=await readNativeTask(runId,signal);
-  const turnId=task?.turnId;
+  if(!access&&hasAccount()&&!await readChatArchiveAccessKey(runId,true)){
+    signal.throwIfAborted();
+    access=await acquireTaskAccess(runId,signal);
+  }
+  const task=await readNativeTask(runId,signal,undefined,accessFor(runId,access));
+  if(task?.resumeParentRunId!==parent.runId)return;
+  const turnId=task.turnId;
   const child={runId,threadId:parent.threadId,turnId};
   if(typeof turnId!=="string" || !researchRecordId.test(turnId) || turnId===parent.turnId ||
     !matchesTaskIdentity(task,identityOf(child)) || !taskStates.has(task.status) ||
     (runId===attempted?.runId && turnId!==attempted.turnId))return;
+  signal.throwIfAborted();
+  if(task.status==="complete"&&!await readNativeArchive(child,signal,undefined,access))return;
+  signal.throwIfAborted();
+  if(access)childGrants.set(child,access);
   return child;
 }
 
 export async function recoverNativeChat(
   run:ChatRun, signal:AbortSignal, progress:Pick<ChatProgress,"onAccepted"|"onLifecycle"> &
-    Pick<Partial<ChatProgress>,"onResearchProgress"|"onWorkspaceEffect">, workspacePageToken?:string,
+    Pick<Partial<ChatProgress>,"onResearchProgress"|"onWorkspaceEffect">, workspacePageToken?:string,access?:RunAccess,
 ):Promise<CompletedChat> {
+  access??=childGrants.get(run);
   const unavailableTimeout=60_000;
   let until=Date.now()+unavailableTimeout;
   const identity=identityOf(run);
   let delay=350;
   do {
     signal.throwIfAborted();
-    const task=await readNativeTask(run.runId,signal,workspacePageToken);
+    const task=await readNativeTask(run.runId,signal,workspacePageToken,accessFor(run.runId,access));
     if(matchesTaskIdentity(task,identity) && taskStates.has(task.status)){
       if(task.status==="queued" || task.status==="running"){
         for(const effect of effectsFromSnapshot({oneearth:task},run))progress.onWorkspaceEffect?.(effect);
@@ -458,7 +492,7 @@ export async function recoverNativeChat(
       if(task.status==="cancelled")throw new ChatResponseError("本地任务已取消。","cancelled");
       if(task.status==="failed")throw new ChatResponseError("本轮任务未完成。","run_failed");
       if(task.status==="complete"){
-        const completed=await readNativeArchive(run,signal);
+        const completed=await readNativeArchive(run,signal,undefined,access);
         const announced=readResearchDelivery(task.researchDelivery);
         if(completed&&(task.researchDelivery===undefined||announced)&&
           JSON.stringify(announced)===JSON.stringify(completed.researchDelivery))return completed;

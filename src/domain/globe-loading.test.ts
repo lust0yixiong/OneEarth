@@ -20,7 +20,7 @@ test("the globe paints before catalogue coverage, and simulation data/picking st
   }});
   const canvas = {
     clientWidth: 1000, clientHeight: 800, width: 0, height: 0, dataset: {},
-    getContext: () => ctx, addEventListener() {}, removeEventListener() {},
+    closest: () => null, getContext: () => ctx, addEventListener() {}, removeEventListener() {},
     getBoundingClientRect: () => ({left: 0, top: 0}), setPointerCapture() {},
   } as unknown as HTMLCanvasElement;
   const controls = {querySelector: () => ({})} as unknown as HTMLElement;
@@ -33,7 +33,8 @@ test("the globe paints before catalogue coverage, and simulation data/picking st
   let renderer: ReturnType<typeof createRenderer> | undefined;
   try {
     install("devicePixelRatio", 1);
-    install("document", {createElement: () => ({getContext: () => ctx})});
+    install("matchMedia", () => ({matches: false}));
+    install("document", {createElement: () => ({getContext: () => ctx}), addEventListener() {}, removeEventListener() {}});
     install("ResizeObserver", class { observe() {} disconnect() {} });
     install("requestAnimationFrame", (callback: FrameRequestCallback) => {frames.set(++serial, callback); return serial;});
     install("cancelAnimationFrame", (id: number) => frames.delete(id));

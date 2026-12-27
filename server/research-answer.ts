@@ -1,7 +1,9 @@
+import {asksForCitedPaperCounts} from "../src/domain/answer-projection";
+import {carrySynthesis} from "./synthesis-projection";
 import {publicAnswerContext,PublicAnswerBuffer,PublicMessageExtractor} from "./public-answer-stream";
 import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {TaskParked} from "./task-store";
-import {pickedSamples} from "./question-grid";
+import {pickedSamples,type SampleTable} from "./question-grid";
 import {sourceExcerpts,scopeSourceTabs} from "./evidence-excerpts";
 import {rankEvidence} from "./evidence-ranking";
 import {mergeWebEvidence} from "./merge-web-evidence";
@@ -82,7 +84,7 @@ function paperEvidence(record:PaperRecord,query:string,focusQuery=query) {
     ...sourceExcerpts(scopeSourceTabs(n.tabs,[...(record.researchQuestions||[]),...(record.researchPaths||[])],{dsKey:record.dsKey}),query,2600,focusQuery,{dsKey:record.dsKey}),
   };
 }
-function assetEvidence(a:Asset,query:string,ctx:DiscoveryContext,focusQuery=query) {
+function assetEvidence(a:Asset,query:string,matches:SampleTable[]|null|undefined,focusQuery=query) {
   const paper = paperRecords.get(a.id);
   const observation = observationById(a.id);
   const samples = a.tabs.filter(t=>t.kind==="table" && t.rows?.length).map(tab=>({
@@ -95,7 +97,7 @@ function assetEvidence(a:Asset,query:string,ctx:DiscoveryContext,focusQuery=quer
     summary:a.description.slice(0,800), kind:a.kind,status:a.status,role:a.profile?.role,
     coverage:a.profile?.coverage, years:a.profile?.years,
     version:a.version, access:a.profile?.access, limitation:a.profile?.limitation,
-    samples, rowsMatchingAttachedGrid:pickedSamples(a.tabs,ctx), paperUsage:paper ? paperEvidence(paper,query,focusQuery) : undefined,
+    samples, rowsMatchingAttachedGrid:matches??undefined,...(matches===null?{gridSampleStatus:"空间筛选暂不可用，未核验网格内样本。"}:{}), paperUsage:paper ? paperEvidence(paper,query,focusQuery) : undefined,
     observation:observation && {satellite:observation.satellite,observedAt:observation.observedAt,
       receivedAt:observation.receivedAt,publishedAt:observation.publishedAt,geometryType:observation.geometry.type,
       measurements:observation.measurements,file:observation.file,productUrl:observation.productUrl,test:observation.test},
@@ -152,18 +154,18 @@ function evidence(query:string, ctx:DiscoveryContext, base:DiscoveryResponse, hi
 }
 
 // Budget prompt text, not the number of datasets. Interleave live assertions with ranked catalogue matches.
-export function catalogueRows(query:string,ctx:DiscoveryContext,base:DiscoveryResponse,history:Turn[],papers:PaperRecord[],requiredHaina?:Asset[],restriction?:""|"paper"|"haina"|"constellation",focusQuery=query,searchPhrases:string[]=[],onlyIds?:ReadonlySet<string>) {
+function prepareCatalogue(query:string,ctx:DiscoveryContext,base:DiscoveryResponse,history:Turn[],papers:PaperRecord[],requiredHaina?:Asset[],restriction?:""|"paper"|"haina"|"constellation",focusQuery=query,searchPhrases:string[]=[],onlyIds?:ReadonlySet<string>) {
   const source = restriction ?? (onlySource(query) || (requiredHaina ? "" : ctx.filters.source));
   if (source !== ctx.filters.source) ctx = {...ctx,filters:{...ctx.filters,source}};
   const catalog = onlyIds ? [...onlyIds].flatMap(id=>assetById.get(id)||[]).filter(a=>!source||a.origins.includes(source)) : base.paperOnly ? [] : evidence(query,ctx,base,history);
   const live = !source || source === "paper" ? [...new Map(papers.map(r=>[r.id,r])).values()] : [];
   const promptBudget = 48000;
   const haina=source && source!=="haina" ? [] : requiredHaina || [];
-  type Candidate={id:string;title:string;body:string;make:()=>ReturnType<typeof assetEvidence>|ReturnType<typeof paperEvidence>};
+  type Candidate={id:string;title:string;body:string;tabs?:Asset["tabs"];make:(matches?:SampleTable[]|null)=>ReturnType<typeof assetEvidence>|ReturnType<typeof paperEvidence>};
   const candidates=new Map<string,Candidate>();
   const excerptQuery=[query,...searchPhrases].join("\n");
   for(const a of [...catalog,...haina])candidates.set(a.id,{id:a.id,title:a.title,body:[a.description,a.profile?.coverage,
-    ...(a.origins.includes("paper")?a.tabs.filter(t=>t.kind==="text").map(t=>t.quote):[])].join(" "),make:()=>assetEvidence(a,excerptQuery,ctx,focusQuery)});
+    ...(a.origins.includes("paper")?a.tabs.filter(t=>t.kind==="text").map(t=>t.quote):[])].join(" "),tabs:a.tabs,make:matches=>assetEvidence(a,excerptQuery,matches,focusQuery)});
   for(const p of live)candidates.set(p.id,{id:p.id,title:p.need.product,body:[p.paperTitle,p.studyContext,p.need.detail,
     ...(p.researchQuestions||[]).map(q=>q.question),...(p.researchPaths||[]).map(q=>q.question),
     ...p.need.tabs.map(t=>t.kind==="text"?t.quote:JSON.stringify(t.rows))].join(" "),make:()=>paperEvidence(p,excerptQuery,focusQuery)});
@@ -174,25 +176,32 @@ export function catalogueRows(query:string,ctx:DiscoveryContext,base:DiscoveryRe
   const ranked=rankEvidence([...candidates.values()],[query,...searchPhrases],r=>r.title,r=>r.body,r=>pinned.has(r.id)).slice(0,32);
   // Reserve a small identity row for every selected candidate BEFORE expanding
   // excerpts. A long unrelated first result cannot consume the whole context.
-  const full=ranked.map(r=>r.item.make());
-  const thin=(row:typeof full[number])=>({id:row.id,title:row.title,source:row.source,sourceChannel:row.sourceChannel,url:row.url,
-    summary:row.summary?.slice(0,240),coverage:row.coverage?.slice(0,240),
-    ...("paper" in row?{paper:row.paper,dsKey:row.dsKey}:{}),
-    excerpts:[],sourceTextChars:row.sourceTextChars,includedChars:0,omittedBlocks:row.omittedBlocks,
-    omittedPages:row.omittedPages,notice:"仅提供候选身份；该来源的原文尚未装入本轮答复，不代表不存在。",
-    evidenceSelection:{detail:"identity-only",notice:"尚有未装入本次答复材料的证据，不能据此断言来源没有相关内容。"}});
-  const rows:CatalogueEvidence[]=full.map(thin);
-  let size=JSON.stringify(rows).length;
-  const detailed=Math.min(8,rows.length);
-  for(let i=0;i<detailed;i++){
-    const allowance=Math.min(8500,Math.floor((promptBudget-size)/(detailed-i))+JSON.stringify(rows[i]).length);
-    const row=compactEvidenceRow(full[i],allowance,[focusQuery,excerptQuery]);
-    const delta=JSON.stringify(row).length-JSON.stringify(rows[i]).length;
-    if(size+delta<=promptBudget){rows[i]={...row,evidenceSelection:{detail:"bounded-excerpts",matchedTerms:ranked[i].rank.matchedTerms,
-      notice:"相关性排序不是事实核验；仅按实际节选与其身份判断。"}};size=JSON.stringify(rows).length;}
-  }
-  while(JSON.stringify(rows).length>promptBudget)rows.pop();
-  return rows;
+  const detailed=ranked.slice(0,8);
+  return {tabs:detailed.map(r=>r.item.tabs??[]),pack(matches?:SampleTable[][]|null){
+    const full=ranked.map((r,index)=>r.item.make(matches===null?null:matches?.[index]));
+    const thin=(row:typeof full[number])=>({id:row.id,title:row.title,source:row.source,sourceChannel:row.sourceChannel,url:row.url,
+      summary:row.summary?.slice(0,240),coverage:row.coverage?.slice(0,240),
+      ...("paper" in row?{paper:row.paper,dsKey:row.dsKey}:{}),
+      excerpts:[],sourceTextChars:row.sourceTextChars,includedChars:0,omittedBlocks:row.omittedBlocks,
+      omittedPages:row.omittedPages,notice:"仅提供候选身份；该来源的原文尚未装入本轮答复，不代表不存在。",
+      evidenceSelection:{detail:"identity-only",notice:"尚有未装入本次答复材料的证据，不能据此断言来源没有相关内容。"}});
+    const rows:CatalogueEvidence[]=full.map(thin);
+    let size=JSON.stringify(rows).length;
+    const detailed=Math.min(8,rows.length);
+    for(let i=0;i<detailed;i++){
+      const allowance=Math.min(8500,Math.floor((promptBudget-size)/(detailed-i))+JSON.stringify(rows[i]).length);
+      const row=compactEvidenceRow(full[i],allowance,[focusQuery,excerptQuery]);
+      const delta=JSON.stringify(row).length-JSON.stringify(rows[i]).length;
+      if(size+delta<=promptBudget){rows[i]={...row,evidenceSelection:{detail:"bounded-excerpts",matchedTerms:ranked[i].rank.matchedTerms,
+        notice:"相关性排序不是事实核验；仅按实际节选与其身份判断。"}};size=JSON.stringify(rows).length;}
+    }
+    while(JSON.stringify(rows).length>promptBudget)rows.pop();
+    return rows;
+  }};
+}
+
+export function catalogueRows(...args:Parameters<typeof prepareCatalogue>){
+  return prepareCatalogue(...args).pack();
 }
 function compactEvidenceRow(value:CatalogueEvidence,budget:number,queries:string[]=[]):CatalogueEvidence {
   let row=structuredClone(value);
@@ -246,7 +255,7 @@ export function shouldReviewAnswerEvidence(answer:{message:string;limitation?:st
   if(verifiedExample&&explicitMathExample&&text.length<500&&!sourceClaim)return false;
   return answer.message.length>=300 || /论文|清单|版本|\d/.test(answer.message);
 }
-export async function modelReply(query:string,context:DiscoveryContext,base:DiscoveryResponse,history:Turn[],executor:ReturnType<typeof researchExecutor>,signal:AbortSignal,onStage?:(stage:string,searches?:SearchRun[])=>void,papers:PaperRecord[]=[],paperTrace="",constellationFeed?:PushFeed,retrieval?:DataSearchResult,onTool?:(call:ToolCall)=>void,turn?:{plan:TurnPlan;searches:SearchRun[];priorEvidence?:ParentResearchEvidence;discoveryAttempt?:"submission-attempted"|"accepted"},assertionReadings:CurrentAssertionReading[]=[],sourceHistory:SourceReadHistory={},turnContext?:RuntimeTurnContext,currentBatch?:ResultBatch,budgetPolicy:{promptBytes?:number;answerMs?:number;onProgress?:(status:import("./research-progress").ResearchProgressFact["status"])=>void}={}) {
+export async function modelReply(query:string,context:DiscoveryContext,base:DiscoveryResponse,history:Turn[],executor:ReturnType<typeof researchExecutor>,signal:AbortSignal,onStage?:(stage:string,searches?:SearchRun[])=>void,papers:PaperRecord[]=[],paperTrace="",constellationFeed?:PushFeed,retrieval?:DataSearchResult,onTool?:(call:ToolCall)=>void,turn?:{plan:TurnPlan;searches:SearchRun[];priorEvidence?:ParentResearchEvidence;discoveryAttempt?:"submission-attempted"|"accepted"},assertionReadings:CurrentAssertionReading[]=[],sourceHistory:SourceReadHistory={},turnContext?:RuntimeTurnContext,currentBatch?:ResultBatch,budgetPolicy:{originalQuestion?:string;promptBytes?:number;answerMs?:number;onProgress?:(status:import("./research-progress").ResearchProgressFact["status"])=>void}={}) {
     if(retrieval?.questionCheck || retrieval?.clarification || retrieval?.plan.questionMode==="reframe")
       throw Error("转换后的问题尚未得到用户确认，不能生成答复。");
     const start=Date.now();
@@ -279,9 +288,11 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     const searchPhrases=[...sourceMatchHints,...(retrieval?.plan.paper.facets.flatMap(f=>f.queries)||[]),...(retrieval?.plan.web.map(q=>q.web)||[]),...(retrieval?.plan.hainaQueries||[])];
     const previousAssertions=history.filter(t=>t.role==="assistant" && t.conversationAssertionEvidence!==undefined).at(-1)?.conversationAssertionEvidence || [];
     const priorAssertions=turn?.priorEvidence?.assertions??(selectedOnly?previousAssertions.filter(r=>selectedOnly.has(r.assetId)):previousAssertions);
-    const rows=withCurrentAssertionReadings(withAssertionMemory(catalogueRows(target,context,base,history,
+    const prepared=prepareCatalogue(target,context,base,history,
       restricted&&!restricted.includes("paper")?[]:papers,restricted&&!restricted.includes("haina")?[]:retrieval?.haina,
-      policy?source||"":source,retrieval?.plan.questionMode==="confirmed"?retrieval.plan.dataQuestion:query,searchPhrases,selectedOnly),
+      policy?source||"":source,retrieval?.plan.questionMode==="confirmed"?retrieval.plan.dataQuestion:query,searchPhrases,selectedOnly);
+    const samples=await pickedSamples(prepared.tabs,context,signal).catch(()=>{signal.throwIfAborted();return null;});
+    const rows=withCurrentAssertionReadings(withAssertionMemory(prepared.pack(samples),
       priorAssertions,query,source||context.filters.source,!!turn?.priorEvidence),assertionReadings,query);
     const previousReadings=history.filter(t=>t.role==="assistant" && t.conversationEvidence!==undefined).at(-1)?.conversationEvidence || [];
     const priorReadings=turn?.priorEvidence?.readings??(selectedUrls?previousReadings.filter(r=>selectedUrls.has(r.url)):previousReadings);
@@ -299,8 +310,11 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     const webHits=restricted?(restricted.includes("web")?mergeWebEvidence(searches):mergeWebEvidence(turn?.plan.action==="read"?turn.searches:[])):
       source?[]:withPreviousReadings(fresh,priorReadings,memoryOptions);
     const sourceReadComparisons=compareSourceReadings(webHits,sourceHistory,priorReadings,rows.length);
-    const answerSchema=sourceReadComparisons.length?{...synthesisResponseSchema,required:[...synthesisResponseSchema.required,"sourceChanges"],
+    const compareCounts=asksForCitedPaperCounts(budgetPolicy.originalQuestion);
+    const baseSchema=sourceReadComparisons.length?{...synthesisResponseSchema,required:[...synthesisResponseSchema.required,"sourceChanges"],
       properties:{...synthesisResponseSchema.properties,sourceChanges:sourceChangeSchema}}:synthesisResponseSchema;
+    const answerSchema=compareCounts?{...baseSchema,required:[...baseSchema.required,"paperCountRefs"],
+      properties:{...baseSchema.properties,paperCountRefs:{type:"array",maxItems:100,items:{type:"string"}}}}:baseSchema;
     const catalogueFileUrls=rows.filter(row=>row.evidenceSelection?.detail==="bounded-excerpts").flatMap(row=>
       (assetById.get(row.id)?.dataEntities ?? []).map(entity=>publicMaterialUrl(entity.url))
         .filter((url):url is string=>!!url && publishedFileUrls.has(url)));
@@ -335,7 +349,7 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
           parentCitations.map(ref=>ref.token).join("、")+"。同名材料可能是不同对象，不能把文献记录当作文件或目录原页。");
     }
     const locatorInstructions=locatedRefs.length?"\nwebResults 中的 locatorResults 是原来源对应位置的实际读取回执，availableLocators 只是导航。按原编号引用 pageExcerpt 中真正返回的表头、行、段或公式。partial 仅核实际给出的部分，图题或题注不代表读取了图像数据；locatedExcerptOmitted 表示相应原内容没有进入成文提示。出处标签、原文读据、数据文件入口和已读文件分开写，缺项明确标出。\n":"";
-    const instructions=synthesisInstructions+locatorInstructions+(turnContext?"\nturnContext是按原轮次归属的服务器上下文。history.assistantText只是历史答复，不能当执行回执；旧批次只据其原query/conditions引用，不冒称本轮查获；currentResultBatch若存在才是本轮实际受托返回的批次，含真实原query/渠道/条件及有界成员，与旧批分开；渠道完成不等于读过数据文件。当前工具/新材料仍以本轮executionScope和readAt为准。workspace.operation是原目标，receipt是原操作的历史报告，applied仅提交变更；匹配目标的rendered只证明当次已呈现。atSubmission/browserObservations是原发问快照（capturedAt为其采集时点），即使合成前刷新了receipt也不能用迟到观察替换它，更不能将原目标当次已呈现说成当前仍显示该条目。loading/失败/被替代/unknown如实说明，拒因及recovery说明不是执行或再次授权；本次不自动重试、夺回手动视图或扩大范围。浏览器可见数量不是新检索事实。\n":"")+(context.workspaceView?"\nworkspace.workspaceView 是发问当刻的工作台可见状态。可据此回答当前图层、选择、期次和显示信息；与用户研究附件分开，不把显示标签或图例冒充来源原文、科学观测或QC结论，不声称执行了未记录的切换或外查。\n":"")+(sourceReadComparisons.length?"\n"+sourceChangeInstructions:"");
+    const instructions=synthesisInstructions+(compareCounts?"\n原问题明确要求逐项对照本轮引用资料各自关联的论文数。如有至少两项本轮文献资料且正文仅引用这些资料，在 JSON 的 paperCountRefs 中逐项给出全部对应 S 编号，每项一次。数值由服务按本次已发布原记录核定，不能相加、解作去重总量或时序。材料不符请给空数组。":"")+locatorInstructions+(turnContext?"\nturnContext是按原轮次归属的服务器上下文。history.assistantText只是历史答复，不能当执行回执；旧批次只据其原query/conditions引用，不冒称本轮查获；currentResultBatch若存在才是本轮实际受托返回的批次，含真实原query/渠道/条件及有界成员，与旧批分开；渠道完成不等于读过数据文件。当前工具/新材料仍以本轮executionScope和readAt为准。workspace.operation是原目标，receipt是原操作的历史报告，applied仅提交变更；匹配目标的rendered只证明当次已呈现。atSubmission/browserObservations是原发问快照（capturedAt为其采集时点），即使合成前刷新了receipt也不能用迟到观察替换它，更不能将原目标当次已呈现说成当前仍显示该条目。loading/失败/被替代/unknown如实说明，拒因及recovery说明不是执行或再次授权；本次不自动重试、夺回手动视图或扩大范围。浏览器可见数量不是新检索事实。\n":"")+(context.workspaceView?"\nworkspace.workspaceView 是发问当刻的工作台可见状态。可据此回答当前图层、选择、期次和显示信息；与用户研究附件分开，不把显示标签或图例冒充来源原文、科学观测或QC结论，不声称执行了未记录的切换或外查。\n":"")+(sourceReadComparisons.length?"\n"+sourceChangeInstructions:"");
     const synthesisInput={question:query,materialMatchingHints:sourceMatchHints.length?{regionAliases:sourceMatchHints,notice:"仅辅助对应已取得材料，不改原研究区、不授予范围，也不证明空间覆盖。"}:undefined,questionMode:retrieval?.plan.questionMode,turnContext:modelTurnContext(turnContext),currentResultBatch:currentBatch?modelResultBatch(currentBatch):undefined,
       turnAction:turn&&{action:turn.plan.action,goal:turn.plan.goal,evidenceNeed:turn.plan.evidenceNeed,targets:turn.plan.targets.map(({excerpt,...t})=>t),
         rule:(retrieval?"本轮先处理指定对象，另有实际独立补查。按本轮实际来源、批次和读取回执分别报告；新增候选不能代替指定对象，也不能冒充已读原文。":
@@ -488,11 +502,11 @@ export async function modelReply(query:string,context:DiscoveryContext,base:Disc
     const {message,sources,webSources}=answer;
     const savedWebSources=retained.length?[...new Map([...retained.flatMap(material=>material.webSource?[material.webSource]:[]),
       ...webSources].map(hit=>[hit.url,hit])).values()]:webSources;
-    return {...base,message:modelSafeText(message),...(answerDelivery?{answerDelivery}:{}),researchIntent:retrieval?.plan.researchIntent||turn?.plan.researchIntent,conversationContext:retrieval?.plan.conversationContext||turn?.plan.conversationContext,
+    return carrySynthesis<DiscoveryResponse>(answer,{...base,message:modelSafeText(message),...(answerDelivery?{answerDelivery}:{}),researchIntent:retrieval?.plan.researchIntent||turn?.plan.researchIntent,conversationContext:retrieval?.plan.conversationContext||turn?.plan.conversationContext,
       conversationEvidence:rememberReadEvidence(previousReadings,searches,memoryOptions),modelExecutor:executor.name,modelIds:sources.map(s=>s.id),
       conversationAssertionEvidence:rememberCurrentAssertionReadings(previousAssertions,rows,sources.map(s=>s.id),target),
       answerNotes:{researchNotes:answer.researchNotes,references:answer.references,sources,searches,webSources:savedWebSources,limitation:answerLimitations(modelSafeText(answer.limitation)),followUp:modelSafeText(answer.followUp),reviewed:rows.length,
-        elapsedMs:Date.now()-start,executor:executor.name==="codex"?"Codex":"Claude Code"}};
+        elapsedMs:Date.now()-start,executor:executor.name==="codex"?"Codex":"Claude Code"}});
     }finally{budget.close();}
 
 }

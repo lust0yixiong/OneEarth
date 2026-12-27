@@ -4,13 +4,9 @@ import {weatherStations} from "./weather-stations";
 import {worldLightning} from "./world-lightning";
 import {lightning} from "./lightning";
 
-import {administrativeOrientation} from "./admin-orientation";
 import { deepSeekKey } from "./model-service";
-import { mkdirSync } from "node:fs";
 import { accessGuard, ipv4LoopbackOnly, workbenchLan } from "./access";
 import { workbenchStatic } from "./static-assets";
-import { workspaceFiles } from "./workspace-files";
-import { simulationGrid } from "./simulation-grid";
 import { parseSources } from "./constellations";
 import { spatialProxy } from "./spatial-proxy";
 import { hainaPublicLayerRoute, hainaViirsRoute, hainaXuannvCoverageRoute } from "./haina-public-layer-routes";
@@ -48,7 +44,11 @@ const lan=workbenchLan(lanInterface);
 const port = Number(process.env.PORT || 5274);
 const vite = process.env.NODE_ENV === "production" ? undefined : await import("vite").then(({createServer}) =>
   createServer({root,server:{middlewareMode:true},appType:"spa"}));
-const runtime = await createRuntimeApi(stateDir).catch(async error => {
+const mapToken=process.env.ONEEARTH_SPATIAL_MAP_TOKEN;
+delete process.env.ONEEARTH_SPATIAL_MAP_TOKEN;
+const comparisonToken=process.env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN;
+delete process.env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN;
+const runtime = await createRuntimeApi(stateDir,{mapToken,comparisonToken}).catch(async error => {
   await vite?.close();
   throw error;
 });
@@ -61,23 +61,30 @@ app.use((_req,res,next)=>{
 app.all(webToolPath, ipv4LoopbackOnly, accessGuard(), runtime.internal);
 app.use("/internal", (_req,res)=>res.status(404).json({error:"未找到对应接口。"}));
 app.use(accessGuard(process.env.ONEEARTH_ALLOWED_HOSTS,lan));
+runtime.business.get("/api/lightning/world",worldLightning(path.join(stateDir,"lightning")));
+runtime.business.get("/api/lightning", lightning);
+runtime.business.get("/api/earthquakes/day",earthquakeDay);
+runtime.business.get("/api/earthquakes/stations",seismicStations);
+runtime.business.get("/api/weather/stations",weatherStations);
+
+runtime.business.use("/api/models",(req,res,next)=>{
+  if (req.method==="POST" && !req.is("application/json")) {
+    res.status(403).json({error:"请通过 OneEarth 页面提交模型请求。"}); return;
+  }
+  next();
+});
+runtime.business.get("/api/models/deepseek/tools", (_req,res) => res.set("Cache-Control","no-store").json({
+  configured:!!deepSeekKey()?.trim(),
+  defaults:{search:process.env.ONEEARTH_DEEPSEEK_SEARCH==="true",fetch:process.env.ONEEARTH_DEEPSEEK_FETCH==="true"},
+}));
+// The VIIRS sampling query is a runtime read, not a static tile.
+runtime.business.get(hainaViirsRoute,spatialProxy(process.env.ONEEARTH_SPATIAL_URL || "http://127.0.0.1:5276"));
 app.use(runtime.business);
-app.use("/api/simulation-grid", simulationGrid(path.join(dataDir,"grid-data")));
-app.use("/api/orientation",administrativeOrientation(process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(root,".local","admin-boundaries"),
-  {baseUrl:process.env.ONEEARTH_ADMIN_BOUNDARIES_URL}));
 const configuredPushSources = Object.keys(parseSources(process.env.ONEEARTH_PUSH_SOURCES)).length;
 const geo = spatialProxy(process.env.ONEEARTH_SPATIAL_URL || "http://127.0.0.1:5276");
-app.use(["/precip-data","/visualizations/haina/1846764","/visualizations/haina/1846639"],geo);
-app.get([hainaPublicLayerRoute,hainaViirsRoute,hainaXuannvCoverageRoute], geo);
-app.get("/api/lightning/world",worldLightning(path.join(root,".local","lightning")));
-app.get("/api/lightning", lightning);
-app.get("/api/earthquakes/day",earthquakeDay);
-app.get("/api/earthquakes/stations",seismicStations);
-app.get("/api/weather/stations",weatherStations);
-
+app.get(/^\/visualizations\/haina\/(?:1846764|1846639)\//,geo);
+app.get([hainaPublicLayerRoute,hainaXuannvCoverageRoute], geo);
 app.use(express.json({ limit: "192kb" }));
-mkdirSync(stateDir, {recursive:true});
-app.use(workspaceFiles(stateDir));
 app.get("/api/health", (_req, res) =>
   res.json({
     status: "ok",
@@ -89,16 +96,6 @@ app.get("/api/health", (_req, res) =>
     spatialDataReady: existsSync(path.join(dataDir, "s2-data/manifest.json")),
   }),
 );
-app.use("/api/models",(req,res,next)=>{
-  if (req.method==="POST" && !req.is("application/json")) {
-    res.status(403).json({error:"请通过 OneEarth 页面提交模型请求。"}); return;
-  }
-  next();
-});
-app.get("/api/models/deepseek/tools", (_req,res) => res.set("Cache-Control","no-store").json({
-  configured:!!deepSeekKey()?.trim(),
-  defaults:{search:process.env.ONEEARTH_DEEPSEEK_SEARCH==="true",fetch:process.env.ONEEARTH_DEEPSEEK_FETCH==="true"},
-}));
 app.use("/grid-data", express.static(path.join(dataDir, "grid-data")));
 app.use("/s2-data", express.static(path.join(dataDir, "s2-data")));
 app.use(["/grid-data", "/s2-data"], (_req, res) =>

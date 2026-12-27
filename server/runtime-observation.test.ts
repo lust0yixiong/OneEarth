@@ -1,3 +1,4 @@
+import {startSpatialFixture} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import express from "express";
@@ -87,6 +88,7 @@ async function fixture(t:TestContext,options:{lostInitial?:boolean;lostResult?:b
 }
 
 test("real task route/worker parks the parent, runs an ordinary queued task, and archives one exact result",async t=>{
+  await startSpatialFixture(t);
   const f=await fixture(t);const {id,response}=await f.submit();assert.equal(response.status,202);await f.start();
   await until(()=>f.jobs.size===1);assert.equal(f.store.get(id)?.status,"running");assert.ok(f.store.step(id));
   const ordinary={...body(),query:"把地图移动到 120.2E, 30.3N"};delete (ordinary as any).observationCheck;const other=await f.submit(ordinary);assert.equal(other.response.status,202);

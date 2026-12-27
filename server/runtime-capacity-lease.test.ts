@@ -1,3 +1,4 @@
+import {delegationScope,verifyOwner} from "./discovery-delegation-owner";
 import {tmpdir} from "node:os";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -66,12 +67,24 @@ test("independent runtime processes share model reservations and task claims are
  for(const pending of ids)await a.finish(pending,"cancelled",{error:"fixture cleanup",code:"cancelled"});
  // Both real PG clients observe the same pending stop, but only one owns HTTP reconciliation.
  const stopId=randomUUID(),remote=randomUUID(),oldDiscovery=process.env.ONEEARTH_DISCOVERY_URL;
- await a.submit(stopId,{query:"controlled cancellation"});const stoppedClaim=await a.claim();assert.equal(stoppedClaim?.id,stopId);assert.ok(stoppedClaim.lease);
- await runtimeTaskLease.run(stoppedClaim.lease,()=>a.append(stopId,{discoveryBinding:{discoveryId:remote,messageId:stopId,state:"TASK_STATE_WORKING"}}));
- await a.finish(stopId,"cancelled",{error:"任务已取消。",code:"cancelled"});const originalTerminal=JSON.stringify(await a.terminal(stopId));let cancelCalls=0;
+ let cancelCalls=0;
  const app=express(),snapshot=()=>({id:remote,status:{state:cancelCalls?"TASK_STATE_CANCELED":"TASK_STATE_WORKING"},artifacts:[]});
  app.get("/tasks/:id",async(_req,res)=>{await new Promise(resolve=>setTimeout(resolve,40));res.json(snapshot());});
  app.post("/tasks/:id\\:cancel",(_req,res)=>{cancelCalls++;res.json(snapshot());});const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");process.env.ONEEARTH_DISCOVERY_URL="http://127.0.0.1:"+address.port;
+ const routes=process.env.ONEEARTH_DISCOVERY_ROUTES;
+ t.after(()=>{if(routes===undefined)delete process.env.ONEEARTH_DISCOVERY_ROUTES;else process.env.ONEEARTH_DISCOVERY_ROUTES=routes;});
+ process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[{origin:process.env.ONEEARTH_DISCOVERY_URL,providerId:"fixture",revision:"a1",
+  ledgerId:"original",serviceVersion:"1.0.0",protocolBinding:"HTTP+JSON",protocolVersion:"1.0",skills:{"oneearth.discovery":"v1"},
+  permissions:["submit","read","cancel"],expiresAt:Date.now()+60_000}]});
+ const conversationId=randomUUID();
+ await a.submit(stopId,{query:"controlled cancellation",conversationId});const stoppedClaim=await a.claim();assert.equal(stoppedClaim?.id,stopId);assert.ok(stoppedClaim.lease);
+ const delegation:import("./runtime-step").DurableDelegation={messageId:stopId,operation:"discover",inputHash:"controlled",events:[],
+  request:{kind:"oneearth.discovery.request.v1",input:{query:"controlled cancellation"}}};
+ verifyOwner(delegation,delegationScope({runId:stopId,conversationId},stopId));
+ delegation.binding={transport:"a2a",discoveryId:remote,messageId:stopId,state:"TASK_STATE_WORKING",owner:delegation.owner};
+ await runtimeTaskLease.run(stoppedClaim.lease,()=>a.saveStep!(stopId,{kind:"runtime-turn-step.v1",delegations:[delegation]}));
+ await runtimeTaskLease.run(stoppedClaim.lease,()=>a.append(stopId,{discoveryBinding:{discoveryId:remote,messageId:stopId,state:"TASK_STATE_WORKING"}}));
+ await a.finish(stopId,"cancelled",{error:"任务已取消。",code:"cancelled"});const originalTerminal=JSON.stringify(await a.terminal(stopId));
  try{await Promise.all([reconcileRuntimeStops(a),reconcileRuntimeStops(b)]);assert.equal(cancelCalls,1);assert.equal((await a.runtimeStatus!(stopId)).remoteStop?.state,"confirmed");assert.equal(JSON.stringify(await a.terminal(stopId)),originalTerminal);}
  finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));if(oldDiscovery===undefined)delete process.env.ONEEARTH_DISCOVERY_URL;else process.env.ONEEARTH_DISCOVERY_URL=oldDiscovery;}
  console.log(JSON.stringify({expiredLiveProcessNotReclaimed:true,orphanChildNotReclaimed:true,parallelStopSingleRequest:true,runtimeModelSlots:3,foregroundReserved:1,backgroundSlots:2,independentProcessBlocked:true,staleFenceRejected:true,cancelFinishAtomic:true,parkReleasedSlot:true}));

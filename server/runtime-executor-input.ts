@@ -7,6 +7,7 @@ import {readCaseObservation,readCaseObservationRef,type CaseObservation} from ".
 import {readLayerObservation,readLayerObservationRef,type LayerObservation} from "../src/domain/layer-observations";
 import {readResearchRangeScope,type ResearchRangeScope} from "../src/domain/research-range";
 import type {RuntimeExecutorCapabilities,RuntimeExecutorInputKind} from "../src/domain/runtime-executor-capabilities";
+import {coverageAllowsNewDirectoryAction} from "./coverage-freshness";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
 import type {spatialCoverageClient} from "./spatial-coverage-client";
 import {modelSafeValue} from "./model-context-safety";
@@ -73,23 +74,28 @@ export async function verifyRuntimeExecutorSelectedContext(body:RuntimeTurnInput
    // An explicit user constraint takes priority but must be verified independently.
    scope=undefined;
   }
-  if(!scope){
-   if(!options.coverage)refused("选区核验服务当前不可用。");
-   const checked=await readWorkspaceResearchCoverage(explicit,options.coverage,options.signal??AbortSignal.timeout(4500));
-   if(checked.status!=="ready")refused("原选区覆盖已过期或当前无法核验，请重新选择。");
-   scope=explicit;source="server-verified-explicit";
-  }
+  if(!scope){scope=explicit;source="server-verified-explicit";}
  }
  // A passive browser selection is descriptive UI state, not scope authority.
  // Omit it rather than blocking ordinary Chat or promoting it into a target.
  if(scope){
   const valid=readResearchRangeScope(scope);if(!valid)refused("原研究范围快照无效。");
+  if(options.coverage||source==="server-verified-explicit"||valid.coverageScope.summary.candidateCount!==null){
+   if(!options.coverage)refused("选区核验服务当前不可用。");
+   const checked=await readWorkspaceResearchCoverage(valid,options.coverage,options.signal??AbortSignal.timeout(4500),source==="server-frozen-research");
+   if(checked.status!=="ready"||checked.watermark!==undefined&&!coverageAllowsNewDirectoryAction(checked))refused("原选区覆盖已过期或当前无法核验，请重新选择。");
+  }
   result.selectedScope={source,selection:valid.selection,place:valid.place,researchRevision:options.researchRevision,
    coverageRevision:valid.coverageScope.revision,summary:valid.coverageScope.summary};
  }
  const times=attachments.filter(item=>item.kind==="time");
  if(times.length>1)refused("每轮只能提供一个明确的时间条件。");
- if(times.length)result.userTimeConstraint=times[0];
+ if(times.length){
+  const filters=result.selectedScope?.summary.filters;
+  if(filters&&(!isDeepStrictEqual(filters.period,times[0].period)||!isDeepStrictEqual(filters.utcWindow??null,times[0].utcWindow)))
+   refused("已登记选格与所附时间不一致，请重新确认。");
+  result.userTimeConstraint=times[0];
+ }
  return modelSafeValue(result);
 }
 

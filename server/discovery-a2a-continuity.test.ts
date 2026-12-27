@@ -1,3 +1,4 @@
+import {delegationScope} from "./discovery-delegation-owner";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -78,13 +79,20 @@ for(const read of [false,true])test((read?"exact web read":"discovery and indepe
  });
  replacement.post("/message:send",(_req,res)=>{newPosts++;res.status(409).json({error:"unexpected duplicate"});});
  const originalUrl=await listener(t,old),replacementUrl=await listener(t,replacement);
+ const originalRoutes=process.env.ONEEARTH_DISCOVERY_ROUTES;
+ t.after(()=>{if(originalRoutes===undefined)delete process.env.ONEEARTH_DISCOVERY_ROUTES;else process.env.ONEEARTH_DISCOVERY_ROUTES=originalRoutes;});
+ const route={providerId:"a",ledgerId:"a1",revision:"a1",origin:originalUrl,serviceVersion:"1.0.0",
+  protocolVersion:"1.0",protocolBinding:"HTTP+JSON",skills:{"oneearth.discovery":"v1","oneearth.source.read":"v1"},
+  expiresAt:Date.now()+60_000,permissions:["read","submit","lookup"],recoveryTokenEnv:"ONEEARTH_DISCOVERY_RECOVERY_TOKEN"};
+ process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[route,{...route,providerId:"b",ledgerId:"b1",revision:"b1",origin:replacementUrl}]});
+ const scope=delegationScope({runId:messageId,conversationId:randomUUID()},messageId);
  const parked=Error("worker parked");
  let checkpoint:DurableDelegation={operation:read?"read":"discover",messageId,inputHash:"frozen-input",events:[]};
  function resume(){
   // Every invocation receives a fresh copy of only the persisted checkpoint,
   // just as a replacement worker would after a process restart.
   const durable=structuredClone(checkpoint);
-  const options:DiscoveryA2AOptions={durable,recovery:"lookup-only",persist:async()=>{checkpoint=structuredClone(durable);},
+  const options:DiscoveryA2AOptions={durable,scope,recovery:"lookup-only",persist:async()=>{checkpoint=structuredClone(durable);},
    authorizeReplay:async()=>assert.fail("Absent continuity may never ask for replay authority."),
    onAccepted:async binding=>{
     durable.binding=binding;
@@ -100,13 +108,15 @@ for(const read of [false,true])test((read?"exact web read":"discovery and indepe
  await assert.rejects(resume(),error=>error===parked);
  assert.equal(checkpoint.submissionAttempts,1);assert.equal(checkpoint.binding,undefined);
  process.env.ONEEARTH_DISCOVERY_URL=replacementUrl;
+ const routes=process.env.ONEEARTH_DISCOVERY_ROUTES;
+ process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[{...route,ledgerId:"unproven"}]});
  await assert.rejects(resume(),error=>error===parked);
  await assert.rejects(resume(),error=>error===parked);
- assert.equal(newLookups,2);assert.equal(newPosts,0);assert.equal(acceptedBodies.length,1);
+ assert.equal(newLookups,0);assert.equal(newPosts,0);assert.equal(acceptedBodies.length,1);
  assert.equal(checkpoint.submissionAttempts,1);assert.equal(checkpoint.binding,undefined);
  const {kind,input}=acceptedBodies[0];
  assert.deepEqual(unconfirmedDiscoverySubmission(checkpoint),{messageId,kind,fingerprint:discoveryRequestFingerprint(kind,input)});
- process.env.ONEEARTH_DISCOVERY_URL=originalUrl;
+ process.env.ONEEARTH_DISCOVERY_ROUTES=routes;
  assert.deepEqual(await resume(),read?selected.sourceReadResult:selected.result);
  assert.equal(oldLookups,1);assert.equal((checkpoint as DurableDelegation).binding?.discoveryId,originalTask);assert.equal(acceptedBodies.length,1);
  assert.equal(unconfirmedDiscoverySubmission(checkpoint),undefined);

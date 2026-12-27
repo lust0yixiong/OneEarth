@@ -1,3 +1,4 @@
+import {createHash,randomUUID} from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { parseEnv } from "node:util";
@@ -10,6 +11,15 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const source = path.resolve(root, "../oneearth-app");
 const local = existsSync(path.join(root, ".env")) ? parseEnv(readFileSync(path.join(root, ".env"), "utf8")) : {};
 const env = {...local,...process.env};
+const imerg = env.ONEEARTH_OBJECT_PREFIX !== undefined || env.ONEEARTH_IMERG_DISPLAY_SHA256 !== undefined ||
+  env.ONEEARTH_IMERG_SEAL_SHA256 !== undefined ? await import("../server/imerg-restriction.mjs") : undefined;
+const restricted = imerg?.restrictedImerg(env);
+if (restricted) {
+  const requested = process.argv.slice(2);
+  if (requested.includes("seed")) imerg.rejectLegacyImerg(env);
+  if (!requested.length || requested.includes("spatial")) imerg.requireImergPins(env);
+  if (env.ONEEARTH_USE_EXISTING_ACCESS === "1") throw Error("受限展示不能复用原型环境。");
+}
 if (env.ONEEARTH_CREDENTIALS_FILE && env.ONEEARTH_USE_EXISTING_ACCESS === "1")
   throw Error("请在独立凭据文件和开发复用模式中选择一项。");
 if(env.ONEEARTH_CREDENTIALS_FILE){
@@ -23,6 +33,19 @@ if(env.ONEEARTH_CREDENTIALS_FILE){
 env.HAINA_ACCESS_KEY_ID ||= env.HAINA_DATAHUB_AK;
 env.HAINA_SECRET_ACCESS_KEY ||= env.HAINA_DATAHUB_SK;
 for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];
+
+// These direct service hops have different callers and data boundaries.
+// Reject accidental role reuse before forking or logging any child.
+if (env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN &&
+    (!/^[-A-Za-z0-9._~+/]{32,512}={0,2}$/u.test(env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN) ||
+     [env.ONEEARTH_SPATIAL_MAP_TOKEN,env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN,env.ONEEARTH_SKILL_SERVICE_TOKEN].includes(env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN)))
+  throw Error("投影服务凭据无效或与其他用途重复。");
+
+if (env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN &&
+    (!/^[-A-Za-z0-9._~+/]{32,512}={0,2}$/u.test(env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN) ||
+     [env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN,env.ONEEARTH_SPATIAL_MAP_TOKEN,env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN,
+      env.ONEEARTH_SKILL_SERVICE_TOKEN].includes(env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN)))
+  throw Error("用法查询服务凭据无效或与其他用途重复。");
 
 const oldData = path.join(homedir(), "Applications/OneEarth");
 function scopedPath(value) {
@@ -76,6 +99,13 @@ function launchSpec(role) {
   const executable=role==="haina" ? path.join(root,".local/haina-venv/bin/python") : process.execPath;
   const args=role==="haina" ? services[role] : ["--import","tsx",...services[role]];
   const childEnv={...env,ONEEARTH_ROLE:role};
+  const grantFiles=env["ONEEARTH_"+role.toUpperCase()+"_SERVICE_ACCESS_FILE"];
+  for(const name of Object.keys(childEnv)) if(name.endsWith("_SERVICE_ACCESS_FILE"))delete childEnv[name];
+  if (grantFiles && Object.hasOwn(serviceDatabase,role)) childEnv.ONEEARTH_SERVICE_ACCESS_FILE=grantFiles;
+  if (role!=="workbench" && role!=="spatial") delete childEnv.ONEEARTH_SPATIAL_MAP_TOKEN;
+  if (role!=="discovery" && role!=="spatial") delete childEnv.ONEEARTH_DISCOVERY_PROJECTION_TOKEN;
+  if (restricted && role!=="spatial") imerg.removeImergAccess(childEnv);
+  if (role!=="discovery" && role!=="workbench") delete childEnv.ONEEARTH_DISCOVERY_COMPARISON_TOKEN;
   if (role!=="discovery") delete childEnv.ONEEARTH_DISCOVERY_CHAT_MODEL;
   if (role!=="discovery" && role!=="worker") delete childEnv.ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
   if (Object.hasOwn(serviceDatabase,role)){
@@ -86,6 +116,11 @@ function launchSpec(role) {
   if (role==="workbench") {
     for (const name of ["ONEEARTH_OBJECT_ENDPOINT","ONEEARTH_OBJECT_BUCKET","ONEEARTH_OBJECT_PREFIX",
       "ONEEARTH_OBJECT_PATH_STYLE","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SESSION_TOKEN"]) delete childEnv[name];
+  }
+  if (env.ONEEARTH_RUNTIME_AUDIT==="1" && ["workbench","worker","discovery","spatial"].includes(role)) {
+    const entry=services[role][0];
+    console.info(JSON.stringify({event:"launch",role,instance:randomUUID(),node:process.version,
+      entry,entrySha256:createHash("sha256").update(readFileSync(path.join(root,entry))).digest("hex")}));
   }
   return {executable,args,childEnv};
 }

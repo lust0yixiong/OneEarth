@@ -1,3 +1,4 @@
+import {mountSpatialResearch} from "./fixtures/spatial";
 import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
@@ -44,6 +45,7 @@ async function fixture(t:TestContext){
       clarification:"受控发现要求明确研究条件。",clarificationOptions:[],papers:[],haina:[],searches:[],sourceStatus:[],issues:[]};
     res.type("application/a2a+json").json({task:{id:"actual-discovery-"+randomUUID(),contextId:randomUUID(),status:{state:"TASK_STATE_INPUT_REQUIRED"},artifacts:[{artifactId:"result-1",parts:[{data:{kind:"oneearth.discovery.event.v1",event:{seq:1,result}}}]}]}});
   });
+  mountSpatialResearch(app,t);
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const origin="http://127.0.0.1:"+address.port;
   process.env.ONEEARTH_SPATIAL_URL=origin;process.env.ONEEARTH_DISCOVERY_URL=origin;
   globalThis.fetch=(url,init)=>{assert.equal(new URL(String(url)).origin,origin,"no uncontrolled model, source or geocoder traffic");return originalFetch(url,init);};

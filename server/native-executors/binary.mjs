@@ -14,23 +14,21 @@ export function configuredNativeBinary(kind){
  return binary;
 }
 
-const cached=new Map();
 const identity=stat=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join("/");
-export function nativeBinaryDigest(path,useCache=true){
+// Same-size rewrites can share both timestamps. Keep the former cache
+// argument for callers, but verify bytes on every opened descriptor.
+export function nativeBinaryDigest(path,_useCache=true){
  const real=realpathSync(path);
  const fd=openSync(real,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
  try{
   const stat=fstatSync(fd,{bigint:true});
   if(!stat.isFile())throw Error("Native executable must be a regular file.");
-  const key=identity(stat),prior=cached.get(real);
-  if(useCache&&prior?.key===key)return prior.digest;
+  const key=identity(stat);
   const hash=createHash("sha256"),buffer=Buffer.allocUnsafe(1024*1024);
   let bytes;
   while((bytes=readSync(fd,buffer))>0)hash.update(buffer.subarray(0,bytes));
   if(identity(fstatSync(fd,{bigint:true}))!==key)throw Error("Native executable changed during verification.");
-  const digest=hash.digest("hex");
-  if(useCache)cached.set(real,{key,digest});
-  return digest;
+  return hash.digest("hex");
  }finally{closeSync(fd);}
 }
 

@@ -37,7 +37,7 @@ export function pgCommand(bin, env, tool, args) {
   return execFileSync(join(bin, tool), args, { env, timeout: 30_000, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
 }
 
-export async function startPgCluster(bin, root, env) {
+export async function startPgCluster(bin, root, env, reservedPort) {
   const data = join(root, "db");
   const log = join(root, "postgres.log");
   const passwordFile = join(root, "password");
@@ -47,7 +47,7 @@ export async function startPgCluster(bin, root, env) {
   pgCommand(bin, env, "initdb", ["-D", data, "-U", user, "--auth-local=trust", "--auth-host=scram-sha-256",
     `--pwfile=${passwordFile}`, "--no-locale", "--encoding=UTF8"]);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const port = await freePort();
+    const port = reservedPort ?? await freePort();
     try {
       pgCommand(bin, env, "pg_ctl", ["-D", data, "-l", log, "-t", "10", "-w", "start",
         "-o", `-h 127.0.0.1 -p ${port} -k ${root}`]);
@@ -61,7 +61,7 @@ export async function startPgCluster(bin, root, env) {
         },
       };
     } catch (error) {
-      if (!existsSync(log) || !readFileSync(log, "utf8").includes("Address already in use") || attempt === 2) throw error;
+      if (reservedPort !== undefined || !existsSync(log) || !readFileSync(log, "utf8").includes("Address already in use") || attempt === 2) throw error;
       stopPgCluster(bin, env, data);
     }
   }

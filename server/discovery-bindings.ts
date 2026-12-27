@@ -1,3 +1,4 @@
+import {isDeepStrictEqual as same} from "node:util";
 import type {TaskStore} from "./task-store";
 import type {DiscoveryBinding,DiscoveryA2AOptions} from "./discovery-a2a-client";
 
@@ -22,7 +23,9 @@ export async function previousDiscovery(tasks:TaskStore,conversationId:string,pa
           typeof saved.state!=="string"||(saved.lastSeq!==undefined&&(!Number.isSafeInteger(saved.lastSeq)||saved.lastSeq<0)))
           throw Error("已存研究记录的发现受理身份无效。");
         const old=latest.get(saved.messageId);
-        if(old&&(old.discoveryId!==saved.discoveryId||(old.contextId!==undefined&&saved.contextId!==undefined&&old.contextId!==saved.contextId)))
+        if(saved.owner&&(saved.owner.messageId!==saved.messageId||saved.owner.scope?.workspaceRef!==conversationId||
+          saved.owner.scope.runId!==parentId))throw Error("发现委托与归档会话不一致。");
+        if(old&&(!same(old.owner,saved.owner)||old.discoveryId!==saved.discoveryId||(old.contextId!==undefined&&saved.contextId!==undefined&&old.contextId!==saved.contextId)))
           throw Error("发现受理身份发生冲突。");
         latest.set(saved.messageId,saved);
       }
@@ -64,7 +67,7 @@ export async function discoveryConfirmation(tasks:TaskStore,conversationId:strin
   const parent=await previousDiscovery(tasks,conversationId,parentId);
   if(parent.transport==="a2a"&&["TASK_STATE_INPUT_REQUIRED","TASK_STATE_AUTH_REQUIRED"].includes(parent.state)){
     if(parent.lastSeq===undefined)throw Error("原发现委托缺少已消费的确认水位，不能重复执行确认。");
-    return {continuedFrom:parent.discoveryId,options:{target:{discoveryId:parent.discoveryId,contextId:parent.contextId},afterSeq:parent.lastSeq}};
+    return {continuedFrom:parent.discoveryId,options:{target:{discoveryId:parent.discoveryId,contextId:parent.contextId,...(parent.owner?{owner:parent.owner}:{})},afterSeq:parent.lastSeq}};
   }
   return {continuedFrom:parent.discoveryId,options:{}};
 }

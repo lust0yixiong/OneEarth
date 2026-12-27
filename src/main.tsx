@@ -1,18 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { AccountGate } from "./components/AccountGate";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
-import "./styles/app.css";
-import "./styles/answer-map.css";
-import "./styles/citation-link.css";
-import "./styles/evidence-reading.css";
-import "./styles/grid-hover.css";
-import "./styles/workbench-surfaces.css";
-import "./shell/tokens.css";
-import "./shell/type.css";
-import "./shell/geoview.css";
-import "./shell/start.css";
-import "./shell/workspace.css";
-import "./shell/detail.css";
-createRoot(document.getElementById("root")!).render(<AppErrorBoundary><AccountGate /></AppErrorBoundary>);
-import "./shell/objects.css";
 import "./styles/account.css";
+import "./workbench/workbench.css";
+
+createRoot(document.getElementById("root")!).render(<AppErrorBoundary><AccountGate /></AppErrorBoundary>);

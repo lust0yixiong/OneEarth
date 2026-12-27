@@ -28,6 +28,7 @@ export type CoverageResponse = {
   scope?: CoverageScopeSummary;
 };
 /** Presentation and answer identity do not change spatial membership. */
-export function coverageBatchKey(batch?:CandidateSet|null) {
+export type CoverageBatch = Pick<CandidateSet, "ids" | "caseId" | "selection" | "layer" | "metric" | "sceneKey" | "lookups">;
+export function coverageBatchKey(batch?:CoverageBatch|null) {
   return batch ? [batch.caseId,[...batch.ids].sort(),batch.selection,batch.layer,batch.metric,batch.sceneKey,batch.lookups] : null;
 }

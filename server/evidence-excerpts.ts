@@ -1,7 +1,6 @@
-/** Literal source windows; missing excerpts never establish absence in the full source. */
-export type EvidenceScope={dsKey?:string;paperId?:string;rqId?:string;datasetId?:string;language?:string;region?:string;role?:string};
+import type {EvidenceExcerpt, EvidenceScope} from "../src/domain/evidence-excerpts";
+export type {EvidenceExcerpt, EvidenceScope} from "../src/domain/evidence-excerpts";
 export type TextTab={kind?:string;label:string;quote?:string;source?:EvidenceScope};
-export type EvidenceExcerpt={label:string;block?:string;quote:string;start:number;end:number;sourceLength:number;partial:boolean;source:EvidenceScope&{page:number;pageKind:"tab-index";label:string;block?:string;start:number;end:number}};
 
 /** Resolve ownership only from an exact source-title join to explicit identities.
  * Multiple RQs/instances retain the unique paper but do not pick an arbitrary RQ.

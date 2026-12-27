@@ -1,3 +1,4 @@
+import {delegationScope} from "./discovery-delegation-owner";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
@@ -248,12 +249,21 @@ test("binding persistence completes before acquired events are exposed",async t=
   await accepted.promise;assert.equal(visible,0);persisted.resolve();await pending;assert.equal(visible,1);
 });
 
+function continuationScope(t:TestContext,runId:string){
+  const old=process.env.ONEEARTH_DISCOVERY_ROUTES;
+  t.after(()=>{if(old===undefined)delete process.env.ONEEARTH_DISCOVERY_ROUTES;else process.env.ONEEARTH_DISCOVERY_ROUTES=old;});
+  process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[{providerId:"a",revision:"rev",ledgerId:"a1",serviceVersion:"1.0.0",
+    origin:process.env.ONEEARTH_DISCOVERY_URL,protocolBinding:"HTTP+JSON",protocolVersion:"1.0",skills:{"oneearth.discovery":"v1"},
+    expiresAt:Date.now()+60_000,permissions:["read","submit","continue","subscribe"],streaming:true}]});
+  return delegationScope({runId,conversationId:randomUUID()},runId);
+}
+
 test("INPUT_REQUIRED confirmation survives a lost response, runs once and skips the prior archived question",async t=>{
   let dropped=false;
   const service=await provider(t,{send:(req,res,next)=>{
     if(req.body.message.taskId&&!dropped){dropped=true;res.destroy();}else next();
   }}),firstId=randomUUID();let checkpoint:DiscoveryBinding|undefined;
-  const first=discoverThroughA2A(firstId,input(),new AbortController().signal,()=>{},{onCheckpoint:async b=>{checkpoint=b;}});
+  const first=discoverThroughA2A(firstId,input(),new AbortController().signal,()=>{},{scope:continuationScope(t,firstId),onCheckpoint:async b=>{checkpoint=b;}});
   const remote=await service.accepted(firstId);await until(()=>(service.streams.get(remote.id)?.size||0)>0);
   const proposal={...result(),questionCheck:{originalQuestion:input().query,proposedQuestion:"confirmed narrow question"}} as DataSearchResult;
   service.finish(remote,proposal,"TASK_STATE_INPUT_REQUIRED");assert.ok((await first).questionCheck);
@@ -285,7 +295,7 @@ test("a new evidence gap creates a new task linked by the actual previous discov
 
 test("minimal clarification uses the archived wait checkpoint; old new-message replies fail while duplicates stay idempotent",async t=>{
   const service=await provider(t),firstId=randomUUID();let checkpoint:DiscoveryBinding|undefined;
-  const first=discoverThroughA2A(firstId,input(),new AbortController().signal,()=>{},{onCheckpoint:async b=>{checkpoint=b;}});
+  const first=discoverThroughA2A(firstId,input(),new AbortController().signal,()=>{},{scope:continuationScope(t,firstId),onCheckpoint:async b=>{checkpoint=b;}});
   const remote=await service.accepted(firstId);await until(()=>(service.streams.get(remote.id)?.size||0)>0);
   service.finish(remote,{...result(),clarification:"Which period?"},"TASK_STATE_INPUT_REQUIRED");await first;
   const reply={continuedFrom:remote.id,clarificationReply:{text:"Use the original authorized period.",afterSeq:checkpoint!.lastSeq!}};

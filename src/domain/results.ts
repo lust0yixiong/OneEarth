@@ -1,3 +1,5 @@
+import {outsideMappedSelection} from "./grid-input";
+export {outsideMappedSelection} from "./grid-input";
 import {globalProduct,productKey,regionHit,regionRecords,timeFits} from "./product-distribution";
 import {countBand,countBands} from "./distribution-heat";
 import { paperRecords } from "./paper-record";
@@ -341,18 +343,6 @@ export function makeCandidates(scope: Omit<CandidateSet, "ids">) {
 }
 
 /** A mapped selection remains the source grid, even when the display grid changes. */
-export function outsideMappedSelection(
-  frozen: CandidateSet,
-  live: Selection | null,
-) {
-  const original = frozen.selection;
-  return !!(
-    original &&
-    live &&
-    (live.simulated || cellAt(live.point, original.grid) !== original.id)
-  );
-}
-
 export function makeMappedCandidates(
   frozen: CandidateSet,
   live: Omit<CandidateSet, "ids">,

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { geoContains } from "d3-geo";
-import { normalizePaperSpace } from "../../server/earthnano";
+import { normalizePaperSpace } from "../../server/spatial-paper-normalize";
 import { paperIntent } from "../../server/paper-discovery";
 import { emptyFilters } from "./spatial";
 import type { DiscoveryContext } from "./types";

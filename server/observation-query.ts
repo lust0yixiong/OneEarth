@@ -1,9 +1,11 @@
 import { observationIntent, resetObservationQuery } from "../src/domain/observation-intent";
 import type { constellationService } from "./constellations";
 import type { Coordinate, DiscoveryContext, DiscoveryResponse, Selection } from "../src/domain/types";
-import { cellAt, cellShape } from "../src/data/evidence/research-grid.mjs";
-import { containsLocation, footprintInCell, pushId, observationGeometry, type Observation } from "../src/domain/push-observations";
-import type { Polygon } from "geojson";
+import type { Observation, PushFeed } from "../src/domain/push-observations";
+
+const pushId = (r: Observation) => "constellation:" + r.key;
+type ObservationQuerySource = Pick<ReturnType<typeof constellationService>, "latest" | "satellites"> &
+  Partial<Pick<ReturnType<typeof constellationService>, "latestSpatial">>;
 
 interface TimeWindow { start: string; end: string; label: string; }
 export interface ObservationQuery {
@@ -106,21 +108,11 @@ export function parseObservationQuery(query: string, selected: Selection | null,
   return result;
 }
 
-export function observationMatches(r: Observation, query: ObservationQuery) {
-  if (query.unsupported.length || (query.satellites.length && !query.satellites.some(s => s.toLowerCase() === r.satellite.toLowerCase()))) return false;
-  if (query.time && (r.observedAt < query.time.start || r.observedAt >= query.time.end)) return false;
-  if (query.point && !containsLocation(r, query.point)) return false;
-  const sel = query.selection;
-  if (!sel) return true;
-  const g = observationGeometry(r);
-  return g.type === "Point" ? cellAt(g.coordinates as Coordinate, sel.grid) === sel.id :
-    footprintInCell(g, cellShape(sel.id, sel.grid).geometry as Polygon);
-}
-
-export function discoverObservations(query: string, context: DiscoveryContext,
-  service: Pick<ReturnType<typeof constellationService>, "latest" | "satellites">): DiscoveryResponse | undefined {
+export async function discoverObservations(query: string, context: DiscoveryContext,
+  service: ObservationQuerySource, signal?: AbortSignal): Promise<DiscoveryResponse | undefined> {
   const intent = !context.citation && observationIntent(query, !!context.observationSource || context.filters.source === "constellation");
   if (!intent) return;
+  signal?.throwIfAborted();
   const parent = intent === "refine" ? context.observationBatch : undefined;
   const filters = parseObservationQuery(query, context.selection, service.satellites());
   const timeScope = parent?.utcWindow || context.filters.utcWindow;
@@ -129,7 +121,19 @@ export function discoverObservations(query: string, context: DiscoveryContext,
     filters.time={start:new Date(lo).toISOString(),end:new Date(hi).toISOString(),label:"当前时间轴"};
     filters.conditions.push("当前时间轴 "+filters.time.start+" 至 "+new Date(hi-1).toISOString());
   }
-  const feed = service.latest(filters, parent ? context.candidateIds : undefined);
+  const spatialActive = !filters.unsupported.length && !!(filters.point || filters.selection);
+  let feed: PushFeed;
+  if (spatialActive) {
+    const latestSpatial = service.latestSpatial;
+    if (!latestSpatial) throw Error("星座观测空间匹配服务不可用，未执行空间筛选。");
+    feed = await latestSpatial(filters, parent ? context.candidateIds : undefined, signal);
+    signal?.throwIfAborted();
+  } else {
+    const syncFilters = filters.unsupported.length && (filters.point || filters.selection)
+      ? { ...filters, point: undefined, selection: undefined }
+      : filters;
+    feed = service.latest(syncFilters, parent ? context.candidateIds : undefined);
+  }
   const first = feed.records[0];
   const ordering = "按采集时间排序，最多 50 条";
   const conditions = [...new Set([...(parent?.catalogConditions || []).filter(c => c !== ordering), ...filters.conditions,

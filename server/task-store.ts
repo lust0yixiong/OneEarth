@@ -1,3 +1,4 @@
+import {checkedProjectionResult,legacyCatalogueRead} from "./synthesis-projection";
 import {observationRestrictedQuestion,restrictedObservationResponse,type ObservationDeliveryView} from "../src/domain/observation-delivery";
 import {runtimeTaskLease,runtimeTaskLeaseMs,type RuntimeTaskLease} from "./runtime-task-lease";
 import { DatabaseSync } from "node:sqlite";
@@ -196,6 +197,7 @@ export type TaskStore = {
   researchProgress?:(id:string)=>Promise<ResearchProgress|undefined>;
   recordRemoteStop?:(id:string,receipt:import("../src/domain/runtime-status").RemoteStop)=>Promise<boolean>;
   dueRemoteStops?:(retryBefore:number,id?:string)=>Promise<{id:string;discoveryTaskId:string}[]>;
+  spatialExecution?:(id:string,lease:RuntimeTaskLease|undefined,selection?:import("./research-authority").SampleScope)=>Promise<string|undefined>;
   renewLease?:(lease:RuntimeTaskLease)=>Promise<boolean>;releaseLease?:(lease:RuntimeTaskLease)=>Promise<void>;materialEvents?:(id:string)=>Payload[]|Promise<Payload[]>;researchHandoff?:(id:string)=>Promise<Payload|undefined>;
   workspaceDiscoveryArchive?:(id:string)=>Promise<WorkspaceDiscoveryArchiveBinding|undefined>;
   workspaceReceipt?:(id:string)=>Promise<import("../src/domain/turn-context").WorkspaceReceipt|undefined>;
@@ -207,10 +209,12 @@ export type TaskStore = {
 export type TaskPreparation={checkpoint?:Payload;error?:string};
 type TaskStatusRouteOptions = {
   researchRecords?: boolean;
+  readCatalogueOperation?:(conversationId:string,operationId:string,req:Request)=>Promise<import("../src/domain/workspace-discovery").WorkspaceDiscoveryView|undefined>;
   chatIdentity?: boolean;
   authorizeTask?:(task:Task,req:Request)=>Promise<boolean>;
   recoverRecord?:(task:Task)=>Promise<unknown>;
   observationView?:(task:Task,result?:unknown)=>Promise<ObservationDeliveryView|undefined>;
+  readResumeParent?:(id:string)=>Promise<string|undefined>;
   readInterrupt?:(id:string)=>Promise<OneEarthAgUiInterruptRecord | undefined>;
   readWorkspaceTool?:(id:string)=>Promise<NativeWorkspaceToolRecord | undefined>;
   readCataloguePresentation?:(id:string)=>Promise<import("../src/domain/catalogue-presentation").CataloguePresentation|undefined>;
@@ -263,14 +267,15 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
       if (typeof conversationId === "string") identity.conversationId = conversationId;
       if (typeof turnId === "string") identity.turnId = turnId;
     }
-    const [runtimeStatus,researchProgress,workspaceEffect,researchDelivery]=await Promise.all([
+    const [runtimeStatus,researchProgress,workspaceEffect,researchDelivery,resumeParentRunId]=await Promise.all([
       store.runtimeStatus?.(task.id),store.researchProgress?.(task.id),
       options.readWorkspaceEffect?.(task.id,task.status==="queued"||task.status==="running"?req.get(workspacePageHeader):undefined),
       task.status==="complete"?options.readResearchDelivery?.(task.id):undefined,
+      options.readResumeParent?.(task.id),
     ]);
     const view=(workspaceEffect||researchProgress||researchDelivery)?await options.observationView?.(task):undefined;
     res.json({id:task.id,status:task.status,created:task.created,updated:task.updated,...identity,
-      ...(view==="restricted"?{runtimePhase:runtimeStatus?.runtimePhase}:{...runtimeStatus,researchProgress,workspaceEffect,researchDelivery})});
+      ...(view==="restricted"?{runtimePhase:runtimeStatus?.runtimePhase}:{...runtimeStatus,researchProgress,workspaceEffect,researchDelivery,resumeParentRunId})});
   });
   if(options.researchRecords)router.get(base+"/:taskId/record",async(req,res)=>{
     const id=String(req.params.taskId);
@@ -287,16 +292,23 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
       store.workspaceReceipt?.(id),options.readInterrupt?.(id),options.readWorkspaceTool?.(id),store.researchProgress?.(id),
       options.readCataloguePresentation?.(id),options.readWorkspaceEffect?.(id),options.readWorkspaceEffects?.(id),options.readResearchDelivery?.(id,(result as DiscoveryResponse).message),
     ]);
+    const original={id,turnId,conversationId,question:query,result:result as DiscoveryResponse,researchDelivery};
+    const read=options.readCatalogueOperation;
+    const catalogueRead=read&&task.status==="complete"?await legacyCatalogueRead(original,op=>read(conversationId,op,req)):undefined;
     const view=await options.observationView?.(task,result);
+    const current=await readableTask(req);
+    if(!current||current.fingerprint!==task.fingerprint||current.body!==task.body||current.updated!==task.updated||current.status!==task.status){notFound();return;}
+    if(req.aborted||res.destroyed)return;
     if(view==="restricted"){
       res.json({id,question:observationRestrictedQuestion,turnId,conversationId,created:task.created,updated:task.updated,
         result:restrictedObservationResponse()});
       return;
     }
+    const published=checkedProjectionResult(original,current.status==="complete");
     const receipt=workspaceEffect?.receipt;
     const cataloguePresentation=receipt?.kind==="catalogue-presentation"?{runId:id,...receipt.presentation}:legacyPresentation;
     res.json({id,question:query,turnId,conversationId,created:task.created,updated:task.updated,
-      result:view==="authorized"?{...result,observationView:view}:result,workspaceReceipt,interrupt,workspaceTool,researchProgress,researchRange,workspaceResearch,cataloguePresentation,workspaceEffect,workspaceEffects,researchDelivery});
+      ...(catalogueRead?{catalogueRead}:{}),result:view==="authorized"?{...published,observationView:view}:published,workspaceReceipt,interrupt,workspaceTool,researchProgress,researchRange,workspaceResearch,cataloguePresentation,workspaceEffect,workspaceEffects,researchDelivery});
   });
   router.delete(base + "/:taskId", async (req, res) => {
     const id=String(req.params.taskId);

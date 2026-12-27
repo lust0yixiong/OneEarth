@@ -1,3 +1,4 @@
+import {delegationScope} from "./discovery-delegation-owner";
 import {discoveryFallbackQuestion,discoveryWebFirstQuestion} from "./discovery-source-authority";
 import {supportsEvidenceContinuity} from "./research-summary";
 import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
@@ -370,7 +371,7 @@ export async function runWorkspaceWebResearch(services:Pick<RuntimeServices,"tas
  }
  if(!entry.grant){await finish("failed",failed({stage:"authorization",reason:"grant-unavailable"},true));return new TaskParked();}
  const grant=entry.grant;
- const options:DiscoveryA2AOptions={durable:entry,persist,recovery,park:async()=>{
+ const options:DiscoveryA2AOptions={durable:entry,scope:delegationScope(op,stepId,deadline),persist,recovery:recovery??"legacy",park:async()=>{
   await operations.reschedule(op.operationId,stepId,Math.min(Date.now()+500,deadline));throw new TaskParked();
  },authorizeReplay:()=>authority.canReplay?.(grant,op.operationId,dispatch.requestId)??Promise.resolve(false),
   onAccepted:async binding=>{await authority.bind(grant,binding.discoveryId);entry.binding=binding;await persist();},

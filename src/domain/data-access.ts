@@ -1,3 +1,4 @@
+import type {ComparisonSearch,ComparisonList} from "./research-object";
 import type {Asset} from "./datasets";
 import type {Observation} from "./push-observations";
 import type {Filters} from "./types";
@@ -17,11 +18,19 @@ export function accessDatasetKey(a:Pick<Asset,"canonicalId"|"datasetId"|"product
 }
 export type AccessAsset=Omit<Asset,"tabs">;
 export interface AccessRow {
-  mappable:boolean;
+  mappable:boolean|null;
   key:string; asset:AccessAsset; ids:string[]; relatedIds:string[];
   evidenceKinds:string[];papers:number;entityId?:string;observation?:Observation;
 }
+export type QueryHighlightHead={generation:string;revision:string};
+export type QueryHighlightGrid={system:"h3";n:number;key:string;label?:string};
+export type QueryHighlightInput={domain?:"paper-haina"|"section";head:QueryHighlightHead;coverageRevision:string;grid:QueryHighlightGrid;cells:string[];queryId?:string};
+export type QueryHighlight=
+  | {state:"ready";queryId:string;head:QueryHighlightHead;coverageRevision:string;grid:QueryHighlightGrid;hits:string[]}
+  | {state:"unsupported"|"unavailable"|"expired"};
 export interface AccessQuery {
+  comparison?:ComparisonSearch;
+  highlight?:QueryHighlightInput;
   section:AccessSection;query:string;type:string;source:string;page:number;limit:number;
   capability?:"local"|"map"|"request"|"";ids?:string[];savedIds?:string[];scope?:Filters;
   savedIdentities?:string[];
@@ -32,6 +41,9 @@ export interface CatalogueProjectionStatus {
 }
 export type AccessCatalogues={paper:CatalogueProjectionStatus;haina:CatalogueProjectionStatus};
 export interface AccessPage {
+  parallelCounts?: {term:string; counts:Record<AccessSection,number>}[];
+  comparison?:ComparisonList;
+  highlight?:QueryHighlight;
   catalogues?:AccessCatalogues;
   channels:{id:string;name:string;count:number;latest:string}[];
   stream?:{configured:number;sources:{id:string;name:string}[]};

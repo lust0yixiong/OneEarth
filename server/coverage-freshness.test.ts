@@ -49,7 +49,7 @@ test("actual cells and scopes recheck freshness at the same coverage revision; r
  assert.equal((await client({cell:f.selection,scope:f.attachment},new AbortController().signal)).status,"unknown");
  assert.equal(await client.registerSelection!(f.summary.filters,f.selection,new AbortController().signal),"unavailable");
 });
-test("public counts and zero results require current published head, while verified historical batches retain identity",()=>{
+test("public counts and saved batch identities both require a verified published head",()=>{
  const {evidence}=fixture();
  for(const kind of ["current","lagging_history","lagging_published","unknown"] as const){
   const checked={...evidence,watermark:watermark(kind)};
@@ -67,9 +67,13 @@ test("public counts and zero results require current published head, while verif
  const missing={...evidence,watermark:undefined};
  assert.equal(coverageForNewDirectoryAction(missing).status,"unknown");
  const historical={...missing,summary:{...missing.summary!,candidateCount:0,candidateIdentity:"f".repeat(64)}};
- assert.equal(coverageAllowsNewDirectoryAction(historical),true);
- assert.equal(coverageForNewDirectoryAction(historical),historical);
- assert.equal(gridCatalogueAnswer(historical,"count",[]).clarification,undefined);
+ assert.equal(coverageAllowsNewDirectoryAction(historical),false);
+ assert.equal(coverageForNewDirectoryAction(historical).status,"unknown");
+ assert.equal(gridCatalogueAnswer(historical,"count",[]).clarification,true);
+ for(const kind of ["current","lagging_history","lagging_published","unknown"] as const){
+  const checked={...historical,watermark:watermark(kind)};
+  assert.equal(coverageAllowsNewDirectoryAction(checked),kind==="current"||kind==="lagging_history");
+ }
  assert.equal(coverageAllowsNewDirectoryAction({...historical,watermark:{...watermark(),coverageRevision:"b".repeat(64)}}),false);
 });
 test("both planning transports omit stale public counts and preserve readonly scope context",async()=>{

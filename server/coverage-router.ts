@@ -1,10 +1,17 @@
 import { Router, type Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { assetById } from "../src/domain/datasets";
+import { paperId } from "../src/domain/paper-record";
 import { catalogGrid } from "../src/domain/results";
 import { backgroundCoverageProduct, productKey, regionRecords } from "../src/domain/product-distribution";
 import { cellAt, gridSpec } from "../src/domain/spatial";
 import { validContext } from "./validation";
+import { sceneCatalogAssets } from "./discovery-materials-contract";
+import { datasetDoiView, validDatasetDoiRequest } from "./coverage-dataset-dois";
+import { publicMapCaller, publicMapStatus } from "./coverage-map-access";
+import { validIntensityRequest } from "./coverage-study-intensity";
+import { grantCurrent } from "./spatial-grant-sync";
+import type { GrantFailure, PublishedIntensity } from "./spatial-grant-index";
 import { coverageGeometryKey, coverageScope, coverageCounter, coverageProducts, type coverageIndex } from "./coverage-index";
 import type { PaperProjectionWatermark } from "./paper-projection-watermark";
 import type { CandidateSet, Filters, GridSpec, Selection } from "../src/domain/types";
@@ -20,7 +27,7 @@ function validBatch(batch:any) {
   if(typeof batch!=="object" || !Array.isArray(batch.ids) || batch.ids.length>10000 || !batch.ids.every((id:unknown)=>typeof id==="string" && id.length<=500) ||
     (batch.metric!==undefined && !["products","scenes"].includes(batch.metric)) || (batch.sceneKey!==undefined && typeof batch.sceneKey!=="string"))return false;
   if(batch.lookups!==undefined && (!Array.isArray(batch.lookups) || batch.lookups.length>20 || !batch.lookups.every((lookup:any)=>
-    typeof lookup?.assetId==="string" && Array.isArray(lookup.point) && lookup.point.length===2 && lookup.point.every(Number.isFinite) &&
+    sceneCatalogAssets.includes(lookup?.assetId) && Array.isArray(lookup.point) && lookup.point.length===2 && lookup.point.every(Number.isFinite) &&
     Math.abs(lookup.point[0])<=180 && Math.abs(lookup.point[1])<=90 && Array.isArray(lookup.years) && lookup.years.length===2 && lookup.years.every(Number.isFinite) &&
     Number.isSafeInteger(lookup.matched) && lookup.matched>=0 && Array.isArray(lookup.items) && lookup.items.length<=1000 && lookup.items.every((item:any)=>
       typeof item?.id==="string" && typeof item.datetime==="string" && Number.isFinite(Date.parse(item.datetime))))))return false;
@@ -28,13 +35,17 @@ function validBatch(batch:any) {
 }
 type CoveragePublication = {
   revision(): string | null;
+  scopeEpoch?(): number;
+  publicMapKeys?(): ReadonlyMap<string, string> | null;
+  studyIntensity?(): PublishedIntensity | GrantFailure;
   generation?(): string | undefined;
   watermark?(): PaperProjectionWatermark;
-  hydrateBatch?(ids: string[]): void;
+  isPublishedPaper?(id: string): boolean;
   batchAvailable?(ids: string[]): boolean;
   paperCandidates?(generation: string, filters: Filters, batch: CandidateSet | null, grid: GridSpec, cells: string[]): Promise<string[] | null>;
 };
 type PreparedScope = {
+  doiView?: ReturnType<typeof datasetDoiView>;
   paperIds?: ReadonlySet<string>;
   prepared: ReturnType<typeof coverageScope>;
   count: ReturnType<typeof coverageCounter>;
@@ -114,17 +125,25 @@ function sourceReferences(scope: Scope, view: PreparedScope, grid: GridSpec, cel
   return members.map(member => [member, [...(records.get(member) ?? [])].sort()] as const);
 }
 
-export function coverageRouter(index: ReturnType<typeof coverageIndex>, publication: CoveragePublication) {
+export function coverageRouter(index: ReturnType<typeof coverageIndex>, publication: CoveragePublication, mapToken?: string) {
   const router=Router();
   const scopes = new Map<string, Scope>();
   const scopeKeys = new Map<string, Scope>();
+  function batchAvailable(batch: CandidateSet | null) {
+    if (!batch) return true;
+    const allowed = publication.batchAvailable?.(batch.ids) ?? !batch.ids.some(paperId);
+    return allowed && batch.ids.every(id => assetById.has(id));
+  }
   let activeRevision: string | null | undefined;
+  let activeEpoch: number | undefined;
   function currentRevision() {
     const revision = publication.revision();
-    if (activeRevision !== revision) {
+    const epoch = publication.scopeEpoch?.();
+    if (activeRevision !== revision || activeEpoch !== epoch) {
       scopes.clear();
       scopeKeys.clear();
       activeRevision = revision;
+      activeEpoch = epoch;
     }
     return revision;
   }
@@ -160,16 +179,9 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       ...requestedBatch, caseId: requestedBatch.caseId || null, layer: requestedBatch.layer || "all",
       ids: [...new Set<string>(requestedBatch.ids)].sort(), filters,
     } : null;
-    // Only restore already cached local evidence for an explicit saved batch.
-    // Hydration registers references without publishing them to the catalogue.
-    if (batch) {
-      if (publication.batchAvailable && !publication.batchAvailable(batch.ids)) {
-        res.status(503).json(withWatermark({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }, watermark)); return;
-      }
-      publication.hydrateBatch?.(batch.ids);
-      if (batch.ids.some(id => !assetById.has(id))) {
-        res.status(503).json(withWatermark({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }, watermark)); return;
-      }
+    // Check the complete set before looking up a cached scope. Never drop denied IDs.
+    if (!batchAvailable(batch)) {
+      res.status(503).json(withWatermark({ code: "coverage_inputs_unavailable", error: "部分覆盖来源尚不可读。", revision }, watermark)); return;
     }
     const batchKey = scopeBatchKey(batch);
     const key = JSON.stringify([filters, batchKey, selection ? [selection.grid.key, selection.id, selection.point] : null]);
@@ -191,16 +203,17 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
     }
     res.json(withWatermark({ id: scope.id, revision, scope: scope.summary }, watermark));
   });
-  router.post("/cells",async(req,res)=>{
-    const {id,cells,includeProducts,includeReferences,requireSelection}=req.body||{};
+  router.post("/cells",publicMapCaller(mapToken),async(req,res)=>{
+    const {id,cells,includeProducts,includeReferences,requireSelection,includeDatasetDois,doiHead}=req.body||{};
     const grid=grids.find(g=>g.key===req.body?.grid?.key && g.system===req.body.grid.system && g.n===req.body.grid.n);
     const revision = currentRevision();
     if (revision === null) { unavailable(res, publication.watermark?.()); return; }
     const scope=scopes.get(id);
-    if (!scope || (req.body.revision !== undefined && req.body.revision !== revision)) {
+    if (!scope || (req.body.revision !== undefined && req.body.revision !== revision) || !batchAvailable(scope.batch)) {
       expired(res, revision, publication.watermark?.()); return;
     }
     if(!grid || !Array.isArray(cells) || !cells.length || cells.length>512 || !cells.every(cell=>typeof cell==="string" &&
+      (grid.system==="s2" ? /^[1-9]\d{0,19}$/u : /^[0-9a-f]{15}$/u).test(cell) &&
       validContext({...context(scope.filters,scope.batch),selection:{id:cell,grid,point:[0,0]}}))) {res.status(400).json({error:"网格编号无效。"});return;}
     if((includeProducts!==undefined && typeof includeProducts!=="boolean") || (includeProducts && cells.length!==1)) {
       res.status(400).json({error:"请逐格读取可定位数据集名单。"});return;
@@ -216,13 +229,55 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       res.status(400).json({ code: "coverage_selection_required", error: "请附加由时空服务登记的有效网格。" }); return;
     }
     if(frozen && (frozen.grid.key!==grid.key || cells.some(cell=>cell!==frozen.id))) {res.status(400).json({error:"请读取原选网格。"});return;}
+    const {includeStudyIntensity,year,singleYear} = req.body;
+    if (includeStudyIntensity !== undefined || year !== undefined || singleYear !== undefined) {
+      if (scope.batch || new Set(cells).size!==cells.length || !validIntensityRequest(req.body,grid,scope.filters)) {
+        res.status(400).json({error:"研究区中心聚集度查询条件无效。"});return;
+      }
+      const watermark = publication.watermark?.();
+      const status = publicMapStatus(doiHead,revision,watermark);
+      const changed=()=>res.status(409).json({code:"coverage_revision_changed",error:"发布头已变化。",revision,watermark});
+      if (status === "expired") { changed();return; }
+      if (status !== "current") { unavailable(res,watermark);return; }
+      // No asynchronous work or product lookups between checking the publication
+      // and reading this immutable, generation-specific index.
+      const intensity = publication.studyIntensity?.();
+      if (intensity === "denied") { res.status(403).json({error:"未获准读取研究区中心聚集度。"});return; }
+      if (intensity === "expired") { changed();return; }
+      if (!intensity || !grantCurrent(intensity.proof?.expiresAt)) { unavailable(res,watermark);return; }
+      if (intensity.head.generation !== doiHead.generation || intensity.head.revision !== doiHead.revision ||
+          publication.generation?.() !== doiHead.generation) {
+        changed();return;
+      }
+      const rows=intensity.read(cells,year,singleYear);
+      if (res.destroyed || req.aborted) return;
+      if (!grantCurrent(intensity.proof.expiresAt)) { unavailable(res,watermark);return; }
+      res.json({revision,scope:scope.summary,watermark,ready:cells,pending:0,proof:intensity.proof,studyIntensity:{
+        head:intensity.head,year,singleYear,cells:rows,
+      }});
+      return;
+    }
+    if ((includeDatasetDois !== undefined && typeof includeDatasetDois !== "boolean") ||
+        (!includeDatasetDois && doiHead !== undefined) ||
+        (includeDatasetDois && (scope.batch || !["", "paper"].includes(scope.filters.source) ||
+          !validDatasetDoiRequest(req.body, doiHead)))) {
+      res.status(400).json({error:"数据集 DOI 查询条件无效。"});return;
+    }
+    const permissions = includeDatasetDois ? publication.publicMapKeys?.() : null;
+    const checkMap = (watermark?: PaperProjectionWatermark) => {
+      if (!includeDatasetDois) return true;
+      const status = publicMapStatus(doiHead, scope.revision, watermark);
+      if (status === "expired") expired(res, scope.revision, watermark);
+      else if (status !== "current" || !permissions?.size || permissions !== publication.publicMapKeys?.() ||
+               !publication.paperCandidates || !publication.isPublishedPaper) unavailable(res, watermark);
+      else return true;
+      return false;
+    };
     try {
+      if (!checkMap(publication.watermark?.())) return;
       const requested = [...new Set<string>(cells)];
       const generation = publication.generation?.();
       if (scope.generation !== generation) {
-        if (scope.batch && publication.batchAvailable && !publication.batchAvailable(scope.batch.ids)) {
-          expired(res, revision, publication.watermark?.()); return;
-        }
         scope.generation = generation;
         scope.views.clear();
       }
@@ -230,13 +285,18 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
       if (publication.paperCandidates) {
         if (!generation) { unavailable(res, publication.watermark?.()); return; }
         const candidates = await publication.paperCandidates(generation, scope.filters, scope.batch, grid, requested);
+        if (res.destroyed) return;
         const latest = currentRevision();
         if (latest === null) { unavailable(res, publication.watermark?.()); return; }
-        if (latest !== scope.revision || !scopes.has(scope.id) || publication.generation?.() !== generation) {
+        if (latest !== scope.revision || !scopes.has(scope.id) || publication.generation?.() !== generation || !batchAvailable(scope.batch)) {
           expired(res, latest, publication.watermark?.()); return;
         }
         if (candidates === null) { unavailable(res, publication.watermark?.()); return; }
-        paperIds = candidates;
+        if (!checkMap(publication.watermark?.())) return;
+        if (includeDatasetDois && candidates.some(id => !publication.isPublishedPaper?.(id))) {
+          unavailable(res, publication.watermark?.()); return;
+        }
+        paperIds = candidates.filter(id => publication.isPublishedPaper?.(id));
       }
       const key = JSON.stringify(paperIds ?? null);
       let view = scope.views.get(key);
@@ -248,32 +308,43 @@ export function coverageRouter(index: ReturnType<typeof coverageIndex>, publicat
         if (scope.views.size > 4) scope.views.delete(scope.views.keys().next().value!);
       }
       const result=await index.read(grid,requested,view.prepared.geometries);
+      if (res.destroyed) return;
       const latest = currentRevision();
       const watermark = publication.watermark?.();
       if (latest === null) { unavailable(res, watermark); return; }
       if (
         latest !== scope.revision ||
         !scopes.has(scope.id) ||
+        !batchAvailable(scope.batch) ||
         publication.generation?.() !== generation ||
         (generation !== undefined && watermark && watermark.local?.generation !== generation)
       ) {
         expired(res, latest, watermark); return;
       }
+      if (!checkMap(watermark)) return;
+      // A stale public preview cannot supply member identities for a new calculation.
+      if (!scope.batch && includeProducts && (!scope.filters.source || scope.filters.source === "paper") &&
+          watermark && watermark.freshness !== "current" && watermark.freshness !== "lagging_history") {
+        unavailable(res, watermark); return;
+      }
       let base=view.bases.get(grid.key);
       if(!base){base=catalogGrid(grid,scope.filters,scope.batch,undefined,view.paperIds);view.bases.set(grid.key,base);}
       const counts=result.hits.map(([cell,geometries]):[string,number]=>[cell,view.count(geometries,base!.get(cell))]);
-      const members = includeProducts ? result.hits.map(([cell, geometries]): [string, string[]] =>
+      // DOI reads carry their own scoped references. Never attach the full product list.
+      const members = includeProducts && !includeDatasetDois ? result.hits.map(([cell, geometries]): [string, string[]] =>
         [cell, [...coverageProducts(view.prepared.products, geometries, base!.get(cell))].sort()]) : undefined;
       const references = includeReferences && members ? result.hits.map(([cell, geometries], i) =>
         [cell, sourceReferences(scope, view, grid, cell, geometries, members[i][1])] as const) : undefined;
       const sourceIds = references?.map(([cell, grouped]) =>
         [cell, [...new Set(grouped.flatMap(([, ids]) => ids))].slice(0, 32)]);
+      if (permissions && view.paperIds) view.doiView ??= datasetDoiView(view.paperIds, scope.filters, permissions);
       const response = {
+        ...(permissions && { datasetDois: view.doiView!(doiHead, grid, result.hits, !!includeProducts) }),
         revision, cells: counts.filter(([,count])=>count>0), ready: counts.map(([cell])=>cell),
         pending: result.pending, members, references, sourceIds,
       };
       res.json(withWatermark(requireSelection ? { ...response, scope: scope.summary } : response, watermark));
-    } catch { unavailable(res, publication.watermark?.()); }
+    } catch { if (!res.destroyed) unavailable(res, publication.watermark?.()); }
   });
   router.use((_error: unknown, _req: unknown, res: Response, _next: unknown) => {
     unavailable(res, publication.watermark?.());

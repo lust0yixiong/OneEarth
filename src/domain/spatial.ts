@@ -10,11 +10,6 @@ import {
   evidenceIndex,
 } from "../data/evidence/research-spatial.mjs";
 import { initialGrid } from "../data/evidence/initial-grid.mjs";
-import {
-  gridSpec,
-  cellAt,
-  cellShape,
-} from "../data/evidence/research-grid.mjs";
 import { caseById, resources, originsFor } from "./catalog";
 import type {
   Camera,
@@ -25,16 +20,7 @@ import type {
   SpatialEntry,
   SpatialModel,
 } from "./types";
-export { gridSpec, cellAt, cellShape };
-export const emptyFilters = (): Filters => ({
-  need: -1,
-  type: "",
-  source: "",
-  place: "",
-  period: null,
-  depth: null,
-  maxDem: null,
-});
+export {gridSpec,cellAt,cellShape,emptyFilters} from "./grid-input";
 import { paperRecords, paperModel, paperId } from "./paper-record";
 const models = new Map<string, SpatialModel>();
 export function getModel(id: string): SpatialModel {

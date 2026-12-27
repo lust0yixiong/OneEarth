@@ -1,3 +1,6 @@
+import {modelExecutionContext} from "./model-execution-context";
+import {grant,accessFixture} from "./fixtures/service-grants";
+import {startSpatialFixture} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
@@ -59,7 +62,16 @@ test("coordinates do not ask a model or geocoder; named navigation retains its r
  assert.equal(named?.source.name,region.source);assert.equal(named?.source.url,region.sourceUrl);assert.ok(named?.camera.center);
 });
 
-test("the leased worker saves a resolution, waits for its actual page receipt, then completes only the original navigation operation",async()=>{
+test("the leased worker saves a resolution, waits for its actual page receipt, then completes only the original navigation operation",async t=>{
+  await startSpatialFixture(t);
+  const base=process.env.ONEEARTH_SPATIAL_URL!;
+  accessFixture("worker",grant("navigation",Number(new URL(base).port),"worker"));
+  const dispatch=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",async (url:URL,init:RequestInit)=>{
+   assert.equal(url.origin,base);
+   process.env.ONEEARTH_ROLE="spatial";
+   try{return await dispatch(url,init);}finally{process.env.ONEEARTH_ROLE="worker";}
+  });
  const {context,action}=fixture(),domain=navigationActionDomain();
  const prepared=await domain.prepare({} as any,context,action),digest=runtimeActionDigest(action);
  const op={type:"workspace-operation",operationId:context.operationId,runId:context.originRunId,turnId:context.turnId,conversationId:context.conversationId,
@@ -78,7 +90,9 @@ test("the leased worker saves a resolution, waits for its actual page receipt, t
   waitInTransaction:async(_db:any,_id:string,wait:any,checkpoint:any)=>{const step={...wait,operationId:op.operationId,state:"waiting",ordinal:steps.length+1};steps.push(step);op.currentStepId=step.stepId;op.checkpoint=checkpoint;return step;},
   finishInTransaction:async(_db:any,_id:string,status:any,result:any)=>{op.status=status;op.result=result;completed++;return true;},listForRun:async()=>[op]} as unknown as RuntimeOperationsStore;
  const services={adminBoundaryDir:"/unused",researchRegionService:{locate:async()=>assert.fail("coordinate fixture")}} as any;
- const run=()=>runtimeTaskLease.run({id:op.operationId,owner:"worker",fence:1},()=>runWorkspaceMapOperation(services,store,op,op.checkpoint,new AbortController().signal,()=>{}));
+ const run=()=>runtimeTaskLease.run({id:op.operationId,owner:"worker",fence:1},()=>
+   modelExecutionContext.run({role:"background",taskId:op.operationId,tasks:{spatialExecution:async()=>op.status==="running"?"1":undefined} as never},
+     ()=>runWorkspaceMapOperation(services,store,op,op.checkpoint,new AbortController().signal,()=>{})));
  await run();assert.equal(steps[0].state,"received");assert.equal(completed,0);
  await run();assert.equal(steps.length,2);assert.equal(steps[1].kind,"browser");assert.equal(completed,0);
  const command=steps[1].request.command as any;assert.equal(command.kind,"flight");assert.deepEqual(command.expectedView,context.body!.context.workspaceView);

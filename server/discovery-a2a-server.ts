@@ -1,3 +1,6 @@
+import {servicePermit,ServiceDenied} from "./service-access";
+import {GrantHeadMismatch,type HainaSnapshot} from "./spatial-grant-publication";
+import {EntryTooLarge,checkEntrySize} from "./comparison-entry";
 import {randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {setTimeout as delay} from "node:timers/promises";
@@ -77,7 +80,8 @@ function operationId(req: Request) {
 type Prepare = (input: Record<string,unknown>, continuation?: DiscoveryContinuation) => Promise<{body: DiscoveryInput} | {issue: string; unavailable?: boolean}>;
 export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prepare,
   materials?: {catalog?:PaperCatalogAccess;fetchAllowed?:()=>boolean;haina?:Pick<ReturnType<typeof hainaService>,"page">;
-    sceneFetcher?:typeof fetch;paperProjection?:Pick<PostgresPaperCatalog,"projectionHead"|"projectionPage">}) {
+    sceneFetcher?:typeof fetch;grantHaina?:HainaSnapshot;
+    paperProjection?:Pick<PostgresPaperCatalog,"projectionHead"|"projectionPage"> & Partial<Pick<PostgresPaperCatalog,"projectionGrant">>}) {
   const {catalog,haina,paperProjection} = materials ?? {};
   const router = express.Router();
   const parse = express.json({type:media,limit:"384kb"});
@@ -211,6 +215,9 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
     if (kind === sourceReadKind) {
       const prepared = prepareSourceRead(input,materials?.fetchAllowed?.() === true);
       if ("issue" in prepared) throw invalid(prepared.issue);
+      // Server-only pin. Caller input and the replay fingerprint remain unchanged.
+      if (catalog && prepared.body.input.targets.some(target=>target.kind==="paper"))
+        prepared.body.paperHead=await catalog.publicationHead();
       return {id:await delegations.submit(messageId,digest,prepared.body),immediately};
     }
     let continuation: DiscoveryContinuation | undefined;
@@ -258,8 +265,54 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
     if (!query) throw invalid("逐景查询须指定允许的影像集合、有效坐标和一致的时段。");
     return {kind:sceneCatalogResultKind,value:await querySceneCatalog(query,signal,materials?.sceneFetcher)};
   }
+  function authorizeProjection(req:Request,purpose:unknown,entry=false) {
+    const projectionToken=process.env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN;
+    const comparisonToken=process.env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN;
+    const token=entry?comparisonToken:projectionToken;
+    const headers=req.headersDistinct;
+    if (!token || projectionToken===comparisonToken || token.length<32 || !/^[\x21-\x7e]+$/.test(token) ||
+        token===process.env.ONEEARTH_SPATIAL_MAP_TOKEN || token===process.env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN ||
+        token===process.env.ONEEARTH_SKILL_SERVICE_TOKEN) throw unavailable("发现投影服务身份未配置。");
+    const host=req.get("host");
+    if (req.originalUrl!=="/message:send" || !["localhost:"+req.socket.localPort,"127.0.0.1:"+req.socket.localPort].includes(host??"") ||
+        Object.keys(headers).some(name=>/^(?:cookie|referer|x-forwarded|sec-fetch-(?!mode$).*|x-oneearth-(?!(?:map-purpose|request-id)$).*)$/u.test(name)) ||
+        (headers["sec-fetch-mode"] && headers["sec-fetch-mode"].join(",")!=="cors") ||
+        headers.authorization?.length!==1 || !skillServiceAuthorized(headers.authorization[0],token) ||
+        headers["x-oneearth-map-purpose"]?.length!==1 || headers["x-oneearth-map-purpose"][0]!==purpose)
+      throw new A2aError(403,"PERMISSION_DENIED","未获此投影用途许可。");
+  }
+
   async function queryProjection(input:Record<string,unknown>,signal:AbortSignal) {
     signal.throwIfAborted();
+    if (Object.hasOwn(input,"purpose")) {
+      const {operation,purpose,source,cursor,limit}=input;
+      const head=record(input.head);
+      only(head,["generation","revision"]);
+      only(input,["operation","purpose","source","head",...(operation==="page"?["cursor","limit"]:[])]);
+      const {generation,revision}=head;
+      if (!validMessageId(generation) || !validMessageId(revision) || /\s/u.test(generation+revision) ||
+          (source!=="paper" && source!=="haina") ||
+          (purpose!=="query-highlight" && !((purpose==="study-center-intensity" || purpose==="comparison-geo") && source==="paper")))
+        throw invalid("投影绑定无效。");
+      const read=paperProjection?.projectionGrant;
+      if (!read) throw unavailable("发现目录尚无可核验的用途投影。");
+      const binding={head:{generation,revision},purpose,source} as const;
+      try {
+        if (operation==="head") return {kind:paperProjectionResultKind,
+          value:await read({...binding,operation},signal,materials?.grantHaina)};
+        if (operation!=="page" || typeof cursor!=="string" ||
+            (cursor!=="" && (!/^[1-9]\d{0,15}$/u.test(cursor) || !Number.isSafeInteger(Number(cursor)))) ||
+            typeof limit!=="number" || !Number.isInteger(limit) || limit<1 || limit>paperProjectionPageLimit)
+          throw invalid("用途投影分页无效。");
+        return {kind:paperProjectionResultKind,value:await read({...binding,operation,cursor,limit},signal,materials?.grantHaina)};
+      } catch(error) {
+        signal.throwIfAborted();
+        if (error instanceof A2aError) throw error;
+        if (error instanceof GrantHeadMismatch)
+          throw new A2aError(409,"FAILED_PRECONDITION","用途投影版本已变化。","CATALOG_GENERATION_CHANGED");
+        throw unavailable("当前用途的完整发布依据不可用。");
+      }
+    }
     if (input.operation === "head") {
       only(input,["operation"]);
       return {kind:paperProjectionResultKind,value:await paperProjection!.projectionHead()};
@@ -281,6 +334,43 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
   }
   router.post(/^\/message:send$/, async (req,res) => {
     const request = decode(req);
+    const entry=request.kind===paperQueryKind && request.input.operation==="comparison-entry";
+    // Only server-to-server consumers may see publication seals or historical
+    // projection rows. The workbench's public catalogue has no such view.
+    if (entry || request.kind===paperProjectionQueryKind ||
+        (request.kind===paperQueryKind && (request.input.view==="question-index" || request.input.operation==="current" ||
+          (request.input.expectedHead!==undefined && (request.input.operation==="questions" || request.input.operation==="evidence"))))) {
+      if (req.socket.localAddress!=="127.0.0.1" || req.socket.remoteAddress!=="127.0.0.1" ||
+          Object.keys(req.headers).some(name=>/^(origin|sec-fetch-site|forwarded|via|x-forwarded-.+|x-real-ip|x-original-url|x-rewrite-url|true-client-ip|cf-connecting-ip|proxy-.+)$/i.test(name)))
+        throw new A2aError(403,"PERMISSION_DENIED","仅限本机服务读取。");
+    }
+    const checkService=(operation:"question-index"|"projection-page"|"projection-head"|"catalogue-head")=>{
+      try{return servicePermit(req,operation);}
+      catch(error){
+        if(error instanceof ServiceDenied&&error.status===403)throw new A2aError(403,"PERMISSION_DENIED","未获此操作许可。");
+        throw unavailable("服务版本不可核。");
+      }
+    };
+    const index=request.kind===paperQueryKind&&request.input.view==="question-index";
+    const ordinary=request.kind===paperProjectionQueryKind&&!Object.hasOwn(request.input,"purpose");
+    if(index&&request.input.operation!=="list")throw invalid("仅列表允许此视图。");
+    if(ordinary&&req.get("x-oneearth-map-purpose")!==undefined)throw new A2aError(403,"PERMISSION_DENIED","普通投影不能使用地图许可。");
+    let grant:ReturnType<typeof servicePermit>|undefined;
+    if(index)grant=checkService("question-index");
+    if(ordinary){
+      if(request.input.operation==="head"){
+        try{grant=servicePermit(req,"catalogue-head");}
+        catch(error){
+          if(!(error instanceof ServiceDenied)||error.status!==403)throw unavailable("服务版本不可核。");
+          grant=checkService("projection-head");
+        }
+      }else if(request.input.operation==="page")grant=checkService("projection-page");
+      else throw invalid("投影操作无效。");
+    }
+    if (entry) authorizeProjection(req,"comparison-geo",true);
+    if (request.kind===paperProjectionQueryKind &&
+        (Object.hasOwn(request.input,"purpose") || req.get("x-oneearth-map-purpose")!==undefined))
+      authorizeProjection(req,request.input.purpose);
     const query = directQuery(request.kind);
     if (query) {
       const controller = new AbortController();
@@ -288,9 +378,16 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
       res.once("close",abort);
       try {
         const data = await query(request.input,controller.signal);
-        if (!res.destroyed) res.json({message:{
+        try{grant?.check();}catch(error){
+          if(error instanceof ServiceDenied&&error.status===403)throw new A2aError(403,"PERMISSION_DENIED","授权已失效。");
+          throw unavailable("服务版本不可核。");
+        }
+        const receipt={message:{
           role:"ROLE_AGENT",messageId:randomUUID(),contextId:randomUUID(),parts:[{data}],
-        }});
+        }};
+        if (entry && "operation" in data && data.operation==="comparison-entry")
+          checkEntrySize((data.value as import("./discovery-materials-contract").ComparisonEntryResult).entryItems.length,receipt);
+        if (!res.destroyed) res.json(receipt);
       } finally {res.off("close",abort);}
       return;
     }
@@ -390,12 +487,13 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
   const handleError: express.ErrorRequestHandler = (error, _req, res, _next) => {
     if (res.headersSent || res.destroyed) { if (!res.destroyed) res.destroy(); return; }
     const failure = error instanceof A2aError ? error
+      : error instanceof EntryTooLarge ? new A2aError(413,"RESOURCE_EXHAUSTED","对照入口超过完整传输限制。")
       : error instanceof DiscoveryTaskMissing ? notFound()
       : error instanceof PaperCatalogGenerationChanged ? precondition("CATALOG_GENERATION_CHANGED",error.message)
       : error instanceof PaperCatalogBaseUnavailable ? precondition("CATALOG_BASE_UNAVAILABLE",error.message)
       : error instanceof PaperCatalogUninitialized ? unavailable(error.message)
       : error instanceof PaperCatalogError ? new A2aError(error.status,
-        error.status === 503 ? "UNAVAILABLE" : error.status === 404 ? "NOT_FOUND" : "INVALID_ARGUMENT",
+        error.status === 503 ? "UNAVAILABLE" : error.status === 404 ? "NOT_FOUND" : error.status===409 ? "FAILED_PRECONDITION" : "INVALID_ARGUMENT",
         error.message || (error.status === 404 ? "指定文献资料不存在。" : "论文目录操作或参数无效。"))
       : error instanceof TaskConflict ? new A2aError(409,"ALREADY_EXISTS",error.message)
       : error instanceof DiscoveryContinuationConflict ? new A2aError(409,"FAILED_PRECONDITION",error.message)

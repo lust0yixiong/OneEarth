@@ -1,8 +1,14 @@
+import {currentArchiveReader} from "./account-ownership";
+import {runtimeRequest} from "./runtime-request";
+import {createPublicQuestions} from "./chat-home-rq1-public";
+import {publicQuestionIndex} from "./public-question-index";
+import {workspaceFiles} from "./workspace-files";
 import {accountHistory} from "./account-history";
 import {inviteAdmin} from "./invite-admin";
 import {accountHistoryPath} from "../src/domain/account-history";
 import {taskObservationDeliveryView} from "./observation-delivery";
 import {createAccountAccess} from "./account-routes";
+import {createChatHomeE1604Wiring, type ChatHomeE1604WiringOptions} from "./chat-home-e1604-wiring";
 import {authorizedFlashApi} from "./flash-api";
 import {userModelProfiles} from "./user-model-profiles";
 import {userModelProfileRoutes} from "./user-model-profile-routes";
@@ -53,8 +59,16 @@ const badRequest: express.ErrorRequestHandler = (_error, _req, res, next) => {
   res.status(400).json({error:"运行时任务请求无效。"});
 };
 
+export interface RuntimeApiOptions {
+  mapToken?:string;
+  comparisonToken?:string;
+  executorLoopAdapters?: ExecutorLoopAdapters;
+  /** Narrow e1604 product binding/authorization/delivery injection for the existing routes. */
+  chatHomeE1604?: ChatHomeE1604WiringOptions;
+}
+
 /** The workbench serves the business API and mounts the tool callback on loopback. */
-export async function createRuntimeApi(state: string, options:{executorLoopAdapters?:ExecutorLoopAdapters}={}) {
+export async function createRuntimeApi(state: string, options:RuntimeApiOptions={}) {
   mkdirSync(state, {recursive:true, mode:0o700});
   const dispose: (() => void | Promise<void>)[] = [];
   dispose.push(closeRuntimeModelCapacity);
@@ -95,18 +109,20 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
     const services = runtimeServices(state, tasks, webTools);
     dispose.push(() => services.push.close());
     stopWork.push(() => services.push.endStreams());
-    const queries = runtimeWorkbenchQueries(state, queryPapers, queryHainaCatalog, services.push);
+    const queries = runtimeWorkbenchQueries(state, queryPapers, queryHainaCatalog, services.push,options.mapToken,options.comparisonToken);
     dispose.push(() => queries.close());
     const workspaceResearch=await workspaceResearchStateStore();
     dispose.push(workspaceResearch.close);
     services.workspaceResearch=workspaceResearch;
     const account=await createAccountAccess();
     dispose.push(account.close);
+    const chatHome=createChatHomeE1604Wiring(account,state,options.chatHomeE1604);
+    dispose.push(chatHome.revoke);
     const snapshots = await resultSnapshots();
     dispose.push(() => snapshots.close());
 
     const business = express.Router();
-    business.use(account.router,account.privateApi);
+    business.use(runtimeRequest,account.router,account.privateApi);
     if(account.store)business.use(inviteAdmin(account.store));
     if(account.store)business.get(accountHistoryPath, accountHistory(account.store.pool));
     if(modelCatalog)business.use("/api/runtime/model-profiles",userModelProfileRoutes(modelProfiles,modelCatalog.models));
@@ -138,6 +154,8 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
         !actionPath&&(parent.observationCheckResult!==undefined||parent.caseObservation!==undefined||parent.layerObservation!==undefined));
       const legacy=reservedParent&&!body.serverRuntimeAction&&!body.serverProductClarification
        ?persistedLegacyExecutorContinuation(body,body.previousTaskId?await tasks.get(body.previousTaskId):undefined,parent):undefined;
+      if(sources?.paperHead&&(!actionPath||legacy))
+       throw new AgUiInputError("当前执行器无法核验论文附件的发布版本。",422,"EXECUTOR_DATASET_AUTHORITY_UNCONFIRMED");
       if(legacy&&await tasks.operations.transaction(db=>readExecutorAuthority(db,legacy.parentRunId)))throw new AgUiInputError("原执行器卡片需要原授权与标准续接，不能降级为旧轮处理。",409,"EXECUTOR_CONTINUATION_IDENTITY_UNCONFIRMED");
       if(legacy){
        body.config=legacy.config;body.deepseekTools=legacy.deepseekTools;
@@ -161,7 +179,7 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
         throw new AgUiInputError("当前执行器没有已启用的受控适配器，请选择可用执行器后重试。",422,"EXECUTOR_ADAPTER_UNAVAILABLE");
       return prepareRuntimeChat(services,id,input,tasks.chat.latestCompleted,{publicAnswer:true,caseObservation,layerObservation});
     },
-      resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery,body=>!!runtimeActions?.enabled(body)||!!executorLoopForInput(adapters,body)?.adapter.capabilities?.approvedContext,tasks.operations,async(id,body)=>await runtimeActions?.recoverPlanning(id,body)||recoverProductPlanning(tasks,workspaceDiscovery,adapters,id,body),runtimeActions?.configForSelection);
+      resolveCaseObservation,resolveLayerObservation,workspaceResearch,true,mapOperations,workspaceDiscovery,body=>!!runtimeActions?.enabled(body)||!!executorLoopForInput(adapters,body)?.adapter.capabilities?.approvedContext,tasks.operations,async(id,body)=>await runtimeActions?.recoverPlanning(id,body)||recoverProductPlanning(tasks,workspaceDiscovery,adapters,id,body),runtimeActions?.configForSelection,modelCatalog?.authorize);
     stopWork.push(() => chat.close());
     cataloguePresentationRoutes(business,tasks.cataloguePresentation);
     agUiWorkspaceInventory(business, tasks, tasks.chat.agUiPendingWorkspaceCalls,
@@ -187,7 +205,9 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
         return tasks.finish(id,status,result);
       }},
       {researchRecords:true,chatIdentity:true,
+        readCatalogueOperation:(conversationId,operationId,req)=>workspaceDiscovery.read(conversationId,operationId,req.get(workspaceDiscoveryAccessHeader)),
         authorizeTask:async(task,req)=>{
+          if(!await currentArchiveReader())return false;
           const authority=await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id));
           if(authority&&!equalExecutorKey(authority.access_hash,req.get(workspaceDiscoveryAccessHeader)))return false;
           const archive=await tasks.chat.workspaceDiscoveryArchive(task.id);
@@ -196,6 +216,7 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
         observationView:(task,result)=>taskObservationDeliveryView(tasks,task,result,
           async()=>!!await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id))),
         readInterrupt:id=>tasks.chat.agUiInterrupt(id),
+        readResumeParent:id=>tasks.chat.resumeParent(id),
         readResearchDelivery:tasks.chat.researchDelivery,
         readWorkspaceTool:id=>tasks.chat.agUiWorkspaceRecord(id),
         readCataloguePresentation:tasks.cataloguePresentation.read,
@@ -203,12 +224,22 @@ export async function createRuntimeApi(state: string, options:{executorLoopAdapt
         readWorkspaceEffects:mapOperations.history,
         recoverRecord:async task=>(await recoverObservationRecord(tasks,task))??recoverObservationResearchRecord(tasks,task),
         onCancelled:id=>{chat.cancel(id);void runtimeActions?.stopRun(id,"cancelled").catch(()=>console.error("OneEarth could not persist native local stop confirmation"));}});
+    const publicQuestions=createPublicQuestions(publicQuestionIndex());
+    if(publicQuestions.enabled){
+      business.all(publicQuestions.rotationRoute,publicQuestions.getRotation);
+      business.all(publicQuestions.route,publicQuestions.getMaterials);
+    }
+    business.use(["/api/settings/chat-home","/api/chat-home","/api/source-preview"],express.json({limit:"192kb"}));
+    business.use(workspaceFiles(state,!!account.store,undefined,{
+      ...chatHome.providers,publicQuestionReferences:publicQuestions.questionReferences,
+    }));
     business.use(badRequest);
 
     const internal = express.Router();
     internal.use(webChannel.router);
     internal.use(badRequest);
-    return {business, internal, stopAccepting, close:closeResources};
+    void chatHome.ensureTrustedCardPublished().catch(()=>{});
+    return {business, internal, stopAccepting, close:closeResources, chatHomeProviders:chatHome.providers, revokeChatHome:chatHome.revoke};
   } catch (error) {
     await closeResources().catch(() => console.error("OneEarth could not release runtime API resources"));
     throw error;

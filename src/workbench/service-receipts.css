@@ -1,0 +1,135 @@
+.oe-turn-evidence {
+  container: evidence / inline-size;
+  margin-block: 4px 20px;
+  color: var(--oe-copy);
+  font: var(--oe-read-data,14px)/var(--oe-read-data-line,22px) var(--oe-sans);
+  overflow-wrap: anywhere;
+}
+.oe-turn-evidence h3 {
+  margin: 0 0 16px;
+  color: var(--oe-ink);
+  font-size: var(--oe-read-paper,20px);
+  font-weight: 600;
+  line-height: var(--oe-read-paper-line,28px);
+  text-wrap: pretty;
+}
+.oe-turn-evidence svg { flex: none; stroke-width: var(--oe-stroke-icon,1.7); }
+.oe-turn-evidence :is(summary,button,a,select) { cursor: pointer; }
+.oe-turn-evidence summary { list-style: none; }
+.oe-turn-evidence summary::-webkit-details-marker { display: none; }
+.oe-turn-evidence summary:focus-visible { outline-offset: -3px; }
+.oe-turn-evidence :is(.oe-evidence-note,.oe-receipt-proof,.oe-service-batch div,.oe-evidence-label small,.oe-service-receipts > summary) {
+  font: var(--oe-v20-module-meta);
+  color: var(--oe-muted);
+}
+.oe-turn-evidence :is(.oe-evidence-filters,.oe-evidence-filters label,.oe-receipt-proof,.oe-evidence-excerpt > div,
+  .oe-evidence-item summary,.oe-service-receipts > summary,.oe-receipt-proof button,.oe-evidence-filters button,
+  .oe-evidence-excerpt button,.oe-evidence-excerpt a) { display: flex; align-items: center; gap: 8px; }
+.oe-turn-evidence .oe-receipt-proof {
+  display: flex;
+  margin-block: 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--oe-radius-button);
+  background: var(--oe-canvas);
+  font-variant-numeric: tabular-nums;
+}
+.oe-turn-evidence .oe-receipt-proof[data-checked=true] { color: var(--oe-verified); background: var(--oe-verified-bg); }
+.oe-turn-evidence .oe-receipt-proof button { flex: none; margin-inline-start: auto; }
+.oe-evidence-filters { flex-wrap: wrap; margin-bottom: 9px; }
+.oe-evidence-filters label { flex: 1 1 150px; min-width: 0; position: relative; }
+.oe-evidence-filters label svg { position: absolute; inset-inline-start: 12px; color: var(--oe-muted); }
+.oe-evidence-filters :is(input,select), .oe-evidence-filters button {
+  border-radius: var(--oe-radius-button);
+  background: var(--oe-paper);
+  padding: 6px 9px;
+  min-height: 36px;
+  border: 1px solid var(--oe-rule);
+  color: var(--oe-copy);
+  font: var(--oe-v20-module-meta);
+}
+.oe-evidence-filters input { width: 100%; padding-inline-start: 36px; border-color: var(--oe-control); }
+.oe-evidence-filters input::placeholder { color: var(--oe-muted); }
+.oe-evidence-filters button { border-color: transparent; }
+.oe-evidence-filters button:is(:hover,[aria-pressed=true]) { color: var(--oe-primary); background: var(--oe-selected); }
+.oe-evidence-list { margin: 0; padding: 0; list-style: none; border-bottom: 1px solid var(--oe-rule); }
+.oe-turn-evidence .oe-evidence-item summary {
+  min-height: 48px;
+  padding: 14px 2px;
+  border-top: 1px solid var(--oe-rule);
+  gap: 12px;
+}
+.oe-evidence-item summary:hover,.oe-service-receipts > summary:hover { background: var(--oe-canvas); }
+.oe-evidence-glyph {
+  flex: none;
+  align-self: flex-start;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  background: var(--oe-selected);
+  color: var(--oe-link);
+  border-radius: var(--oe-radius-button);
+}
+.oe-evidence-label { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.oe-evidence-label strong { color: var(--oe-ink); font-weight: 600; }
+.oe-evidence-label strong > span { color: var(--oe-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+.oe-evidence-context { color: var(--oe-copy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.oe-evidence-state {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--oe-unlocated-bg);
+  color: var(--oe-muted);
+  white-space: nowrap;
+  font: var(--oe-v20-module-meta);
+}
+.oe-evidence-state[data-unverified=true] { background: var(--oe-pending-bg); color: var(--oe-pending); }
+.oe-evidence-state[data-read=true] { background: var(--oe-selected); color: var(--oe-link); }
+.oe-turn-evidence .oe-evidence-item[open] > summary > svg { transform: rotate(90deg); }
+.oe-evidence-excerpt { padding: 0 16px 14px 50px; }
+.oe-evidence-excerpt blockquote {
+  border-inline-start: 2px solid var(--oe-rule);
+  margin: 8px 0;
+  padding-inline-start: 12px;
+  white-space: pre-wrap;
+  font: var(--oe-read-quote,15px)/var(--oe-read-quote-line,24px) var(--oe-sans);
+}
+.oe-evidence-excerpt p { margin: 4px 0; font-size: 13px; color: var(--oe-muted); }
+.oe-evidence-excerpt > div { flex-wrap: wrap; }
+.oe-turn-evidence :is(.oe-evidence-excerpt,.oe-receipt-proof,.oe-evidence-note) :is(button,a) {
+  color: var(--oe-primary);
+  font: var(--oe-v20-module-meta);
+  font-weight: 550;
+  gap: 3px;
+  min-height: 32px;
+  text-decoration: none;
+}
+.oe-turn-evidence .oe-evidence-excerpt a:hover { text-decoration: underline; }
+.oe-evidence-note { margin-block: 9px; }
+.oe-turn-evidence .oe-service-receipts > summary { min-height: 42px; border-radius: 8px; }
+.oe-service-receipts > summary span { margin-inline-start: auto; }
+.oe-service-receipts[open] > summary > svg:last-child { transform: rotate(180deg); }
+.oe-service-receipts > section { padding: 10px 14px; background: var(--oe-canvas); border-radius: var(--oe-radius-button); }
+.oe-service-receipts p { margin: 0 0 6px; }
+.oe-service-batch { padding-block: 10px; border-top: 1px solid var(--oe-rule); }
+.oe-service-batch span { display: inline-block; margin-inline-end: 12px; }
+.oe-service-batch small { color: var(--oe-pending); }
+
+@container evidence (max-width: 520px) {
+  .oe-turn-evidence h3 { font-size: 16px; line-height: 25px; margin-bottom: 12px; }
+  .oe-evidence-filters label { flex-basis: 100%; }
+  .oe-evidence-filters select { flex: 1; }
+  .oe-turn-evidence .oe-evidence-item summary { padding-block: 12px; gap: 8px; }
+  .oe-evidence-glyph { width: 28px; height: 28px; }
+  .oe-evidence-excerpt { padding-inline: 0; }
+  .oe-evidence-state { padding-inline: 6px; font-size: 12px; }
+}
+@container evidence (max-width: 320px) {
+  .oe-evidence-glyph { display: none; }
+}
+@media (max-width:780px), (pointer:coarse) {
+  .oe-turn-evidence :is(button,a,input,select,summary),
+  .oe-turn-evidence :is(.oe-evidence-excerpt,.oe-receipt-proof,.oe-evidence-note) :is(button,a),
+  .oe-turn-evidence .oe-service-receipts > summary { min-width: 44px; min-height: 44px; }
+  .oe-evidence-filters input { font-size: 16px; }
+}

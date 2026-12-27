@@ -79,6 +79,18 @@ export async function readAgUiInterrupt(db:Pick<Pool,"query">,id:string):Promise
  const identity={id:row.id,...(runtimeAction?{runtimeAction:true as const}:{}),...(operation?{operation}:{}),status:row.consumed_by?row.resolution??"resolved":available?"pending" as const:"unavailable" as const,...(row.consumed_by?{resumedBy:row.consumed_by}:{})};
  return row.kind==="question-check"?{...identity,kind:"question-check",questionCheck:{originalQuestion:row.question_check!.originalQuestion,proposedQuestion:row.question_check!.proposedQuestion}}:{...identity,prompt:row.prompt!};
 }
+/** The original claim and interrupt consumption commit with the child run.
+ * A previousTaskId alone may be an ordinary follow-up and is never proof. */
+export async function readResumeParent(db:Pick<Pool,"query">,childId:string){
+ const {rows}=await db.query<{id:string}>(`SELECT i.id FROM runtime_agui_interrupts i
+   JOIN runtime_clarification_answers a ON a.parent_task_id=i.id AND a.answer_id=i.consumed_by
+   JOIN runtime_agui_runs child ON child.id=i.consumed_by AND child.thread_id=i.thread_id
+   JOIN runtime_agui_runs parent ON parent.id=i.id AND parent.thread_id=i.thread_id
+   WHERE i.consumed_by=$1 AND i.resolution IN ('resolved','cancelled')
+    AND child.turn_id<>parent.turn_id AND child.id<>parent.id LIMIT 2`,[childId]);
+ if(rows.length===1)return rows[0].id;
+}
+
 export async function pendingAgUiInterrupt(db:Pick<Pool,"query">,threadId:string){
  const {rows:[row]}=await db.query<{id:string;consumed_by:string|null}>("SELECT id,consumed_by FROM runtime_agui_interrupts WHERE thread_id=$1 AND operation_id IS NULL ORDER BY ordinal DESC LIMIT 1",[threadId]);
  return row&&!row.consumed_by?readAgUiInterrupt(db,row.id):undefined;

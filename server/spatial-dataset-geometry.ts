@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { AssertionDatasetRow, OfficialAssertionMetadata } from "./assertion-postgres";
-import { normalizePaperSpace } from "./earthnano";
+import { normalizePaperSpace } from "./spatial-paper-normalize";
 import type { AssertionCatalogKind, PaperRecord } from "../src/domain/paper-record";
 import { rectangle } from "../src/domain/geo-rectangle";
 import {publicPage} from "./fetch-pages";
 import type { Coordinate, EvidenceTab, SourceProfile } from "../src/domain/types";
+
+export { normalizePaperSpace } from "./spatial-paper-normalize";
 
 function values(raw:string|null):any[] {try{const parsed=JSON.parse(raw||"[]");return Array.isArray(parsed)?parsed.filter(value=>value&&typeof value==="object"):[];}catch{return [];}}
 function instant(raw:string,end=false) {
@@ -54,7 +56,7 @@ function officialWindow(source:OfficialAssertionMetadata[]){
   }
   return [...windows.values()];
 }
-function owningSpatial(source:OfficialAssertionMetadata[],issues:string[]){
+export function owningSpatial(source:OfficialAssertionMetadata[],issues:string[]){
   const available=new Map<string,ReturnType<typeof normalizePaperSpace>>();
   for(const row of source){
     const geo=normalizePaperSpace({values:values(row.spatial).map(value=>({value}))});

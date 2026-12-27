@@ -3,48 +3,62 @@ import express from "express";
 import path from "node:path";
 import { coverageIndex, coverageScope } from "./coverage-index";
 import { coverageRouter } from "./coverage-router";
-import { coveragePublication, loadSpatialPaperPublication, pollSpatialPaperPublication } from "./coverage-publication";
-import { spatialPaperStore } from "./spatial-paper-store";
-import { coverageCellBounds } from "./spatial-paper-bounds";
-import { paperId } from "../src/domain/paper-record";
+import { spatialMapPublication, loadSpatialPaperPublication, pollSpatialPaperPublication } from "./coverage-publication";
+import { paperCoverageCandidates, spatialPaperStore } from "./spatial-paper-store";
 import { emptyFilters } from "../src/domain/spatial";
 import { regionRecords } from "../src/domain/product-distribution";
 import { accessGuard } from "./access";
+import { paperInternalRouter, loopbackGuard } from "./paper-internal";
+import { spatialAccessMappabilityRouter } from "./spatial-access-mappability";
+import { observationMatchesRouter } from "./spatial-observation-matches";
+import { spatialResearchRouter } from "./spatial-research-router";
+import { administrativeOrientation } from "./admin-orientation";
+import { simulationGrid } from "./simulation-grid";
 import { layerObjects, spatialStore, type Bounds } from "./spatial-store";
+import { imergDisplayRouter } from "./imerg-display-router";
 import { hainaPublicLayerRoute, hainaViirsRoute, hainaXuannvCoverageRoute } from "./haina-public-layer-routes";
 
 import { hainaViirs } from "./haina-viirs";
 
-const index = await spatialStore();
+const imergPins={inventory:process.env.ONEEARTH_IMERG_DISPLAY_SHA256,seal:process.env.ONEEARTH_IMERG_SEAL_SHA256};
 const objects = layerObjects();
+const index = await spatialStore(undefined, Object.values(imergPins).some(v=>v!==undefined) || objects.prefix.startsWith("v21-159/"));
 const postgis = await index.version();
 const app = express();
 app.disable("x-powered-by");
-app.use(accessGuard());
-app.use((_req,res,next)=>{res.set("X-OneEarth-Service","spatial");next();});
 const state = process.env.ONEEARTH_STATE_DIR || path.resolve(".local/state");
 const papers = await spatialPaperStore();
-const publication = coveragePublication();
+const publication = spatialMapPublication();
 await loadSpatialPaperPublication(papers, publication);
 pollSpatialPaperPublication(papers, publication);
+app.use(accessGuard());
+app.use((_req,res,next)=>{res.set("X-OneEarth-Service","spatial");next();});
+app.use(paperInternalRouter(publication));
+app.use("/internal/spatial",loopbackGuard);
+app.use(spatialAccessMappabilityRouter(publication, process.env.ONEEARTH_SPATIAL_MAP_TOKEN));
+app.use(observationMatchesRouter());
+app.use(spatialResearchRouter(process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(state,"admin-boundaries")));
+app.use("/api/orientation", administrativeOrientation(
+  process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.resolve(".local/admin-boundaries"),
+  {baseUrl: process.env.ONEEARTH_ADMIN_BOUNDARIES_URL},
+));
+app.use("/api/simulation-grid", simulationGrid(path.join(
+  process.env.ONEEARTH_DATA_DIR || path.resolve(".local/globe-data"), "grid-data",
+)));
 const coverage = coverageIndex(process.env.ONEEARTH_COVERAGE_DB || path.join(state,"spatial-coverage.sqlite"));
 void coverage.warm(coverageScope(regionRecords(emptyFilters())).geometries).catch(()=>{
   console.error("OneEarth spatial coverage warm failed");
 });
 app.use("/api/coverage", express.json({ limit: "2mb" }), coverageRouter(coverage, {
   ...publication,
-  paperCandidates(generation, filters, batch, grid, cells) {
-    if (filters.source && filters.source !== "paper") return Promise.resolve([]);
-    const ids = batch ? batch.ids.filter(paperId) : null;
-    if (ids && !ids.length) return Promise.resolve([]);
-    return papers.candidates(generation, ids, coverageCellBounds(grid, cells), filters);
-  },
-}));
+  paperCandidates: paperCoverageCandidates(papers),
+}, process.env.ONEEARTH_SPATIAL_MAP_TOKEN));
 app.get("/api/health", (_req,res) => res.json({
   status:"ok",service:"spatial",engine:index.engine,postgis,objects:objects.backend,
   paperProjection: publication.head(),
   watermark: publication.watermark(),
 }));
+app.use(imergDisplayRouter(index,objects,imergPins));
 app.get("/api/spatial/layers", async (_req,res) => res.json(await index.layers()));
 function date(value:unknown):value is string {
   return typeof value==="string" && /^\d{4}-\d\d-\d\d$/.test(value) &&

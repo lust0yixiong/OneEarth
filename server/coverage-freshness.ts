@@ -10,17 +10,9 @@ export function coverageResponseAllowsNewDirectoryAction(value:unknown,revision:
  const watermark=coverageResponseWatermark(value,revision);
  return watermark?.freshness==="current"||watermark?.freshness==="lagging_history";
 }
-export function isHistoricalCoverage(evidence:GridCoverageEvidence){
- const summary=evidence.summary;
- return !!summary&&typeof summary.candidateCount==="number"&&Number.isSafeInteger(summary.candidateCount)&&summary.candidateCount>=0&&
-  typeof summary.candidateIdentity==="string"&&/^[a-f0-9]{64}$/u.test(summary.candidateIdentity);
-}
-/** Historical batches retain their original identity; public bindings need a verified published head. */
+/** A saved candidate identity describes a selection, not permission to use it again. */
 export function coverageAllowsNewDirectoryAction(evidence:GridCoverageEvidence){
- if(evidence.status!=="ready")return false;
- if(evidence.watermark&&evidence.watermark.coverageRevision!==evidence.revision)return false;
- if(isHistoricalCoverage(evidence))return true;
- return coverageResponseAllowsNewDirectoryAction(evidence.watermark,evidence.revision);
+ return evidence.status==="ready"&&coverageResponseAllowsNewDirectoryAction(evidence.watermark,evidence.revision);
 }
 export function coverageForNewDirectoryAction(evidence:GridCoverageEvidence):GridCoverageEvidence{
  if(evidence.status!=="ready"||coverageAllowsNewDirectoryAction(evidence))return evidence;

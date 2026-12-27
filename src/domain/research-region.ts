@@ -1,5 +1,5 @@
 import type {Polygon,MultiPolygon} from "geojson";
-import {geometryCamera} from "./answer-map";
+import {geometryCamera} from "./geometry-camera";
 import type {Camera} from "./types";
 
 import {validResearchIntent,type ResearchIntent} from "./research-intent";

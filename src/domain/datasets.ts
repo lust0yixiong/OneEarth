@@ -1,3 +1,4 @@
+import {rememberHainaIdentity,hainaIdentity} from "./haina-identity";
 import {hasAccount} from "./account-runtime";
 import {literatureDisplay} from "./literature-label";
 import { pushId, pushPrefix, observationNeed, rememberObservation, observationURL, type Observation } from "./push-observations";
@@ -7,7 +8,7 @@ import { observationById } from "./push-observations";
 import { caseById, catalogGroups, catalogGroupById, resources } from "./catalog";
 import type { EvidenceTab, Need, Resource, SpatialEntry } from "./types";
 import { greenlandEvidence } from "../data/evidence/research-polar.mjs";
-import {hainaGroup,hainaNeed} from "./haina";
+import {hainaNeed} from "./haina";
 import {validHainaRecord,type HainaRecord} from "./haina-record";
 import {loadHainaCatalog} from "./haina-catalog-client";
 
@@ -161,10 +162,10 @@ function editionOf(a: Asset): Asset {
 }
 export const assets = resources.flatMap(assetsFor).map(editionOf);
 export const assetById = new Map(assets.map((a) => [a.id, a]));
-const hainaRecordVersions=new WeakMap<Asset,string>();
+
 export function activeHainaRecordVersion(value:string|Asset) {
   const asset=typeof value==="string"?assetById.get(value):value;
-  return asset?hainaRecordVersions.get(asset):undefined;
+  return asset?hainaIdentity(asset)?.version:undefined;
 }
 let nonPaperCatalogue = [...assets];
 function refreshNonPaperCatalogue() {
@@ -200,22 +201,25 @@ export function subscribeCatalog(listener:()=>void) {
 }
 function catalogChanged(){revision++;for(const listener of catalogListeners)listener();}
 let hainaSignature="";
-function hainaAsset(n:Need,i:number):Asset {
+export function hainaAsset(n:Need,i:number):Asset {
   return {holding:n.holding,canonicalId:n.canonicalId,id:n.datasetId!,datasetId:n.datasetId!,productId:n.datasetId!,version:null,
     caseId:"haina",needIndex:i,title:n.product,type:n.type,categories:n.type.split("、"),status:n.status,fit:"海纳专区已收录",
     why:n.profile!.coverage,source:n.source,origins:["haina"],url:n.url,description:n.detail,profile:n.profile,
-    tabs:n.tabs,card:n.card,kind:"dataset",paperSource:assetById.get(n.datasetId!)?.paperSource,paperSources:assetById.get(n.datasetId!)?.paperSources};
+    tabs:n.tabs,card:n.card,kind:"dataset"};
 }
 /** Atomically replace the displayed catalogue; IDs remain the upstream dataset IDs. */
 export function registerHaina(records:HainaRecord[],synced:string,endpoint:string,replace=true){
   if(!records.every(validHainaRecord)||new Set(records.map(r=>r.id)).size!==records.length)throw Error("海纳目录记录无效或重复。");
+  const existing=catalogGroups.find(group=>group.id==="haina");
+  const hainaGroup=existing??{id:"haina",title:"海纳地学专区",needs:[] as Need[]};
   if(!replace){
+    if(!existing&&records.length)catalogGroups.push(hainaGroup);
     for(const record of records){
       const n=hainaNeed(record,synced,endpoint),index=hainaGroup.needs.findIndex(v=>v.datasetId===n.datasetId);
       const i=index<0?hainaGroup.needs.length:index;
       hainaGroup.needs[i]=n;
       const a=hainaAsset(n,i),ai=assets.findIndex(v=>v.id===a.id),ri=resources.findIndex(v=>v.id===a.id);
-      hainaRecordVersions.set(a,record.version);
+      rememberHainaIdentity(a,record);
       if(ai<0)assets.push(a);else assets[ai]=a;
       if(ri<0)resources.push(a);else resources[ri]=a;
       assetById.set(a.id,a);byIdentity.set(assetIdentity(a),[a]);
@@ -227,10 +231,13 @@ export function registerHaina(records:HainaRecord[],synced:string,endpoint:strin
   if(signature===hainaSignature)return false;
   const needs=records.map(r=>hainaNeed(r,synced,endpoint));
   const next=needs.map(hainaAsset);
-  next.forEach((asset,index)=>hainaRecordVersions.set(asset,records[index].version));
+  next.forEach((asset,index)=>rememberHainaIdentity(asset,records[index]));
   for(let i=assets.length-1;i>=0;i--)if(assets[i].origins.includes("haina"))assets.splice(i,1);
   for(let i=resources.length-1;i>=0;i--)if(resources[i].origins.includes("haina"))resources.splice(i,1);
   for(const [key,items] of byIdentity){const kept=items.filter(a=>!a.origins.includes("haina"));if(kept.length)byIdentity.set(key,kept);else byIdentity.delete(key);}
+  for(const [id,asset] of assetById)if(asset.origins.includes("haina"))assetById.delete(id);
+  if(existing&&!needs.length)catalogGroups.splice(catalogGroups.indexOf(existing),1);
+  if(!existing&&needs.length)catalogGroups.push(hainaGroup);
   hainaGroup.needs=needs;
   for(const a of next){assetById.set(a.id,a);byIdentity.set(assetIdentity(a),[a]);}
   assets.push(...next);resources.push(...next);
@@ -345,6 +352,17 @@ export function registerPapers(records: PaperRecord[], includeInCatalog = true) 
   registerPaperRecords(records.filter(validPaperRecord), includeInCatalog);
 }
 
+export function paperAsset(record:PaperRecord):Asset {
+  const n=literatureDisplay(record.need);
+  const metadataOnly=record.assertionCatalogKind==="metadata-only";
+  return {
+    id:record.id, caseId:record.id, datasetId:record.dsKey, needIndex:0,
+    title:n.product, source:n.source, type:n.type, categories:[n.type], origins:["paper"],
+    status:metadataOnly?"数据集元数据":n.status, description:n.detail, fit:metadataOnly?"数据集元数据":"论文使用记录", why:n.detail,
+    profile:n.profile, url:n.url, tabs:n.tabs, kind:"clue",
+  };
+}
+
 function registerPaperRecords(records: PaperRecord[], includeInCatalog: boolean) {
   let changed = false;
   // The catalogue publishes one current record per dataset. A restored answer
@@ -366,14 +384,7 @@ function registerPaperRecords(records: PaperRecord[], includeInCatalog: boolean)
       if (includeInCatalog) {assets.push(assetById.get(record.id)!);changed=true;}
       continue;
     }
-    const n = literatureDisplay(record.need);
-    const metadataOnly=record.assertionCatalogKind==="metadata-only";
-    const asset: Asset = {
-      id:record.id, caseId:record.id, datasetId:record.dsKey, needIndex:0,
-      title:n.product, source:n.source, type:n.type, categories:[n.type], origins:["paper"],
-      status:metadataOnly?"数据集元数据":n.status, description:n.detail, fit:metadataOnly?"数据集元数据":"论文使用记录", why:n.detail,
-      profile:n.profile, url:n.url, tabs:n.tabs, kind:"clue",
-    };
+    const asset=paperAsset(record);
     paperRecords.set(record.id,record);
     catalogGroups.push(paperGroup(record));
     resources.push(asset);

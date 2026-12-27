@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import test,{type TestContext} from "node:test";
 import {randomUUID,createHash} from "node:crypto";
 import {once} from "node:events";
@@ -28,6 +29,7 @@ const paper=(version:string,key="doi:10.9999/grid-catalogue"):PaperRecord=>({id:
       {kind:"text",label:"原文 · archived excerpt",quote:"Existing excerpt must not be described as newly read."}]}});
 const a=paper("A"),b=paper("B"),selection={id:"871f8aa03ffffff",grid:gridSpec("h3",7),point:[10.7,46.8] as [number,number]};
 const ready=():GridCoverageEvidence=>({status:"ready",scopeId:randomUUID(),revision:"a".repeat(64),cellId:selection.id,gridKey:selection.grid.key,count:1,members:[a.dsKey],sourceIds:[a.id],
+  watermark:coverageWatermarkFixture("a".repeat(64)),
   summary:{selection,filters:{...emptyFilters(),source:"paper",period:[2003,2003]},caseId:null,layer:"all",metric:"products",candidateCount:1,candidateIdentity:"a".repeat(64)}});
 
 async function fixture(t:TestContext,action:"read"|"respond"|"search"|"clarify"="read",options:{coverage?:GridCoverageEvidence;archived?:boolean;foreign?:boolean;missing?:boolean;wrongId?:boolean;unavailable?:boolean;explicitPaper?:boolean;intent?:string;noGrid?:boolean;conditionRevision?:number;haina?:{record:HainaRecord;catalog?:HainaCatalogStatus}}={}){

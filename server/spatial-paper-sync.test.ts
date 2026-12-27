@@ -1,3 +1,4 @@
+import {grant,accessFixture} from "./fixtures/service-grants";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -162,7 +163,7 @@ test("synchronizeSpatialPaperPublication tracks cold start, G0/G1 page failure, 
   const headG1: PaperProjectionHead = { generation: "p8-g1", revision: "rev-g1", publishedCount: 2, versionCount: 3 };
   const page2Fail: ProjectionQuery = async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     throw Error("simulated page 2 disconnect");
   };
   await assert.rejects(synchronizeSpatialPaperPublication(store, publication, page2Fail, signal), /page 2 disconnect/);
@@ -229,7 +230,9 @@ test("synchronizeSpatialPaperPublication tracks cold start, G0/G1 page failure, 
   const queryG2: ProjectionQuery = async input => {
     if (input.operation === "head") return { ...headG2, operation: "head" };
     if (blockG2Page) throw Error("page blocked");
-    return { ...headG2, operation: "page", baseGeneration: input.baseGeneration, entries: [g2History], nextCursor: null };
+    if (input.baseGeneration === undefined) return { ...headG2, operation: "page",
+      entries: [g0a, {...g0b, published:false}, g1Moved, g2History], nextCursor:null };
+    return { ...headG2, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 1, entries: [g2History], nextCursor: null };
   };
   await assert.rejects(synchronizeSpatialPaperPublication(store, publication, queryG2, signal), /page blocked/);
   const wmHistLag = publication.watermark();
@@ -274,7 +277,7 @@ test("synchronizeSpatialPaperPublication tracks cold start, G0/G1 page failure, 
   assert.equal(wmRestart.freshness, "unknown");
   assert.deepEqual(readPaperProjectionWatermark(wmRestart), wmRestart);
 
-  // Once Discovery recovers at G2, no-op head check marks restarted instance current.
+  // After a restore, verify a full page without committing the same generation again.
   assert.equal(await synchronizeSpatialPaperPublication(store, restarted, queryG2, signal), false);
   const wmVerified = restarted.watermark();
   assert.equal(wmVerified.syncState, "current");
@@ -284,6 +287,7 @@ test("synchronizeSpatialPaperPublication tracks cold start, G0/G1 page failure, 
 });
 
 test("discoveryPaperProjection maps A2A FAILED_PRECONDITION and 503 UNAVAILABLE to typed errors", async () => {
+  accessFixture("spatial",grant("sync",5275,"spatial","discovery"));
   const makeFetcher = (status: number, body: unknown): typeof fetch => async () =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/a2a+json" } });
 
@@ -364,7 +368,7 @@ test("valid head publishes observation immediately while second page or commit b
   const page2Gate = deferred();
   const failingRun = synchronizeSpatialPaperPublication(store, publication, async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     page2Entered.resolve();
     await page2Gate.promise;
     throw Error("page 2 hung and failed");
@@ -405,7 +409,7 @@ test("valid head publishes observation immediately while second page or commit b
   const genChangeGate = deferred();
   const genChangeRun = synchronizeSpatialPaperPublication(store, publication, async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     genChangeEntered.resolve();
     await genChangeGate.promise;
     throw new ProjectionGenerationChanged("generation moved mid-page");
@@ -424,7 +428,7 @@ test("valid head publishes observation immediately while second page or commit b
   // 3a) Commit failure after valid G1 head -> preserves head observedAt (< lastError.at) and keeps G0 atomic.
   const queryG1TwoPages: ProjectionQuery = async input => {
     if (input.operation === "head") return { ...headG1, operation: "head" };
-    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     return { ...headG1, operation: "page", baseGeneration: input.baseGeneration, entries: [g1Moved], nextCursor: null };
   };
   failCommit = true;
@@ -483,7 +487,7 @@ test("valid head publishes observation immediately while second page or commit b
   const histGate = deferred();
   const histRun = synchronizeSpatialPaperPublication(store, publication, async input => {
     if (input.operation === "head") return { ...headG2Hist, operation: "head" };
-    if (input.cursor === "") return { ...headG2Hist, operation: "page", baseGeneration: input.baseGeneration, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
+    if (input.cursor === "") return { ...headG2Hist, operation: "page", baseGeneration: input.baseGeneration, deltaTotal: 2, entries: [{ ...g0b, published: false }], nextCursor: g0b.id };
     histEntered.resolve();
     await histGate.promise;
     return { ...headG2Hist, operation: "page", baseGeneration: input.baseGeneration, entries: [g2History], nextCursor: null };

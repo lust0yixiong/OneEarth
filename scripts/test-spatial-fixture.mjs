@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { spatialNames } from "./testing/candidate-seatbelt.mjs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -16,6 +18,7 @@ import {
 const { values } = parseArgs({ options: {
   output: { type: "string" },
   serve: { type: "boolean" },
+  ports: { type: "string" },
   fault: { type: "string" },
   help: { type: "boolean" },
 } });
@@ -72,7 +75,13 @@ async function run() {
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
 
-  const root = mkdtempSync("/tmp/oneearth-sp-fixture-");
+  const plan = values.ports === undefined ? undefined : JSON.parse(values.ports);
+  if (plan !== undefined) {
+    assert.deepEqual(Object.keys(plan).sort(), [...spatialNames].sort());
+    assert.equal(new Set(Object.values(plan)).size, spatialNames.length);
+    assert.ok(Object.values(plan).every(p => Number.isSafeInteger(p) && p >= 49152 && p <= 65535 && p !== 56578));
+  }
+  const root = mkdtempSync(join(plan ? tmpdir() : "/tmp", "oneearth-sp-fixture-"));
   const temporary = join(root, "tmp");
   const home = join(root, "home");
   const children = [];
@@ -100,7 +109,7 @@ async function run() {
   try {
     recordResources();
     for (const dir of ["tmp", "home", "input", "spatial", "workbench"]) mkdirSync(join(root, dir), { mode: 0o700 });
-    const cluster = await startPgCluster(bin, root, baseEnv);
+    const cluster = await startPgCluster(bin, root, baseEnv, plan?.postgres);
     ports.postgres = cluster.port;
     pgPid = Number(readFileSync(join(root, "db/postmaster.pid"), "utf8").split("\n")[0]);
     const spatialDb = cluster.database();
@@ -109,7 +118,7 @@ async function run() {
     recordResources();
 
     const garage = await startFixtureGarage({
-      root, output, env: baseEnv, children, ports, signal,
+      root, output, env: baseEnv, children, ports, signal, plan,
       recordOwnership(configuredPorts, pid) {
         garageConfiguredPorts = configuredPorts;
         garagePid = pid;
@@ -119,10 +128,10 @@ async function run() {
     report.garage = { version: garage.version, bucket: garage.bucket, prefix: garage.prefix };
     await verifyStoredObjects(garage, { objects: [] }, signal);
     ports.garageS3 = garage.s3Port;
-    gateway = await objectGateway(garage.s3Port);
+    gateway = await objectGateway(garage.s3Port, plan?.objectGateway);
     listeners.push(gateway);
     ports.objectGateway = Number(new URL(gateway.url).port);
-    const discovery = await discoverySink();
+    const discovery = await discoverySink(plan?.discoverySink);
     listeners.push(discovery);
     ports.discoverySink = Number(new URL(discovery.url).port);
 
@@ -165,10 +174,12 @@ async function run() {
       assert.ok(existsSync(join(output, name + "-manifest.json")), "Missing seed manifest.");
     }
     async function startService(file, env, name, portName) {
+      if (plan) env = {...env, [env.ONEEARTH_ROLE === "spatial" ? "ONEEARTH_SPATIAL_PORT" : "PORT"]: String(plan[portName])};
       const child = launch(file, [], env, name, true);
       let origin;
       await waitForFixture(async () => {
         if (child.port === undefined) return false;
+        if (plan && child.port !== plan[portName]) return false;
         if (!origin) {
           ports[portName] = child.port;
           recordResources();
@@ -235,6 +246,7 @@ async function run() {
     const restarted = await startService("server/spatial-service.ts", spatialEnv, "spatial-restarted", "spatial");
     const restartedWorkbench = await startWorkbench(restarted.origin, "workbench-restarted", "workbench");
     report.http = await verifySpatialEndpoints(restarted.origin, restartedWorkbench.origin, first, representatives, signal);
+    if (plan) assert.deepEqual(ports, plan);
     report.verificationPassed = true;
 
     if (values.serve) {

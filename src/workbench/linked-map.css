@@ -1,0 +1,17 @@
+.oe-pair {padding:4px 0 14px; color:var(--oe-ink,#133354)}
+.oe-pair h3{font-size:clamp(18px,1.4vw,21px);line-height:1.42;margin:8px 0 14px;overflow-wrap:anywhere}
+.oe-pair .oe-pair-note{font-size:14px;line-height:1.6;color:#506779;margin:0 0 16px}
+.oe-pair .oe-pair-tabs{display:flex;align-items:stretch;gap:10px;margin:14px 0}
+.oe-pair .oe-pair-tabs button{flex:1;padding:12px;text-align:left;border:1px solid #dbe5eb;border-radius:13px;background:#fff;color:#133354}
+.oe-pair .oe-pair-tabs button[aria-pressed=true]{background:#eaf6f6;border-color:#087376;color:#05696c}
+.oe-pair .oe-pair-tabs span,.oe-pair .oe-pair-tabs small{display:block}
+.oe-pair .oe-pair-tabs span{font-weight:600;margin-bottom:6px;font-size:15px}
+.oe-pair .oe-pair-tabs small{font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
+.oe-pair .oe-pair-actions{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+.oe-pair .oe-pair-actions button{border:1px solid #c6dbe3;border-radius:10px;color:#087376;padding:7px 13px;font-size:14px;min-height:38px;background:white}
+.oe-pair .oe-pair-actions button:last-child{color:white;background:#087376;border-color:#087376}
+.oe-pair button:hover {box-shadow:0 0 0 2px rgba(8,115,118,.14)}
+.oe-pair .oe-cell-summary{background:#f5f9fb;padding:14px 16px;border-radius:14px;font-size:14px}
+.oe-pair .oe-cell-summary p{margin:0}
+.oe-pair .oe-cell-summary strong{display:block;margin-bottom:5px}
+@media(max-width:780px){.oe-pair .oe-pair-actions button{min-height:44px}.oe-pair .oe-pair-tabs button{padding:10px}.oe-pair .oe-pair-tabs small{font-size:12px}}

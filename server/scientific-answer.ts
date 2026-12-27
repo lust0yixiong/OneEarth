@@ -1,3 +1,5 @@
+import {captureSynthesis} from "./synthesis-projection";
+import type {AnswerPosition} from "../src/domain/answer-projection";
 import {TaskParked} from "./task-store";
 import {SourceReadClaimError} from "./source-read-provenance";
 import {createHash} from "node:crypto";
@@ -100,22 +102,30 @@ export function parseSynthesis(raw:string, materials:AnswerReference[], web:WebH
   // Links and literal code are not citation tokens, even if their label starts
   // with S (e.g. Sentinel or Sounder). Never rewrite their labels or URLs.
   const tokens=new RegExp("("+documentNumber.source+")|"+/(```[\s\S]*?```|`[^`\n]*`|\[[^\]\n]+\]\([^\s)]+\))|(\[\s*S(?=\s*\d)[^\]\n]*\]|〔[^〕\n]*〕)/.source,"giu");
-  const normalize = (text:string) => text.replace(tokens, (token, document, literal, citation) => {
+  const positions:AnswerPosition[]=[];
+  let shift=0;
+  const normalize = (text:string,bodyText=false) => text.replace(tokens, (token, document, literal, citation, offset:number) => {
     if(document||literal)return token;
     const body=String(citation).slice(1,-1).trim();
     if(!String(citation).startsWith("[") || !/^S[1-9]\d*(?:\s*[,，、;；]\s*S[1-9]\d*)*$/i.test(body))
       throw new AnswerReferenceError(token,"format",materials.length);
     const ids=[...new Set(body.split(/\s*[,，、;；]\s*/).map(part=>Number(part.slice(1))))];
     if(ids.some(n=>!Number.isSafeInteger(n) || !materials[n-1]))throw new AnswerReferenceError(token,"out-of-range",materials.length);
-    return ids.map(n=>{
+    let start=offset+shift;
+    const normalized=ids.map(n=>{
       if (!numbers.has(n)) {
         references.push(materials[n-1]);
         numbers.set(n,references.length);
       }
-      return "〔"+numbers.get(n)+"〕";
+      const citationNumber=numbers.get(n)!,marker="〔"+citationNumber+"〕";
+      if(bodyText)positions.push({start,end:start+marker.length,citationNumber});
+      start+=marker.length;
+      return marker;
     }).join("");
+    if(bodyText)shift+=normalized.length-token.length;
+    return normalized;
   });
-  const message=normalize(parts.join("\n\n"));
+  const message=normalize(parts.join("\n\n"),true);
   if(reply.followUp!==undefined && (typeof reply.followUp!=="string" || reply.followUp.length>500))throw new AnswerStructureError("追问格式有误。");
   const followUp=typeof reply.followUp==="string"?normalize(reply.followUp.trim()):"";
   const limitation=typeof reply.limitation==="string"?normalize(reply.limitation.trim()):"";
@@ -134,7 +144,13 @@ export function parseSynthesis(raw:string, materials:AnswerReference[], web:WebH
     }
   }
   const sourceChanges=parseSourceChanges(reply.sourceChanges);
-  return {message,limitation,followUp,references,sources,webSources,researchNotes,...(sourceChanges?{sourceChanges}:{})};
+  // The model can select original evidence handles, never supply statistics.
+  const selection:unknown=reply.paperCountRefs;
+  const cited=new Set(positions.map(p=>p.citationNumber));
+  const compare=Array.isArray(selection)&&selection.length>=2&&selection.length===cited.size&&
+    new Set(selection).size===selection.length&&selection.every(ref=>typeof ref==="string"&&/^S[1-9]\d*$/u.test(ref)&&
+      cited.has(numbers.get(Number(ref.slice(1)))??0));
+  return captureSynthesis({message,limitation,followUp,references,sources,webSources,researchNotes,...(sourceChanges?{sourceChanges}:{})},positions,compare);
 }
 /** Detect actual worked examples; reported metrics and product versions are not calculations. */
 export function needsVerifiedCalculation(draft:{message?:string;sections?:Array<{text?:string}>}) {

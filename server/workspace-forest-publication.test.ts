@@ -1,3 +1,4 @@
+import {mountSpatialResearch} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import {createHash,randomUUID} from "node:crypto";
@@ -88,6 +89,7 @@ async function runtime(t:TestContext){
     const status=unavailable?503:req.get("if-none-match")===etag?304:200;requests.push({path:req.path,status,bytes:status===200?body.length:0});
     res.set("etag",etag).status(status);if(status===200)res.type("json").end(body);else res.end();
   });
+  mountSpatialResearch(app,t);
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const addr=server.address();assert.ok(addr&&typeof addr!=="string");const origin="http://127.0.0.1:"+addr.port;
   writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let p='';for await(const c of process.stdin)p+=c;const at=process.argv.indexOf('--output-schema');fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({prompt:p,schema:at<0?null:JSON.parse(fs.readFileSync(process.argv[at+1],'utf8'))})+'\\n');fs.writeFileSync(${JSON.stringify(modelDone)},'done');process.stdout.write(fs.readFileSync(${JSON.stringify(reply)},'utf8'));\n`,{mode:0o700});
   const oldPath=process.env.PATH,oldSpatial=process.env.ONEEARTH_SPATIAL_URL,originalFetch=globalThis.fetch;

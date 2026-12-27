@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
+import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import test from "node:test";
 import {verifyRuntimeExecutorSelectedContext,validateRuntimeExecutorInputs,runtimeExecutorInputKinds} from "./runtime-executor-input";
 import {buildCatalogueQueryTargets} from "./runtime-action-factory";
@@ -39,6 +40,27 @@ test("explicit selection requires original service authority and strips its inte
  await assert.rejects(verifyRuntimeExecutorSelectedContext(b,{researchRevision:3,coverage:poisoned}),errorCode("EXECUTOR_INPUT_AUTHORITY_UNCONFIRMED"));
  const expired:typeof coverage=async()=>({cellId:scope.selection.id,gridKey:scope.selection.grid.key,status:"unknown",reason:"expired"});
  await assert.rejects(verifyRuntimeExecutorSelectedContext(b,{researchRevision:3,coverage:expired}),errorCode("EXECUTOR_INPUT_AUTHORITY_UNCONFIRMED"));
+});
+test("a recovered candidate scope needs current service evidence before a new executor turn",async()=>{
+ const b=body(),scope=range();
+ const {id,revision,summary}=scope.coverageScope;
+ Object.assign(summary,{candidateCount:1,candidateIdentity:"b".repeat(64)});
+ let reads=0;
+ for(const state of ["current","lagging_published","unknown","expired"] as const){
+  const coverage:ReturnType<typeof spatialCoverageClient>=async({scope:binding})=>{
+   reads++;
+   assert.equal(binding.id,id);
+   const cell={cellId:scope.selection.id,gridKey:scope.selection.grid.key};
+   if(state==="expired")return {...cell,status:"unknown",reason:"expired"};
+   return {...cell,status:"ready",scopeId:id,revision,summary,count:0,members:[],sourceIds:[],
+    watermark:coverageWatermarkFixture(revision,state)};
+  };
+  coverage.rebind=async()=>assert.fail("never broaden an expired candidate batch");
+  const check=verifyRuntimeExecutorSelectedContext(b,{researchRevision:3,frozenScope:scope,coverage});
+  if(state==="current")assert.equal((await check).selectedScope?.source,"server-frozen-research");
+  else await assert.rejects(check,errorCode("EXECUTOR_INPUT_AUTHORITY_UNCONFIRMED"));
+ }
+ assert.equal(reads,4);
 });
 test("frozen server range is not reread from browser; unauthorized file claims fail closed",async()=>{
  const b=body(),scope=range();const selected=await verifyRuntimeExecutorSelectedContext(b,{researchRevision:3,frozenScope:scope});

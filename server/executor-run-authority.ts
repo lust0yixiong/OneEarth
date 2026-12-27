@@ -20,7 +20,7 @@ import {verifyAnswerReferenceBindings,type AnswerReferenceBinding,type AnswerRef
 
 export type ExecutorSourceBinding={operationId:string;batchId:string;accessHash:string;researchRevision:number;scope?:unknown;result:WorkspaceDiscoveryResult};
 export type ExecutorRunAuthority={accessHash:string;sources:ExecutorSourceBinding[];parentRunId?:string;answerReferences?:AnswerReferenceBinding[]};
-export type ExecutorSourceRequest={discoveryReference?:WorkspaceDiscoveryReference;discoveryRunReference?:{runId:string;accessKey:string};answerReferenceSources?:AnswerReferenceSource[]};
+export type ExecutorSourceRequest={paperHead?:import("./discovery-materials-contract").PaperCurrentHead;discoveryReference?:WorkspaceDiscoveryReference;discoveryRunReference?:{runId:string;accessKey:string};answerReferenceSources?:AnswerReferenceSource[]};
 type WorkspaceHistoryReceipt=Extract<RuntimeActionReceipt,{capability:"workspace_collection"|"set_map_control"}>;
 type WorkspaceHistoryItem={sourceRunId:string;sourceTurnId:string;receipt:WorkspaceHistoryReceipt};
 type ExecutorHistoryEntry={role:"user"|"assistant";text:string};

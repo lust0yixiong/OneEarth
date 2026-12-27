@@ -10,7 +10,7 @@ export type DiscoverySubmissionIdentity = {
   input:Record<string,unknown>;
   taskId?:string;
 };
-export type DiscoveryRecovery = {state:"accepted";taskId:string}|{state:"missing"}|{state:"unknown"};
+export type DiscoveryRecovery = {state:"accepted";taskId:string}|{state:"missing"}|{state:"unknown";reason?:"conflict"|"denied"|"unavailable"};
 
 /** Fresh admissions use read-only recovery. Explicitly frozen historical
  * adapters continue using their saved protocol when they admit later phases. */
@@ -21,7 +21,7 @@ export function discoveryRecoveryPolicy(adapterRevision?:string){
 /** The original request can be audited after its checkpoint is removed.
  * Retain the request fingerprint and identity without the tool grant or body. */
 export function unconfirmedDiscoverySubmission(entry:DurableDelegation|undefined){
-  if(!entry?.request||entry.binding||!entry.submitted&&!(entry.submissionAttempts&&entry.submissionAttempts>0))return;
+  if(!entry?.request||entry.binding||entry.receipt||!entry.submitted&&!(entry.submissionAttempts&&entry.submissionAttempts>0))return;
   const {kind,input,taskId}=entry.request;
   return {messageId:entry.messageId,kind,fingerprint:discoveryRequestFingerprint(kind,input,taskId)};
 }
@@ -45,9 +45,15 @@ export async function lookupDiscoveryDelegation(base:string,identity:DiscoverySu
     const endpoint=new URL(discoveryDelegationLookupPath+"/"+encodeURIComponent(messageId),url);
     const response=await fetcher(endpoint,{method:"GET",headers,redirect:"error",
       signal:AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)])});
-    if(response.status!==200&&response.status!==404){await response.body?.cancel();return {state:"unknown"};}
+    if(response.status!==200&&response.status!==404){
+      await response.body?.cancel();
+      return {state:"unknown",reason:response.status===409?"conflict":response.status===401||response.status===403?"denied":"unavailable"};
+    }
     const receipt=await response.json();
     signal.throwIfAborted();
+    if(receipt?.messageId!==undefined&&receipt.messageId!==messageId||
+      receipt?.fingerprint!==undefined&&receipt.fingerprint!==headers["X-OneEarth-Request-Fingerprint"]||
+      taskId&&receipt?.taskId!==undefined&&receipt.taskId!==taskId)return {state:"unknown",reason:"conflict"};
     if(receipt?.idempotentReplay!==true)return {state:"unknown"};
     if(response.status===404&&receipt.code==="DELEGATION_NOT_FOUND")return {state:"missing"};
     if(response.status===200&&typeof receipt.taskId==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(receipt.taskId)&&
@@ -55,6 +61,6 @@ export async function lookupDiscoveryDelegation(base:string,identity:DiscoverySu
     return {state:"unknown"};
   }catch{
     signal.throwIfAborted();
-    return {state:"unknown"};
+    return {state:"unknown",reason:"unavailable"};
   }
 }

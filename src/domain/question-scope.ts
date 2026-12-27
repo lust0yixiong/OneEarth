@@ -1,10 +1,11 @@
-import {activeHainaRecordVersion,type Asset} from "./datasets";
+import type {Asset} from "./datasets";
+import {hainaIdentity} from "./haina-identity";
 import type {AnswerReference,DiscoveryContext,Filters,Selection} from "./types";
-import {emptyFilters} from "./spatial";
+import {emptyFilters} from "./grid-input";
 import {windowFilters,windowLabel} from "./time-window";
 import type {GridCoverageScope} from "./grid-coverage";
 import type {CoverageScopeSummary} from "./coverage";
-import {sourceLabels} from "./catalog";
+import {sourceLabels} from "./source-labels";
 import type {ObservationAttachment} from "./observation-material";
 
 export type ScopeItem =
@@ -22,7 +23,7 @@ export function gridScope({grid,id,point}:Selection,place:string,coverageScope?:
     ...(coverageScope ? {coverageScope:structuredClone(coverageScope)} : {})};
 }
 export function datasetScope(a:Asset):ScopeItem {
-  return {kind:"dataset",id:a.id,title:a.title,source:a.source,version:a.origins.includes("haina")?activeHainaRecordVersion(a)??null:a.version || null};
+  return {kind:"dataset",id:a.id,title:a.title,source:a.source,version:a.origins.includes("haina")?hainaIdentity(a)?.version??null:a.version || null};
 }
 export const scopeKey=(item:ScopeItem)=>item.kind==="observation"?"observation:"+JSON.stringify([item.artifactId,item.version]):item.kind==="reference"?"reference:"+JSON.stringify([item.messageId,item.number]):item.kind==="dataset"?"dataset:"+item.id:item.kind;
 export function mergeScope(previous:ScopeItem[],added:ScopeItem[]) {

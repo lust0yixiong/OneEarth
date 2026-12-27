@@ -24,7 +24,7 @@ npm test
 npm run build
 ```
 
-[Core CI](.github/workflows/core-ci.yml) 在 PR 上记录检出提交和树、执行以上检查及隔离 PostgreSQL 回归，并上传结果。仓库边界测试按 Git 索引识别文件。送审前另核对未跟踪的新文档、标题锚点、图片及渲染。默认测试中的跳过项须单列。
+[Core CI](.github/workflows/core-ci.yml) 在 PR 上记录检出提交和树、执行以上检查、平台清单核验、通用控制测试及隔离 PostgreSQL 回归，并上传结果。仓库边界测试按 Git 索引识别文件。送审前另核对未跟踪的新文档、标题锚点、图片及渲染。默认测试中的跳过项须单列。
 
 ### 数据库回归
 
@@ -35,16 +35,58 @@ export ONEEARTH_A2A_TEST_PG_BIN=/absolute/postgres/bin
 npm run test:pg -- --output "/tmp/oneearth-pg-$(date +%s)"
 ```
 
-### 核心 CI 和候选浏览器回归
+### 分平台验收
 
-在 macOS 的干净候选检出中完成 `npm ci`，沿用上面的数据库工具配置。另需 `sandbox-exec`、Garage、Chromium 和 Playwright WebKit。`ONEEARTH_GARAGE_BIN` 指向 Garage 可执行文件，Chromium 默认使用系统 Google Chrome，可用 `CHROME_PATH` 覆盖。确保本机 11904 至 11907 和 56578 空闲，环境中不要注入产品配置或上游凭据。
+主程锁定提交和树后，两岗各自从同一版本的干净检出重新执行。Linux 和 macOS 独立启动、独立判定，任一平台的失败或暂停都要保留。修改源码、清单或共用编排后，复核新版本并重新运行。以下命令只输出清单。
 
 ```sh
-./node_modules/.bin/playwright-core install webkit
-node scripts/test-candidate.mjs --output "/tmp/oneearth-candidate-$(date +%s)"
+npm --silent run test:linux -- --plan
+npm --silent run test:mac-native -- --plan
 ```
 
-[候选入口](scripts/test-candidate.mjs)构建一次，验证两种浏览器的正常提交、断流恢复和 IMERG、C40、森林固定图层。可用 `--sha` 和 `--tree` 核对检出。查看输出中的 `report.json`、持久状态、场景和清理结果。其他浏览器脚本先核对目标 URL、所需数据与调用授权，实际联调按[首次隔离部署](docs/部署与恢复.md#首次隔离部署)准备。
+| 执行范围 | 核验内容 | 结果边界 |
+| --- | --- | --- |
+| PR 通用检查 | 原类型、边界、默认、隔离 PG、构建及通用自测 | 仅记录当前 CI 检出。无需生产凭据，也不连接专用执行环境。 |
+| Linux 全套 `npm run test:linux` | 通用工程、接口、存储、发布与撤销、空间、任务、Chromium 和 WebKit 功能 | 由已授权的隔离执行器分阶段取证。须保留两个引擎的实际功能结果。 |
+| macOS 原生专项 `npm run test:mac-native` | Darwin 文件、角色、Mach 与网络策略，真实派生、继承和嵌套拒绝 | 只有受限进程和真实拒绝均可核实时才运行相应项。Linux 功能结果不能证明 Mac 隔离。 |
+
+#### 输入与执行
+
+独立核对两份只读输入清单。24 件专用测试输入按用途限于核准的测试阶段，270 件空间素材按图层和对象另验。逐件核授权、内容、摘要与只读状态，禁止混用、借用生产数据或补空件。缺件、越权或摘要不符时，列出受影响的阶段和用例，记录失败或未执行及具体原因。保留原平台和原题数。不得将原件、私有配置或敏感日志写入仓库或公开流水线。
+
+执行前由外部提供锁定的 `SHA`、`TREE`。输出使用仓库外、本人独占的规范路径和全新目录。只有平台隔离已获核验、输入已获授权时才执行对应命令。
+
+```sh
+npm run test:linux -- --sha "$SHA" --tree "$TREE" --executor "$EXECUTOR" --output "$LINUX_OUTPUT"
+```
+
+Linux 执行器使用获准的绝对路径，依次处理导出、依赖、类型、边界、构建、默认、PG、通用控制、发布、空间和任务恢复。执行器按阶段记录命令、退出、实际断言、证据摘要和清理。定向加 `--stage`，单项结果看 `directedPassed`，整套仍为未通过。
+
+macOS 必须从加载测试代码之前就在系统限制内运行。专用嵌套拒绝用例的原外层策略只禁止出站。若验收还要求禁止绑定和限定写入目录，须先独立证明这些限制全程有效且不改变原拒绝原因。条件不满足时保留未执行，禁止额外包裹、替换原策略或沿用旧结果。以下命令仅供条件满足后由操作者在已核准环境直接启动，使用同机已核验的 Python 观察器。
+
+```sh
+exec env -i PATH="$TEST_PATH" sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
+  "$NODE" scripts/test-mac-native.mjs --sha "$SHA" --tree "$TREE" --output "$MAC_OUTPUT" --python "$PYTHON" --stage nested
+```
+
+观察器核实真实进程归属、内层安装失败、专用停止点和清理。普通预检、浏览器和业务不得作为探针。其他原生阶段缺少独立受限的父层或可归因的正反证据时，入口逐项列为未执行。Mac 的 WebKit 网络进程归属和隔离未证实时，F04–F06、T02、X02 保持暂停。[旧候选入口](scripts/test-candidate.mjs)仍保留原双引擎、持久化和恢复断言，未获单独许可不启动。
+
+#### 清单与判定
+
+[测试目录](scripts/testing/)中的 `platform-cases.json` 和 `platform-acceptance.mjs` 按原套件、文件、完整名称及同名出现次序核对。默认和 PG 对同一行为分别保留记录。平台外的用例列入 `outside`。默认的 PG 条件项要与独立 PG 实测对账。原回放档案和固定原生 CLI 的条件须有明确理由。缺授权输入不能转为条件跳过。
+
+TAP 账本核对每层计划、行号和唯一尾部统计，按实际行分别重算通过与跳过数。原用例使用布尔跳过时只接受裸 `# SKIP`，使用文字理由时须与该项原文一致。先核实际门控，再登记类别。双门控仅在两者均缺失时允许跳过。Linux 上的 Darwin 专项保持平台排除，PG 专项仅在缺少原 V10 回放档案时允许对应项跳过。未知理由只留脱敏分类、长度和摘要。计数冲突、异常退出、中断或清理失败均判失败。
+
+系统题集沿用 OE-UB137-v1 的 16 个场景。D01 为同球首页，P01–P05 涵盖权限、撤销、新范围、换版和历史状态，F01–F06 为双引擎三图层，T01–T02 和 X01–X02 分别为正常提交和断流恢复。P03 与 P05 的 174 组扩展按阶段、对象和变体标识，不增题。保留原运行、原任务、单次提交、刷新和历史重开、真实断流、持久化与清理证据。
+
+核对各自的 `report.json`、执行前后提交和树、清单摘要、所有阶段及逐项证据。错版、清单漂移、缺项、重复、过滤、取消、失败、未知跳过和清理不明均不得通过。提交交接时分列已通过、失败、获准跳过和未执行，注明每项原因与证据。历史运行限定原版本和环境。实际联调按[首次隔离部署](docs/部署与恢复.md#首次隔离部署)准备。
+
+使用同一版校验器分别汇总。报告路径使用真实绝对路径，保留同目录下每阶段的请求、结果与脱敏原始证据。校验器核对本轮随机标识、文件长度、摘要和逐项归属。原生测试没有单项退出码时，保留父阶段真实退出与断言证据。可只提供已有的平台报告，另一平台仍须单独交接。定向报告按实际选择另传 `--linux-stage` 或 `--mac-native-stage`，仅显示单项判定，汇总时返回非零。
+
+```sh
+node scripts/platform-summary.mjs --sha "$SHA" --tree "$TREE" \
+  --linux "$LINUX_OUTPUT/report.json" --mac-native "$MAC_OUTPUT/report.json"
+```
 
 ## 维护分工
 

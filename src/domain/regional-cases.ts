@@ -1,14 +1,11 @@
+import {datasetLayers,publishedLayerTitles} from "./published-layer-identity";
+export {datasetLayers,isForestDate} from "./published-layer-identity";
 import forestManifest from "../data/evidence/haina-forest.json";
 import c40Manifest from "../data/evidence/haina-c40.json";
 
 export const hainaForestManifest = forestManifest;
 export const hainaC40Manifest = c40Manifest;
 
-export function isForestDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const timestamp = Date.parse(value + "T00:00:00Z");
-  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
-}
 const forestMonth = Math.max(0, forestManifest.frames.findIndex(frame => frame.date === "2023-07-15"));
 
 export const regionalCases = {
@@ -66,11 +63,10 @@ export const globeCases={
   rain:{title:"全球降水",dataset:"NASA GPM IMERG · 全球海陆 0.1° 网格",unit:"mm/天",max:15,center:[104,26] as XY,month:6,zoom:1},
   rivers:{title:"巴西河网 · 丰枯交替",dataset:"GloFAS · 巴西 55 个代表河段",effect:"河段流量着色 × 逐日回放",unit:"m³/s",max:240000,center:[-53,-12] as XY,month:105,zoom:1},
   lightning:{title:"美国地闪 · 雷暴足迹",dataset:"NOAA NCEI · 美国本土 0.5° 网格",effect:"累计地闪着色 × 逐日回放",unit:"次",max:18000,center:[-96,36] as XY,month:195,zoom:1},
-  forest:{title:"大兴安岭森林 · 时空嵌入",dataset:"海纳 1846764 · 64 维森林时空嵌入",effect:"PCA 三通道着色 × 逐日图层",unit:"嵌入通道",max:1,center:[123.06,49.95] as XY,month:forestMonth,zoom:8},
-  c40:{title:"C40 城市 · landuse 嵌入",dataset:"海纳 1846639 · 1024 维 polygon embedding",effect:"PCA 三通道着色 × 城市多边形中心",unit:"嵌入通道",max:1,center:[121.427283,31.195936] as XY,month:0,zoom:110}
+  forest:{title:publishedLayerTitles.forest,dataset:"海纳 1846764 · 64 维森林时空嵌入",effect:"PCA 三通道着色 × 逐日图层",unit:"嵌入通道",max:1,center:[123.06,49.95] as XY,month:forestMonth,zoom:8},
+  c40:{title:publishedLayerTitles.c40,dataset:"海纳 1846639 · 1024 维 polygon embedding",effect:"PCA 三通道着色 × 城市多边形中心",unit:"嵌入通道",max:1,center:[121.427283,31.195936] as XY,month:0,zoom:110}
 };
 
-export const datasetLayers={rain:"nasa:imerg-monthly",rivers:"glofas:brazil-55-2024",lightning:"noaa:nldn-conus-2024",forest:"haina:1846764",c40:"haina:1846639"} as const;
 export const regionalIds:RegionalId[]=["rain"];
 export const regionalForDataset=(datasetId:string)=>datasetLayers.forest===datasetId?"forest":datasetLayers.c40===datasetId?"c40":["noaa:cpc-global-land-precip-2024","nasa:imerg-final-v07b-2024"].includes(datasetId)?"rain":regionalIds.find(id=>datasetLayers[id]===datasetId);
 export function layerFrameCount(id:RegionalId){return id==="rain"?12:id==="forest"?hainaForestManifest.frames.length:id==="c40"?hainaC40Manifest.cities.length:366;}

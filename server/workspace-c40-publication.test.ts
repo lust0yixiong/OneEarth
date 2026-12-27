@@ -1,3 +1,4 @@
+import {mountSpatialResearch} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import express from "express";
@@ -39,6 +40,7 @@ async function provider(t:TestContext){
     if(!state.noEtag)res.set("etag",etag);res.set("cache-control","no-cache");res.status(status);
     if(status===200)res.type("json").end(body);else res.end();
   });
+  mountSpatialResearch(app,t);
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");
   const origin="http://127.0.0.1:"+address.port;
   t.after(async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));assert.equal(server.listening,false);t.diagnostic("loopback provider closed: "+origin);});
@@ -114,6 +116,12 @@ async function runtime(t:TestContext,{realDeadline=false}={}){
   writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let prompt='';for await(const b of process.stdin)prompt+=b;fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({prompt,pid:process.pid})+'\\n');fs.writeFileSync(${JSON.stringify(marker)},'done');process.stdout.write(fs.readFileSync(${JSON.stringify(reply)},'utf8'));\n`,{mode:0o700});
   process.env.PATH=dir+path.delimiter+oldPath;process.env.ONEEARTH_SPATIAL_URL=p.origin;
   globalThis.fetch=async(url,init)=>{
+    if (String(url)===p.origin+"/internal/spatial/research") {
+      assert.equal(init?.method,"POST");
+      assert.equal(init.redirect,"error");
+      assert.equal(JSON.parse(String(init.body)).operation,"coordinates");
+      return originalFetch(url,init);
+    }
     assert.equal(new URL(String(url)).href,p.origin+c40CityManifestPath,"no imagery, geocoder or research source requests");
     const attempt={path:new URL(String(url)).pathname,state:"entered",error:undefined as string|undefined};fetches.push(attempt);
     try{

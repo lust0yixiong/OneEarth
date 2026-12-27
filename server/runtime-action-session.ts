@@ -36,13 +36,15 @@ export async function bindRuntimeActionResume(db:PoolClient,body:RuntimeTurnInpu
    // The admission freezes the phase-derived view, including only verified
    // completed original-page transitions. Never compare against current global
    // state or rewrite this pending confirmation at approval time.
-   if((row.action.capability==="present_catalogue"||row.action.capability==="navigate_map")&&!isDeepStrictEqual(currentContext?.workspaceView??body.context.workspaceView,row.context.body?.context.workspaceView))throw new TaskConflict("原绘制视图已经改变。");
+   if((row.action.capability==="present_catalogue"||row.action.capability==="navigate_map")&&(!currentContext?.workspaceView||!isDeepStrictEqual(currentContext.workspaceView,row.context.body?.context.workspaceView)))throw new TaskConflict("原绘制视图已经改变。");
   }
  }else if(current.decision?.kind!=="clarify")throw new TaskConflict("原轮并非执行器追问。");
- const source=session.context.body!;
+ const source=session.context.body;
+ if(!source?.context||source.conversationId!==body.conversationId||
+   !isDeepStrictEqual(session.binding.config,source.config))throw new TaskConflict("原执行器输入或模型绑定缺失。");
  const parentRow=(await db.query<{body:string}>("SELECT body FROM runtime_chat_messages WHERE id=$1",[resume.interruptId])).rows[0];
  const parentBody=parentRow?JSON.parse(parentRow.body) as RuntimeTurnInput:undefined;
- return {...body,config:session.binding.config,deepseekTools:source.deepseekTools,serverWorkspaceResearch:source.serverWorkspaceResearch,
+ return {...body,context:source.context,config:session.binding.config,deepseekTools:source.deepseekTools,serverWorkspaceResearch:source.serverWorkspaceResearch,
   serverExecutorInput:source.serverExecutorInput,serverRuntimeAction:{binding:session.binding,context:session.context,phase:resume.operation?current.phase:current.phase+1,claimParentHash:authority.access_hash,...(currentContext?.workspaceView?{resumeView:currentContext.workspaceView}:{}),...(resume.operation?(parentBody?.serverRuntimeAction?.humanAnswer!==undefined?{humanAnswer:parentBody.serverRuntimeAction.humanAnswer}:{}):{humanAnswer:resume.payload})}};
 }
 /** Insert immutable origin binding and move only the active delivery identity.

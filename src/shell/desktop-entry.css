@@ -1,0 +1,703 @@
+.app.oe-shell[data-desktop-entry] {
+  --desktop-hero-x: calc(clamp(18px, 4.8vw, 64px) + clamp(8px, 2.2vw, 32px));
+  --desktop-composer-width: clamp(316px, calc(26.92vw + 40.3px), 428px);
+  --desktop-ease: cubic-bezier(.22, 1, .36, 1);
+}
+.oe-shell[data-desktop-entry] > .app-header {
+  height: 56px;
+  padding-inline: clamp(24px, 3.4vw, 48px);
+  background: transparent;
+}
+.oe-shell[data-desktop-entry] .app-header .wordmark img {
+  width: 124px;
+  transition: width 360ms var(--desktop-ease);
+}
+.oe-shell[data-global] .app-header .wordmark img { width: 162px; }
+.oe-shell[data-global] > .app-header { height: 76px; }
+.desktop-icon, .desktop-resume {
+  display: inline-grid;
+  place-items: center;
+  min-height: 32px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 8px;
+  color: var(--oe-copy);
+  background: transparent;
+}
+.desktop-icon:hover, .desktop-resume:hover { background: var(--oe-selected); }
+.desktop-hero {
+  position: absolute;
+  z-index: 14;
+  left: var(--desktop-hero-x);
+  bottom: calc(50% - clamp(20px, calc(4.57vw - 26.8px), 39px));
+  width: clamp(380px, calc(26vw + 114px), 488px);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  transition: opacity 240ms, transform 360ms var(--desktop-ease), visibility 240ms;
+}
+.oe-shell[data-global] .desktop-hero {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+.oe-shell[data-history-browse]:not([data-global]) .desktop-hero { transition: none; }
+.desktop-hero h1 {
+  margin: 0;
+  color: var(--oe-ink);
+  font: 500 clamp(28px, 3.02vw, 47px)/1.51 var(--oe-sans, system-ui);
+  letter-spacing: -.018em;
+}
+.desktop-hero h1 span {
+  display: block;
+  width: fit-content;
+  background: linear-gradient(105deg, #115077, #09677b 55%, #087964);
+  background-clip: text;
+  color: transparent;
+}
+.oe-shell[data-desktop-entry] > .main-workspace {
+  transform-origin: left top;
+}
+.app.oe-shell[data-desktop-entry][data-global][data-layout] > .main-workspace:not([inert]) {
+  visibility: visible;
+  pointer-events: auto;
+  --opening-frame-width: min(1344px, 90.4vw);
+  --opening-column-gap: clamp(14px, 2.5vw, 42px);
+  --opening-header-height: 88px;
+  --opening-footer-room: 80px;
+  --opening-stage-height: min(79svh, 53vw, 744px);
+  inset: auto calc((100vw - var(--opening-frame-width)) / 2) auto auto;
+  top: calc((100svh + var(--opening-header-height) - var(--opening-footer-room) - var(--opening-stage-height)) / 2);
+  width: calc((var(--opening-frame-width) - var(--opening-column-gap)) / 1.81);
+  height: var(--opening-stage-height);
+  padding: 0;
+}
+@media (max-height: 800px) {
+  .app.oe-shell[data-desktop-entry][data-global][data-layout] > .main-workspace:not([inert]) {
+    --opening-header-height: 72px;
+    --opening-footer-room: 64px;
+    --opening-stage-height: min(calc(100svh - 136px), 53vw, 744px);
+  }
+}
+.oe-shell[data-global] .main-surface > .earth-view {
+  background: radial-gradient(closest-side, #eaf4f7, #fff);
+}
+/* Only the backdrop extends into the content area. The canvas and its hit coordinates stay put. */
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects],
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]) > .main-workspace[data-desktop-globe-effects] {
+  --desktop-globe-bleed: 9vw;
+  --desktop-globe-spill: 0px;
+  --desktop-globe-top-room: 0px;
+  --desktop-globe-right-room: 0px;
+  background: transparent;
+  overflow: visible;
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects] {
+  --desktop-globe-spill: min(calc(var(--desktop-globe-radius) * .061 + 2px), 5dvh);
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:not(:has(.earth-canvas-wrap[data-desktop-zoom-overflow])) {
+  --desktop-globe-top-room: 24px;
+  --desktop-globe-right-room: 24px;
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]::before,
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]) > .main-workspace[data-desktop-globe-effects]::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--desktop-globe-top-room)) calc(-1 * var(--desktop-globe-right-room))
+    calc(-1 * var(--desktop-globe-spill)) calc(-1 * var(--desktop-globe-bleed));
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse calc(var(--desktop-globe-radius) * .57) var(--desktop-globe-shadow-depth)
+      at calc(var(--desktop-globe-bleed) + var(--desktop-globe-x))
+        calc(var(--desktop-globe-top-room) + var(--desktop-globe-bottom)),
+      #13335436, transparent
+    ),
+    radial-gradient(
+      circle calc(var(--desktop-globe-radius) / .962 + 15px)
+      at calc(var(--desktop-globe-bleed) + var(--desktop-globe-x))
+        calc(var(--desktop-globe-top-room) + var(--desktop-globe-y)),
+      #c7e3ee66 78%, #9cc7df44 94%, transparent
+    );
+  mask-image: linear-gradient(90deg, transparent, #000 20%);
+}
+/* Preserve a circular falloff outside the map backing box and keep the ground shadow separate. */
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:not(:has(.earth-canvas-wrap[data-desktop-zoom-overflow]))::before {
+  background: radial-gradient(circle calc(var(--desktop-globe-radius) / .962)
+    at calc(var(--desktop-globe-bleed) + var(--desktop-globe-x)) calc(var(--desktop-globe-top-room) + var(--desktop-globe-y)),
+    #c7e3ee66 78%, #9cc7df44 94%, transparent);
+  filter: blur(15px);
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:not(:has(.earth-canvas-wrap[data-desktop-zoom-overflow]))::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 calc(-1 * var(--desktop-globe-spill)) 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse calc(var(--desktop-globe-radius) * .57) var(--desktop-globe-shadow-depth)
+    at var(--desktop-globe-x) var(--desktop-globe-bottom), #13335436, transparent 69%);
+  filter: blur(11px);
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects] .earth-view,
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]) > .main-workspace[data-desktop-globe-effects] .earth-view {
+  background: transparent;
+}
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global])
+  > .main-workspace[data-desktop-globe-effects] :is(.main-surface, .earth-view) {
+  overflow: visible;
+}
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global])
+  > .main-workspace[data-desktop-globe-effects] .earth-canvas-wrap > :is(canvas[role="img"],.desktop-question-anchors) {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--desktop-globe-bleed));
+  width: calc(100% + var(--desktop-globe-bleed));
+  mask-image: linear-gradient(90deg, transparent, #000 20%, #000 97%, transparent),
+    linear-gradient(180deg, transparent, #000 18%, #000 77%, transparent);
+  mask-composite: intersect;
+}
+.app.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]):has(> .main-workspace[data-desktop-globe-effects="workbench"])
+  > .chat-panel {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+.app.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]):has(> .main-workspace[data-desktop-globe-effects="workbench"])
+  > .chat-panel > * { pointer-events: auto; }
+.app.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global]):has(> .main-workspace[data-desktop-globe-effects="workbench"])
+  > .chat-panel > .desktop-discovery { background: transparent; }
+.oe-shell[data-global] :is(.chat-panel, .surface-divider, #oe-stage, .session-records-host,
+  .earth-location, .earth-side-controls, .earth-task-card, .earth-overview, .earth-legend, .map-footer,
+  .grid-popover-stack, .map-coverage-empty, .research-region-card) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.oe-shell[data-global] .app-header .workbench-menu-toggle { display: none; }
+.oe-shell[data-global] .earth-view .earth-canvas-wrap { inset: 0; }
+/* Expand only the zoomed paint, with a radial falloff centered on the projected globe. */
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:has(.earth-canvas-wrap[data-desktop-zoom-overflow]) {
+  --desktop-zoom-top: clamp(30px, 8dvh, 64px);
+  --desktop-zoom-right: 3.5vw;
+  --desktop-zoom-bottom: 4dvh;
+  --desktop-globe-top-room: var(--desktop-zoom-top);
+  --desktop-globe-right-room: var(--desktop-zoom-right);
+  --desktop-zoom-focus-x: calc(var(--desktop-globe-bleed) + var(--desktop-globe-x));
+  --desktop-zoom-focus-y: calc(var(--desktop-zoom-top) + var(--desktop-globe-y));
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:has(.earth-canvas-wrap[data-desktop-zoom-overflow])
+  :is(.main-surface,.earth-view) { overflow: visible; }
+.oe-shell[data-desktop-entry][data-global] .earth-canvas-wrap[data-desktop-zoom-overflow] > canvas[role="img"] {
+  position: absolute;
+  top: calc(-1 * var(--desktop-zoom-top));
+  left: calc(-1 * var(--desktop-globe-bleed));
+  width: calc(100% + var(--desktop-globe-bleed) + var(--desktop-zoom-right));
+  height: calc(100% + var(--desktop-zoom-top) + var(--desktop-zoom-bottom));
+}
+.oe-shell[data-desktop-entry][data-global] > .main-workspace[data-desktop-globe-effects]:has(.earth-canvas-wrap[data-desktop-zoom-overflow])::before {
+  opacity: 0;
+}
+.oe-shell[data-desktop-entry][data-global] .earth-canvas-wrap[data-desktop-zoom-overflow] > canvas[role="img"] {
+  mask-image: radial-gradient(ellipse closest-side at var(--desktop-zoom-focus-x) var(--desktop-zoom-focus-y),
+    #000 58%, rgb(0 0 0 / 90%) 72%, rgb(0 0 0 / 46%) 87%, transparent);
+}
+.app.oe-shell[data-desktop-entry] > #oe-composer {
+  top: calc(100% - 77px);
+  bottom: auto;
+  min-height: 56px;
+  left: calc((100% - var(--desktop-composer-width)) / 2);
+  width: var(--desktop-composer-width);
+  transform: none;
+  transform-origin: left top;
+}
+.oe-shell[data-desktop-entry] #oe-composer .chat-compose {
+  background: transparent;
+  max-height: min(65dvh, 650px);
+  overflow: visible;
+}
+.oe-shell[data-desktop-entry] #oe-composer .chat-composer-input { padding: 6px 8px; border-radius: 20px; }
+.oe-shell[data-desktop-entry] #oe-composer .chat-composer-input textarea { min-height: 44px; }
+.oe-shell[data-desktop-entry] #oe-composer .workbench-shelf,
+.oe-shell[data-desktop-entry] #oe-composer .composer-context-bar,
+.oe-shell[data-desktop-entry] #oe-composer .workbench-chat-actions { background: var(--oe-paper, white); }
+.oe-shell[data-desktop-entry]:not([data-global]) #oe-composer .chat-compose {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+}
+.app.oe-shell[data-desktop-entry][data-global] > #oe-composer {
+  top: calc(50% + clamp(25px, calc(4.57vw - 22px), 44px));
+  left: var(--desktop-hero-x);
+  width: clamp(374px, calc(25.96vw + 108px), 482px);
+}
+.oe-shell[data-desktop-entry][data-global] #oe-composer .chat-composer-input {
+  padding: 10px 12px 10px 18px;
+  border-radius: 18px;
+}
+.oe-shell[data-global] #oe-composer :is(.workbench-chat-actions,.cp-plus) { display: none; }
+.oe-shell[data-desktop-entry]:not([data-global]) #oe-composer .chat-composer-frame {
+  display: flex;
+  flex-direction: column;
+}
+.oe-shell[data-desktop-entry]:not([data-global]) #oe-composer .cp-switches { order: -1; }
+.app.oe-shell[data-desktop-entry]:not([data-global])[data-layout="both"] > .main-workspace:not([inert]):has([data-desktop-catalog]) {
+  top: 0;
+  right: 0;
+  padding-right: 0;
+}
+.oe-shell[data-global] #oe-composer .session-storage-error { display: none; }
+.app.oe-shell[data-desktop-entry][data-question-browse][data-layout="both"] > .chat-panel {
+  bottom: 0;
+}
+.oe-shell[data-desktop-entry]:is([data-discovery],[data-question-browse]) > .chat-panel > :is(.workbench-chat-heading, #oe-grid, .chat-scroll) {
+  display: none;
+}
+.desktop-discovery {
+  margin-top: 9px;
+  margin-bottom: var(--dock);
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+  background: var(--oe-paper, white);
+  color: var(--oe-ink);
+  font: var(--oe-body);
+  padding: 4px 1px 14px;
+}
+.desktop-discovery header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.desktop-discovery header { gap: 6px; }
+.desktop-discovery h2, .desktop-discovery header small {
+  margin: 0;
+  color: var(--oe-muted);
+  font: var(--oe-meta);
+}
+.desktop-discovery h2 { margin-right: auto; }
+.desktop-discovery-query {
+  margin: 10px 0 9px auto;
+  padding: 9px 15px;
+  width: fit-content;
+  max-width: 92%;
+  color: var(--oe-ink);
+  background: #edf4f8;
+  border-radius: 18px 18px 4px 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.desktop-directory-summary { margin: 8px 0 12px; color: var(--oe-copy); }
+.desktop-material-card {
+  border: 1px solid var(--oe-rule);
+  border-radius: 14px;
+  overflow: hidden;
+  color: var(--oe-copy);
+  background: var(--oe-paper, white);
+}
+.desktop-material-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--oe-rule);
+  color: var(--oe-ink);
+  font-size: 14px;
+}
+.desktop-discovery ul { list-style: none; margin: 0; padding: 0; }
+.desktop-discovery li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+}
+.desktop-discovery li + li { border-top: 1px solid var(--oe-rule); }
+.desktop-discovery li label { display: grid; place-items: center; padding: 4px; }
+.desktop-material, .desktop-carry {
+  border: 0;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--oe-copy);
+  font: var(--oe-body);
+  text-align: left;
+}
+.desktop-material { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.desktop-material strong, .desktop-material small { display: block; }
+.desktop-material:is(:hover,[aria-current=true]) { background: var(--oe-selected); border-radius: 7px; }
+.desktop-material small { color: var(--oe-muted); }
+.desktop-material-location {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  color: var(--oe-primary);
+  white-space: nowrap;
+  font: var(--oe-meta);
+}
+.desktop-material-card footer {
+  min-height: 40px;
+  border-top: 1px solid var(--oe-rule);
+  padding: 5px 11px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.desktop-carry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  border-radius: 8px;
+  color: var(--oe-primary);
+  background: var(--oe-selected);
+}
+.desktop-carry:disabled { opacity: .55; }
+.desktop-question-flight {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 9px 12px;
+  max-width: min(220px, 46%);
+  background: #fff;
+  color: var(--oe-copy);
+  border: 1px solid var(--oe-rule);
+  border-radius: 10px;
+  box-shadow: 0 5px 22px #0f3f521c;
+  font: var(--oe-meta);
+  text-align: left;
+}
+.desktop-question-flight[data-question-key] {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 6px;
+  align-items: start;
+  max-height: calc(76% - 8px);
+  overflow: hidden;
+  border-color: #dce9ef;
+}
+.desktop-question-flight[data-question-key]:focus-visible {
+  outline: 1px solid var(--oe-primary);
+  outline-offset: 2px;
+}
+.desktop-question-card-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: .44em;
+}
+.desktop-question-flight:is([data-anchor-state="nodes-only"],[data-anchor-state="overlapping"],[data-anchor-state="cross-group"])
+  .desktop-question-card-dot {
+  border-radius: 50%;
+  background: #d68a2f;
+  box-shadow: 0 0 0 2px #d594372e;
+}
+.desktop-question-flight[data-question-key] > .desktop-question-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.desktop-legacy-questions {
+  position: absolute;
+  z-index: 5;
+  right: 18px;
+  bottom: 14px;
+  width: min(340px, 70%);
+  text-align: right;
+}
+.desktop-legacy-questions > summary {
+  display: inline-flex;
+  cursor: pointer;
+  border: 1px solid var(--oe-rule);
+  background: var(--oe-paper, white);
+}
+.desktop-legacy-questions .desktop-material-suggestions {
+  top: auto;
+  bottom: calc(100% + 7px);
+  max-height: min(45dvh, 280px);
+  overflow: auto;
+}
+.desktop-question-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  fill: none;
+  stroke: #236a84;
+  stroke-width: 1.3;
+}
+.desktop-question-anchors path {
+  stroke: #c48236;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.desktop-question-anchors [data-question-underlay] { stroke: #ffffffc5; stroke-width: 2.68; }
+.desktop-question-anchors [data-question-arcs] { stroke-width: 1.55; }
+.desktop-question-anchors [data-question-leader] { stroke: #9b7b55; stroke-width: .85; opacity: .60; }
+.desktop-question-anchors [data-question-trail] { stroke: #da8821; stroke-width: 2.25; opacity: .24; }
+.desktop-question-anchors [data-question-trail="1"] { opacity: .60; }
+.desktop-question-anchors [data-question-trail="2"] { opacity: 1; }
+.desktop-question-anchors [data-question-head-halo] { stroke: #e99124; stroke-width: 6.2; opacity: .75; }
+.desktop-question-anchors [data-question-head] {
+  stroke: #fff;
+  stroke-width: 3.7;
+  filter: drop-shadow(0 0 4px #f7ae47);
+}
+.desktop-question-position-verified { display: none; }
+.oe-shell[data-question-browse]:has(.desktop-question-anchors[data-visible-anchors]:not([data-visible-anchors="0"],[data-anchor-state="pending"]))
+  .desktop-question-position-verified { display: inline; }
+.oe-shell[data-question-browse]:has(.desktop-question-anchors[data-visible-anchors]:not([data-visible-anchors="0"],[data-anchor-state="pending"]))
+  .desktop-question-position-unavailable { display: none; }
+.desktop-question-anchors circle[data-question-pulse] {
+  stroke: #d79136;
+  stroke-width: 1.12;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: desktop-question-pulse 3s linear infinite;
+}
+@keyframes desktop-question-pulse {
+  0% { transform: scale(1); opacity: .76; }
+  58%, 100% { transform: scale(2.55); opacity: 0; }
+}
+.desktop-question-anchors circle[data-kind="point"] {
+  fill: #d68a2f;
+  stroke: white;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 3px #b57228aa);
+}
+.desktop-question-anchors circle[data-kind="coverage"] {
+  fill: none;
+  stroke: #b57228;
+  stroke-dasharray: 2 2;
+  stroke-width: 1.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .oe-shell[data-desktop-entry] :is(.wordmark img, .desktop-hero, .main-workspace, #oe-composer) {
+    transition-duration: 0s;
+  }
+}
+
+.desktop-material-suggestions {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 7px);
+  inset-inline: 0;
+  background: var(--oe-paper, white);
+  border: 1px solid var(--oe-rule);
+  border-radius: 12px;
+  box-shadow: 0 5px 22px #0f3f521c;
+  padding: 4px;
+  margin: 0;
+  list-style: none;
+}
+.desktop-material-suggestions button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--oe-ink);
+  font: var(--oe-body);
+  text-align: left;
+}
+.desktop-material-suggestions button:hover, .desktop-material-suggestions button:focus-visible {
+  background: var(--oe-selected);
+}
+.desktop-material-suggestions small { color: var(--oe-muted); }
+
+.oe-shell[data-desktop-entry]:not([data-global]) [data-desktop-catalog] > .map-footer {
+  right: 18px;
+  bottom: 20px;
+  left: auto;
+  width: min(258px, 37%);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--oe-rule);
+  border-radius: 14px;
+  background: var(--oe-paper, white);
+  box-shadow: 0 4px 16px #1333540c;
+}
+.oe-shell[data-desktop-entry] [data-desktop-catalog] .map-footer .grid-toolbar {
+  margin: 0;
+  flex-wrap: wrap;
+  border: 0;
+  box-shadow: none;
+}
+.desktop-directory-map-status {
+  position: absolute;
+  z-index: 5;
+  right: 18px;
+  bottom: 20px;
+  width: min(258px, 42%);
+}
+.desktop-catalogue-status {
+  padding: 8px 12px;
+  border: 1px solid var(--oe-rule);
+  border-radius: 14px;
+  background: var(--oe-paper, white);
+  box-shadow: 0 4px 16px #1333540c;
+  color: var(--oe-copy);
+  font: var(--oe-meta);
+}
+.desktop-catalogue-status dl { margin: 0; }
+.desktop-catalogue-status dl div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.desktop-catalogue-status dt { display: flex; align-items: center; gap: 5px; flex: none; }
+.desktop-catalogue-status dd { margin: 0; color: var(--oe-ink); text-align: right; overflow-wrap: anywhere; }
+.desktop-catalogue-status p { margin: 5px 0 0; padding-top: 5px; border-top: 1px solid var(--oe-rule); color: var(--oe-muted); }
+.globe-layer-menu[data-desktop-catalogue-menu] {
+  max-height: calc(100dvh - var(--map-toolbar-top, 24px) - 20px);
+  overflow: auto;
+}
+.desktop-directory-filters { margin: 0 0 10px; padding: 6px 8px; border: 1px solid var(--oe-rule); border-radius: 8px; }
+.desktop-directory-filters label, .desktop-grid-level {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 30px;
+}
+.desktop-directory-filters select { max-width: 60%; }
+.desktop-grid-level strong { margin-left: auto; }
+.desktop-grid-level button { display: grid; place-items: center; min-width: 24px; min-height: 24px; }
+
+.desktop-directory-map-status:not([data-directory-marks-hidden]) .desktop-directory-hidden-note { display: none; }
+
+.desktop-question-browse .desktop-material-card { margin-top: 10px; }
+.desktop-question-browse .desktop-material-card > p { margin: 8px 11px; }
+
+/* Historical relationships use the original globe and a local, independent card. */
+.desktop-history-routes { stroke: none; }
+.desktop-history-routes [data-theme="shared"] { --relation-stroke: #087b78; }
+.desktop-history-routes [data-theme="related"] { --relation-stroke: #15477b; }
+.desktop-history-routes [data-theme="topic"] { --relation-stroke: #ce8b30; }
+.desktop-history-routes [data-history-stroke] {
+  stroke: var(--relation-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.75;
+}
+.desktop-history-routes [data-history-stroke="related"] { stroke-dasharray: 4 4; }
+.desktop-history-routes [data-history-tail] {
+  stroke: var(--relation-stroke);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  opacity: .78;
+}
+.desktop-history-routes [data-history-head] {
+  fill: white;
+  stroke: var(--relation-stroke);
+  stroke-width: 1;
+  filter: drop-shadow(0 0 4px var(--relation-stroke));
+}
+.desktop-history-routes [data-history-node] { fill: #e3a149; stroke: white; stroke-width: 1.5; }
+.desktop-history-routes [data-history-pulse] { opacity: 0; fill: none; stroke: #d79136; stroke-width: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .desktop-history-routes [data-history-pulse][data-history-current] {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: desktop-question-pulse 3s linear infinite;
+  }
+}
+.desktop-history-routes [data-history-hit] { stroke: transparent; stroke-width: 12; }
+.desktop-history-routes [data-history-hit][tabindex="0"] {
+  cursor: pointer;
+  pointer-events: stroke;
+}
+.desktop-history-routes [data-history-focus] {
+  visibility: hidden;
+  pointer-events: none;
+  stroke: white;
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 1px #17384d);
+}
+.desktop-history-routes [data-history-hit][data-nearest-hover] {
+  stroke: var(--relation-stroke);
+  stroke-width: 3;
+}
+.desktop-history-routes [data-history-hit]:focus-visible { outline: none; }
+.desktop-history-routes [data-theme]:has(> [data-history-hit]:focus-visible) {
+  > [data-history-focus] { visibility: visible; }
+  > [data-history-stroke] {
+    stroke: color-mix(in srgb, var(--relation-stroke) 78%, #092b42);
+    stroke-width: 3.6;
+  }
+}
+.desktop-history-card {
+  display: grid;
+  gap: 5px;
+  position: absolute;
+  z-index: 4;
+  top: 60%;
+  right: 18px;
+  width: max-content;
+  max-width: min(310px, 95%);
+  box-sizing: border-box;
+  padding: 11px 14px;
+  color: #133354;
+  background: #fffffff7;
+  border: 1px solid #d4e1e9;
+  border-radius: 12px;
+  box-shadow: 0 5px 22px #13335416, 0 1px 3px #13335407;
+  text-align: left;
+  font: 14px/1.4 system-ui,sans-serif;
+  cursor: pointer;
+}
+.desktop-history-card:hover { border-color: #82a8bf; box-shadow: 0 6px 24px #13335422; }
+.desktop-history-card:focus-visible { outline: 2px solid #087376; outline-offset: 3px; }
+.desktop-history-title {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  font-weight: 540;
+  text-wrap: balance;
+}
+.desktop-history-title-text { min-width: 0; }
+.desktop-history-title-text > span { display: inline-block; max-width: 100%; }
+.desktop-history-arrow { font-size: 12px; line-height: 1; font-weight: 590; color: #506779; margin-left: auto; }
+.desktop-history-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: #395a70;
+}
+.desktop-history-summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d68a2f;
+  box-shadow: 0 0 0 3px #fef0d9;
+}
+.oe-shell[data-desktop-entry][data-layout="both"]:not([data-global])
+  > .main-workspace[data-desktop-globe-effects] .earth-canvas-wrap > .desktop-history-routes {
+  left: calc(-1 * var(--desktop-globe-bleed));
+  width: calc(100% + var(--desktop-globe-bleed));
+  mask-image: linear-gradient(90deg,transparent,#000 20%);
+}
+
+.desktop-history-routes [data-history-node-hit] { fill: transparent; stroke: none; }
+.desktop-history-routes [data-history-node-hit][tabindex="0"] { cursor: pointer; pointer-events: fill; }
+.desktop-history-routes [data-history-node-hit]:is(:hover,:focus-visible) { stroke: #88571f; stroke-width: 1; outline: none; }
+
+.desktop-history-routes [data-history-node][data-history-color="shared"] { fill: #13847e; }
+.desktop-history-routes [data-history-node][data-history-color="related"] { fill: #215387; }
+.desktop-history-routes [data-history-pulse] { fill: none !important; }

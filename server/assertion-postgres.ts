@@ -1,6 +1,7 @@
 import {createHash} from "node:crypto";
 import type {PaperDatasetEvidence} from "../src/domain/paper-record";
-import pg, { type PoolConfig, type PoolClient } from "pg";
+import type pg from "pg";
+import type { PoolConfig, PoolClient } from "pg";
 
 export type ResearchQuestion={paperId:string;rqId:string;datasetId:string;paperTitle:string;question:string};
 export const assertionCatalogSource="public.ds_meta";
@@ -15,7 +16,7 @@ export type AssertionDatasetRow={
   questions:ResearchQuestion[];official:OfficialAssertionMetadata[];
   rich_metadata?:boolean;source_rows?:number;
 };
-export function assertionPgConfig(env:NodeJS.ProcessEnv=process.env):PoolConfig|undefined {
+export function assertionPgConfig(env:NodeJS.ProcessEnv):PoolConfig|undefined {
   if(!env.ONEEARTH_ASSERTION_PG_HOST)return;
   return {host:env.ONEEARTH_ASSERTION_PG_HOST,port:Number(env.ONEEARTH_ASSERTION_PG_PORT||5432),
     database:env.ONEEARTH_ASSERTION_PG_DATABASE,user:env.ONEEARTH_ASSERTION_PG_USER,password:env.ONEEARTH_ASSERTION_PG_PASSWORD,
@@ -58,7 +59,7 @@ function keyDigest(keys:string[]){
 }
 
 /** Only fixed SELECTs are exposed; every source read uses both a read-only session and transaction. */
-export function assertionReader(config:PoolConfig,pool:Pick<pg.Pool,"connect"|"end">=new pg.Pool(config)) {
+export function assertionReader(_config:PoolConfig,pool:Pick<pg.Pool,"connect"|"end">) {
   async function read<T>(work:(client:PoolClient)=>Promise<T>) {
     const client=await pool.connect();
     try {
@@ -136,8 +137,6 @@ export function assertionReader(config:PoolConfig,pool:Pick<pg.Pool,"connect"|"e
     close:()=>pool.end(),
   };
 }
-let reader:ReturnType<typeof assertionReader>|undefined;
-export function configuredAssertionReader() {
-  const config=assertionPgConfig();
-  return config ? reader??=assertionReader(config) : undefined;
+export function configuredAssertionReader(): ReturnType<typeof assertionReader> | undefined {
+  return undefined;
 }

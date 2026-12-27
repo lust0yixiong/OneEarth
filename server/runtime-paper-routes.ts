@@ -1,3 +1,5 @@
+import {currentPaperHandler} from "./runtime-current-paper";
+import {accountRequest,accountsEnabled,sameAccount} from "./account-ownership";
 import {Router} from "express";
 import {gzipSync} from "node:zlib";
 import {paperId} from "../src/domain/paper-record";
@@ -8,21 +10,30 @@ import type {PaperQuery} from "./discovery-materials-contract";
 /** Public catalogue requests never search private runtime research archives. */
 export function runtimePaperRoutes(query:typeof queryPapers=queryPapers){
   const router=Router();
+  router.use((_req,res,next)=>{res.set("Cache-Control","no-store");next();});
+  async function readable(){
+    if(!accountsEnabled())return true;
+    const session=accountRequest.getStore();
+    return !!session?.chatHomeSession&&sameAccount(await session.chatHomeSession.verifyCurrentSession()??undefined,session.principal);
+  }
   async function send(req:import("express").Request,res:import("express").Response,input:PaperQuery,gzip=false){
     const controller=new AbortController();
     const close=()=>{if(!res.writableEnded)controller.abort();};res.once("close",close);
     try{
+      if(!await readable()){res.status(403).json({error:"原工作区读取权限已失效。"});return;}
       const value=literatureDisplay(await query(input,controller.signal));
-      res.set("Cache-Control","no-store");
+      if(controller.signal.aborted)return;
+      if(!await readable()){res.status(403).json({error:"原工作区读取权限已失效。"});return;}
       if(gzip&&req.acceptsEncodings("gzip"))res.vary("Accept-Encoding").type("application/json").set("Content-Encoding","gzip").send(gzipSync(JSON.stringify(value),{level:1}));
       else res.json(value);
     }catch(error){
       if(controller.signal.aborted)return;
-      const status=error instanceof DiscoveryA2AError&&error.status&&[400,404,409,415,422,429].includes(error.status)?error.status:503;
-      res.status(status).set("Cache-Control","no-store").json({error:error instanceof Error?error.message:"文献资料暂时无法读取。",
+      const status=error instanceof DiscoveryA2AError&&error.status&&[400,401,403,404,409,415,422,429].includes(error.status)?error.status:503;
+      res.status(status).set("Cache-Control","no-store").json({error:status===409?"资料发布已改变，请重新核对。":"文献资料暂时无法读取。",
         ...(input.operation==="search"?{records:[]}:{})});
     }finally{res.off("close",close);}
   }
+  router.post("/current",currentPaperHandler(query));
   router.get("/",async(req,res)=>{
     if(req.query.ids!==undefined){
       const ids=typeof req.query.ids==="string"?req.query.ids.split(","):[];

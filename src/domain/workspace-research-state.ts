@@ -1,6 +1,6 @@
 import {isBoundCoverageSummary,type CoverageAttachment,type CoverageSelection} from "./coverage-attachment";
 import {readResearchRangeScope,type ResearchRange,type ResearchRangeInput} from "./research-range";
-import {cellAt} from "./spatial";
+import {cellAt} from "./grid-input";
 import type {Filters} from "./types";
 
 export const workspaceIdPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;

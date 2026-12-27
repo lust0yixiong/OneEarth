@@ -1,0 +1,37 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,rm,writeFile} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {hainaService} from "./haina-search";
+import {assetById,registerHaina} from "../src/domain/datasets";
+import {sciencePaths} from "../src/domain/grid-science-topics";
+import {datasetScope} from "../src/domain/question-scope";
+import {catalogGroupById} from "../src/domain/catalog";
+import {hainaRecord} from "../src/domain/haina-record";
+
+test("no Haina catalogue is published before the discovery service returns a complete version",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"oe-live-catalogue-"));
+ t.after(async()=>{registerHaina([],"","");await rm(dir,{recursive:true,force:true});});
+ const file=join(dir,"approved.json"),endpoint="https://unit.invalid/catalogue";
+ const config={endpoint,areaId:"2",ak:"",sk:""};
+ assert.equal(catalogGroupById("haina"),undefined);
+ const cold=hainaService(file,{config});
+ await assert.rejects(cold.page(0,1),/尚未完成同步/u);
+ const record=hainaRecord({id:987654321,name:"unit",version:"v1",labelList:[{topLabelId:1017,labelNameCn:"气候气象"}]});
+ const saved={records:[record],total:1,synced:new Date().toISOString(),endpoint,areaId:"2"};
+ await writeFile(file,JSON.stringify({...saved,total:2}));
+ await assert.rejects(hainaService(file,{config}).page(0,1));
+ await writeFile(file,JSON.stringify(saved));
+ const ready=hainaService(file,{config});
+ assert.equal((await ready.page(0,1)).records.length,1);
+ const asset=assetById.get("haina:"+record.id)!;
+ assert.deepEqual(sciencePaths(asset),[["大气","气候气象"]]);
+ assert.equal((datasetScope(asset) as {version:string}).version,"v1");
+ registerHaina([{...record,version:"v2",labels:[]}],saved.synced,endpoint);
+ assert.deepEqual(sciencePaths(assetById.get(asset.id)!),[["未标注主题",""]]);
+ assert.equal((datasetScope(asset) as {version:string}).version,"v1");
+ registerHaina([],saved.synced,endpoint);
+ assert.equal(assetById.has(asset.id),false);
+ assert.equal(catalogGroupById("haina"),undefined);
+});

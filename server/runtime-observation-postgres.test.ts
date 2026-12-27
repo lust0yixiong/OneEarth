@@ -1,3 +1,4 @@
+import {startSpatialFixture} from "./fixtures/spatial";
 import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -18,6 +19,7 @@ import {productDatabase} from "./product-database";
 
 const pgBin=process.env.ONEEARTH_A2A_TEST_PG_BIN;
 test("isolated PostgreSQL preserves parked research, releases the production worker, and resumes original bindings",{skip:!pgBin&&"set ONEEARTH_A2A_TEST_PG_BIN",timeout:30000},async t=>{
+  await startSpatialFixture(t);
   assert.ok(pgBin);const dir=mkdtempSync(tmpdir()+"/oe-runtime-steps-"),data=path.join(dir,"pg"),old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   const pg=(command:string,args:string[])=>execFileSync(path.join(pgBin,command),args,{stdio:"pipe",encoding:"utf8"});
   let started=false,store:TaskStore|undefined,stop:(()=>Promise<void>)|undefined;

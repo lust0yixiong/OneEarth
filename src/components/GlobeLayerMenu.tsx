@@ -1,9 +1,9 @@
-import {useEffect,useRef} from "react";
+import {useEffect,useRef,type ReactNode} from "react";
 import {X} from "lucide-react";
 import {BASEMAPS,basemapStyle,type BasemapId} from "../globe/basemaps";
 import type {GlobeDatasetLayer} from "../domain/globe-dataset-layers";
 
-export function GlobeLayerMenu({basemapId,basemapError,layers,focus,chooseBasemap,chooseFocus,setVisibility,close}:{
+export function GlobeLayerMenu({basemapId,basemapError,layers,focus,chooseBasemap,chooseFocus,setVisibility,close,catalogueControls,closeExpanded}:{
   basemapId:BasemapId|null;
   basemapError:string;
   layers:GlobeDatasetLayer[];
@@ -12,14 +12,18 @@ export function GlobeLayerMenu({basemapId,basemapError,layers,focus,chooseBasema
   chooseFocus:(id:string)=>void;
   setVisibility:(id:string,visible:boolean)=>void;
   close:()=>void;
+  catalogueControls?:ReactNode;
+  closeExpanded?:()=>boolean;
 }) {
   const closeButton=useRef<HTMLButtonElement>(null);
   useEffect(()=>{closeButton.current?.focus({preventScroll:true});},[]);
   return <>
     <div className="basemap-backdrop" onClick={close}/>
-    <div className="basemap-menu globe-layer-menu" data-layer-menu role="dialog" aria-label="选择底图"
-      onKeyDown={event=>{if(event.key==="Escape"&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();close();}}}>
+    <div className="basemap-menu globe-layer-menu" data-layer-menu data-desktop-catalogue-menu={!!catalogueControls||undefined} role="dialog"
+      aria-label={catalogueControls?"图层、底图与目录筛选":"选择底图"}
+      onKeyDown={event=>{if(event.key==="Escape"&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();if(!closeExpanded?.())close();}}}>
       <header><strong>图层</strong><button ref={closeButton} type="button" aria-label="关闭底图菜单" onClick={close}><X size={13}/></button></header>
+      {catalogueControls}
       <fieldset className="basemap-list">
         <legend>底图</legend>
         <label className={!basemapId?"active":""}>

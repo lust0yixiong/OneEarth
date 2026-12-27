@@ -1,3 +1,6 @@
+import {accessFixture,grant} from "./fixtures/service-grants";
+import {fork} from "node:child_process";
+import {realpathSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import test from "node:test";
@@ -167,6 +170,24 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
   const {mkdtempSync,rmSync}=await import("node:fs");
   const {join}=await import("node:path");
   const {once}=await import("node:events");
+  // The spatial normalization server checks the peer role as well as the credential.
+  // Exercise normalization in a distinct spatial process with a test-only grant.
+  const fixtureDir=realpathSync(mkdtempSync(join(tmpdir(),"paper-topic-")));
+  const peer=fork(new URL("./fixtures/spatial-role-test.mjs",import.meta.url),[],{
+    execArgv:["--import","tsx"],env:{PATH:process.env.PATH,HOME:fixtureDir,ONEEARTH_ROLE:"spatial",
+      ONEEARTH_SERVICE_ACCESS_FILE:join(fixtureDir,"services.json")}});
+  const oldOrigin=process.env.ONEEARTH_SPATIAL_URL;
+  t.after(async()=>{
+    if(peer.connected)peer.disconnect();
+    if(peer.exitCode===null&&peer.signalCode===null)await once(peer,"exit");
+    if(oldOrigin===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldOrigin;
+    rmSync(fixtureDir,{recursive:true,force:true});
+  });
+  const [{port}]=await once(peer,"message");
+  const permission=grant("normalize",port,"discovery","spatial");
+  (await import("node:fs")).writeFileSync(join(fixtureDir,"services.json"),JSON.stringify([permission]),{mode:0o600});
+  accessFixture("discovery",permission);
+  process.env.ONEEARTH_SPATIAL_URL=permission.origin;
   const {default:express}=await import("express");
   const {Pool}=await import("pg");
   const {Server}=await import("@modelcontextprotocol/sdk/server/index.js");
@@ -204,7 +225,8 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
   const secondStarted=latch(),releaseSecond=latch();
   const providerTopics:string[]=[];
   const arrivedUsage=new Set<unknown>();
-  const rateLimitedTopic="原文慢";
+  const partialTopic="原文读取失败",timeoutTopic="原文超时";
+  const evidenceRequested:unknown[]=[];
   let active=0,peak=0;
   app.get("/mcp",async (_request,response)=>{
     const transport=new SSEServerTransport("/mcp/messages",response);
@@ -224,7 +246,8 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
         try{
           if(label==="温盐关系"){secondStarted.resolve();await releaseSecond.promise;}
           value={status:"ok",entities:label==="海温"?[{ds_key:"fixture-fast",display_name:"Controlled sea data",n_papers:52}]
-            :label===rateLimitedTopic?[{ds_key:"fixture-partial",display_name:"Controlled partial sea data",n_papers:1}]:[],
+            :label===partialTopic?[{ds_key:"fixture-partial",display_name:"Controlled partial sea data",n_papers:1}]
+            :label===timeoutTopic?[{ds_key:"fixture-timeout",display_name:"Controlled delayed sea data",n_papers:1}]:[],
             pagination:{has_more:false}};
         }finally{active--;}
       }else if(name==="search_dataset_usage"){
@@ -234,7 +257,10 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
           variables:"temperature",study_context:"North Sea",roles:[]}]};
       }else if(name==="get_evidence"){
         assert.ok(arrivedUsage.has(key),"do not expand originals before usage");
-        if(key==="fixture-partial")await delay(1800,undefined,{signal:context.signal});
+        evidenceRequested.push(key);
+        // An optional tool error still leaves time for mandatory spatial normalization.
+        if(key==="fixture-partial")return {isError:true,content:[{type:"text",text:"Original unavailable"}]};
+        if(key==="fixture-timeout")await delay(1800,undefined,{signal:context.signal});
         value={status:"ok",row:{ds_key:key,paper_id:"fixture-paper",dataset_id:"d1"},
           evidence:[{block_id:"b1",section:"Methods",quote:"Measured near the coast."}],pagination:{has_more:false}};
       }else {
@@ -269,7 +295,8 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
   const facts:ResearchProgressFact[]=[];
   const query="只查询论文断言库，核对海洋研究资料";
   const work=requiredDataSearch(query,signal.signal,{
-    plan:async()=>JSON.stringify({questionMode:"preserve",dataQuestion:query,dataNeed:null,paper:{...plan,facets:[...plan.facets.slice(0,2),facet(rateLimitedTopic,"coastal methods")]},
+    plan:async()=>JSON.stringify({questionMode:"preserve",dataQuestion:query,dataNeed:null,paper:{...plan,
+      facets:[...plan.facets.slice(0,2),facet(timeoutTopic,"delayed coastal data"),facet(partialTopic,"coastal methods")]},
       sourcePolicy:{mode:"restricted",sources:["paper"]},hainaQueries:[],web:[]}),
     paper:publishedPaperLookup(catalog,signal.signal,()=>{},()=>{}),
     haina:()=>assert.fail("restricted"),web:async()=>assert.fail("restricted"),stage:()=>{},report:()=>{},progress:fact=>facts.push(fact),
@@ -292,14 +319,31 @@ test("actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before
     releaseSecond.resolve();
     const finished=await work;
     assert.equal(finished.papers[0].id,id);
-    assert.equal(finished.papers[1].dsKey,"fixture-partial");
-    assert.ok(!finished.papers[1].need.tabs.some(tab=>tab.kind==="text"),"late original evidence is not cited");
     assert.deepEqual(facts.find(fact=>fact.topic==="温盐关系"&&fact.status==="done"),
       {area:"literature",id:"source-paper-2",topic:"温盐关系",status:"done",count:0});
-    assert.equal(facts.at(-1)?.status,"partial");
-    assert.equal(facts.at(-1)?.evidence?.[0].assetId,finished.papers[1].id);
+    await t.test("an expired original lookup cannot publish an unnormalized record, count or evidence",async()=>{
+      assert.deepEqual(facts.filter(f=>f.topic===timeoutTopic),["queued","running","timeout"].map(status=>
+        ({area:"literature",id:"source-paper-3",topic:timeoutTopic,status})));
+      assert.deepEqual(finished.papers.map(p=>p.dsKey),["fixture-fast","fixture-partial"]);
+      assert.deepEqual((await db.query("SELECT ds_key FROM paper_catalog_versions ORDER BY ds_key")).rows,
+        [{ds_key:"fixture-fast"},{ds_key:"fixture-partial"}]);
+    });
+    await t.test("failed optional evidence preserves a clickable verified usage but no original text",async()=>{
+      const partial=finished.papers[1];
+      assert.equal(partial.dsKey,"fixture-partial");
+      assert.ok(!partial.need.tabs.some(tab=>tab.kind==="text"),"missing original evidence is not cited");
+      assert.deepEqual(facts.at(-1),{area:"literature",id:"source-paper-4",topic:partialTopic,status:"partial",count:1,
+        evidence:[{assetId:partial.id,title:"Controlled North Sea study"}]});
+      const response=await fetch(httpOrigin+"/api/paper-records?ids="+partial.id,{signal:AbortSignal.timeout(1000)});
+      assert.equal(response.status,200);
+      const records=await response.json() as PaperRecord[];
+      assert.deepEqual(records.map(r=>r.id),[partial.id]);
+      assert.ok(records[0].need.tabs.some(tab=>tab.kind==="table"&&tab.rows?.some(row=>row[4]==="fixture-paper"&&row[5]==="d1")));
+      assert.ok(!records[0].need.tabs.some(tab=>tab.kind==="text"||tab.quote));
+    });
     assert.equal(peak,1);
-    assert.deepEqual(providerTopics,["海温","温盐关系",rateLimitedTopic]);
+    assert.deepEqual(providerTopics,["海温","温盐关系",timeoutTopic,partialTopic]);
+    assert.deepEqual(evidenceRequested,["fixture-fast","fixture-timeout","fixture-partial"]);
   }finally{
     await cleanup();
     await work.catch(()=>{});

@@ -64,7 +64,21 @@ jobs:
         run: npm run check 2>&1 | tee "$ONEEARTH_CI_EVIDENCE/check.log"
 
       - name: Verify repository boundaries and launch isolation
-        run: node --test scripts/launch-isolation.test.mjs scripts/repository-boundaries.test.mjs
+        run: node --test --test-reporter=tap scripts/launch-isolation.test.mjs scripts/repository-boundaries.test.mjs | tee "$ONEEARTH_CI_EVIDENCE/boundary.tap"
+
+      - name: Check platform inventories without starting a platform executor
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          node --input-type=module -e 'import {verifyPlatformSources} from "./scripts/testing/platform-acceptance.mjs"; console.log(verifyPlatformSources())' | tee "$ONEEARTH_CI_EVIDENCE/manifest.sha256"
+          npm run --silent test:linux -- --plan > "$ONEEARTH_CI_EVIDENCE/linux-plan.json"
+          npm run --silent test:mac-native -- --plan > "$ONEEARTH_CI_EVIDENCE/mac-plan.json"
+
+      - name: Run common controls without browsers or service credentials
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          node --test --test-reporter=tap scripts/testing/candidate-gates.test.mjs scripts/testing/v12-persistence-audit.test.mjs scripts/testing/platform-acceptance.test.mjs scripts/testing/linux-entry.test.mjs scripts/testing/node-tap.test.mjs | tee "$ONEEARTH_CI_EVIDENCE/control.tap"
+          node --test --test-reporter=tap --test-name-pattern='^profiles contain only exact fixture endpoints and cannot grant protected targets$' scripts/testing/candidate-seatbelt.test.mjs | tee "$ONEEARTH_CI_EVIDENCE/profile-static.tap"
+          grep -Fx '# pass 1' "$ONEEARTH_CI_EVIDENCE/profile-static.tap"
 
       - name: Run the default test suite
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -96,9 +110,16 @@ jobs:
           npm run build 2>&1 | tee "$ONEEARTH_CI_EVIDENCE/build.log"
           sha256sum dist/index.html | tee "$ONEEARTH_CI_EVIDENCE/build.sha256"
 
+      - name: Account for every common test and missing result
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/testing/platform-ci.mjs "$ONEEARTH_CI_EVIDENCE"
+
       - name: Check the tracked files after running the suite
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: git diff --exit-code HEAD > "$ONEEARTH_CI_EVIDENCE/tracked.diff"
+        run: |
+          git diff --exit-code HEAD > "$ONEEARTH_CI_EVIDENCE/tracked.diff"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --input-type=module -e 'import {verifyPlatformSources} from "./scripts/testing/platform-acceptance.mjs"; console.log(verifyPlatformSources())' | cmp - "$ONEEARTH_CI_EVIDENCE/manifest.sha256"
 
       - name: Upload test evidence
         if: ${{ always() }}

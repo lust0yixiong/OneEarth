@@ -1,3 +1,4 @@
+import {carrySynthesis} from "./synthesis-projection";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
 import {paperId,type PaperRecord} from "../src/domain/paper-record";
 import type {AnswerReference,DiscoveryResponse} from "../src/domain/types";
@@ -54,8 +55,8 @@ export function gridCatalogueAnswer(evidence:GridCoverageEvidence,mode:GridCatal
     if(!evidence.sourceIds.length)limits.push("覆盖结果未提供可核对的稳定来源身份，无法列出或构造目录出处。");
   }
   const parsed=parseSynthesis(JSON.stringify({message:lines.join("\n\n"),limitation:limits.join("\n"),followUp:"",researchNotes:[],calculationRequests:[]}),references,[]);
-  return {message:parsed.message,gridCoverage:evidence,modelIds:parsed.sources.map(s=>s.id),
+  return carrySynthesis(parsed,{message:parsed.message,gridCoverage:evidence,modelIds:parsed.sources.map(s=>s.id),
     ...(selected.length?{paperRecords:selected}:{}),
     answerNotes:{references:parsed.references,sources:parsed.sources,researchNotes:[],searches:[],webSources:[],
-      limitation:parsed.limitation,followUp:"",reviewed:selected.length,elapsedMs:0,executor:""}};
+      limitation:parsed.limitation,followUp:"",reviewed:selected.length,elapsedMs:0,executor:""}});
 }

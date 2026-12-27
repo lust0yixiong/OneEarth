@@ -47,7 +47,7 @@ export async function startDisconnectRelay(target) {
     });
     incoming.pipe(upstream);
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(11907, "127.0.0.1"); // Covered by the V12 fixed-port lock and browser allow-list.
   await once(server, "listening");
   return {
     origin: "http://127.0.0.1:" + server.address().port,

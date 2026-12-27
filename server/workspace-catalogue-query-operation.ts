@@ -6,7 +6,7 @@ import {readResearchRangeScope,type ResearchRangeInput} from "../src/domain/rese
 import {hainaNeed} from "../src/domain/haina";
 import type {Asset} from "../src/domain/datasets";
 import type {DiscoveryResponse} from "../src/domain/types";
-import {queryPapers} from "./discovery-a2a-client";
+import {currentPaperRecords} from "./runtime-paper-publication";
 import {gridCatalogueAnswer,gridCataloguePaperIds} from "./grid-catalogue-answer";
 import {readGridHainaRecords} from "./runtime-turn-haina";
 import {coverageForNewDirectoryAction} from "./coverage-freshness";
@@ -88,7 +88,7 @@ export async function runWorkspaceCatalogueQueryOperation(services:RuntimeServic
  else{
   const hainaIds=coverage.sourceIds.filter(id=>/^haina:[1-9][0-9]*$/.test(id)).slice(0,20);
   const paperIds=gridCataloguePaperIds(coverage);
-  const [hainaRead,paperRead]=await Promise.allSettled([readGridHainaRecords(hainaIds,signal),paperIds.length?queryPapers({operation:"records",ids:paperIds},signal):Promise.resolve([])]);
+  const [hainaRead,paperRead]=await Promise.allSettled([readGridHainaRecords(hainaIds,signal),paperIds.length?currentPaperRecords(paperIds,signal).then(page=>page.records):Promise.resolve([])]);
   signal.throwIfAborted();
   const material=hainaRead.status==="fulfilled"?hainaRead.value:{};
   const papers=paperRead.status==="fulfilled"?paperRead.value:[];

@@ -1,0 +1,70 @@
+.oe-workspace .oe-layer-panel {
+  width: 100%;
+  min-width: 0;
+  max-width: 520px;
+  color: var(--oe-copy, #304c63);
+  font: 400 14px/22px var(--oe-sans, system-ui);
+}
+.oe-layer-panel :is(p, h3) { margin: 0; overflow-wrap: anywhere; }
+.oe-layer-panel :is(.oe-embedding-view, .oe-layer-classic) {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.oe-layer-panel select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.oe-layer-panel label { font-weight: 500; color: var(--oe-ink, #133354); }
+.oe-layer-panel :is(select, input) { min-height: 40px; font-weight: 400; }
+.oe-layer-panel .oe-layer-link {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 10px;
+  min-height: 48px;
+  align-items: center;
+  text-align: start;
+  padding: 10px 12px;
+  font-weight: 500;
+  color: var(--oe-primary, #087376);
+  border: 1px solid var(--oe-rule, #dbe5eb);
+  border-radius: var(--oe-radius-button, 10px);
+}
+.oe-layer-panel .oe-layer-link:hover,
+.oe-embedding-steps button:enabled:hover { background: var(--oe-selected, #eaf3fa); }
+.oe-embedding-bounds {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--oe-radius-card, 14px);
+  background: var(--oe-canvas, #f5f9fb);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.oe-embedding-bounds h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 550;
+  color: var(--oe-ink, #133354);
+}
+.oe-embedding-bounds h3 svg { color: var(--oe-primary, #087376); flex: none; }
+.oe-embedding-bounds [role=status] { color: var(--oe-muted, #506779); }
+.oe-embedding-steps,.oe-embedding-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.oe-embedding-steps { justify-content: center; font-variant-numeric: tabular-nums; margin-block: -6px; }
+.oe-embedding-steps button {
+  display:grid;
+  place-items:center;
+  width:34px;
+  height:34px;
+  color: var(--oe-primary, #087376);
+  border:1px solid var(--oe-rule, #dbe5eb);
+  border-radius: var(--oe-radius-small, 8px);
+}
+.oe-embedding-steps button:disabled { opacity:.45; }
+.oe-layer-panel .v21-primary { min-height: 40px; border-radius: var(--oe-radius-button,10px); }
+@media (max-width:780px), (pointer:coarse) {
+  .oe-workspace .oe-layer-panel :is(select, input, button) { min-width:44px; min-height:44px; }
+  .oe-layer-panel :is(select, input) { font-size:16px; }
+}

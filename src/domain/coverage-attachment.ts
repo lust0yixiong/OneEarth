@@ -3,7 +3,7 @@ import {sameOriginRequest} from "./same-origin-request";
 import type {GridCoverageScope} from "./grid-coverage";
 import type {CoverageScopeSummary} from "./coverage";
 import type {CandidateSet, Filters, Selection} from "./types";
-import {validContext} from "./context-validation";
+import {validGridFilters,validSelection} from "./grid-validation";
 
 export type CoverageSelection = Pick<Selection, "grid" | "id" | "point">;
 
@@ -25,11 +25,12 @@ export function isBoundCoverageSummary(
              typeof candidateIdentity !== "string" || !/^[0-9a-f]{64}$/.test(candidateIdentity)) {
     return false;
   }
-  return (summary.metric === "products" || summary.metric === "scenes") && validContext({
-    filters: summary.filters, caseId: summary.caseId, layer: summary.layer,
-    selection, gridSystem: selection.grid.system,
-    camera: {center: selection.point, zoom: 1, reason: "提问所选网格"}, citation: null,
-  });
+  // The spatial service resolves case membership when it registers the
+  // scope. A reader validates the returned shape without loading a catalogue.
+  return (summary.metric==="products"||summary.metric==="scenes")&&validSelection(selection)&&
+    (summary.caseId===null||typeof summary.caseId==="string"&&!!summary.caseId.trim())&&
+    (summary.layer==="all"||summary.layer==="verified"||summary.layer==="joint"||summary.layer==="paired")&&
+    validGridFilters(summary.filters,summary.caseId===null?1:Number.MAX_SAFE_INTEGER);
 }
 
 export async function attachCoverageScope(
@@ -41,6 +42,8 @@ export async function attachCoverageScope(
     body: JSON.stringify({filters, batch, selection, revision}),
     signal,
   });
+  if (response.status === 400 && batch?.ids.length === 0)
+    throw Error("当前入口未接受空批次，请核对入口兼容性。已保留空限定。");
   if ([409, 410].includes(response.status)) {
     throw new CoverageScopeChanged("覆盖数据已更新。地图正在重新读取，请再次选择是否附加此范围。");
   }
@@ -76,7 +79,8 @@ export async function waitForBoundCoverage(scope:CoverageAttachment,selection:Co
     const result=await readCoverageBody(response);
     requirePublishedCoverage(result);
     if(result.revision!==scope.revision || !isBoundCoverageSummary(result.scope,selection.id,selection.grid.key) ||
-      result.scope.candidateCount!==null || result.scope.selection.point[0]!==selection.point[0] ||
+      result.scope.candidateCount!==scope.summary.candidateCount ||
+      result.scope.candidateIdentity!==scope.summary.candidateIdentity || result.scope.metric!==scope.summary.metric || result.scope.selection.point[0]!==selection.point[0] ||
       result.scope.selection.point[1]!==selection.point[1] || !Array.isArray(result.ready))throw Error("时空服务未确认原地面范围。");
     if(result.ready.includes(selection.id))return;
     if(!result.pending)throw Error("时空服务未返回原地面网格的覆盖。");

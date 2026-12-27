@@ -1,3 +1,4 @@
+import "./guard-layer-transfer.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, realpath, writeFile } from "node:fs/promises";

@@ -1,3 +1,4 @@
+import {mountSpatialResearch} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import express from "express";
@@ -26,6 +27,7 @@ async function fixture(t:TestContext,count=95,longNames=false){
   const app=express(),requests:string[]=[];
   app.get("/visualizations/haina/1846639/manifest.json",(req,res)=>{requests.push(req.path);res.set("etag",'"'+servedRevision+'"');if(req.get("if-none-match")==='"'+servedRevision+'"')res.status(304).end();else res.type("json").end(servedBytes);});
   app.get("/geocode/",(req,res)=>{requests.push(req.path);assert.equal(req.query.q,"New York City");res.json({features:[{properties:{name:"New York City",type:"city",country:"United States",countrycode:"US"},geometry:{coordinates:[-74.006,40.7128]}}]});});
+  mountSpatialResearch(app,t);
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const origin="http://127.0.0.1:"+address.port;
   const dir=mkdtempSync(path.join(tmpdir(),"oe-directory-")),output=path.join(dir,"output.json"),prompts=path.join(dir,"prompts.jsonl"),oldPath=process.env.PATH;
   const oldSpatial=process.env.ONEEARTH_SPATIAL_URL,oldGeo=process.env.ONEEARTH_GEOCODER_URL,oldEnabled=process.env.ONEEARTH_GEOCODER,originalFetch=globalThis.fetch;

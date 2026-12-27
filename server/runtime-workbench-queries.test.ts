@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import express from "express";
@@ -97,6 +98,7 @@ test("the mixed catalogue pulls a Haina publication once and rejects mixed revis
   await Promise.all([refresh(), refresh()]);
   await refresh();
   assert.deepEqual(reads, [[0, 1], [0, 250], [1, 250]]);
+  assert.equal(refresh.status().revision,createHash("sha256").update(JSON.stringify([synced,"https://provider.example","area"])).digest("hex"));
   assert.deepEqual(snapshots, [[1, 2]]);
   time += 2_000;
   await refresh();

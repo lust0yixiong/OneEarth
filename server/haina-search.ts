@@ -2,10 +2,10 @@ import {assetById,assets,registerHaina,type Asset} from "../src/domain/datasets"
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from "node:fs";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
-import bundled from "../src/data/evidence/haina.json";
 import {hainaRecord,validHainaCatalog,type HainaCatalog,type HainaRecord} from "../src/domain/haina-record";
 import {cachedHainaThumbnail,fetchHainaCatalog,hainaConfig} from "./haina-api";
 import type {HainaCatalogPage} from "./discovery-materials-contract";
+import {withoutQueryHighlight} from "./discovery-catalogue-visibility";
 
 const generic=new Set(["数据","数据集","资料","查找","获取","研究","分析","data","dataset","datasets","find","the","and","for","of","如何","怎么","哪些","问题","需要","相关","什么","是否","支持","回答","验证","数据需求","提供","have","with","what","why","how"]);
 const segmenter=new Intl.Segmenter("zh",{granularity:"word"});
@@ -30,16 +30,19 @@ export function hainaService(file:string,options:Options={}){
   type Published = {catalog:HainaCatalog;assets:Asset[];byAsset:Map<string,HainaRecord>};
   let published:Published|undefined,lastError="",lastAttempt=0,pending:Promise<Published>|undefined;
   function publish(value:HainaCatalog) {
-    const catalog = {...value,records:[...value.records].sort((a,b)=>a.id-b.id)};
+    const catalog = withoutQueryHighlight({...value,records:[...value.records].sort((a,b)=>a.id-b.id)});
     registerHaina(catalog.records,catalog.synced,catalog.endpoint);
     const byAsset = new Map(catalog.records.map(record=>["haina:"+record.id,record]));
     const assets = [...byAsset.keys()].flatMap(id=>assetById.get(id) || []);
     published = {catalog,assets,byAsset};
     return published;
   }
-  for(const value of [()=>JSON.parse(readFileSync(file,"utf8")),()=>bundled]){
-    try{const c=value();if(validHainaCatalog(c)&&c.endpoint===config.endpoint&&c.areaId===config.areaId){publish(c);break;}}catch{/* A partial or obsolete cache never becomes a complete catalogue. */}
-  }
+  // Only this discovery service's own complete publication can survive a restart.
+  // A missing or mismatched file leaves page() unavailable until synchronization.
+  try{
+    const saved:unknown=JSON.parse(readFileSync(file,"utf8"));
+    if(validHainaCatalog(saved)&&saved.endpoint===config.endpoint&&saved.areaId===config.areaId)publish(saved);
+  }catch{ /* No trusted publication yet. */ }
   function status(catalog=published?.catalog):HainaCatalogStatus {
     return {synced:catalog?.synced||"",total:catalog?.total||0,endpoint:config.endpoint,areaId:config.areaId,
       warning:lastError,refreshing:!!pending};

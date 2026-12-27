@@ -1,8 +1,10 @@
+import {startSpatialFixture} from "../../server/fixtures/spatial";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {isolatePaperMetadata,relatedNamedPaperCandidate} from '../../server/paper-metadata-identity';
-import {searchPapers,normalizePaperSpace} from '../../server/earthnano';
+import {searchPapers} from '../../server/earthnano';
+import {normalizePaperSpace} from '../../server/spatial-paper-normalize';
 const value=(value:unknown,...sources:string[])=>({value,sources});
 const metadata=(key:string,title:string,wrong:string,source='gbif')=>({entity:{ds_key:key,doi_url:'https://doi.org/'+key.slice(4)},fields:{title:{values:[value(wrong,source),value(title,'datacite')]},description:{values:[value('unrelated provider content',source),value('correct registry content','datacite')]},spatial:{values:[value({raw_kind:'geoLocations',points:[[20,100]],bbox:[90,10,110,30]},source)]}}});
 test('SN212 download snapshot and SN218 eBird isolate conflicting GBIF values before building spatial evidence',()=>{
@@ -48,6 +50,7 @@ test('unrelated task fallback never expands usages while normal independent GEDI
  assert.deepEqual(r.records.map(r=>r.dsKey),['doi:10.1234/gedi']);assert.ok(!used.slice(2).some(r=>JSON.stringify(r.arguments).includes('mars')));assert.match(r.notices!.join(' '),/未继续读取/);
 });
 test('controlled SN212 MCP workflow emits the registry title and excludes quarantined provider coordinates',async t=>{
+  await startSpatialFixture(t);
  t.mock.method(Client.prototype,'connect',async()=>{});t.mock.method(Client.prototype,'close',async()=>{});
  const key='doi:10.15468/dl.5hvdxz',raw=metadata(key,'Occurrence Download','Lichen occurrences from epiphytic communities in Quercus forests in northern Portugal (2004)');
  raw.fields.spatial.values.push(value({raw_kind:'geoLocations',bbox:[-180,-90,180,90]},'datacite'));

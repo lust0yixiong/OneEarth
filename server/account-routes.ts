@@ -1,4 +1,5 @@
 import express from "express";
+import {randomBytes} from "node:crypto";
 import {canManageInvites} from "./invite-admin";
 import {restoreAccountTaskAccess,restoredAccountKeys} from "./account-task-access";
 import {workspaceDiscoveryAccessHeader} from "../src/domain/workspace-discovery";
@@ -66,7 +67,7 @@ export async function createAccountAccess(options:{store?:AccountStore;enabled?:
   if(path.startsWith("/api/auth/")){res.status(404).json({error:"没有找到对应接口。"});return;}
   void (async()=>{
    if(!sameOrigin(req))throw new AccountAccessError(403,"请通过同源页面访问。");
-   const sessionToken=token(req),principal=await store.authenticate(sessionToken,requestIp(req));
+   const sessionToken=token(req),sessionIp=requestIp(req),principal=await store.authenticate(sessionToken,sessionIp);
    if(!principal)throw new AccountAccessError();
    if(req.get(workspaceHeader)!==principal.workspaceId)throw new AccountAccessError(403,"工作区已切换，请刷新后重试。");
    res.locals.accountPrincipal=principal;res.set("Cache-Control","no-store");
@@ -130,12 +131,23 @@ export async function createAccountAccess(options:{store?:AccountStore;enabled?:
      res.json(await restoreAccountTaskAccess(store.pool,principal,sessionHash,task[1]));return;
     }
     const restoredKeys=await restoredAccountKeys(store.pool,principal,sessionHash,providedKeys,taskIds);
-    let checking=false;
+    let checking=false,closed=false;
+    const finish=()=>{closed=true;clearInterval(timer);};
     const timer=setInterval(()=>{if(checking)return;checking=true;
-     void store.authenticate(sessionToken,requestIp(req)).then(current=>{if(!sameAccount(current??undefined,principal))res.end();})
+     void store.authenticate(sessionToken,sessionIp,false).then(current=>{if(!sameAccount(current??undefined,principal))res.end();})
       .catch(()=>res.end()).finally(()=>{checking=false;});},1000);timer.unref();
-    res.once("close",()=>clearInterval(timer));res.once("finish",()=>clearInterval(timer));
-    accountRequest.run({principal,sessionHash,restoredKeys},next);
+    res.once("close",finish);res.once("finish",finish);
+    const sessionRef=randomBytes(24).toString("base64url");
+    const chatHomeSession={
+     sessionRef,
+     isActive:()=>!closed&&!res.destroyed&&!res.writableEnded,
+     async verifyCurrentSession(){
+      if(closed||res.destroyed||res.writableEnded)return null;
+      const current=await store.authenticate(sessionToken,sessionIp,false);
+      return current&&sameAccount(current,principal)?current:null;
+     },
+    };
+    accountRequest.run({principal,sessionHash,restoredKeys,chatHomeSession},next);
    };
    const authorize=()=>void authorizeBody().catch(error=>failure(res,error instanceof AccountAccessError?error:new AccountAccessError(400,"请求身份无效。")));
    const needsBody=req.method==="POST"&&(path==="/api/ag-ui"||path==="/api/tasks"||!!collection||path.startsWith("/api/workspaces/"));

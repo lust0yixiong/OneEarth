@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { webkit } from "playwright-core";
-import { findPgBin, pgCommand } from "./testing/pg-test-cluster.mjs";
+import { candidateGit, isolatedNode, reserveSpatialPorts, sandbox, verifiedPolicy, spatialBrowserChecks } from "./testing/candidate-seatbelt.mjs";
+import { checkSpatialBinding, withCleanup } from "./testing/candidate-gates.mjs";
 
 const { values } = parseArgs({ options: {
   help: { type: "boolean" }, output: { type: "string" }, sha: { type: "string" }, tree: { type: "string" },
@@ -22,6 +22,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const output = resolve(values.output);
 mkdirSync(output);
 
+let scratch;
 const interrupt = new AbortController();
 const children = [];
 const report = { startedAt: new Date().toISOString(), steps: {}, errors: [], cleanupErrors: [], passed: false };
@@ -32,7 +33,7 @@ process.on("SIGINT", onInt);
 
 const readJson = path => JSON.parse(readFileSync(path, "utf8"));
 const sha256 = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", timeout: 5_000 }).trim();
+const git = (...args) => candidateGit(root, args);
 
 function launch(name, command, args, env) {
   interrupt.signal.throwIfAborted();
@@ -103,7 +104,7 @@ async function stop(step) {
   throw Error(step.result.name + " did not report a clean stop.");
 }
 
-function checkInputs() {
+async function checkInputs() {
   report.identity = {
     sha: git("rev-parse", "HEAD"),
     tree: git("rev-parse", "HEAD^{tree}"),
@@ -120,31 +121,44 @@ function checkInputs() {
   assert.ok(!unsafe, "Refusing inherited configuration " + unsafe);
   const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   accessSync(chrome, constants.X_OK);
-  accessSync(webkit.executablePath(), constants.X_OK);
+  const offline = await verifiedPolicy(output, "build");
+  scratch = mkdtempSync("/tmp/oneearth-candidate-");
   const env = {
-    PATH: process.env.PATH, HOME: homedir(), LANG: "C", LC_ALL: "C",
+    PATH: process.env.PATH, HOME: scratch, TMPDIR: scratch, LANG: "C", LC_ALL: "C",
     CHROME_PATH: chrome,
-    ONEEARTH_A2A_TEST_PG_BIN: findPgBin(),
+    PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright"),
+    ONEEARTH_A2A_TEST_PG_BIN: process.env.ONEEARTH_A2A_TEST_PG_BIN,
     ONEEARTH_GARAGE_BIN: process.env.ONEEARTH_GARAGE_BIN || "garage",
   };
-  if (process.env.PLAYWRIGHT_BROWSERS_PATH) env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const pgBin = env.ONEEARTH_A2A_TEST_PG_BIN;
-  const shared = pgCommand(pgBin, env, "pg_config", ["--sharedir"]).trim();
-  accessSync(join(shared, "extension", "postgis.control"), constants.R_OK);
+  // Resolve package paths and inspect external tools only inside the no-network profile.
+  const tools = JSON.parse(isolatedNode(offline, root, env, `
+    import {accessSync, constants} from "node:fs";
+    import {join} from "node:path";
+    import {execFileSync} from "node:child_process";
+    import {webkit} from "playwright-core";
+    import {findPgBin,pgCommand} from "./scripts/testing/pg-test-cluster.mjs";
+    accessSync(webkit.executablePath(), constants.X_OK);
+    const pgBin=findPgBin();
+    const shared=pgCommand(pgBin,process.env,"pg_config",["--sharedir"]).trim();
+    accessSync(join(shared,"extension","postgis.control"),constants.R_OK);
+    console.log(JSON.stringify({pgBin,pgVersion:pgCommand(pgBin,process.env,"postgres",["--version"]).trim(),
+      garageVersion:execFileSync(process.env.ONEEARTH_GARAGE_BIN,["--version"],{encoding:"utf8",timeout:5000}).trim()}));
+  `));
+  env.ONEEARTH_A2A_TEST_PG_BIN = tools.pgBin;
   report.inputs = {
     node: process.version,
     lockSha256: sha256(join(root, "package-lock.json")),
-    pgVersion: pgCommand(pgBin, env, "postgres", ["--version"]).trim(),
-    garageVersion: execFileSync(env.ONEEARTH_GARAGE_BIN, ["--version"], { env, encoding: "utf8", timeout: 5_000 }).trim(),
+    pgVersion: tools.pgVersion, garageVersion: tools.garageVersion,
   };
-  return env;
+  return {env, offline};
 }
 
 async function run() {
-  const env = checkInputs();
-  await waitForSuccess(launch("build", "npm", ["run", "build"], env), 120_000);
+  const {env, offline} = await checkInputs();
+  await waitForSuccess(launch("build", sandbox, ["-p", offline, "npm", "run", "build"], env), 120_000);
   report.inputs.indexSha256 = sha256(join(root, "dist", "index.html"));
 
+  // The V12 parent is a built-in-only supervisor. Its sibling process trees each install one policy.
   const v12Output = join(output, "v12");
   await waitForSuccess(launch("v12", process.execPath, [
     "scripts/test-v12-seatbelt.mjs", "--output", v12Output,
@@ -161,14 +175,30 @@ async function run() {
   const fixtureOutput = join(output, "spatial");
   const browserOutput = join(output, "spatial-browser");
   mkdirSync(browserOutput);
-  const fixture = launch("spatial", process.execPath, ["scripts/test-spatial-fixture.mjs", "--output", fixtureOutput, "--serve"], env);
+  const previous = report.v12.spatialPreflight;
+  assert.ok(previous && Number.isSafeInteger(previous.port), "Missing spatial browser preflight");
+  assert.equal(report.v12.inputs.chrome, env.CHROME_PATH);
+  assert.equal(report.v12.inputs.browsers, env.PLAYWRIGHT_BROWSERS_PATH);
+  interrupt.signal.throwIfAborted();
+  const reservation = await reserveSpatialPorts(previous.port, report.cleanupErrors);
+  const {plan} = reservation;
+  const {spatialPolicy, browserPolicy} = await withCleanup(async () => {
+    interrupt.signal.throwIfAborted();
+    const spatialPolicy = await verifiedPolicy(output, "spatial", Object.values(plan), {socketRoot:scratch,bindPorts:Object.values(plan)});
+    const binding = await checkSpatialBinding(reservation, spatialBrowserChecks(output, env), interrupt.signal, previous);
+    return {spatialPolicy, browserPolicy:binding.policy};
+  }, () => reservation.release(), report.cleanupErrors);
+  interrupt.signal.throwIfAborted();
+  const fixture = launch("spatial", sandbox, ["-p", spatialPolicy, process.execPath,
+    "scripts/test-spatial-fixture.mjs", "--output", fixtureOutput, "--serve", "--ports", JSON.stringify(plan)], env);
   const readyPath = join(fixtureOutput, "ready.json");
   await waitFor(() => {
     assert.ok(!finished(fixture), "The spatial fixture stopped before readiness.");
     return existsSync(readyPath);
   }, 180_000, "Spatial fixture readiness");
   assert.equal(readJson(readyPath).pid, fixture.result.pid, "The readiness record does not belong to the running fixture.");
-  await waitForSuccess(launch("spatial-browser", process.execPath, [
+  assert.equal(readJson(readyPath).workbenchUrl, "http://127.0.0.1:" + plan.workbench);
+  await waitForSuccess(launch("spatial-browser", sandbox, ["-p", browserPolicy, process.execPath,
     "scripts/testing/candidate-spatial-browser.mjs", fixtureOutput, browserOutput, report.inputs.indexSha256,
   ], env), 240_000);
   const browser = readJson(join(browserOutput, "spatial-browser.json"));
@@ -181,6 +211,7 @@ async function run() {
   assert.equal(spatial.interrupted, "SIGTERM");
   assert.deepEqual(spatial.errors, ["Spatial fixture stopped by SIGTERM"]);
   assert.ok(spatial.verificationPassed && spatial.cleanup && !spatial.cleanupErrors.length);
+  assert.deepEqual(spatial.ports, plan);
   assert.equal(Object.keys(spatial.portChecks).length, 9);
   assert.ok(Object.values(spatial.portChecks).every(Boolean));
   assert.equal(spatial.seed.layers, 3);
@@ -214,8 +245,13 @@ try {
       report.cleanupErrors.push(error.message);
     }
   }
+  if (scratch && !report.cleanupErrors.length) {
+    try { rmSync(scratch, {recursive:true}); }
+    catch (error) { report.cleanupErrors.push(error.message); }
+  }
   report.cleanup = report.cleanupErrors.length === 0;
   report.interrupted = interrupt.signal.reason?.message ?? null;
+  if (!report.cleanup || report.interrupted) report.passed = false;
   report.finishedAt = new Date().toISOString();
   const temporary = join(output, "report.tmp");
   writeFileSync(temporary, JSON.stringify(report, null, 2) + "\n");

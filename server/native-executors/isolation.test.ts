@@ -2,7 +2,8 @@ import test,{type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {execFile} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
-import {existsSync,mkdtempSync,mkdirSync,readFileSync,realpathSync,renameSync,rmSync,symlinkSync,utimesSync,writeFileSync} from "node:fs";
+import fs,{existsSync,mkdtempSync,mkdirSync,readFileSync,realpathSync,renameSync,rmSync,symlinkSync,utimesSync,writeFileSync} from "node:fs";
+import {syncBuiltinESMExports} from "node:module";
 import {createServer} from "node:net";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
@@ -37,6 +38,21 @@ test("digest checks the opened regular file across replacement and same-size rew
  assert.equal(nativeBinaryDigest(path),digest("two"));
  writeFileSync(path,"six");utimesSync(path,date,date);assert.equal(nativeBinaryDigest(path),digest("six"));
  assert.throws(()=>nativeBinaryDigest(root),/regular file/);
+});
+
+test("native digest rereads the opened file when metadata is unchanged",t=>{
+ const path=join(temporary(t),"binary");
+ writeFileSync(path,"two");
+ const prior=nativeBinaryDigest(path);
+ // Observe real reads without altering the bytes or the filesystem clock.
+ const read=t.mock.method(fs,"readSync");
+ try{
+  syncBuiltinESMExports();
+  assert.equal(nativeBinaryDigest(path),prior);
+  assert.ok(read.mock.calls.some(call=>call.result===3),"Matching file metadata does not prove byte identity");
+  writeFileSync(path,"six");
+  assert.equal(nativeBinaryDigest(path),nativeBinaryDigest(path,false));
+ }finally{read.mock.restore();syncBuiltinESMExports();}
 });
 
 test("native policy confines the spawned process to its phase, persistent state and assigned listener",{skip:!mac},async t=>{

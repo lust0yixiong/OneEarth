@@ -113,6 +113,10 @@ async function reopenFromHistory(page, identity, message) {
   assert.ok(other && other !== identity.threadId);
   await button("OneEarth 首页").click();
   await questionControls(page, "home").input.waitFor();
+  if (await page.locator(".oe-shell[data-desktop-entry][data-global]").count()) {
+    await button("继续研究").click();
+    await questionControls(page, "chat").input.waitFor();
+  }
   await button("历史会话").click();
   const list = page.getByRole("region", {name: "历史会话列表", exact: true});
   await list.locator(`button[data-session-id="${identity.threadId}"]`).click();

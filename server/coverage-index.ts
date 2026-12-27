@@ -1,3 +1,4 @@
+import {restrictedImerg} from "./imerg-restriction.mjs";
 import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import type { RegionRecord, Area } from "../src/domain/product-distribution";
@@ -44,7 +45,7 @@ export function coverageCounter(products:Map<string,Set<string>>) {
   };
 }
 export function coverageIndex(filename:string) {
-  const worker=new Worker(new URL("./coverage-worker.mjs",import.meta.url),{workerData:{filename}});
+  const worker=new Worker(new URL("./coverage-worker.mjs",import.meta.url),{workerData:{filename},...(restrictedImerg()?{env:{}}:{})});
   const sent=new Set<string>();
   const waiting=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
   let serial=0,failure:Error|undefined;

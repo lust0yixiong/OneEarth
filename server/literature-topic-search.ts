@@ -2,6 +2,7 @@ import {publicResearchLabel,type ResearchProgressEvidence} from "../src/domain/n
 import {validPaperRecord,type PaperRecord} from "../src/domain/paper-record";
 import {searchPapers,type PaperPlan,type PaperSearchResult,type PaperTopicLookup} from "./earthnano";
 import type {PaperCatalogStorage} from "./postgres-paper-catalog";
+import {publishPaperMatches} from "./paper-catalog-access";
 import type {ToolCall} from "../src/domain/types";
 import {isResearchTimeout,type ResearchProgressFact} from "./research-progress";
 
@@ -12,15 +13,23 @@ export type LiteratureTopicTiming = {totalMs:number;minimumMs:number;maximumMs:n
 const defaultTiming:LiteratureTopicTiming = {totalMs:30_000,minimumMs:11_000,maximumMs:13_000};
 
 /** Return an existing lookup batch only once its immutable record IDs can be read. */
-export function publishedPaperLookup(papers:Pick<PaperCatalogStorage,"beginLookup"|"publishLookup">,signal:AbortSignal,
-  stage:(message:string)=>void,report:(call:ToolCall)=>void):PaperLookup {
+export function publishedPaperLookup(papers:Pick<PaperCatalogStorage,"beginLookup"|"publishLookup"|"getPublished">,signal:AbortSignal,
+  stage:(message:string)=>void,report:(call:ToolCall)=>void,lookup=searchPapers):PaperLookup {
   return async (plan,topic)=>{
-    const stamp=await papers.beginLookup();
     signal.throwIfAborted();
-    const batch=await searchPapers(plan,signal,stage,report,topic);
+    const stamp=await papers.beginLookup(plan.name);
     signal.throwIfAborted();
-    await papers.publishLookup(batch.records,stamp);
-    return batch;
+    // Raw tool payloads can contain candidates the publisher never admits.
+    const batch=await lookup(plan,signal,stage,call=>{
+      signal.throwIfAborted();
+      report({id:call.id,kind:call.kind,name:call.name,status:call.status,input:""});
+    },topic);
+    const records=await publishPaperMatches(papers,batch,stamp,signal);
+    const incomplete:string[]=[...batch.incomplete];
+    if(batch.spatialUnavailable){
+      incomplete.push("空间规范化服务暂不可用，未发布本次候选。");
+    }else if(records.length!==batch.records.length) incomplete.push("部分检索结果未获当前目录接纳。");
+    return {...batch,records,incomplete,...(records.length!==batch.records.length?{notices:[]}: {})};
   };
 }
 

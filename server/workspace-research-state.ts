@@ -6,7 +6,7 @@ import type {Router} from "express";
 import type {Pool,PoolClient} from "pg";
 import {productDatabase} from "./product-database";
 import {spatialCoverageClient} from "./spatial-coverage-client";
-import {coverageAllowsNewDirectoryAction} from "./coverage-freshness";
+import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {workspaceDiscoveryAccessHeader,validWorkspaceDiscoveryKey} from "../src/domain/workspace-discovery";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
 import {normalizeResearchCoverage,readWorkspaceResearchAction,readWorkspaceResearchObservation,workspaceIdPattern,
@@ -121,7 +121,8 @@ export async function readWorkspaceResearchCoverage(scope:Omit<ResearchScope,"co
       if(checked.status==="ready") {
         if(checked.scopeId!==attachment.id||checked.revision!==coverageScope.revision||
           !checked.summary||!sameWorkspaceCoverageSummary(checked.summary,coverageScope.summary))return unknown("expired");
-        return checked;
+        // A stored batch must still be usable under this exact handle. Never widen it on recovery.
+        return checked.summary.candidateCount===null ? checked : coverageForNewDirectoryAction(checked);
       }
       if(checked.reason==="expired") {
         if(!allowRebind||attachment!==coverageScope||!coverage.rebind||coverageScope.summary.candidateCount!==null)return unknown("expired");

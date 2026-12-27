@@ -1,3 +1,6 @@
+import {checkedProjectionResult} from "./synthesis-projection";
+import {publicAgUiResponse,workspaceDiscoveryReply} from "./answer-delivery-projection";
+export {publicAgUiResponse,workspaceDiscoveryReply};
 import {saveResearchDelivery} from "./runtime-research-context";
 import {claimProductClarification} from "./postgres-product-clarification";
 import {createHash} from "node:crypto";
@@ -13,15 +16,13 @@ import {workspaceToolCall} from "../src/domain/native-workspace-tool";
 import {agUiInterruptDefinition,agUiQuestionCheckDefinition,validAgUiQuestionCheck,type AgUiResume} from "./ag-ui-interrupt";
 import {agUiInterruptSchema,claimAgUiResume,saveAgUiInterrupt,saveAgUiQuestionCheck,lockAgUiThread} from "./postgres-ag-ui-interrupt";
 import {validClarificationPrompt} from "../src/domain/clarification";
-import {assertPublicAnswerSafe} from "./public-answer-stream";
 import type {Pool,PoolClient} from "pg";
 import {readResearchProgress} from "../src/domain/native-agui-research-progress";
 import {mergeResearchProgress,readResearchProgressFact,settleResearchProgress} from "./research-progress";
 import {writeAgUiEvent,writeResearchProgress} from "./ag-ui-run-progress";
 import {nativeAgUiProtocolVersion} from "../src/domain/native-ag-ui";
-import type {AnswerReference,DiscoveryResponse,WebHit} from "../src/domain/types";
+import type {DiscoveryResponse} from "../src/domain/types";
 import type {Payload} from "./task-store";
-import {modelSafeValue} from "./model-context-safety";
 import {readWorkspaceDiscoveryResult,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {WorkspaceActionEffect,WorkspaceEffectCommand} from "../src/domain/workspace-action-effect";
 import {runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
@@ -154,18 +155,6 @@ export async function admitAgUi(db:PoolClient,id:string,input:AgUiAdmission,body
  await db.query("INSERT INTO runtime_agui_runs(id,thread_id,turn_id,fingerprint,workspace_tool) VALUES($1,$2,$3,$4,$5)",[id,input.threadId,input.turnId,input.fingerprint,!!input.workspaceTool]);
  await writeAgUiEvent(db,id,{type:"RUN_STARTED",threadId:input.threadId,runId:id,protocolVersion:nativeAgUiProtocolVersion});
 }
-/** This is a new public transport projection. The original research archive,
- * authorized source URLs and execution receipts remain unchanged. */
-export function publicAgUiResponse(result:DiscoveryResponse):DiscoveryResponse{
- const {runTrace:_trace,conversationEvidence:_readings,conversationAssertionEvidence:_assertions,...response}=result;
- const projected=modelSafeValue(response);
- if(projected.answerNotes){
-  const {searches:_tools,webSources:_rawSources,paperTrace:_diagnostic,...notes}=projected.answerNotes;
-  const selectedSources=projected.answerReferenceFacts?.flatMap(fact=>fact.savedSource?[fact.savedSource]:[])??[];
-  projected.answerNotes={...notes,...(selectedSources.length?{webSources:selectedSources}:{})};
- }
- assertPublicAnswerSafe(JSON.stringify(projected));return projected;
-}
 export async function appendAgUiText(db:PoolClient,id:string,delta:string){
  const {rows:[run]}=await db.query<{message_open:boolean}>("SELECT message_open FROM runtime_agui_runs WHERE id=$1 AND NOT terminal FOR UPDATE",[id]);
  if(!run||!delta)return false;
@@ -191,6 +180,13 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
   if(!message.startsWith(run.public_text))throw Error("公开正文与已保存终稿不一致，未宣布成功。");
   const researchDelivery=payload.runtimeActionSession===true?
    await saveResearchDelivery(db,id,run.turn_id,run.thread_id,response):undefined;
+  const question=response.answerProjection?.charts?.length?(await db.query<{query:string}>(
+   "SELECT body::jsonb->>'query' AS query FROM runtime_chat_messages WHERE id=$1 AND body::jsonb->>'conversationId'=$2 AND body::jsonb->>'turnId'=$3",
+   [id,run.thread_id,run.turn_id])).rows[0]?.query:undefined;
+  if(response.answerProjection!==undefined&&!checkedProjectionResult({id,turnId:run.turn_id,conversationId:run.thread_id,question,result:response,researchDelivery},true).answerProjection){
+   delete response.answerProjection;
+   response.answerProjectionInvalid=true;
+  }
   if(!run.message_open)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_START",messageId:id,role:"assistant"});
   if(message.length>run.public_text.length)await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_CONTENT",messageId:id,delta:message.slice(run.public_text.length)});
   await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_END",messageId:id});
@@ -232,50 +228,12 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
 }
 
 
-function discoveryDisplayText(value:string){
- return value.replace(/\s+/gu," ").replace(/〔(\d+)〕/gu,"［$1］");
-}
-
-/** These are saved catalogue/search materials. An excerpt here does not establish
- * that a source page or its original files were read. */
-export function workspaceDiscoveryReply(operationId:string,result:WorkspaceDiscoveryResult,reused=false){
- const publicResult=readWorkspaceDiscoveryResult(modelSafeValue(result));
- if(!publicResult)throw Error("发现操作缺少有效的原始结果批次。");
- assertPublicAnswerSafe(JSON.stringify(publicResult));
- const references:AnswerReference[]=[],webSources:WebHit[]=[],indexBySource=new Map<string,number>();
- const items=publicResult.items.map((item,index)=>{
-  let citation="";
-  if(item.url){
-   const identity=item.catalogue?JSON.stringify([item.kind,item.id]):item.url;
-   let referenceIndex=indexBySource.get(identity);
-   if(referenceIndex===undefined){
-    const referenceType=item.kind==="paper"?"paper":"data";
-    references.push({kind:"web",title:item.title,url:item.url,referenceType,
-     ...(item.catalogue?{catalogueOrigin:{operationId,batchId:publicResult.batchId,itemId:item.id}}:{})});
-    webSources.push({title:item.title,url:item.url,snippet:item.excerpt??"",referenceType,
-     ...(item.excerpt?{stage:"search-snippet"}:{})});
-    referenceIndex=references.length;
-    indexBySource.set(identity,referenceIndex);
-   }
-   citation="〔"+referenceIndex+"〕";
-  }
-  const line=(index+1)+". "+discoveryDisplayText(item.title)+"（"+discoveryDisplayText(item.source)+"）"+citation;
-  return item.excerpt?line+"\n   "+discoveryDisplayText(item.excerpt):line;
- });
- const summary=reused?"以下为你选定的原批次资料。":"本轮已保存发现资料。";
- const limitation=publicResult.limitation??(publicResult.complete?"本批次列出发现操作保存的目录资料。原文件或网页的读取情况以对应操作回执为准。":"发现操作仅返回部分资料，未覆盖的内容不能据此判断。");
- const empty=publicResult.complete?"该批次没有返回符合条件的资料。":"该批次暂未返回资料。";
- const message=[summary,items.length?items.join("\n\n"):empty,discoveryDisplayText(limitation)].join("\n\n");
- return {message,workspaceDiscovery:{operationId,...publicResult},
-  answerNotes:{references,webSources,sources:[],limitation,followUp:"",reviewed:publicResult.items.length,elapsedMs:0,executor:"已保存的发现资料"}};
-}
-
 /** Project the standalone operation's business ending into its original native
  * run in the same transaction. Standalone operations without a run never enter
  * this path. The stored handoff protects other native Chat modes. */
 export async function projectWorkspaceDiscoveryRun(db:PoolClient,runId:string,status:"complete"|"failed"|"cancelled",result?:WorkspaceDiscoveryResult){
- const {rows:[binding]}=await db.query<{operation_id:string;result:unknown}>(`
-  SELECT b.operation_id,o.result->'result' AS result FROM runtime_chat_messages m
+ const {rows:[binding]}=await db.query<{operation_id:string;result:unknown;thread_id:string;turn_id:string}>(`
+  SELECT b.operation_id,a.thread_id,a.turn_id,o.result->'result' AS result FROM runtime_chat_messages m
   JOIN runtime_agui_runs a ON a.id=m.id
   JOIN runtime_operation_runs b ON b.run_id=m.id AND b.turn_id=a.turn_id
   JOIN runtime_operations o ON o.operation_id=b.operation_id AND o.body->>'conversationId'=a.thread_id::text
@@ -288,7 +246,7 @@ export async function projectWorkspaceDiscoveryRun(db:PoolClient,runId:string,st
  const saved=readWorkspaceDiscoveryResult(binding.result);
  if(status==="complete"&&!saved||result&&!isDeepStrictEqual(saved,readWorkspaceDiscoveryResult(result)))
   throw Error("发现操作保存的原始结果批次不一致。");
- const reply=saved?{result:workspaceDiscoveryReply(binding.operation_id,saved)}:undefined;
+ const reply=saved?{result:workspaceDiscoveryReply(binding.operation_id,saved,false,status==="complete"?{id:runId,turnId:binding.turn_id,conversationId:binding.thread_id}:undefined)}:undefined;
  const terminal:Payload=status==="complete"?{...reply}:
   status==="cancelled"?{...reply,error:"发现操作已取消。",code:"cancelled"}:
   {...reply,error:"发现操作未完成。",code:"workspace_discovery_failed"};

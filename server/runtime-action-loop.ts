@@ -1,3 +1,4 @@
+import {captureDecision,finishDecision,restoreDecision,type DecisionPositions} from "./synthesis-projection";
 import {describeComposerContext} from "./composer-context";
 import {bindAnswerSelection} from "./runtime-answer-selection";
 import {discoverySourceAuthority} from "./discovery-source-authority";
@@ -35,7 +36,8 @@ import {createRuntimeActionRegistry,flashRuntimeActionAdapters,type RuntimeActio
 import type {RuntimeActionStopResult,FactorClarificationOrigin,RuntimeActionAdapterInput,RuntimeActionAdapterResult,RuntimeActionPriorCall,RuntimeDecisionCorrection} from "./runtime-action-adapter-contract";
 import {verifyRuntimeExecutorSelectedContext,validateRuntimeExecutorInputs} from "./runtime-executor-input";
 import {spatialCoverageClient} from "./spatial-coverage-client";
-import {bindRuntimeDatasets,datasetFactReference,readRuntimePaperTableCitation,runtimeDatasetInputs} from "./runtime-dataset-input";
+import {bindPaperUse,currentPaperRecords,recheckPaperUse} from "./runtime-paper-publication";
+import {bindCurrentRuntimeDatasets,datasetFactReference,readRuntimePaperTableCitation,runtimeDatasetInputs} from "./runtime-dataset-input";
 import {buildObservationTargets,workspaceObservationReference,assertObservationContextGranted,ObservationAuthorizationChanged,bindObservationHistory,workspaceObservationHistoryReference} from "./workspace-observation-action";
 import {bindAnswerReferences,readPriorCatalogueSources} from "./executor-answer-references";
 import {hasReadWebExcerpt} from "../src/domain/web-preview";
@@ -62,7 +64,7 @@ import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
- metadata?:Omit<RuntimeActionAdapterResult,"decision">&{decisionCorrection?:unknown;factorResultPhase?:unknown;webHandoffOperation?:string;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
+ metadata?:Omit<RuntimeActionAdapterResult,"decision">&{answerPositions?:DecisionPositions;decisionCorrection?:unknown;factorResultPhase?:unknown;webHandoffOperation?:string;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
 function assertCandidateMaterialAnswer(input:RuntimeActionAdapterInput,decision:RuntimeActionDecision,plan:unknown){
  const readiness=isReadinessPreparation(input);
  const facts=readiness?readinessPlanCatalogueFacts(input):candidatePlanCatalogueFacts(input);
@@ -103,7 +105,7 @@ class AdmissionRecoveryExpired extends Error{
  constructor(){super("原持久决策的操作受理恢复未完成。");}
 }
 function admissionRefusal(error:unknown){
- if(error instanceof WorkspaceResearchConflict||error instanceof WorkspaceResearchCoverageStale||error instanceof RuntimeActionPhaseUnsupported||error instanceof AdmissionRecoveryExpired)
+ if(error instanceof AgUiInputError||error instanceof WorkspaceResearchConflict||error instanceof WorkspaceResearchCoverageStale||error instanceof RuntimeActionPhaseUnsupported||error instanceof AdmissionRecoveryExpired)
   return {error:error.message,code:error.code};
  if(error instanceof TaskConflict)return {error:error.message,code:"EXECUTOR_ADMISSION_REJECTED"};
 }
@@ -217,7 +219,14 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   return {runtimeActionSession:true,error:error.message,code:error.code,result:{message:all.length?message+"原操作记录已保留。":message,retainedOperationIds:all.map(op=>op.operationId)}};
  }
  async function deliver(context:RuntimeActionContext,all:RuntimeOperation[],message:string,extra:Payload={}):Promise<Payload>{
-  try{await assertObservationContextGranted(context);}catch(error){if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);throw error;}
+  try{
+   await assertObservationContextGranted(context);
+   await recheckPaperUse(context,AbortSignal.timeout(12000));
+  }catch(error){
+   if(error instanceof ObservationAuthorizationChanged)return observationRefusal(all,error);
+   if(error instanceof AgUiInputError)return {error:error.message,code:error.code};
+   throw error;
+  }
   return Object.hasOwn(extra,"error")?{...finalPayload(context,all,message),...extra}:finalPayload(context,all,message,extra,!extra.clarification);
  }
  async function recordReplyStage(id:string,phase:"preparing-model"|"finalizing-answer"){
@@ -227,7 +236,14 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
  }
  async function deliverDecision(id:string,context:RuntimeActionContext,all:RuntimeOperation[],decision:Extract<RuntimeActionDecision,{kind:"answer"|"clarify"}>){
   if(decision.kind==="answer")await recordReplyStage(id,"finalizing-answer");
-  return deliver(context,all,decision.message,decision.kind==="clarify"?{clarification:true,clarificationPrompt:decision.prompt}:{});
+  const payload=await deliver(context,all,decision.message,decision.kind==="clarify"?{clarification:true,clarificationPrompt:decision.prompt}:{});
+  const binding=context.executorBinding;
+  if(decision.kind==="answer"&&!payload.error&&payload.result&&binding?.originRunId===id&&binding.conversationId===context.conversationId&&
+     binding.originTurnId===context.body?.turnId&&binding.researchDelivery==="unified-v1"){
+   finishDecision(decision,context.citationReferences,payload.result as DiscoveryResponse,
+    {taskId:id,turnId:binding.originTurnId,conversationId:context.conversationId});
+  }
+  return payload;
  }
  function deliverFailure(context:RuntimeActionContext,all:RuntimeOperation[],failure:Payload){
   const runtimeActionOperationHistory=all.length?"recorded":"none";
@@ -293,6 +309,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const old=await operations.transaction(db=>admission.lookup(db,identity,opContext,action));
    if(old)continue;
    if(Date.now()>=Number(savedCall?.admission_recovery_deadline??Infinity))throw new AdmissionRecoveryExpired();
+   // Recovery can replay a saved decision without a fresh model call.
+   await recheckPaperUse(opContext,AbortSignal.timeout(12000));
    await domains.find(d=>d.capabilities.includes(action.capability))?.preflight?.(opContext,action);
    await operations.transaction(async db=>{
     await lockActionRun(db,id,body.conversationId,body.turnId,recovering);
@@ -411,6 +429,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const input=callInput(binding,phase,context,receipts,humanAnswer,{...originalReceipts,...(correction?{decisionCorrection:correction.marker}:{})});
   const adapter=registry.resolve(binding);if(!adapter)throw new TaskConflict("原执行器版本不可用。");
   await assertObservationContextGranted(context);
+  if(existing)await recheckPaperUse(context,signal);
   const adapterInput:RuntimeActionAdapterInput={binding,context,phase,callId:"phase."+phase,receipts,prior,
    ...originalReceipts,...(humanAnswer!==undefined?{humanAnswer}:{}),
    ...(correction?{decisionCorrection:correction.marker}:{})};
@@ -466,9 +485,10 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const origin=result.factorClarification;
    const replacement=decision.kind==="clarify"&&(origin==="requested"||origin==="unbound-factor")?
     resolveStandaloneFactorCheck(adapterInput,all.length>0):undefined;
+   const answerPositions=decision.kind==="answer"?captureDecision(decision,context.citationReferences):undefined;
    return {
     decision:replacement?bindResearchReview(replacement):decision,
-    metadata:{native:result.native,usage:result.usage,...(plan!==undefined?{candidateMaterialPlan:plan}:{}),...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
+    metadata:{...(answerPositions?{answerPositions}:{}),native:result.native,usage:result.usage,...(plan!==undefined?{candidateMaterialPlan:plan}:{}),...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
    };
   }
   // Only the runtime's typed capability refusal is a known phase outcome.
@@ -541,6 +561,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     assertFactorResolution(adapterInput,all.length>0,existing.decision,existing.metadata?.factorResolution);
     if(!isDeepStrictEqual(bindResearchReview(existing.decision,existing.metadata?.candidateMaterialPlan),existing.decision))
      throw new TaskConflict("已保存的科研答复未通过复核阶段。");
+    restoreDecision(existing.decision,existing.metadata?.answerPositions);
     return existing.decision;
    }
    const failure=await saveDirectFailure();
@@ -575,12 +596,21 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   try{
    await recordReplyStage(id,reviewStage&&reviewStage!=="draft"&&!methodPlanning?"finalizing-answer":"preparing-model");
    signal.throwIfAborted();
+   await recheckPaperUse(context,signal);
    const result=await adapter.decide(adapterInput,signal);signal.throwIfAborted();
+   await recheckPaperUse(context,signal);
    const {decision,metadata}=adaptedDecision(result);
    await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=COALESCE(metadata,'{}'::jsonb)||$4::jsonb WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,metadata]);});
    await assertObservationContextGranted(context);
    return decision;
   }catch(error){
+   if(error instanceof AgUiInputError){
+    await operations.transaction(async db=>{
+     await lockActionRun(db,id,body.conversationId,body.turnId);
+     await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND state='started' AND decision IS NULL",
+      [binding.sessionId,phase,{error:error.message,code:error.code}]);
+    });
+   }
    if(error instanceof ModelHttpResponseRejected)await saveDirectFailure({status:error.status,outcome:"rejected"});
    if(error instanceof ModelResponsesTerminalFailure)await saveDirectFailure({status:200,outcome:error.outcome});
    if(error instanceof RuntimeActionPhaseUnsupported)await savePhaseRefusal(error);
@@ -665,6 +695,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   let decision:RuntimeActionDecision|undefined;
   try{decision=await decide(id,body,phase,context,receipts,signal,allowDispatch,all,correction);}
   catch(error){
+   if(error instanceof AgUiInputError)return {error:error.message,code:error.code};
    if(error instanceof ModelCapacityUnavailable)return park();
    const saved=await readCall(data.binding.sessionId,phase);
    if(saved?.error)return settleCallFailure(saved,saved.error);
@@ -744,6 +775,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   if(body.serverRuntimeAction){
    assertRuntimeActionPrivateInput({query:body.query,humanAnswer:body.serverRuntimeAction.humanAnswer},[body.serverRuntimeAction.context.accessHash], [key]);
    const original=body.serverRuntimeAction;
+   registry.requireResume(original.binding);
+   await assertObservationContextGranted(original.context);
+   await recheckPaperUse(original.context,AbortSignal.timeout(12000));
    return {kind:"foreground",executorAuthority:{accessHash:executorAccessHash(key),sources:[],parentRunId:body.previousTaskId},async run(){await tasks.chat.promote(id,{kind:runtimeActionCheckpointKind},{kind:runtimeActionCheckpointKind,phase:original.phase});return {kind:"handed-off"};}};
   }
   if(Object.hasOwn(body,"observationCheck")||body.questionDecision!==undefined||body.clarificationReply!==undefined||body.clarificationAnswer!==undefined)throw new AgUiInputError("此补答没有可核对的原执行器会话。",422,"EXECUTOR_CONTINUATION_CAPABILITY_UNSUPPORTED");
@@ -760,8 +794,13 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const authorized=await executorAuthorizedSources(operations,tasks,body.conversationId,body.previousTaskId,sources,admission.receipt,
    supportsBranchResearch(revision)?revision:["flash-structured.v6","flash-structured.v7","flash-structured.v8","flash-structured.v9"].includes(revision),
    {materialIds:runtimeDatasetInputs(attachments,paperCitation).map(item=>item.id),references:answerReferences});
-  const datasets=await bindRuntimeDatasets(attachments,{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
-   paperCitation});
+  let selectedHead=sources?.paperHead;
+  const datasets=await bindCurrentRuntimeDatasets(attachments,{authorizedMaterials:authorized.materials,restrictToAuthorizedBatch:!!sources?.discoveryReference,
+   paperCitation,readPapers:async(ids,signal)=>{
+    const page=await currentPaperRecords(ids,signal,selectedHead);
+    selectedHead=page.head;
+    return page.records;
+   }});
   body.serverExecutorInput={researchRevision:state.revision,...(state.range&&body.serverWorkspaceResearch?{scope:state.range.scope}:{}),materials:authorized.materials,materialContexts:authorized.materialContexts,...(authorized.history.length?{history:authorized.history}:{}),
    ...(authorized.workspaceHistory.length?{workspaceHistory:authorized.workspaceHistory}:{}),...(authorized.researchMemory?{researchMemory:authorized.researchMemory}:{}),
    ...(authorized.researchContext?{researchContext:authorized.researchContext}:{})};
@@ -829,6 +868,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const targets=await operations.transaction(db=>targetBuilder(db,body,sources?.discoveryRunReference?executorAccessHash(sources.discoveryRunReference.accessKey):executorAccessHash(key))),context:RuntimeActionContext={operationId:id,stepId:id,actionId:"session",conversationId:body.conversationId,accessHash:executorAccessHash(key),confirmed:false,body:JSON.parse(JSON.stringify(body)),pageHash,executorBinding:binding,
    frozen:{researchRevision:state.revision,...(body.serverExecutorInput.scope?{scope:body.serverExecutorInput.scope}:{})},
    ...(previousResearchIntent?{previousResearchIntent}:{}),...targets,...(inheritedRestriction?{independentDiscoveryBlocked:true as const}:{}),...(webTargets?{webTargets}:{}),...(observationAuthorized?{observationTargets}:{}),...(observationHistory.length?{observationHistory}:{})};
+  const paperUse=await bindPaperUse(body.serverExecutorInput,AbortSignal.timeout(12000),undefined,undefined,selectedHead);
+  if(paperUse)context.paperUse=paperUse;
   const keys=[key,sources?.discoveryReference?.accessKey,sources?.discoveryRunReference?.accessKey,...(sources?.answerReferenceSources??[]).map(source=>source.accessKey)].filter((v):v is string=>typeof v==="string");
   assertRuntimeActionPrivateInput({query:body.query,authorized:body.serverExecutorInput,targets},keys.map(executorAccessHash),keys);
   body.serverRuntimeAction={binding,context,phase:0};
@@ -836,6 +877,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const executionContext=withCitationReferences(context,[]);
    let decision:RuntimeActionDecision|undefined;
    try{decision=await decide(id,body,0,executionContext,[],signal,true);}catch(error){
+    if(error instanceof AgUiInputError)return {kind:"reply",payload:{error:error.message,code:error.code}};
     if(error instanceof ObservationAuthorizationChanged)return {kind:"reply",payload:observationRefusal(await sessionOps(binding.sessionId),error)};
     const failed=await readCall(binding.sessionId,0);
     if(acceptsDecisionCorrection(binding)&&scheduledDecisionCorrection(failed,0))return {kind:"handed-off"};
@@ -905,6 +947,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     try{await decide(id,body,data.phase,context,phaseReceipts(all,data.phase)!,AbortSignal.timeout(5000),false,all);}catch(error){
      const saved=await readCall(data.binding.sessionId,data.phase);
      if(!saved?.error){
+      if(error instanceof AgUiInputError){await tasks.chat.finish(id,"failed",{error:error.message,code:error.code});return true;}
       if(error instanceof TaskConflict){await tasks.chat.finish(id,"failed",error instanceof ObservationAuthorizationChanged?observationRefusal(all,error):await deliverFailure(context,all,{error:error.message,code:"EXECUTOR_RESUME_BINDING_INVALID"}));return true;}
       // A transient read failure is still unknown. The same bounded worker wait owns subsequent checks.
      }
@@ -932,6 +975,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     }
    }
    else {
+    restoreDecision(call.decision,call.metadata?.answerPositions);
     const payload=await deliverDecision(id,context,await sessionOps(data.binding.sessionId),call.decision);
     await tasks.chat.finish(id,payload.error?"failed":"complete",payload);
    }

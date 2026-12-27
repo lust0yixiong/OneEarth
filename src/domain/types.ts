@@ -451,6 +451,8 @@ export interface CapabilityGap {
   verification: string;
 }
 export interface DiscoveryResponse {
+  answerProjection?:import("./answer-projection").AnswerProjection;
+  answerProjectionInvalid?:true;
   observationView?:import("./observation-delivery").ObservationDeliveryView;
   answerReferenceFacts?:AnswerReferenceFact[];
   runtimeActionReceipts?:import("./runtime-action").RuntimeActionReceipt[];

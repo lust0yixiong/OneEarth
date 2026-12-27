@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type pg from "pg";
 import { assertionPgConfig, assertionReader, type AssertionDatasetRow } from "../../server/assertion-postgres";
-import { assertionDataset, datasetWindow } from "../../server/assertion-dataset";
+import { assertionDataset, datasetWindow } from "../../server/spatial-dataset-geometry";
 import { paperCatalogAccess } from "../../server/paper-catalog-access";
 import { doiResolverUrl, paperUsageDois, validPaperRecord } from "./paper-record";
 import { registerPapers } from "./datasets";
@@ -164,6 +164,7 @@ test("published ds_meta evidence returns stored metadata and reads papers only f
   let reads=0;
   const catalog=paperCatalogAccess({
     async getMany(ids){return ids.flatMap(id=>records.get(id)||[]);},
+    async getPublished(ids){return {generation:"fixture-g1",revision:"fixture-v1",records:ids.flatMap(id=>records.get(id)||[])};},
     async page(){assert.fail("direct lookup must not page the catalog");},
     async beginLookup(){assert.fail("direct lookup must not search");},
     async publishLookup(){assert.fail("direct lookup must not publish");},

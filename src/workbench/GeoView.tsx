@@ -1,0 +1,410 @@
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { geoDistance, geoOrthographic, geoPath, type GeoPermissibleObjects } from "d3-geo";
+import { navigation, resolution } from "../data/evidence/globe-navigation.mjs";
+import { cellAt, cellShape, gridSpec } from "../data/evidence/research-grid.mjs";
+import { createCoverageViewport, inViewport, unitVector, type ViewportCell } from "../globe/viewport-pool";
+import { orthographicCellPath } from "../globe/orthographic-cell";
+import type { Coordinate, GridSpec } from "../domain/types";
+import type { CoverageSelection } from "../domain/coverage-attachment";
+import { mapFrameKey, type IntensityFrame } from "./intensity";
+import { globeRadius, paintBase, paintCoast, paintStudyGrid, productColor } from "./geo-surface";
+import { projectQuestion, type MapQuestion } from "./geo-overlay/question-frame";
+import { GeoMapTools, GeoOverlay, hitGeoOverlay, type GeoMapOperation, type GeoOverlayActivation,
+  type GeoFloatCard, type GeoOverlayFrame, type GeoProjection, type GeoRect } from "./geo-overlay";
+import { rainPainter, rainPlan, type RainFrame, type RainViewport } from "./rain-preview";
+import type { ResultProductCoverage } from "./geo-overlay/useResultProductCoverage";
+import type { EmbeddingFrame } from "./embedding";
+import { embeddingPainter } from "./embedding-painter";
+import type { LandingHighlight } from "./use-landing-highlight";
+
+export type MapCamera = { center: Coordinate; zoom: number };
+export type MapViewport = { grid: GridSpec; cells: string[] };
+export type MapCoverage = { products: ReadonlyMap<string, number>; dois: ReadonlyMap<string, number> };
+export const homeCamera: MapCamera = { center: [90, 27], zoom: 1 };
+
+export type MapEndpoints = {
+  endpoints: readonly { id: string; side: "A" | "B"; cellKey: string; point: Coordinate }[];
+  activeId: string;
+  activate: (event: { id: string; side: "A" | "B" }) => void;
+};
+type WorkbenchOverlayFrame = GeoOverlayFrame & { card?: GeoFloatCard };
+const emptyFrame: WorkbenchOverlayFrame = { size: { width: 0, height: 0 } };
+
+type Props = {
+  initialCamera: MapCamera;
+  searchActive?: boolean;
+  focus?: MapCamera;
+  selections: readonly CoverageSelection[];
+  adopted: CoverageSelection | undefined;
+  coverage: MapCoverage;
+  /** The same-revision, authorized R2 intensity projection. No count substitution. */
+  intensity?: IntensityFrame;
+  landingHighlight?: LandingHighlight | ResultProductCoverage;
+  /** Set only while the separate product count legend is visible. */
+  productCoverage?: boolean;
+  callout?: MapQuestion;
+  comparison?: MapEndpoints;
+  maximized: boolean;
+  onMaximize: () => void;
+  embedding?: EmbeddingFrame;
+  rain?: RainFrame;
+  trackRain?: boolean;
+  onRainViewport?: (view: RainViewport) => void;
+  outlines: GeoPermissibleObjects | undefined;
+  onViewport: (view: MapViewport) => void;
+  onCamera: (camera: MapCamera) => void;
+  onSelect: (selection: CoverageSelection) => void;
+  onShowLayers: () => void;
+};
+
+export const GeoView = memo(function GeoView(props: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const scene = useRef(props);
+  const camera = useRef(props.initialCamera);
+  const redraw = useRef(() => {});
+  const pickCenter = useRef(() => {});
+  const hoverCell = useRef((_x: number, _y: number) => undefined as CoverageSelection | undefined);
+  const hovered = useRef<CoverageSelection | undefined>(undefined);
+  const [overlay, setOverlay] = useState<WorkbenchOverlayFrame>(emptyFrame);
+  function updateHover(value?: CoverageSelection) {
+    hovered.current = value;
+    redraw.current();
+  }
+  const overlayFrame = useRef(overlay);
+  const tools = useRef<HTMLDivElement>(null);
+  const gridVisible = useRef(true);
+  const [visibleGrid, setVisibleGrid] = useState(true);
+  const [zoom, setZoom] = useState(props.initialCamera.zoom);
+  const operate = useRef((_operation: GeoMapOperation) => {});
+  function activate(event: GeoOverlayActivation) {
+    if (event.kind === "callout" && event.id === scene.current.callout?.id) scene.current.callout.open();
+    if (event.kind === "relation" && overlayFrame.current.callout?.id === scene.current.callout?.id &&
+      overlayFrame.current.relations?.some(relation => relation.role === "topic" && event.id === relation.id)) scene.current.callout?.open();
+    if (event.kind === "endpoint") {
+      const selection = scene.current.comparison;
+      if (selection?.endpoints.some(endpoint => endpoint.id === event.id && endpoint.side === event.side)) selection.activate(event);
+    }
+  }
+  const [generation, rebuild] = useState(0);
+  const [failure, setFailure] = useState("");
+
+  useLayoutEffect(() => { scene.current = props; redraw.current(); }, [props]);
+  useEffect(() => { if (props.focus) { camera.current = props.focus; redraw.current(); } }, [props.focus]);
+  useEffect(() => {
+    const element = canvas.current;
+    const targetHost = root.current;
+    if (!element || !targetHost) return;
+    const host = targetHost;
+    const ctx = element.getContext("2d");
+    if (!ctx) { setFailure("地球绘制暂不可用。"); return; }
+    const life = new AbortController();
+    const projection = geoOrthographic().clipAngle(90).precision(0.42);
+    const viewport = createCoverageViewport();
+    const paintRain = rainPainter();
+    const paintEmbedding = embeddingPainter();
+    let refining: number | undefined;
+    function moved() {
+      // Use the bounded preview resolution during a pan, including a wheel
+      // gesture with no pointer down. Restore native detail when it settles.
+      if (scene.current.embedding) {
+        window.clearTimeout(refining);
+        refining = window.setTimeout(() => { refining = undefined; schedule(); }, 125);
+      }
+      schedule();
+    }
+    const pointers = new Set<number>();
+    let lastPaint: readonly unknown[] = [];
+    let coastline: Path2D | undefined;
+    let frame = 0, width = 0, height = 0, radius = 1;
+    let view: ViewportCell[] = [], grid: GridSpec, geometryKey = "", viewKey = "";
+    let land: GeoPermissibleObjects | undefined;
+    let reportedCamera: MapCamera | undefined;
+    let rainKey = "";
+    let overlayKey = "";
+
+    function configure() {
+      radius = globeRadius(width, height, !!scene.current.searchActive && !scene.current.maximized && window.innerWidth > 780);
+      const { center, zoom } = camera.current;
+      return projection.translate([width / 2, height / 2]).rotate([-center[0], -center[1], 0]).scale(radius * zoom);
+    }
+    function locate(x: number, y: number): CoverageSelection | undefined {
+      configure();
+      if (Math.hypot(x - width / 2, y - height / 2) >= projection.scale() || !projection.invert) return;
+      const point = projection.invert([x, y]) as Coordinate;
+      if (point.some(value => !Number.isFinite(value))) return;
+      const selectedGrid = gridSpec("h3", resolution(camera.current.zoom)) as GridSpec;
+      return { id: cellAt(point, selectedGrid), grid: selectedGrid, point };
+    }
+    function pick(x: number, y: number, touch = false) {
+      const hit = hitGeoOverlay(overlayFrame.current, { x, y }, touch ? "touch" : "mouse");
+      if (hit) {
+        if (hit.kind !== "endpoints") activate(hit);
+        else host.querySelector<HTMLButtonElement>(".oe-go-capsule:not([inert]) button")?.focus();
+        return;
+      }
+      const selection = locate(x, y);
+      if (selection) scene.current.onSelect(selection);
+    }
+    // navigation binds three legacy DOM callbacks at construction. Its detached
+    // controls only satisfy that interface. All visible controls use operate.
+    const legacyControls = document.createElement("div");
+    for (const name of ["plus", "minus", "reset"]) {
+      const control = document.createElement("button");
+      control.setAttribute("data-" + name, "");
+      legacyControls.append(control);
+    }
+    const navigationApi = navigation({ canvas: element, root: legacyControls, getCamera: () => camera.current.center,
+      getScale: () => camera.current.zoom, baseRadius: () => radius, stopFlight: () => {}, pick,
+      setCamera: (zoom: number, center: Coordinate) => { camera.current = { center, zoom }; moved(); },
+    });
+    operate.current = operation => {
+      switch (operation) {
+        case "maximize": scene.current.onMaximize(); return;
+        case "toggle-grid": gridVisible.current = !gridVisible.current; setVisibleGrid(gridVisible.current); schedule(); return;
+        case "reset": camera.current = scene.current.focus ?? scene.current.initialCamera; schedule(); return;
+        case "zoom-in": navigationApi.step(1); return;
+        case "zoom-out": navigationApi.step(-1); return;
+      }
+    };
+    pickCenter.current = () => { const target = locate(width / 2, height / 2); if (target) scene.current.onSelect(target); };
+    hoverCell.current = locate;
+    const keyboard = (event: KeyboardEvent) => {
+      const key = event.key;
+      if (key === "Enter") { event.preventDefault(); pickCenter.current(); return; }
+      if (key === "+" || key === "-") { event.preventDefault(); navigationApi.step(key === "+" ? 1 : -1); return; }
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) return;
+      event.preventDefault();
+      const { center: [lon, lat], zoom } = camera.current;
+      const step = 15 / zoom;
+      const longitude = lon + (key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0);
+      const latitude = lat + (key === "ArrowUp" ? step : key === "ArrowDown" ? -step : 0);
+      camera.current = { zoom, center: [((longitude + 540) % 360) - 180, Math.max(-89.9, Math.min(89.9, latitude))] };
+      schedule();
+    };
+    element.addEventListener("keydown", keyboard);
+    element.addEventListener("pointerdown", event => { pointers.add(event.pointerId); schedule(); }, { signal: life.signal });
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+      element.addEventListener(name, event => { pointers.delete(event.pointerId); schedule(); }, { signal: life.signal });
+    }
+
+    function render() {
+      frame = 0;
+      if (!width || !height || !ctx || life.signal.aborted) return;
+      configure();
+      const currentCamera = camera.current;
+      const { center, zoom } = currentCamera;
+      if (reportedCamera !== currentCamera) {
+        reportedCamera = currentCamera;
+        scene.current.onCamera(currentCamera);
+        setZoom(zoom);
+      }
+      const key = [width, height, radius, zoom, ...center].join("/");
+      if (scene.current.embedding) {
+        // Avoid cell queries at the raster's display-only zoom. On exit the
+        // ordinary cell view is derived again from its actual camera.
+        geometryKey = "";
+        hovered.current = undefined;
+      } else if (key !== geometryKey) {
+        hovered.current = undefined;
+        geometryKey = key;
+        grid = gridSpec("h3", resolution(zoom)) as GridSpec;
+        view = viewport.read(grid, projection, center, width, height, zoom);
+        if (zoom < 2 && radius * zoom > Math.min(width,height) / 2) {
+          // The R2 overview pool spans a hemisphere. Do not include cells
+          // outside the clipped viewport in a search highlight request.
+          const normal = unitVector(center);
+          view = view.filter(cell => inViewport(cell, projection, normal, width, height));
+        }
+        const ids = [...view].sort((a, b) => geoDistance(center, a.center) - geoDistance(center, b.center)).map(cell => cell.id);
+        const viewportKey = mapFrameKey(grid.key, ids);
+        if (viewportKey !== viewKey) {
+          viewKey = viewportKey;
+          scene.current.onViewport({ grid, cells: ids });
+        }
+      }
+
+      const { selections, adopted, outlines, intensity, landingHighlight, embedding } = scene.current;
+      const bounds = host.getBoundingClientRect();
+      const occluders: GeoRect[] = [];
+      for (const node of [tools.current, ...document.querySelectorAll<HTMLElement>("[data-map-occluder]")]) {
+        if (!node || node.closest("[hidden]") || getComputedStyle(node).visibility === "hidden") continue;
+        const rect = node.getBoundingClientRect();
+        const left = Math.max(0, rect.left - bounds.left), top = Math.max(0, rect.top - bounds.top);
+        const right = Math.min(width, rect.right - bounds.left), bottom = Math.min(height, rect.bottom - bounds.top);
+        if (right > left && bottom > top) occluders.push({ x: left, y: top, width: right - left, height: bottom - top });
+      }
+      const project = (point: Coordinate): GeoProjection => {
+        const xy = projection(point);
+        return { point: { x: xy?.[0] ?? 0, y: xy?.[1] ?? 0 },
+          visible: !!xy && geoDistance(center, point) < Math.PI / 2 && xy[0] >= 0 && xy[0] <= width && xy[1] >= 0 && xy[1] <= height };
+      };
+      // The compact tools temporarily cover the topic. Keep its hit test
+      // and connector off as well so a touch never opens a hidden question.
+      const label = embedding || host.closest('[data-compact-tools="open"]') ? undefined : scene.current.callout;
+      const comparison = embedding ? undefined : scene.current.comparison;
+      const hoveredCell = !embedding && !pointers.size ? hovered.current : undefined;
+      const hoverCount = hoveredCell && scene.current.coverage.dois.get(hoveredCell.id);
+      const productCount = hoveredCell && scene.current.coverage.products.get(hoveredCell.id);
+      const activeQuestion = label ? projectQuestion(label, project, { width, height }, occluders) : undefined;
+      const card: GeoFloatCard | undefined = hoveredCell && !comparison ? {
+        anchor: project(hoveredCell.point), role: "grid", content: {
+          title: "格内产品 " + (productCount ?? "待核实"),
+          rows: ["公开地图 DOI " + (hoverCount ?? "待核实")],
+        },
+      } : undefined;
+      const labelExclusions: GeoRect[] = [];
+      if (comparison) {
+        const workspace = host.closest(".oe-workspace");
+        const divider = workspace?.querySelector<HTMLElement>(".oe-workspace-divider:not([hidden])");
+        const reading = workspace?.querySelector<HTMLElement>('.oe-workspace-reading[aria-hidden="false"]');
+        const edge = Math.max(divider?.getBoundingClientRect().right ?? 0,reading?.getBoundingClientRect().right ?? 0);
+        if (edge > bounds.left && edge < bounds.right) labelExclusions.push({x:0,y:0,width:edge-bounds.left,height});
+      }
+      const nextOverlay: WorkbenchOverlayFrame = { size: { width, height }, occluders, labelExclusions, card,
+        ...activeQuestion,
+        endpoints: comparison?.endpoints.map(endpoint => ({ ...endpoint, label: "端点 " + endpoint.side, projection: project(endpoint.point) })) };
+      const nextOverlayKey = JSON.stringify(nextOverlay);
+      if (overlayKey !== nextOverlayKey) {
+        overlayKey = nextOverlayKey;
+        overlayFrame.current = nextOverlay;
+        setOverlay(nextOverlay);
+      }
+      if (embedding || !scene.current.trackRain) rainKey = "";
+      else if (rainKey !== key) {
+        rainKey = key;
+        scene.current.onRainViewport?.({ center, radius: radius * zoom, width, height });
+      }
+      const rain = scene.current.rain;
+      const products = scene.current.productCoverage && !rain ? scene.current.coverage.products : undefined;
+      const productOutline = landingHighlight && "kind" in landingHighlight && landingHighlight.kind === "products";
+      const activeHits = !pointers.size && landingHighlight?.viewportKey === viewKey ? landingHighlight.hits : undefined;
+      // Mouse hover only moves the independent overlay. Repaint cells only
+      // when their projection, data, visibility or selection has changed.
+      const validRain = rain && Date.parse(rain.scope.expiresAt) > Date.now() ? rain : undefined;
+      const moving = !!pointers.size || refining !== undefined;
+      const paintKey = embedding ? [key,land,embedding,embedding.image.width,moving] : [key, land, gridVisible.current, validRain, intensity, products, activeHits, productOutline, outlines, adopted, ...selections];
+      if (paintKey.length === lastPaint.length && paintKey.every((value, index) => value === lastPaint[index])) return;
+      if (lastPaint[0] !== key || lastPaint[1] !== land) {
+        // D3's drawing context expects beginPath. Every projection already
+        // starts with a new Path2D, so no path needs to be cleared.
+        const shape = land && Object.assign(new Path2D(), { beginPath() {} });
+        if (land && shape) geoPath(projection, shape)(land);
+        coastline = shape;
+      }
+      lastPaint = paintKey;
+      const studyFrame = !embedding && !rain && gridVisible.current && grid.n === 2 && intensity?.viewportKey === viewKey
+        ? intensity : undefined;
+      const surface = { width, height, radius, zoom };
+      const weight = Math.max(.74, Math.min(1.17, radius / 320));
+      const path = geoPath(projection, ctx);
+      const cellPath = orthographicCellPath(projection, ctx);
+      ctx.save();
+      paintBase(ctx, surface, coastline);
+      if (embedding) {
+        paintRain.clear();
+        try {
+          paintCoast(ctx, surface, weight, coastline);
+          paintEmbedding.draw(ctx, projection, embedding, width, height, moving);
+        } catch {
+          paintEmbedding.clear();
+          setFailure("图像绘制失败，请重试或重新读取图层。");
+        } finally { ctx.restore(); }
+        return;
+      }
+      paintEmbedding.clear();
+      const tilePlan = validRain && rainPlan(validRain.scope, { center, radius: radius * zoom, width, height });
+      if (rain && tilePlan && tilePlan.level === rain.level && tilePlan.ids.join() === rain.ids.join()) paintRain.draw(ctx, projection, rain, width, height, key);
+      else paintRain.clear();
+      if (studyFrame) {
+        paintStudyGrid(ctx, view, cellPath, studyFrame, weight, productOutline ? undefined : activeHits);
+      } else if (gridVisible.current) {
+        // Product coverage is a separate metric and has its own legend.
+        for (const cell of view) {
+          ctx.beginPath(); cellPath(cell.geometry);
+          const color = !rain && productColor(products?.get(cell.id));
+          if (color) {
+            ctx.globalAlpha = .96; ctx.fillStyle = color; ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+          ctx.strokeStyle = color ? "rgba(255,255,255,.75)" : "rgba(55,105,147,.15)";
+          ctx.lineWidth = weight * (color ? .78 : .47); ctx.stroke();
+        }
+      }
+      paintCoast(ctx, surface, weight, coastline);
+      if (activeHits?.size && (productOutline || !studyFrame)) {
+        // Never create an intensity for a hit whose study layer is unavailable.
+        for (const cell of view) {
+          if (!activeHits.has(cell.id)) continue;
+          ctx.beginPath(); cellPath(cell.geometry);
+          if (productOutline) {
+            ctx.strokeStyle = "#fff"; ctx.lineWidth = weight * 4; ctx.stroke();
+          }
+          ctx.strokeStyle = productOutline ? "#ba761a" : "#087376";
+          ctx.lineWidth = weight * (productOutline ? 2.4 : 1.25); ctx.stroke();
+        }
+      }
+      if (outlines) {
+        ctx.beginPath(); path(outlines); ctx.strokeStyle = "#4a6e95"; ctx.lineWidth = 1.3; ctx.setLineDash([2, 4]); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (adopted) outline(adopted, "#11777d", false);
+      for (const selection of selections) outline(selection, "#ad6d24", true);
+      ctx.restore();
+
+      function outline(target: CoverageSelection, color: string, pending: boolean) {
+        if (!ctx) return;
+        ctx.beginPath(); cellPath(cellShape(target.id, target.grid).geometry as ViewportCell["geometry"]);
+        ctx.strokeStyle = color; ctx.lineWidth = 2;
+        ctx.setLineDash(pending ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+    function schedule() { if (!frame && !life.signal.aborted) frame = requestAnimationFrame(render); }
+    const resize = new ResizeObserver(() => {
+      width = element.clientWidth; height = element.clientHeight;
+      if (!width || !height) return;
+      configure();
+      lastPaint = [];
+      const density = Math.min(Math.max(devicePixelRatio || 1, 1.5), 2);
+      element.width = Math.round(width * density); element.height = Math.round(height * density);
+      ctx.setTransform(element.width / width, 0, 0, element.height / height, 0, 0);
+      schedule();
+    });
+    resize.observe(element);
+    const toolSize = new ResizeObserver(schedule);
+    if (tools.current) toolSize.observe(tools.current);
+    redraw.current = schedule;
+    const lost = (event: Event) => { event.preventDefault(); cancelAnimationFrame(frame); frame = 0; redraw.current = () => {}; setFailure("地球绘制已中断。"); };
+    const restored = () => { setFailure(""); rebuild(value => value + 1); };
+    element.addEventListener("contextlost", lost);
+    element.addEventListener("contextrestored", restored);
+    void fetch("/atlas/land.json", { signal: life.signal, mode: "same-origin", redirect: "error" })
+      .then(response => response.ok ? response.json() : undefined)
+      .then((value: GeoPermissibleObjects | undefined) => { land = value; schedule(); }).catch(() => {});
+    return () => {
+      life.abort(); window.clearTimeout(refining); cancelAnimationFrame(frame); resize.disconnect(); toolSize.disconnect(); navigationApi.dispose(); paintRain.clear(); paintEmbedding.clear();
+      element.removeEventListener("keydown", keyboard);
+      element.removeEventListener("contextlost", lost); element.removeEventListener("contextrestored", restored);
+      redraw.current = pickCenter.current = () => {};
+      operate.current = () => {};
+      element.width = element.height = 0;
+    };
+  }, [generation]);
+
+  return <div className="v21-geo" ref={root}>
+    <canvas key={generation} ref={canvas} tabIndex={0} aria-label="数据地球，点击网格以查看覆盖，方向键旋转，回车查看中心格"
+      onPointerMove={event => {
+        if (props.embedding) return;
+        if (event.pointerType === "touch" || event.buttons) { updateHover(); return; }
+        const bounds = event.currentTarget.getBoundingClientRect();
+        updateHover(hoverCell.current(event.clientX - bounds.left, event.clientY - bounds.top));
+      }} onPointerLeave={() => updateHover()} />
+    <div className="v21-map-tools" ref={tools}>
+      <GeoMapTools maximized={props.maximized} gridVisible={!props.embedding && visibleGrid} canZoomIn={zoom < 2200} canZoomOut={zoom > 1}
+        canReset={!failure} canToggleGrid={!failure && !props.embedding} onOperation={operation => operate.current(operation)}
+        onShowLayers={props.onShowLayers} onPickCenter={() => pickCenter.current()}
+        onToolsChange={() => redraw.current()} />
+    </div>
+    <GeoOverlay {...overlay} selectedEndpointId={props.comparison?.activeId} onActivate={activate} />
+    {failure && <div className="v21-map-failure" role="alert">{failure} <button type="button" onClick={() => { setFailure(""); rebuild(value => value + 1); }}>重新绘制</button></div>}
+  </div>;
+});

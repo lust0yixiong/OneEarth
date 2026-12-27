@@ -5,6 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { optionalPgTestCases, pendingPgTestCases, pgTestCases } from "./testing/pg-test-cases.mjs";
+import {parseNodeTap,pgSkips} from "./testing/node-tap.mjs";
 import { findPgBin, startPgCluster, stopOwnedPgClusters } from "./testing/pg-test-cluster.mjs";
 import { validatePgTestDsnEnvironment } from "./testing/pg-test-dsn.mjs";
 
@@ -61,16 +62,6 @@ function checkRegistry() {
   }
 }
 
-function parseTap(tap) {
-  const totals = {};
-  for (const name of ["tests", "pass", "fail", "cancelled", "skipped", "todo"]) {
-    const match = tap.match(new RegExp(`^# ${name} (\\d+)$`, "mu"));
-    if (!match) return null;
-    totals[name] = Number(match[1]);
-  }
-  return totals;
-}
-
 async function runFile(file, env, logPath) {
   const child = spawn(process.execPath, ["--import", "./scripts/test-legacy-executor.mjs", "--import", "tsx",
     "--test", "--test-reporter=tap", "--test-concurrency=1", file], {
@@ -125,13 +116,11 @@ async function runFile(file, env, logPath) {
     await settleGroup(test);
   }
   const tap = Buffer.concat(output).toString("utf8");
-  writeFileSync(logPath, tap);
-  const counts = parseTap(tap);
-  const skips = [...tap.matchAll(/^\s*ok \d+ - (.+?) # SKIP(?: (.*))?$/gmu)].map(match => ({
-    test: match[1], reason: match[2] || "The test did not report a skip reason.",
-  }));
-  const error = spawnError || (timedOut ? "File exceeded its 90-second limit." : signal ? `File stopped by ${signal}.` : undefined);
-  const unexpectedSkips = skips.filter(({ test, reason }) => optionalPgTestCases[file]?.[test] !== reason);
+  const {counts,rows,errors}=parseNodeTap(tap);
+  const {skips,unexpectedSkips}=pgSkips(file,rows);
+  writeFileSync(logPath,unexpectedSkips.length ? tap.replace(/ # SKIP .*$/gmu," # SKIP [redacted]") : tap);
+  const error = spawnError || (timedOut ? "File exceeded its 90-second limit." : signal ? `File stopped by ${signal}.` :
+    errors.length ? "Invalid TAP: "+errors.join(", ") : undefined);
   const cleanupErrors = [...test.signalErrors];
   if (closeMissing) cleanupErrors.push("Did not observe the test process close after SIGKILL.");
   const cleanupError = cleanupErrors.length ? cleanupErrors.join("; ") : undefined;

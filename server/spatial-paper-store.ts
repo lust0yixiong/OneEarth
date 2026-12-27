@@ -1,12 +1,24 @@
 import type { Pool, PoolClient } from "pg";
 import { productDatabase } from "./product-database";
 import type { PaperMapEntry, PaperProjectionHead } from "./paper-projection-contract";
-import type { Filters } from "../src/domain/types";
-import { projectedPaperBounds } from "./spatial-paper-bounds";
+import { paperId } from "../src/domain/paper-record";
+import type { CandidateSet, Filters, GridSpec } from "../src/domain/types";
+import { coverageCellBounds, projectedPaperBounds } from "./spatial-paper-bounds";
 import type { Bounds } from "./spatial-store";
 
-export type SpatialPaperSnapshot = PaperProjectionHead & { entries: PaperMapEntry[] };
+// Public-map eligibility belongs to a verified generation, never to the immutable content ID.
+export type SpatialPaperEntry = PaperMapEntry & { publicMap?: true };
+export type SpatialPaperSnapshot = PaperProjectionHead & { entries: SpatialPaperEntry[] };
 export type SpatialPaperUpdate = SpatialPaperSnapshot & { baseGeneration?: string };
+
+export function paperCoverageCandidates(store: Pick<Awaited<ReturnType<typeof spatialPaperStore>>, "candidates">) {
+  return (generation: string, filters: Filters, batch: CandidateSet | null, grid: GridSpec, cells: string[]) => {
+    if (filters.source && filters.source !== "paper") return Promise.resolve([]);
+    const ids = batch ? batch.ids.filter(paperId) : null;
+    if (ids && !ids.length) return Promise.resolve([]);
+    return store.candidates(generation, ids, coverageCellBounds(grid, cells), filters);
+  };
+}
 
 const schema = `
   CREATE TABLE IF NOT EXISTS spatial_paper_records (
@@ -40,13 +52,17 @@ const spatialPaperCandidatesSql = `
   SELECT generation, ARRAY(
     SELECT record.id
       FROM spatial_paper_records AS record JOIN spatial_paper_members AS member ON member.id = record.id
-     WHERE ($2::text[] IS NULL AND member.published OR member.id = ANY($2::text[]))
+     WHERE member.published AND ($2::text[] IS NULL OR member.id = ANY($2::text[]))
        AND record.bounds && ST_MakeEnvelope($3, $4, $5, $6, 4326)
        AND ($7::numeric IS NULL OR (record.years && numrange($7, $8, '[]') AND (NOT upper_inf(record.years) OR $7 <= $9)))
        AND ($10::numeric IS NULL OR record.observed_window && numrange($10, $11, '[)'))
      ORDER BY record.id COLLATE "C"
   ) AS ids
   FROM spatial_paper_state WHERE singleton AND generation = $1
+    AND NOT EXISTS (
+      SELECT FROM unnest($2::text[]) AS requested(id)
+      WHERE NOT EXISTS (SELECT FROM spatial_paper_members m WHERE m.id = requested.id AND m.published)
+    )
 `;
 
 async function readSnapshot(pg: Pool): Promise<SpatialPaperSnapshot | null> {
@@ -99,11 +115,12 @@ export async function spatialPaperStore(pg = productDatabase("SPATIAL")) {
     try {
       await client.query("BEGIN");
       await client.query("LOCK TABLE spatial_paper_state IN EXCLUSIVE MODE");
-      const { rows: [state] } = await client.query<{ generation: string }>(
-        "SELECT generation FROM spatial_paper_state WHERE singleton",
+      const { rows: [state] } = await client.query<PaperProjectionHead>(
+        'SELECT generation,revision,published_count AS "publishedCount",version_count AS "versionCount" FROM spatial_paper_state WHERE singleton',
       );
       if ((state?.generation ?? null) !== expected ||
-          (snapshot.baseGeneration !== undefined && snapshot.baseGeneration !== expected)) {
+          (snapshot.baseGeneration !== undefined && snapshot.baseGeneration !== expected) ||
+          (state && (snapshot.generation === state.generation || snapshot.versionCount < state.versionCount))) {
         await client.query("ROLLBACK");
         return false;
       }
@@ -115,7 +132,7 @@ export async function spatialPaperStore(pg = productDatabase("SPATIAL")) {
       }
       for (let offset = 0; offset < snapshot.entries.length; offset += 250) {
         const batch = snapshot.entries.slice(offset, offset + 250);
-        const indexed = batch.map(entry => ({ entry, bounds: projectedPaperBounds(entry) }));
+        const indexed = batch.map(({publicMap: _grant, ...entry}) => ({ entry, bounds: projectedPaperBounds(entry) }));
         const result = await client.query(`
           INSERT INTO spatial_paper_records (id, dataset_key, projection, bounds, years, observed_window)
           SELECT entry->>'id', entry->>'dsKey', entry - 'published',
@@ -161,7 +178,7 @@ export async function spatialPaperStore(pg = productDatabase("SPATIAL")) {
   return {
     readCurrent: () => readSnapshot(pg),
     publish,
-    async candidates(generation: string, ids: string[] | null, bounds: Bounds, filters: Filters) {
+    async candidates(generation: string, ids: string[] | null, bounds: Bounds, filters: Filters): Promise<string[] | null> {
       const { period, utcWindow } = filters;
       const result = await pg.query<{ ids: string[] }>({
         name: "spatial-paper-candidates", text: spatialPaperCandidatesSql,

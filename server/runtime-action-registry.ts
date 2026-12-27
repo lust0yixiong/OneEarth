@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {candidatePlanAcquisitionCapabilities,candidatePlanCanAcquire,candidatePlanCatalogueFacts,candidatePlanRequestInstructions,isReadinessPreparation,permittedCandidatePlanAcquisition,readinessPlanCatalogueFacts,validateCandidatePlanRequest} from "./research-candidate-route";
 import {candidateMaterialPrompt,readCandidateMaterialPlan,readReadinessPreparationPlan} from "./research-candidate-materials";
 import {canCheckLinearTarget,blindResearchReviewPrompt,boundFactorCheck,boundMethodAudit,canAcquireAfterFactorCheck,documentEvidenceInstructions,draftReviewInstructions,finalReviewInstructions,independentMechanismReviewPrompt,isResearchAuditRead,ordinaryResearchAuditReadsRemaining,parseResearchReviewOutput,readLabelledResearchAudit,readResearchAnswerReview,readResearchAudit,readUnanchoredMethodAudit,researchReviewStage} from "./research-answer-review";
@@ -311,6 +312,17 @@ export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],cata
   if(reason)return {available:false,reason};
   return executor;
  }
+ function requireResume(binding:ExecutorBinding){
+  const adapter=resolve(binding),config=binding.config;
+  const unavailable=()=>new AgUiInputError("原执行器或模型授权已失效。",409,"EXECUTOR_MODEL_BINDING_CHANGED");
+  if(!adapter||adapter.capabilities.executor!==config.executor)throw unavailable();
+  const target=config.modelServiceId?catalog.get(config.modelServiceId,config.model):undefined;
+  if(config.modelServiceId&&(!target||target.revision!==binding.adapter.metadata?.modelRevision||
+    adapter.selection&&!acceptsRuntimeModel(adapter.selection.requires,target)))throw unavailable();
+  if(!availability(adapter,target,!config.modelServiceId?config:undefined).available)throw unavailable();
+  if(config.modelServiceId&&adapter.bindingMetadata&&
+    !isDeepStrictEqual(adapter.bindingMetadata(config),binding.adapter.metadata))throw unavailable();
+ }
  function select(config:ChatModel){
   const matches=adapters.flatMap<{adapter:RuntimeActionAdapter;target?:RuntimeModel}>(adapter=>{
    if(!adapter.accepts(config)||config.adapterId&&adapter.capabilities.identity.id!==config.adapterId)return [];
@@ -359,6 +371,6 @@ export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],cata
   return {id,label:chatExecutorLabels[id],availability:{state:available?"available":"unavailable",...(reason?{reason}:{})}};
  });}
  function models():RuntimeModelChoice[]{return catalog.models.map(({modelId,modelServiceId,serviceLabel})=>({modelId,modelServiceId,serviceLabel}));}
- return {resolve,select,profiles,executors,models,configForSelection};
+ return {resolve,select,profiles,executors,models,configForSelection,requireResume};
 }
 export type RuntimeActionRegistry=ReturnType<typeof createRuntimeActionRegistry>;

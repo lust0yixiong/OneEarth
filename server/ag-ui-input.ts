@@ -1,3 +1,5 @@
+import {validPaperHead} from "../src/domain/current-paper";
+import {paperId} from "../src/domain/paper-record";
 import {readChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {isDeepStrictEqual} from "node:util";
 import {nativeWorkspaceTool,nativeWorkspaceToolName} from "../src/domain/native-workspace-tool";
@@ -59,9 +61,9 @@ export function readAgUiInput(raw:unknown){
  const latest=run.messages.at(-1),submission=readOneEarthAgUiSubmission(run.forwardedProps);
  if(latest?.role!=="user"||typeof latest.content!=="string"||!taskIdPattern.test(latest.id)||!latest.content.trim()||!submission)
   throw new AgUiInputError("请提交实际用户消息与 OneEarth 工作台输入。");
- const allowed=new Set(["context","config","executorSelection","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
+ const allowed=new Set(["context","paperHead","config","executorSelection","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
  if(Object.keys(submission).some(key=>!allowed.has(key)))throw new AgUiInputError("工作台输入含未登记的字段。");
- const {executorSelection:rawExecutorSelection,workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
+ const {paperHead:rawPaperHead,executorSelection:rawExecutorSelection,workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
   discoveryAction:rawDiscoveryAction,discoveryReference:rawDiscoveryReference,discoveryRunReference:rawRunReference,clarificationReference:rawClarificationReference,answerReferenceSources:rawAnswerSources,...turnSubmission}=submission;
  if(turnSubmission.config&&typeof turnSubmission.config==="object"&&Object.hasOwn(turnSubmission.config,"modelServiceId"))
   throw new AgUiInputError("模型服务由运行时从独立选择解析。",400,"EXECUTOR_SELECTION_INVALID");
@@ -104,6 +106,14 @@ export function readAgUiInput(raw:unknown){
  // Client transcript/state/context are untrusted display input. Existing PG
  // conversationHistory supplies model history after this run is admitted.
  const body={...turnSubmission,query:latest.content,history:[],conversationId:run.threadId.toLowerCase(),turnId:latest.id.toLowerCase()} as unknown as RuntimeTurnInput;
+ // Only an explicit new attachment may constrain publication. A reference,
+ // citation, map selection or continuation cannot supply a new binding.
+ const paperHead=validPaperHead(rawPaperHead)?{generation:rawPaperHead.generation,revision:rawPaperHead.revision}:undefined;
+ if(Object.hasOwn(submission,"paperHead")&&(!paperHead||resume||discoveryAction||
+   ["operationReply","clarificationReply","clarificationAnswer","observationCheck"].some(key=>Object.hasOwn(submission,key))||
+   !Array.isArray(body.context?.attachedScope)||
+   !body.context.attachedScope.some(item=>item?.kind==="dataset"&&typeof item.id==="string"&&paperId(item.id))))
+  throw new AgUiInputError("只有本轮明确附加的论文数据集可指定当前发布版本。",400,"EXECUTOR_DATASET_INPUT_INVALID");
  if(Array.isArray(body.context?.attachedScope)&&body.context.attachedScope.some(item=>item?.kind==="grid"&&item.conditionRevision!==undefined))
   throw new AgUiInputError("会话采用范围须引用服务端动作和修订。");
  const canonical=(value:any):any=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!==undefined).map(key=>[key,canonical(value[key])])):value;
@@ -114,11 +124,11 @@ export function readAgUiInput(raw:unknown){
   if(!taskIdPattern.test(message.id)||message.id!==message.id.toLowerCase()||call.function.name!==nativeWorkspaceToolName||call.id!=="workspace:"+message.id||call.function.arguments.length>32768||!result||typeof result.content!=="string"||result.content.length>4096||run.messages.indexOf(result)<=run.messages.indexOf(message)||run.messages.indexOf(result)>=run.messages.length-1)throw new AgUiInputError("工具结果必须引用原助手调用并位于新的实际用户消息之前。");
   workspaceReplies.push({runId:message.id,call,message:result});
  }
- const identity=executorSelection||resume||workspaceTool||workspaceReplies.length||research||researchAction||pageHash||discovery||discoveryRunReference||answerReferenceSources
-   ?{body,...(executorSelection?{executorSelection}:{}),...(resume?{resume}:{}),...(workspaceTool?{workspaceTool:true}:{}),...(workspaceReplies.length?{workspaceReplies}:{}),
+ const identity=paperHead||executorSelection||resume||workspaceTool||workspaceReplies.length||research||researchAction||pageHash||discovery||discoveryRunReference||answerReferenceSources
+   ?{body,...(paperHead?{paperHead}:{}),...(executorSelection?{executorSelection}:{}),...(resume?{resume}:{}),...(workspaceTool?{workspaceTool:true}:{}),...(workspaceReplies.length?{workspaceReplies}:{}),
      ...(research?{research}:{}),...(researchAction?{researchAction}:{}),...(pageHash?{pageHash}:{}),
      ...(discovery?{discovery}:{}),...(discoveryRunReference?{discoveryRunReference}:{}),...(clarificationReference?{clarificationReference}:{}),...(answerReferenceSources?{answerReferenceSources}:{})}:body;
  if(body.context?.workspaceCollectionReference&&body.context.workspaceCollection)throw new AgUiInputError("只能提交一份原工作台资料集合。");
  const fingerprint=createHash("sha256").update(JSON.stringify(canonical(identity))).digest("hex");
- return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,executorSelection,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
+ return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,...(paperHead?{paperHead}:{}),executorSelection,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
 }

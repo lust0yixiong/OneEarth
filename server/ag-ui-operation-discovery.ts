@@ -21,7 +21,7 @@ function readDiscoveryWait(value:unknown):DiscoveryWait|undefined{
    binding.contextId!==undefined&&(typeof binding.contextId!=="string"||!binding.contextId||binding.contextId.length>1200)||
    typeof binding.lastSeq!=="number"||!Number.isSafeInteger(binding.lastSeq)||binding.lastSeq<0)return;
  return {transport:"a2a",state:"TASK_STATE_INPUT_REQUIRED",discoveryId:binding.discoveryId,messageId:binding.messageId,
-   ...(binding.contextId!==undefined?{contextId:binding.contextId}:{}),lastSeq:binding.lastSeq};
+   ...(binding.owner?{owner:binding.owner}:{}),...(binding.contextId!==undefined?{contextId:binding.contextId}:{}),lastSeq:binding.lastSeq};
 }
 
 async function latestDiscoveryWait(db:PoolClient,runId:string){
@@ -78,7 +78,8 @@ export async function projectDiscoveryOperationEnding(db:PoolClient,runId:string
 }
 
 function sameDiscoveryTask(first:DiscoveryWait,second:DiscoveryWait){
- return first.discoveryId===second.discoveryId&&first.contextId===second.contextId;
+ return first.owner?.providerId===second.owner?.providerId&&first.owner?.ledgerId===second.owner?.ledgerId&&
+   first.discoveryId===second.discoveryId&&first.contextId===second.contextId;
 }
 
 /** Claim the human step and advance the operation to the admitted child run

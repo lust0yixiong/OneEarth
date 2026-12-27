@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import type {SourceReadLocator} from "../src/domain/source-read-locator";
 export type {SourceReadLocator,SourceReadLocatorResult} from "../src/domain/source-read-locator";
 import type { PaperDatasetEvidence, PaperRecord } from "../src/domain/paper-record";
@@ -36,7 +37,33 @@ export type HainaCatalogPage = Omit<HainaCatalog, "records"> & {
 };
 
 type PaperQuestion = NonNullable<PaperRecord["researchQuestions"]>[number];
+export type PaperCurrentHead = {generation:string;revision:string};
+export type ComparisonEntryItem = {assetId:string;dsKey:string;paperId:string;usageId:string};
+export type ComparisonEntryQuery = {
+  operation:"comparison-entry"; expectedHead:PaperCurrentHead; query:string; type:string; source:""|"paper"; section:"clues";
+};
+export type ComparisonEntryResult = {
+  head:PaperCurrentHead; purpose:"comparison-geo"; complete:true; sourceVersion:string;
+  authorizationRevision:string; scopeId:string; expiresAt:string; entryItems:ComparisonEntryItem[]; entryDigest:string;
+};
+export const comparisonEntryMaxItems=10000;
+export const comparisonEntryMaxBytes=2*1024*1024;
+export function compareEntryItems(a:ComparisonEntryItem,b:ComparisonEntryItem) {
+  for(const key of ["assetId","dsKey","paperId","usageId"] as const) {
+    if(a[key]!==b[key]) return Buffer.compare(Buffer.from(a[key]),Buffer.from(b[key]));
+  }
+  return 0;
+}
+/** Hash the validated order as received. A digest does not authorize the rows. */
+export function comparisonEntryDigest(items:readonly ComparisonEntryItem[]) {
+  const hash=createHash("sha256");
+  for(const {assetId,dsKey,paperId,usageId} of items)
+    hash.update(JSON.stringify([assetId,dsKey,paperId,usageId])+"\n","utf8");
+  return hash.digest("hex");
+}
 export interface PaperQueryOutput {
+  "comparison-entry": ComparisonEntryResult;
+  current: {head:PaperCurrentHead;records:PaperRecord[]};
   records: PaperRecord[];
   list: {
     records: PaperRecord[];
@@ -58,10 +85,12 @@ export interface PaperQueryOutput {
 }
 
 export type PaperQuery =
+  | ComparisonEntryQuery
+  | { operation: "current"; ids: string[]; expectedHead?: PaperCurrentHead }
   | { operation: "records"; ids: string[] }
-  | { operation: "list"; view: "full" | "catalog" | "map"; cursor: string; limit: number }
-  | { operation: "questions"; id: string; cursor: string }
-  | { operation: "evidence"; id: string }
+  | { operation: "list"; view: "full" | "catalog" | "map" | "question-index"; cursor: string; limit: number }
+  | { operation: "questions"; id: string; cursor: string; expectedHead?: PaperCurrentHead }
+  | { operation: "evidence"; id: string; expectedHead?: PaperCurrentHead }
   | { operation: "search"; query: string };
 
 export type SourceReadTarget =

@@ -1,3 +1,6 @@
+import {readAccessPage} from "../domain/data-access-client";
+import type {AccessRow} from "../domain/data-access";
+import {desktopPlace} from "../shell/desktop-place";
 import {ActionIcon} from "../shell/ActionIcon";
 import {WorkbenchShelf,manualEntries,filterEntry,useWorkbenchPanel,type Entries} from "./WorkbenchShelf";
 import {ComposerSources,ComposerControls,ComposerRack,HourlySelectionChip,useComposer} from "./Composer";
@@ -243,9 +246,10 @@ function ChatTaskStatus({lifecycle,remoteOnly=false,delivery}:{lifecycle?:TaskLi
   </div>;
 }
 
-export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePreview,maximized,onToggleMaximized}:{
+export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePreview,maximized,onToggleMaximized,desktopLanding,onDesktopSubmit,onDesktopPreview,desktopDiscovery}:{
   historyRequest:number;layout:ChatLayout;stacked:boolean;previewOpen:boolean;onTogglePreview:()=>void;
-  maximized:boolean;onToggleMaximized:()=>void;
+  maximized:boolean;onToggleMaximized:()=>void;desktopLanding?:boolean;onDesktopSubmit?:(query:string, browse:boolean, suggestedKey?:string)=>boolean;
+  onDesktopPreview?:(query:string)=>void;desktopDiscovery?:React.ReactNode;
 }) {
   const home=useChatHome();
   const shell=useSurface();
@@ -311,6 +315,25 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
   const liveSession=useRef(s.sessionId);
   liveSession.current=s.sessionId;
   const composing=useRef(false);
+  const [desktopInputFocused,focusDesktopInput]=useState(false);
+  const [entrySuggestions,setEntrySuggestions]=useState<{query:string;rows:AccessRow[]}>();
+  const liveDesktopPreview=useRef(onDesktopPreview);
+  liveDesktopPreview.current=onDesktopPreview;
+  const previewQuery=desktopLanding && desktopInputFocused && desktopPlace(text,true) ? text.trim() : "";
+  useEffect(()=>{
+    if(!previewQuery)return;
+    const abort=new AbortController();
+    const timer=setTimeout(()=>{
+      liveDesktopPreview.current?.(previewQuery);
+      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(4500)]);
+      void readAccessPage({section:"entities",query:previewQuery,type:"",source:"",page:0,limit:3},signal)
+        .then(result=>{if(!signal.aborted)setEntrySuggestions({query:previewQuery,rows:result.rows});})
+        .catch(()=>{});
+    },170);
+    return ()=>{clearTimeout(timer);abort.abort();};
+  },[previewQuery,s.sessionId]);
+  const shownEntrySuggestions=!draft.files.length && !s.draftScope?.length && !s.citation && previewQuery && entrySuggestions?.query===previewQuery ? entrySuggestions.rows : [];
+
   const [editing,edit]=useState<string>();
   function switchQuestion(id:string){
     if(s.activeChats.length)return;
@@ -954,6 +977,7 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           ))}
         </section>
       )}
+      {desktopDiscovery}
       <div id="oe-grid" ref={shell.setGridHost}/>
       <div className="chat-scroll" ref={scrollViewport} tabIndex={0} role="region" aria-label="对话记录" onClick={previewWeb} onWheel={event=>{
         const viewport=event.currentTarget;
@@ -1051,7 +1075,11 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           <ComposerControls key={composer.key} control={composer} panel={panel} input={input} host={shell.composer}
           hourly={shell.hourly} setHourly={shell.setHourly}/>
         </WorkbenchShelf>
-        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}>
+        <div className={"chat-composer-input"+(s.citation || s.draftScope?.length || discoveryReference || runReference ? " composer-with-reference" : "")}
+          onFocusCapture={()=>focusDesktopInput(true)} onBlurCapture={event=>{
+            if(!event.currentTarget.contains(event.relatedTarget))focusDesktopInput(false);
+          }}
+          onKeyDown={event=>{if(event.key==="Escape")focusDesktopInput(false);}}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1063,6 +1091,13 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
             const submitted=composerQuestion(draft);
             if(submitted.length>4000){patch({error:"问题与附件合计不能超过 4000 字符。"});return;}
             const context=composerSnapshot(draft,controls?.background);
+            const browse = !editing && !context?.references.length && !draft.files.length &&
+              !s.draftScope?.length && !shell.selection && !s.citation && !discoveryReference && !runReference;
+            if(onDesktopSubmit?.(submitted,browse)){
+              composer.update(current=>clearSubmitted(current,draft));
+              panel.change("close");
+              return;
+            }
             if(!editing&&!context?.references.length&&!draft.files.length&&!s.draftScope?.length&&!shell.selection&&!s.citation){
               const action=viewCommand(shell,submitted);
               if(action==="changed"){setText("");patch({error:undefined});return}
@@ -1114,12 +1149,13 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
           <textarea
             id="chat-question-input"
             onFocus={panel.focusInput} onPointerDown={panel.focusInput}
+            aria-controls={shownEntrySuggestions.length?"desktop-material-suggestions":undefined}
             onCompositionStart={()=>{composing.current=true;}}
             onCompositionEnd={()=>{composing.current=false;}}
             ref={input}
             aria-label="向 OneEarth 提问"
             rows={1}
-            placeholder={chatMessages.length?"继续提问…":"你想研究什么？"}
+            placeholder={desktopLanding?"在Nano上开展地学数据工作":chatMessages.length?"继续提问…":"你想研究什么？"}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -1136,6 +1172,19 @@ export function ChatPanel({historyRequest,layout,stacked,previewOpen,onTogglePre
               <button key="send" disabled={!text.trim() || s.attachingMapScope} type="submit" aria-label="发送消息"><ArrowUp size={18}/></button>}
           </div>
         </form>
+        {!!shownEntrySuggestions.length && <ul className="desktop-material-suggestions" id="desktop-material-suggestions">
+          {shownEntrySuggestions.map(row=><li key={row.key}>
+            <button type="button" onPointerDown={event=>event.preventDefault()}
+              onClick={()=>{
+                if(!onDesktopSubmit?.(previewQuery,true,row.key))return;
+                composer.update(current=>clearSubmitted(current,draft));
+                panel.change("close");
+                input.current?.focus({preventScroll:true});
+              }}>
+              <strong>{row.asset.title}</strong><small>{row.asset.source}{row.asset.version&&" · "+row.asset.version}</small>
+            </button>
+          </li>)}
+        </ul>}
         </div>
         <ComposerSources source={hasComposerSources ? {
           question:questions.get(latest.id)?.text,count:latestSources.length,

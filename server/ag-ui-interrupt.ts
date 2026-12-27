@@ -1,3 +1,6 @@
+import {isDeepStrictEqual} from "node:util";
+import {validChatModel} from "../src/domain/chat-model";
+import {validContext} from "./validation";
 import {assertAgUiConfirmationPublication} from "./ag-ui-confirmation-publication";
 import {makeQuestionDecision} from "../src/domain/question-confirmation";
 import type {QuestionCheck} from "../src/domain/types";
@@ -51,16 +54,29 @@ export async function bindAgUiResume(tasks:AgUiResumeStore,body:RuntimeTurnInput
  if(!stored)throw new AgUiInputError(resume.operation?"该追问与原操作或会话不一致。":"找不到原生追问。",resume.operation?409:404);
  const parent=await tasks.get(stored.id);
  if(!parent)throw new AgUiInputError("找不到原生追问。",404);
- const original=JSON.parse(parent.body) as RuntimeTurnInput;
+ const invalid=()=>new AgUiInputError("原任务输入缺失或不可核对，未受理续接。",409,"RESUME_INPUT_UNAVAILABLE");
+ let original:RuntimeTurnInput;
+ try{original=JSON.parse(parent.body);}catch{throw invalid();}
+ if(parent.status!=="complete"||!original||!validChatModel(original.config)||!validContext(original.context)||
+  !taskIdPattern.test(original.turnId)||typeof original.query!=="string"||!original.query.trim())throw invalid();
  const eligible=resume.operation
   ?stored.operation?.operationId===resume.operation.operationId&&stored.operation?.stepId===resume.operation.stepId
   :!stored.operation&&(await tasks.chat.agUiPending(body.conversationId))?.id===stored.id;
  if(!eligible||stored.id!==resume.interruptId||original.conversationId!==body.conversationId||
    body.turnId===original.turnId||stored.resumedBy)throw new AgUiInputError("原问题已过期、已回答或不属于当前会话。",409);
- if(resume.operation){
+ {
   const handoff=await tasks.researchHandoff?.(stored.id);
   const prepared=handoff?.kind==="chat-research.v1"?handoff.body as RuntimeTurnInput|undefined:undefined;
-  const frozen=prepared?.conversationId===original.conversationId&&prepared.turnId===original.turnId?prepared:original;
+  if(handoff?.kind==="chat-research.v1"&&(!prepared||prepared.conversationId!==original.conversationId||
+    prepared.turnId!==original.turnId||!validChatModel(prepared.config)||!validContext(prepared.context)))throw invalid();
+  const frozen=prepared??original;
+  // Legacy confirmation mirrors can reject a changed live view, but cannot
+  // choose an executor or replace the stored research input.
+  if(!resume.operation&&stored.kind!=="question-check"&&stored.prompt.kind==="confirmation"&&
+    !original.serverRuntimeAction&&resume.status==="resolved"&&resume.payload&&
+    (resume.payload as {optionId?:unknown}).optionId!=="decline"&&
+    !isDeepStrictEqual(body.context?.workspaceView,frozen.context.workspaceView))
+   throw new AgUiInputError("原页面操作需要重新核验当前控件。",409,"WORKSPACE_CONFIRMATION_TARGET_CONFLICT");
   // The answer supplies a decision. Scope, source permissions and execution
   // configuration continue to come from the archived original request.
   body={...body,previousTaskId:stored.id,context:frozen.context,deepseekTools:frozen.deepseekTools,

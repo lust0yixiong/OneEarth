@@ -1,3 +1,4 @@
+import {delegationScope} from "./discovery-delegation-owner";
 import {workspaceDelegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
 import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {authorizedDiscoveryDelegationQuery} from "./workspace-discovery-action-domain";
@@ -18,7 +19,7 @@ import type {DataSearchPlan,DataSearchResult} from "./data-search";
 import {validResearchIntent} from "../src/domain/research-intent";
 import {type ResearchFocus} from "../src/domain/research-region";
 import {changesTopic,explicitResearchDate,literalRelativeResearchTime,restoredIntent} from "./plan-adaptation";
-import {researchAreaInQuestion} from "./research-region";
+import {researchAreaInQuestion} from "./research-area-intent";
 import {discoverThroughA2A,DiscoveryA2AError,type DiscoveryBinding,type DiscoveryBusinessInput} from "./discovery-a2a-client";
 import {publicPage} from "./fetch-pages";
 import {modelSafeText,modelUrlLocator} from "./model-context-safety";
@@ -349,7 +350,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools,re
       const researchIntent={...literal,region,time,months};
       try{assertPublicAnswerSafe(JSON.stringify(researchIntent));}catch{return;}
       if(!researchIntent.region&&!researchIntent.time&&!selection&&!changesTopic(question)&&!previousResearchIntent)return;
-      const researchRegion=await researchRegionService.locate(researchIntent.region,selection??undefined).catch(()=>null);
+      const researchRegion=await researchRegionService.locate(researchIntent.region,selection??undefined,signal).catch(()=>null);
       return {researchIntent,researchRegion};
     }
     if(!prior){
@@ -375,7 +376,7 @@ export async function runWorkspaceDiscoveryOperation({tasks,coverage,webTools,re
     let material:DataSearchResult;
     try{
       material=await discoverThroughA2A(dispatch.requestId,delegated,signal,()=>{}, {
-        durable:entry,persist,park,recovery,authorizeReplay:async()=>{
+        durable:entry,scope:delegationScope(operation,stepId,deadline),persist,park,recovery:recovery??"legacy",authorizeReplay:async()=>{
           await persist();return grant?await webTools?.canReplay?.(grant,operationId,dispatch.requestId)??false:true;
         },
         onAccepted:async binding=>{if(grant)await webTools!.bind(grant,binding.discoveryId);entry.binding=binding;await persist();},

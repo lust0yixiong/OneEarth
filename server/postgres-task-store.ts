@@ -1,6 +1,7 @@
+import {sameSelectedCell} from "./research-authority";
 import {researchDeliverySchema} from "./runtime-research-context";
 import {accountSchema} from "./account-store";
-import {accountsEnabled,bindAccountTask,accountTaskEnabledSql} from "./account-ownership";
+import {accountsEnabled,bindAccountTask,accountTaskEnabledSql,accountTaskActive} from "./account-ownership";
 import {runtimeActionRegistrySchema} from "./runtime-action-registry";
 import {nativeRuntimeActionSchema} from "./native-executors/checkpoint";
 import {workspaceCollectionSnapshotsSchema} from "./workspace-collection-snapshots";
@@ -24,7 +25,7 @@ import {readResearchProgressFact} from "./research-progress";
 import {runtimeModelBudgetSchema} from "./runtime-model-budget";
 import {executorWaitEvent,runtimeActionCheckpointKind} from "./runtime-action-session";
 
-import {workspaceDiscoveryStepKind} from "./runtime-step";
+import {isRuntimeStep,workspaceDiscoveryStepKind} from "./runtime-step";
 
 type StoreTask=Task&{task_type?:"run"|"operation"};
 function isRuntimeActionDiscoveryWait(checkpoint?:Payload|null){
@@ -361,7 +362,26 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
       async dueRemoteStops(retryBefore:number,id?:string){
         return (await pool.query<{id:string;discoveryTaskId:string}>(`SELECT task_id AS id,discovery_id AS "discoveryTaskId" FROM runtime_remote_stops
           WHERE (state='pending' OR (state='unconfirmed' AND updated<=$1)) AND ($2::uuid IS NULL OR task_id=$2)
+            AND EXISTS(SELECT 1 FROM runtime_tasks t WHERE t.id=task_id AND t.status='cancelled' AND ${accountTaskEnabledSql("t")})
           ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END,updated,task_id,discovery_id LIMIT 16`,[retryBefore,id??null])).rows;
+      },
+      async spatialExecution(id:string,lease:RuntimeTaskLease|undefined,selection?:import("./research-authority").SampleScope){
+        if(namespace!=="runtime"||lease&&lease.id!==id)return;
+        const {rows:[row]}=await pool.query<{body:string;epoch:string}>(lease?
+          `SELECT t.body, t.lease_fence::text AS epoch FROM runtime_tasks t
+            WHERE t.id=$1 AND t.status='running' AND t.lease_owner=$2 AND t.lease_fence=$3
+              AND t.lease_until>extract(epoch FROM clock_timestamp())*1000 AND ${accountTaskEnabledSql("t")}`:
+          `SELECT t.body, t.created::text || ':' || t.fingerprint AS epoch FROM runtime_chat_messages t
+            WHERE t.id=$1 AND t.status='planning' AND ${accountTaskEnabledSql("t")}`,
+          lease?[id,lease.owner,lease.fence]:[id]);
+        if(!row)return;
+        if(selection){
+          const original=JSON.parse(row.body);
+          const context=original.context??original.body?.context;
+          if(!Array.isArray(context?.attachedScope)||!context.attachedScope.some((item:{kind?:string;selection?:import("./research-authority").SampleScope})=>
+            item.kind==="grid"&&sameSelectedCell(selection,item.selection)))return;
+        }
+        return row.epoch;
       },
       async renewLease(lease:RuntimeTaskLease){return !!(await pool.query(`UPDATE runtime_tasks SET lease_until=$4 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND status='running' AND lease_until>$5 AND ${accountTaskEnabledSql("runtime_tasks")}`,[lease.id,lease.owner,lease.fence,Date.now()+runtimeTaskLeaseMs,Date.now()])).rowCount;},
       async releaseLease(lease:RuntimeTaskLease){owned.delete(lease.id);await pool.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]);},
@@ -373,6 +393,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
       async saveStep(id:string,checkpoint:Payload,event?:Payload){return transaction(async db=>{
         const active=await lockRunningTaskWithCheckpoint(db,id);
         if(!active||!await owns(db,id,active.task_type==="operation"))return false;
+        if((isRuntimeStep(checkpoint)||checkpoint.kind===workspaceDiscoveryStepKind)&&!await accountTaskActive(db,id))return false;
         await db.query("INSERT INTO runtime_steps VALUES($1,$2::jsonb,NULL) ON CONFLICT(id) DO UPDATE SET checkpoint=EXCLUDED.checkpoint",[id,JSON.stringify(checkpoint)]);
         const endedWait=isRuntimeActionDiscoveryWait(active.checkpoint)&&!isRuntimeActionDiscoveryWait(checkpoint);
         const progress=event??(endedWait?{runtimePhase:{phase:"resuming"}}:undefined);
@@ -385,7 +406,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
       });},
       async cancelStep(id:string,cancellation:Payload,event?:Payload){return transaction(async db=>{
         const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">>(`SELECT t.task_type FROM runtime_tasks t JOIN runtime_steps s ON t.id=s.id
-          WHERE t.id=$1 AND t.status='cancelled' AND (t.task_type='run' OR s.checkpoint->>'kind'=$2) FOR UPDATE OF t`,[id,workspaceDiscoveryStepKind]);
+          WHERE t.id=$1 AND t.status='cancelled' AND ${accountTaskEnabledSql("t")} AND (t.task_type='run' OR s.checkpoint->>'kind'=$2) FOR UPDATE OF t`,[id,workspaceDiscoveryStepKind]);
         if(!task)return false;
         const saved=(await db.query<{checkpoint:Payload}>(`UPDATE runtime_steps SET checkpoint=jsonb_set(checkpoint,'{cancellation}',COALESCE(checkpoint->'cancellation','{}'::jsonb)||$2::jsonb)
           WHERE id=$1 RETURNING checkpoint`,[id,JSON.stringify(cancellation)])).rows[0];
@@ -406,7 +427,10 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
           :endedWait?{runtimePhase:{phase:"resuming"}}:undefined);
         if(progress)await write(db,id,progress,now);return true;
       });},
-      async cancelledSteps(query?:CancelledStepQuery){const {rows}=await pool.query<{id:string;body:string;checkpoint:Payload}>(`SELECT t.id,t.body,s.checkpoint FROM runtime_steps s JOIN runtime_tasks t ON t.id=s.id
+      async cancelledSteps(query?:CancelledStepQuery){const {rows}=await pool.query<{id:string;body:string;checkpoint:Payload}>(`SELECT t.id,
+        CASE WHEN t.task_type='operation' THEN jsonb_build_object('runId',op.body->'runId','conversationId',op.body->'conversationId')::text
+          ELSE t.body END AS body,s.checkpoint FROM runtime_steps s JOIN runtime_tasks t ON t.id=s.id
+        LEFT JOIN runtime_operations op ON op.operation_id=t.id
         WHERE t.status='cancelled' AND (t.task_type='run' OR s.checkpoint->>'kind'=$1)
           ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}
           AND (s.checkpoint->'cancellation'->>'reconciled') IS DISTINCT FROM 'true'

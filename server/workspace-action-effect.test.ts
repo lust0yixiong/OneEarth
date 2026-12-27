@@ -1,3 +1,4 @@
+import {startSpatialFixture} from "./fixtures/spatial";
 import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
@@ -21,6 +22,7 @@ import {readWorkspaceActionEffect,workspacePageHeader,workspaceEffectReceiptPath
 const dbUrl=process.env.ONEEARTH_WORKSPACE_RESEARCH_TEST_DATABASE_URL;
 const revision="b".repeat(64);
 test("one native run waits for the original page, then consumes one durable receipt", {skip:!dbUrl,timeout:20000},async t=>{
+  await startSpatialFixture(t);
   assert.ok(dbUrl);assertPgTestDsn(dbUrl);
   const old=process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   process.env.ONEEARTH_RUNTIME_DATABASE_URL=dbUrl;

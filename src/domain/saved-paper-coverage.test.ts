@@ -46,17 +46,29 @@ test('one hydration batch retains both historical references for the same datase
  const grid=gridSpec('h3',7);
  for(const r of [a,b]){const batch=scope(r);assert.ok(catalogGrid(grid,emptyFilters(),batch).get(batch.selection!.id)?.has(r.dsKey));}
 });
-test('coverage scope hydrates a saved local paper record on demand without publishing it',async()=>{
+test('a saved local record remains readable but a warm scope cannot outlive its authority',async()=>{
  const r=record('d','doi:10.9999/hydrated-saved-point',[-66.9,18.4]),directory=await mkdtemp(path.join(tmpdir(),'saved-coverage-'));
- const index=coverageIndex(path.join(directory,'coverage.sqlite'));const requests:string[][]=[];
- const app=express();app.use(express.json());app.use('/coverage',coverageRouter(index,{revision:()=>"a".repeat(64),hydrateBatch:ids=>{requests.push(ids);registerPapers(ids.includes(r.id)?[r]:[],false);}}));
+ const index=coverageIndex(path.join(directory,'coverage.sqlite'));
+ let allowed=false;
+ const app=express();app.use(express.json());app.use('/coverage',coverageRouter(index,{
+  revision:()=>"a".repeat(64),batchAvailable:ids=>allowed&&ids.every(id=>id===r.id),
+ }));
  const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
  const address=server.address();assert.ok(address&&typeof address!=='string');const url='http://127.0.0.1:'+address.port+'/coverage/';
- const post=async(route:string,body:unknown)=>{const res=await fetch(url+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});assert.equal(res.status,200);return res.json();};
+ const post=async(route:string,body:unknown,status=200)=>{const res=await fetch(url+route,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});assert.equal(res.status,status);return res.json();};
  try{
-  assert.ok(!assetById.has(r.id));const b=scope(r),f=emptyFilters();const s=await post('scopes',{filters:f,batch:b});
-  const result=await post('cells',{id:s.id,grid:b.selection!.grid,cells:[b.selection!.id],includeProducts:true});
-  assert.deepEqual(requests,[[r.id]]);assert.deepEqual(result.cells,[[b.selection!.id,1]]);assert.deepEqual(result.members,[[b.selection!.id,[r.dsKey]]]);
-  assert.ok(!assets.some(a=>a.id===r.id));await post('scopes',{filters:f});assert.equal(requests.length,1,'global reads never hydrate saved references');
+  assert.ok(!assetById.has(r.id));registerPapers([r],false);
+  const b=scope(r),f=emptyFilters(),input={filters:f,batch:b};
+  await post('scopes',input,503);
+  allowed=true;
+  const s=await post('scopes',input);
+  const query={id:s.id,grid:b.selection!.grid,cells:[b.selection!.id],includeProducts:true,includeReferences:true};
+  const result=await post('cells',query);
+  assert.deepEqual(result.cells,[[b.selection!.id,1]]);assert.deepEqual(result.members,[[b.selection!.id,[r.dsKey]]]);
+  allowed=false;
+  assert.equal((await post('cells',query,410)).sourceIds,undefined);
+  await post('scopes',input,503);
+  assert.equal(assetById.get(r.id)?.id,r.id);
+  assert.ok(!assets.some(a=>a.id===r.id));await post('scopes',{filters:f});
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));await index.close();await rm(directory,{recursive:true,force:true});}
 });

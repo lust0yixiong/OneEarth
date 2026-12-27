@@ -112,7 +112,8 @@ for(const scenario of ["same publication","new publication","changed filters","c
    return Response.json({message:{messageId:randomUUID(),contextId:"fixture",role:"ROLE_AGENT",
     parts:[{data:{kind:"oneearth.haina.catalog.result.v1",value}}]}});
   });
-  await runWorkspaceCatalogueQueryOperation({coverage:spatialCoverageClient()} as any,store,op,new AbortController().signal,async()=>true);
+  // This fetch mock resolves paths only. No live spatial endpoint is part of this test.
+  await runWorkspaceCatalogueQueryOperation({coverage:spatialCoverageClient("fixture://spatial")} as any,store,op,new AbortController().signal,async()=>true);
   const {catalogue}=op.result as {catalogue:DiscoveryResponse};
   assert.deepEqual(receipt?.payload,op.result);
   assert.deepEqual(op.input.scope,action.scope);

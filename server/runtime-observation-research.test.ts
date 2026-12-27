@@ -1,3 +1,4 @@
+import {startSpatialFixture} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import express from "express";
@@ -34,6 +35,7 @@ function saveParent(store:TaskStore,conversationId:string,e:ObservationEvidence=
 }
 
 async function fixture(t:TestContext,options:{final?:ObservationResearchResult;check?:ObservationRequest;lostInitial?:boolean;lostReply?:boolean;pendingFinal?:boolean;recoveryUnavailable?:boolean;alterDemand?:(d:any)=>any;alterAnswer?:(answer:any)=>any}={}){
+  await startSpatialFixture(t);
   const tasks=openTaskStore(":memory:"),app=express();let grants=[structuredClone(material)],grantReads=0,release=!options.pendingFinal;
   const authority:ObservationAuthority=async()=>{grantReads++;return structuredClone(grants);};
   const jobs=new Map<string,SkillExecutionRequest>(),results=new Map<string,ObservationCheckResult>(),requests:any[]=[],accepted=new Map<string,{input:any;task:any}>();let cancels=0,deliveries=0;

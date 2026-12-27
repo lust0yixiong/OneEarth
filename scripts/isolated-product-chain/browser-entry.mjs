@@ -5,10 +5,14 @@ import assert from "node:assert/strict";
 export function questionControls(page, entry) {
   assert.ok(entry === "home" || entry === "chat");
   const home = entry === "home";
-  return {
-    input: page.getByRole("textbox", {name: home ? "研究问题" : "向 OneEarth 提问", exact: true}),
-    send: page.getByRole("button", {name: home ? "发送研究问题" : "发送消息", exact: true}),
-  };
+  // Desktop reuses the composer across entry and workspace. Check its owning surface.
+  const shell = page.locator(home ? ".oe-shell[data-desktop-entry][data-global]" : ".oe-shell:not([data-global])");
+  const input = shell.getByRole("textbox", {name: "向 OneEarth 提问", exact: true});
+  const send = shell.getByRole("button", {name: "发送消息", exact: true});
+  return home ? {
+    input: input.or(page.getByRole("textbox", {name: "研究问题", exact: true})),
+    send: send.or(page.getByRole("button", {name: "发送研究问题", exact: true})),
+  } : {input, send};
 }
 
 export async function openQuestion(page, url) {

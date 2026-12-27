@@ -1,4 +1,4 @@
-import haina from "../data/evidence/haina.json";
+import {hainaIdentity} from "./haina-identity";
 import vocabulary from "../data/evidence/grid-science-topics.json";
 import { assetById, distinctAssets, type Asset } from "./datasets";
 
@@ -9,15 +9,12 @@ const hainaParents: Record<string, string> = {
   气候气象: "大气", 高程: "陆地表面", 内陆水域: "陆地水圈",
   生物群落: "生物圈", 社会: "人类因素", 交通: "人类因素",
 };
-const sourceSubjects = new Map(haina.records.map(record => [
-  "haina:" + record.id,
-  [...new Set(record.labels.filter(label => label.group === "1017").map(label => label.name))],
-]));
 export function sciencePaths(asset: Asset): string[][] {
-  const subjects = sourceSubjects.get(asset.id);
+  const subjects = hainaIdentity(asset)?.subjects;
   if (subjects?.length) {
     return subjects.map(name => [hainaParents[name] ?? name, name]);
   }
+  if(asset.origins.includes("haina"))return [["未标注主题",""]];
   const curated = assignments[asset.id];
   return curated?.length ? curated.map(key => labels[key]) : [["未标注主题", ""]];
 }

@@ -1,3 +1,4 @@
+import {delegationScope,verifyOwner} from "./discovery-delegation-owner";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
@@ -17,11 +18,20 @@ test("an inconclusive acceptance check stays eligible and only the verified orig
     t.after(()=>set(prior));
   }
   const id=randomUUID(),messageId=randomUUID(),discoveryTaskId=randomUUID();
-  const checkpoint:WorkspaceDiscoveryStepState={kind:workspaceDiscoveryStepKind,delegation:{
-    operation:"discover",messageId,inputHash:"fixed",submitted:true,events:[],
+  const stepId=randomUUID(),conversationId=randomUUID();
+ const priorRoutes=process.env.ONEEARTH_DISCOVERY_ROUTES;
+ t.after(()=>{if(priorRoutes===undefined)delete process.env.ONEEARTH_DISCOVERY_ROUTES;else process.env.ONEEARTH_DISCOVERY_ROUTES=priorRoutes;});
+ process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[{providerId:"a",ledgerId:"a1",revision:"a1",origin:env.ONEEARTH_DISCOVERY_URL,serviceVersion:"1.0.0",
+  protocolVersion:"1.0",protocolBinding:"HTTP+JSON",skills:{"oneearth.discovery":"v1"},
+  expiresAt:Date.now()+60_000,permissions:["read","submit","lookup"],recoveryTokenEnv:"ONEEARTH_DISCOVERY_RECOVERY_TOKEN"}]});
+ const checkpoint:WorkspaceDiscoveryStepState={kind:workspaceDiscoveryStepKind,stepId,delegation:{
+    operation:"discover",messageId,inputHash:"fixed",submitted:false,events:[],
     request:{kind:"oneearth.discovery.request.v1",input:{query:"fixed fixture"}},
   }};
-  let evidence:"missing"|"unknown"|"accepted"="missing";
+  verifyOwner(checkpoint.delegation,delegationScope({operationId:id,conversationId},stepId));
+ checkpoint.delegation.submitted=true;
+ process.env.ONEEARTH_DISCOVERY_URL="http://127.0.0.1:11796";
+ let evidence:"missing"|"unknown"|"accepted"="missing";
   let clock=100_000,lookupReads=0,terminalReads=0;
   const writes:RemoteStop[]=[];
   t.mock.method(globalThis,"fetch",async(input:URL,options?:RequestInit)=>{
@@ -39,9 +49,9 @@ test("an inconclusive acceptance check stays eligible and only the verified orig
     return Response.json({id:discoveryTaskId,status:{state:"TASK_STATE_COMPLETED"}});
   });
   const store={
-    get:async()=>({id,status:"cancelled" as const,body:"{}",fingerprint:"fixture",created:1,updated:1}),
+    get:async()=>({id,status:"cancelled" as const,body:JSON.stringify({type:"workspace-operation",operationId:id}),fingerprint:"fixture",created:1,updated:1}),
     dueRemoteStops:async()=>[],
-    cancelledSteps:async()=>[{id,body:{},checkpoint}],
+    cancelledSteps:async()=>[{id,body:{conversationId},checkpoint}],
     step:async()=>structuredClone(checkpoint),
     runtimeStatus:async()=>({remoteStops:writes.slice(-1)}),
     recordRemoteStop:async(taskId:string,fact:RemoteStop)=>{

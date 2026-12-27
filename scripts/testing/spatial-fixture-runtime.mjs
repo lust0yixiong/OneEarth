@@ -18,11 +18,11 @@ export async function availablePort() {
   return port;
 }
 
-export async function discoverySink() {
+export async function discoverySink(port = 0) {
   const server = createHttpServer((_request, response) => {
     response.writeHead(503, { "Content-Type": "application/json" });
     response.end('{"error":"Discovery is outside the spatial fixture."}');
-  }).listen(0, loopback);
+  }).listen(port, loopback);
   await once(server, "listening");
   return {
     url: "http://" + loopback + ":" + server.address().port,
@@ -107,11 +107,11 @@ export async function waitForFixture(probe, process, signal) {
   throw Error("Fixture process did not become ready. See " + process.log);
 }
 
-export async function startFixtureGarage({ root, output, env, children, ports, signal, recordOwnership }) {
+export async function startFixtureGarage({ root, output, env, children, ports, signal, recordOwnership, plan }) {
   const command = process.env.ONEEARTH_GARAGE_BIN || "garage";
   const version = execFileSync(command, ["--version"], { env, encoding: "utf8", timeout: 5_000 }).trim();
-  const rpcPort = await availablePort();
-  const s3Port = await availablePort();
+  const rpcPort = plan?.garageRpc ?? await availablePort();
+  const s3Port = plan?.garageS3 ?? await availablePort();
   const garageConfiguredPorts = { rpc: rpcPort, s3: s3Port };
   const config = join(root, "garage.toml");
   writeFileSync(config, [
@@ -177,7 +177,7 @@ export async function startFixtureGarage({ root, output, env, children, ports, s
 }
 
 
-export async function objectGateway(garagePort) {
+export async function objectGateway(garagePort, port = 0) {
   const requests = [];
   let rejectWrites = false;
   const server = createHttpServer((incoming, outgoing) => {
@@ -204,7 +204,7 @@ export async function objectGateway(garagePort) {
       else outgoing.writeHead(502).end();
     });
     pipeline(incoming, remote, () => {});
-  }).listen(0, loopback);
+  }).listen(port, loopback);
   await once(server, "listening");
   return {
     url: "http://" + loopback + ":" + server.address().port,

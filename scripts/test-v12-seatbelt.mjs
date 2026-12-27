@@ -1,25 +1,26 @@
 import assert from "node:assert/strict";
-import {auditPersistence} from "./testing/v12-persistence-audit.mjs";
+import {candidateGit, isolatedNode, reserveSpatialWorkbench, sandbox, verifiedPolicy, verifyBrowsers, spatialBrowserChecks} from "./testing/candidate-seatbelt.mjs";
+import {acceptPreflight, beforeTask, closeServers, enterCandidate, v12Options, withCleanup} from "./testing/candidate-gates.mjs";
 import {spawn, execFileSync} from "node:child_process";
 import {createHash, randomBytes} from "node:crypto";
 import {once} from "node:events";
 import {accessSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, closeSync,
-  readFileSync, writeFileSync, rmSync} from "node:fs";
+  readFileSync, realpathSync, writeFileSync, rmSync} from "node:fs";
 import {createServer} from "node:net";
 import {homedir} from "node:os";
-import {dirname, join, resolve} from "node:path";
+import {basename, dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {setTimeout as delay} from "node:timers/promises";
-import {parseArgs} from "node:util";
-import {findPgBin, pgCommand, stopOwnedPgClusters} from "./testing/pg-test-cluster.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const {values} = parseArgs({options: {
-  "cleanup-self-test": {type: "boolean"}, output: {type: "string"}, preflight: {type: "boolean"},
-  sha: {type: "string"}, tree: {type: "string"},
-}});
+const values = v12Options(process.argv.slice(2));
 assert.ok(values.output, "Choose a new output directory with --output");
 const output = resolve(values.output);
+if (values["test-nested-denial"]) {
+  // The negative test writes only to its new child of root(t), never to a lock path.
+  assert.equal(basename(output), "nested");
+  assert.match(realpathSync(dirname(output)), new RegExp("^/private/tmp/oneearth-candidate-[A-Za-z0-9]+$","u"));
+}
 mkdirSync(output); // Existing output is always rejected, preserving its evidence.
 const report = {phase: "preflight", passed: false, errors: [], cleanupErrors: [], commands: [], stages: []};
 const children = [];
@@ -29,6 +30,11 @@ let lockOwned = false;
 let scratch;
 let bin;
 let isolatedEnv;
+let socketPolicy;
+function pgCommand(tool, args) {
+  return execFileSync(sandbox, ["-p", socketPolicy, join(bin, tool), ...args],
+    {env: isolatedEnv, timeout:30000, stdio:"pipe"});
+}
 let interrupted;
 const abort = new AbortController();
 const stop = signal => {interrupted = signal; abort.abort(Error(signal));};
@@ -94,7 +100,7 @@ function launch(label, args, env) {
   abort.signal.throwIfAborted();
   const fd = openSync(join(output, label + ".log"), "wx", 0o600);
   let child;
-  try {child = spawn("/usr/bin/sandbox-exec", args, {cwd: root, env, detached: true, stdio: ["ignore", fd, fd]});}
+  try {child = spawn(sandbox, args, {cwd: root, env, detached: true, stdio: ["ignore", fd, fd]});}
   finally {closeSync(fd);}
   const item = {pid: child.pid, child, owned: new Map(), outcome: undefined};
   item.closed = new Promise(done => {
@@ -120,29 +126,25 @@ async function waitUntil(probe, label, timeout, child) {
 }
 async function checkFree(port) {
   const listener = createServer();
-  try {
+  await withCleanup(async () => {
     await new Promise((yes, no) => {
       listener.once("error", no);
       listener.listen(port, "127.0.0.1", yes);
-    });
-  } catch (error) {
-    throw Error("external-port-occupied: " + port + " (" + error.code + ")");
-  } finally {
-    if (listener.listening) await new Promise(done => listener.close(done));
-  }
+    }).catch(error => { throw Error("external-port-occupied: " + port + " (" + error.code + ")"); });
+  }, () => closeServers([listener]), report.cleanupErrors);
 }
-async function cleanupSelfTest() {
-  const control = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {detached:true, stdio:"ignore", env:{PATH:process.env.PATH}});
+async function cleanupSelfTest(offline) {
+  const control = spawn(sandbox, ["-p", offline, process.execPath, "-e", "setInterval(()=>{},1000)"], {detached:true, stdio:"ignore", env:{PATH:process.env.PATH}});
   const controlRow = processes().find(row => row.pid === control.pid);
   assert.ok(controlRow);
   try {
-    const cooperative = launch("cooperative", ["-p", "(version 1) (allow default)", process.execPath, "-e", "setInterval(()=>{},1000)"], {PATH:process.env.PATH});
+    const cooperative = launch("cooperative", ["-p", offline, process.execPath, "-e", "setInterval(()=>{},1000)"], {PATH:process.env.PATH});
     await waitUntil(() => cooperative.owned.size > 0, "Cooperative handshake", 3000, cooperative);
     await closeChild(cooperative);
     assert.deepEqual(cooperative.signals, ["SIGTERM"]);
     children.splice(children.indexOf(cooperative),1);
     const code = `const {spawn}=require('node:child_process');process.on('SIGTERM',()=>{});spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'});setInterval(()=>{},1000);`;
-    const stubborn = launch("stubborn", ["-p", "(version 1) (allow default)", process.execPath, "-e", code], {PATH:process.env.PATH});
+    const stubborn = launch("stubborn", ["-p", offline, process.execPath, "-e", code], {PATH:process.env.PATH});
     await waitUntil(() => {rememberChildren(stubborn); return stubborn.owned.size >= 2;}, "Stubborn child handshake", 5000, stubborn);
     await delay(300); // Child has installed its TERM handler.
     const size = stubborn.owned.size;
@@ -170,18 +172,24 @@ async function main() {
     "ONEEARTH_CREDENTIALS_FILE", "ONEEARTH_USE_EXISTING_ACCESS", "ONEEARTH_RUNTIME_DATABASE_URL",
     "ONEEARTH_DISCOVERY_DATABASE_URL", "ONEEARTH_SPATIAL_DATABASE_URL"];
   assert.ok(!forbidden.some(name => process.env[name] !== undefined), "Inherited product/PG configuration is forbidden");
-  const readGit = args => execFileSync("git", args, {cwd: root, encoding: "utf8", timeout: 3000}).trim();
-  const sha = readGit(["rev-parse", "HEAD"]);
+  return enterCandidate(values, report, () => candidateGit(root, ["rev-parse", "HEAD"]), runCandidate);
+}
+
+async function runCandidate(sha) {
+  const readGit = args => candidateGit(root, args);
   const tree = readGit(["rev-parse", "HEAD^{tree}"]);
   report.identity = {sha, tree, expectedSha: values.sha ?? null, expectedTree: values.tree ?? null,
     worktreeStatus: readGit(["status", "--porcelain=v1", "--untracked-files=all"]),
     candidateStatus: "worktree-trial; not a clean integrated candidate"};
   if (values.sha !== undefined) assert.equal(sha, values.sha, "Git HEAD differs from --sha expectation");
   if (values.tree !== undefined) assert.equal(tree, values.tree, "Git tree differs from --tree expectation");
-  if (values["cleanup-self-test"]) {await cleanupSelfTest(); report.passed = true; return;}
+  const offline = await verifiedPolicy(output, "offline");
+  if (values["cleanup-self-test"]) {await cleanupSelfTest(offline); report.passed = true; return;}
   assert.match(sha, /^[a-f0-9]{40}$/u); assert.match(tree, /^[a-f0-9]{40}$/u);
   assert.ok(existsSync(join(root, "dist/index.html")), "Build this candidate before running");
-  bin = findPgBin();
+  bin = isolatedNode(offline, root, {PATH: process.env.PATH,
+    ONEEARTH_A2A_TEST_PG_BIN: process.env.ONEEARTH_A2A_TEST_PG_BIN},
+    'import {findPgBin} from "./scripts/testing/pg-test-cluster.mjs"; console.log(findPgBin())');
   const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   accessSync(chrome, constants.X_OK);
   const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright");
@@ -191,46 +199,38 @@ async function main() {
   writeFileSync(join(lock, "owner.json"), JSON.stringify({pid: process.pid, output}));
   for (const port of ports) await checkFree(port);
   report.inputs = {sha, tree, node: process.version, platform: process.platform, chrome,
-    browsers, pg: pgCommand(bin, {PATH: process.env.PATH}, "postgres", ["--version"]).trim(),
+    browsers, pg: execFileSync(sandbox, ["-p", offline, join(bin,"postgres"), "--version"],
+      {env:{PATH:process.env.PATH},encoding:"utf8",timeout:5000}).trim(),
     lockSha256: createHash("sha256").update(readFileSync(join(root, "package-lock.json"))).digest("hex"),
     indexSha256: createHash("sha256").update(readFileSync(join(root, "dist/index.html"))).digest("hex")};
-  if (values.preflight) {report.passed = true; return;}
   scratch = mkdtempSync("/tmp/oneearth-v12-seatbelt-");
   for (const name of ["home", "tmp", "socket", "state", "data"]) mkdirSync(join(scratch, name));
   report.owned = {scratch, ports};
   isolatedEnv = {PATH: process.env.PATH, HOME: join(scratch, "home"), TMPDIR: join(scratch, "tmp")};
+  report.phase = "isolation"; save();
+  const policy = await verifiedPolicy(output, "controller", [56578,11904,11905], {bindPorts:[11904,11905],negativePort:11906});
+  const browserPorts = [11904,11905,11907];
+  const browserPolicy = await verifiedPolicy(output, "browser", browserPorts, {browser:true,bindPorts:[11907],negativePort:11906});
+  socketPolicy = await verifiedPolicy(output, "database", [], {socketRoot:join(scratch,"socket"),bindPorts:[56578]});
+  const browserEnv = {...isolatedEnv, CHROME_PATH:chrome, PLAYWRIGHT_BROWSERS_PATH:browsers};
+  // Both real-engine checks must finish under the fixed-port lock before initdb.
+  const proof = await beforeTask({
+    reserve:reserveSpatialWorkbench, signal:abort.signal, cleanupErrors:report.cleanupErrors,
+    spatial:spatialBrowserChecks(output, browserEnv),
+    task:() => verifyBrowsers(output, "task", browserEnv, browserPorts, 11907, [11907]),
+    taskPolicy:browserPolicy,
+  });
+  if (acceptPreflight(report, proof, abort.signal, values.preflight)) return;
+  abort.signal.throwIfAborted();
   report.phase = "postgres"; save();
-  pgCommand(bin, isolatedEnv, "initdb", ["-D", join(scratch, "pg"), "-U", "oneearth_fixture",
+  pgCommand("initdb", ["-D", join(scratch, "pg"), "-U", "oneearth_fixture",
     "-A", "trust", "--no-locale", "--encoding=UTF8"]);
-  pgCommand(bin, isolatedEnv, "pg_ctl", ["-D", join(scratch, "pg"), "-l", join(output, "postgres.log"),
+  pgCommand("pg_ctl", ["-D", join(scratch, "pg"), "-l", join(output, "postgres.log"),
     "-t", "10", "-w", "start", "-o", "-h 127.0.0.1 -p 56578 -k " + join(scratch, "socket")]);
   const database = "oneearth_product_chain_test_" + randomBytes(6).toString("hex");
   report.owned.database = database;
   report.owned.pgPid = Number(readFileSync(join(scratch, "pg/postmaster.pid"), "utf8").split("\n")[0]);
-  pgCommand(bin, isolatedEnv, "createdb", ["-h", join(scratch, "socket"), "-p", "56578", "-U", "oneearth_fixture", database]);
-  const policy = '(version 1) (allow default) (deny network-outbound) ' +
-    '(allow network-outbound (remote tcp "localhost:56578") (remote tcp "localhost:11904") (remote tcp "localhost:11905")) ' +
-    '(deny network-bind (local tcp "*:11906"))';
-  writeFileSync(join(output, "controller.sb"), policy);
-  const probe = `
-    const net = require("node:net"), assert = require("node:assert/strict");
-    async function denied(host, port) {
-      const error = await new Promise(resolve => {
-        const socket = net.connect({host, port});
-        socket.once("error", resolve);
-        socket.once("connect", () => {socket.destroy(); resolve({code:"CONNECTED"});});
-        socket.setTimeout(1000, () => {socket.destroy(); resolve({code:"TIMEOUT"});});
-      });
-      assert.ok(["EPERM","EACCES"].includes(error.code), host + ":" + port + " " + error.code);
-      return {host, port, code:error.code};
-    }
-    Promise.all([denied("127.0.0.1",5174),denied("127.0.0.1",5433),
-      denied("203.0.113.1",443)]).then(result => console.log(JSON.stringify(result)));
-  `;
-  const probeResult = execFileSync("/usr/bin/sandbox-exec", ["-p", policy, process.execPath, "-e", probe], {
-    env: isolatedEnv, encoding: "utf8", timeout: 5000,
-  });
-  report.networkDenials = JSON.parse(probeResult);
+  pgCommand("createdb", ["-h", join(scratch, "socket"), "-p", "56578", "-U", "oneearth_fixture", database]);
   const evidence = join(output, "controller"); mkdirSync(evidence);
   const env = {...isolatedEnv, NODE_ENV: "production", PORT: "11904", ONEEARTH_HOST: "127.0.0.1",
     ONEEARTH_STATE_DIR: join(scratch, "state"), ONEEARTH_DATA_DIR: join(scratch, "data"),
@@ -247,23 +247,16 @@ async function main() {
   await waitUntil(async () => {
     if (!existsSync(join(evidence, "manifest.json"))) return false;
     try {
-      const response = await fetch("http://127.0.0.1:11904/api/health", {signal: AbortSignal.timeout(1000)});
-      return response.ok;
+      return isolatedNode(policy, root, isolatedEnv,
+        'const r=await fetch("http://127.0.0.1:11904/api/health",{redirect:"error",signal:AbortSignal.timeout(1000)}); console.log(r.ok)') === "true";
     } catch {return false;}
   }, "Controller readiness", 60000, controller);
   report.manifest = JSON.parse(readFileSync(join(evidence, "manifest.json"), "utf8"));
   report.phase = "browser"; save();
   const browserEvidence = join(output, "browser"); mkdirSync(browserEvidence);
-  // The browser's relay is dynamically bound. Limit OS egress to loopback and
-  // block known product/prototype ports as well as all non-loopback destinations.
-  const browserPolicy = '(version 1) (allow default) (deny network-outbound) ' +
-    '(allow network-outbound (remote tcp "localhost:*")) ' +
-    ports.filter(p => p === 11906).concat([5174, 5433, 5474, 5475, 5476]).map(p =>
-      '(deny network-outbound (remote tcp "localhost:' + p + '"))').join(" ");
-  writeFileSync(join(output, "browser.sb"), browserPolicy);
   const browser = launch("browser", ["-p", browserPolicy, process.execPath,
     "scripts/isolated-product-chain/browser.mjs", "--disconnect"], {
-    ...isolatedEnv, CHROME_PATH: chrome, PLAYWRIGHT_BROWSERS_PATH: browsers,
+    ...browserEnv,
     ONEEARTH_PRODUCT_URL: "http://127.0.0.1:11904", ONEEARTH_PRODUCT_BROWSER_EVIDENCE: browserEvidence,
   });
   await waitUntil(() => !!browser.outcome, "Four browser scenarios", 180000);
@@ -276,7 +269,9 @@ async function main() {
     report.stages.push({engine, scene, runId: result.identity.runId, passed: true});
   }
   report.phase = "persistence-audit"; save();
-  report.persistence = await auditPersistence({output, database, host: join(scratch, "socket"), port: 56578});
+  report.persistence = JSON.parse(isolatedNode(socketPolicy, root, isolatedEnv,
+    'import {auditPersistence} from "./scripts/testing/v12-persistence-audit.mjs"; console.log(JSON.stringify(await auditPersistence(JSON.parse(process.argv[1]))))',
+    [JSON.stringify({output,database,host:join(scratch,"socket"),port:56578})]));
   report.passed = true;
 }
 try {await main();}
@@ -286,7 +281,11 @@ finally {
     try {await closeChild(child);} catch (error) {report.cleanupErrors.push(error.message);}
   }
   if (scratch) {
-    try {stopOwnedPgClusters(bin, isolatedEnv, scratch);} catch (error) {report.cleanupErrors.push(error.message);}
+    if (socketPolicy) try {
+      isolatedNode(socketPolicy, root, isolatedEnv,
+        'import {stopOwnedPgClusters} from "./scripts/testing/pg-test-cluster.mjs"; stopOwnedPgClusters(process.argv[1],process.env,process.argv[2])',
+        [bin,scratch]);
+    } catch (error) {report.cleanupErrors.push(error.message);}
     report.postcheck = {};
     for (const port of ports) {
       try {await checkFree(port); report.postcheck[port] = true;}
@@ -306,6 +305,7 @@ finally {
   }
   report.cleanup = report.cleanupErrors.length === 0;
   report.interrupted = interrupted ?? null;
+  if (!report.cleanup || report.interrupted) report.passed = false;
   report.phase = "finished";
   save();
   process.off("SIGTERM", onTerm); process.off("SIGINT", onInt);

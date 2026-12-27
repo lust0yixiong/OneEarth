@@ -8,7 +8,7 @@ import type {WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {AnswerReference,Citation,DatasetMetadataFact,SourceProfile} from "../src/domain/types";
 import {validHainaRecord} from "../src/domain/haina-record";
 import {AgUiInputError} from "./ag-ui-input";
-import {queryPapers} from "./discovery-a2a-client";
+import {currentPaperRecords} from "./runtime-paper-publication";
 import {readGridHainaRecords} from "./runtime-turn-haina";
 import {modelSafeValue} from "./model-context-safety";
 
@@ -28,8 +28,8 @@ function localCandidate(asset:Asset):Candidate{
   description:text(asset.description),metadata:{productId:asset.productId??asset.datasetId,type:asset.type,url:asset.url??null,
    status:asset.status,profile:profileMetadata(asset.profile),holding:asset.holding},limitation};
 }
-// Snapshot only the source-built public catalogue before workers register any
-// turn-local papers, Haina records or observations in the shared UI registry.
+// Legacy display metadata only. It cannot establish admission, executor
+// authority, or membership of the service-backed search index.
 const publishedLocal=new Map(assets.filter(asset=>asset.origins.includes("public")&&
  !asset.origins.some(origin=>["haina","paper","constellation"].includes(origin))&&asset.kind!=="requirement")
  .map(asset=>[asset.id,modelSafeValue(localCandidate(asset))]));
@@ -82,27 +82,46 @@ export function datasetFactReference(fact:RuntimeDatasetFact):Extract<AnswerRefe
  return {kind:"asset",id:fact.id,title:fact.title,source:fact.source,sourceChannel:fact.origin==="published-paper"?"assertion":"local",evidenceLevel:"catalogue-record"};
 }
 
-export async function bindRuntimeDatasets(attachments:readonly DatasetAttachment[],options:{
+type DatasetBindingOptions={
  signal?:AbortSignal;authorizedMaterials?:WorkspaceDiscoveryResult[];restrictToAuthorizedBatch?:boolean;
  readHaina?:typeof readGridHainaRecords;readPapers?:(ids:string[],signal:AbortSignal)=>Promise<PaperRecord[]>;
  paperCitation?:PaperTableCitation;
-}={}):Promise<RuntimeDatasetFact[]>{
+};
+
+// Legacy metadata projection is readable, but has no runtime-use authority.
+// The entry point for new work accepts only registered service identifiers.
+export function assertServiceDatasets(items:readonly ScopeItem[]|undefined){
+ if(items?.some(item=>item?.kind==="dataset"&&!paperId(item.id)&&!/^haina:[1-9][0-9]*$/u.test(item.id)||
+   item?.kind==="reference"&&item.reference?.kind==="asset"&&publishedLocal.has(item.reference.id)))
+  fail(422,"EXECUTOR_DATASET_AUTHORITY_UNCONFIRMED","所选目录条目没有可核验的服务发布，请从当前目录重新选择。");
+}
+export async function bindCurrentRuntimeDatasets(attachments:readonly DatasetAttachment[],options:DatasetBindingOptions={}){
+ assertServiceDatasets(attachments);
+ return bindRuntimeDatasets(attachments,options);
+}
+export async function bindRuntimeDatasets(attachments:readonly DatasetAttachment[],options:DatasetBindingOptions={}):Promise<RuntimeDatasetFact[]>{
  const inputs=runtimeDatasetInputs(attachments,options.paperCitation);
  if(!inputs.length)return [];
  if(inputs.length>10||new Set(inputs.map(item=>item.id)).size!==inputs.length)
   fail(422,"EXECUTOR_DATASET_INPUT_INVALID","每轮最多引用十个不同数据集。");
  const signal=options.signal??AbortSignal.timeout(12000),facts:RuntimeDatasetFact[]=[];
  const allowed=options.authorizedMaterials??[];
+ if(options.restrictToAuthorizedBatch){
+  for(const item of inputs){
+   if(!allowed.some(batch=>batch.items.some(entry=>entry.id===item.id)))missing();
+   if(!paperId(item.id)||!allowed.some(batch=>batch.items.some(entry=>entry.kind==="paper"&&entry.id===item.id)))
+    fail(409,"EXECUTOR_DATASET_BATCH_VERSION_UNCONFIRMED","原批次只保存了资料编号，无法确认该版次。请从发布目录重新引用。");
+  }
+ }
+ const paperIds=inputs.map(item=>item.id).filter(paperId);
+ let papers:PaperRecord[]|undefined;
  for(const item of inputs){
   signal.throwIfAborted();
   const matchingBatches=allowed.filter(batch=>batch.items.some(entry=>entry.id===item.id));
   // A content-addressed paper ID pins the full published record. Older batches
   // that carry a stable dataset ID alone do not attest any catalogue edition.
   const editionBatches=paperId(item.id)?matchingBatches.filter(batch=>batch.items.some(entry=>entry.kind==="paper"&&entry.id===item.id)):[];
-  if(options.restrictToAuthorizedBatch){
-   if(!matchingBatches.length)missing();
-   if(!editionBatches.length)fail(409,"EXECUTOR_DATASET_BATCH_VERSION_UNCONFIRMED","原批次只保存了资料编号，无法确认该版次。请从发布目录重新引用。");
-  }
+
   let candidate:Candidate|undefined=publishedLocal.get(item.id);
   try{
    if(/^haina:[1-9][0-9]*$/.test(item.id)){
@@ -117,13 +136,15 @@ export async function bindRuntimeDatasets(attachments:readonly DatasetAttachment
      metadata:{provider:text(record.provider,500),license:text(record.license,1000),access:text(record.access,200),labels:record.labels.slice(0,24).map(label=>({group:text(label.group,100),name:text(label.name,300)})),sourceIdentifier:text(record.sourceIdentifier,500),
       updateTime:record.updateTime,createTime:record.createTime},publication:{synced:catalog.synced,endpoint:catalog.endpoint},limitation};
    }else if(paperId(item.id)){
-    const records=await (options.readPapers??((ids,s)=>queryPapers({operation:"records",ids},s)))([item.id],signal);
-    if(records.length!==1||records[0].id!==item.id||!validPaperRecord(records[0])||records[0].catalogSummary)missing();
-    candidate=paperCandidate(records[0]);
+    papers??=options.readPapers?await options.readPapers(paperIds,signal):(await currentPaperRecords(paperIds,signal)).records;
+    signal.throwIfAborted();
+    if(papers.length!==paperIds.length||papers.some((row,i)=>!validPaperRecord(row)||row.id!==paperIds[i]||row.catalogSummary))missing();
+    const record=papers[paperIds.indexOf(item.id)];
+    candidate=paperCandidate(record);
     const citation=options.paperCitation;
     if(citation?.attachment.id===item.id){
      checkDisplay(citation.attachment,candidate);
-     candidate.metadata.citedTable=citedPaperTable(records[0],citation);
+     candidate.metadata.citedTable=citedPaperTable(record,citation);
     }
    }
   }catch(error){

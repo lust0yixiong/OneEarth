@@ -1,5 +1,5 @@
 import {allowsIndependentResearch,verifyRuntimeWebProposal,verifySavedRuntimeWebBinding} from "./workspace-web-research";
-import {accountTaskActive} from "./account-ownership";
+import {accountsEnabled,accountTaskActive} from "./account-ownership";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {resolveWorkspaceCollectionTarget} from "../src/domain/workspace-collection-action";
 import {hasMapControlGrant,mapControlAllowed} from "./workspace-control-action";
@@ -76,6 +76,12 @@ export function resolveRuntimeAction(proposal:RuntimeActionProposal,context:Runt
 export async function lockActionRun(db:PoolClient,runId:string,conversationId:string,turnId:string,recovering=false){
  const execution=modelExecutionContext.getStore(),lease=runtimeTaskLease.getStore();
  if(execution?.taskId!==runId)throw new TaskConflict("操作不属于当前原运行。");
+ if(accountsEnabled()&&!(await db.query(`SELECT 1 FROM account_resource_owners t
+  JOIN account_resource_owners c USING(account_id,workspace_id)
+  JOIN account_accounts a ON a.id=t.account_id AND a.enabled
+  JOIN account_workspaces w ON w.account_id=a.id AND w.id=t.workspace_id
+  WHERE t.kind='task' AND t.id=$1 AND c.kind='conversation' AND c.id=$2`,[runId,conversationId])).rowCount)
+  throw new TaskConflict("原运行与会话的账号工作区不再可用。");
  const row=(await db.query<{status:string;terminal:boolean}>(`SELECT m.status,a.terminal FROM runtime_chat_messages m JOIN runtime_agui_runs a ON a.id=m.id WHERE m.id=$1 AND a.thread_id=$2 AND a.turn_id=$3 FOR UPDATE OF m`,[runId,conversationId,turnId])).rows[0];
  if(!row||row.terminal||!["planning","handed_off"].includes(row.status))throw new TaskConflict("原轮已停止受理操作。");
  if(execution.role==="background"){

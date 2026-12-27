@@ -1,3 +1,4 @@
+import {archivedOperationObjects} from "./research-object-archive";
 import { accountLocal } from "./account-runtime";
 import {sameOriginRequest} from "./same-origin-request";
 import {randomId} from "./id";
@@ -103,6 +104,17 @@ export async function loadWorkspaceDiscovery(conversationId:string,handle:Worksp
   if(view && view.operationId===handle.operationId && view.actionId===handle.actionId && view.conversationId===conversationId)
     return view;
   throw Error("暂时无法读取原查找操作。");
+}
+
+/** Explicit archive read. A summary or a client-side list does not prove publication. */
+export async function readDiscoveryObjectArchive(conversationId:string,handle:WorkspaceDiscoveryHandle&{operationId:string},signal:AbortSignal){
+  if(!workspaceIdPattern.test(conversationId)||!isHandle(handle)||!workspaceIdPattern.test(handle.operationId))throw Error("资料操作身份无效。");
+  const response=await fetchOperation(operationUrl(conversationId,handle.operationId)+"/record",handle.accessKey,{signal});
+  const view=response.ok&&readWorkspaceDiscoveryView(await response.json());
+  signal.throwIfAborted();
+  if(!view||view.operationId!==handle.operationId||view.actionId!==handle.actionId||view.conversationId!==conversationId||
+     view.status!=="complete"||!view.result)throw Error("无法核对原资料操作。");
+  return {view,researchObjects:archivedOperationObjects(view)};
 }
 
 export async function cancelWorkspaceDiscovery(conversationId:string,handle:WorkspaceDiscoveryHandle & {operationId:string}) {

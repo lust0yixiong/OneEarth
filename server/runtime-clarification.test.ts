@@ -1,3 +1,4 @@
+import {delegationScope,verifyOwner} from "./discovery-delegation-owner";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import {randomUUID} from "node:crypto";
@@ -55,12 +56,6 @@ async function fixture(t:TestContext,action:"supplement"|"new_goal"|"clarify"="s
     remotes.set(initial.id,initial);
     tasks.append(parentId,{discoveryBinding:{transport:"a2a",kind:"initial",messageId:parentId,discoveryId:initial.id,contextId:initial.contextId,state:initial.status.state,lastSeq:19}});
   }
-  tasks.append(parentId,{discoveryBinding:{transport:"a2a",kind:childWait?"continuation":"initial",messageId:childWait?childMessageId:parentId,discoveryId:externalId,contextId,state:"TASK_STATE_INPUT_REQUIRED",lastSeq:20}});
-  tasks.finish(parentId,"complete",{result:{message:"请补充原委托缺失的条件。",clarification:true,discoveryClarification:true,
-    ...(structured?{clarificationPrompt:createClarificationPrompt("research","请补充原委托缺失的条件。",[{id:"coast",label:"只看沿海站点"},{id:"inland",label:"只看内陆站点"}])}:{}),
-    ...(childWait?{paperRecords:[acquiredPaper]}:{}),
-    runTrace:{started:1,stages:[],searches:childWait?[acquiredSearch]:[],calls:[{id:"turn-action",status:"done",output:JSON.stringify({goal:normalizedGoal})},
-      ...(childWait?[{id:childMessageId+":discovery",status:"done",input:JSON.stringify({focus})}]:[])]}}});
   const app=express(),posts:any[]=[],requests:string[]=[],accepted=new Map<string,{input:string;id:string}>();
   let completeReplies=false;
   app.use(express.json({type:"application/a2a+json"}));
@@ -87,6 +82,21 @@ async function fixture(t:TestContext,action:"supplement"|"new_goal"|"clarify"="s
   });
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");
   process.env.ONEEARTH_DISCOVERY_URL="http://127.0.0.1:"+address.port;
+  const oldRoutes=process.env.ONEEARTH_DISCOVERY_ROUTES;
+  t.after(()=>{if(oldRoutes===undefined)delete process.env.ONEEARTH_DISCOVERY_ROUTES;else process.env.ONEEARTH_DISCOVERY_ROUTES=oldRoutes;});
+  process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[{origin:process.env.ONEEARTH_DISCOVERY_URL,providerId:"a",revision:"a1",
+    ledgerId:"original",serviceVersion:"1.0.0",protocolBinding:"HTTP+JSON",protocolVersion:"1.0",skills:{"oneearth.discovery":"v1"},
+    permissions:["submit","read","continue","subscribe"],streaming:true,expiresAt:Date.now()+60_000}]});
+  const messageId=childWait?childMessageId:parentId;
+  const owner=verifyOwner({operation:"discover",messageId,inputHash:"fixture",events:[],
+    request:{kind:"oneearth.discovery.request.v1",input:{query:originalQuery}}},
+    delegationScope({runId:parentId,conversationId},messageId));
+  tasks.append(parentId,{discoveryBinding:{transport:"a2a",owner,kind:childWait?"continuation":"initial",messageId:childWait?childMessageId:parentId,discoveryId:externalId,contextId,state:"TASK_STATE_INPUT_REQUIRED",lastSeq:20}});
+  tasks.finish(parentId,"complete",{result:{message:"请补充原委托缺失的条件。",clarification:true,discoveryClarification:true,
+    ...(structured?{clarificationPrompt:createClarificationPrompt("research","请补充原委托缺失的条件。",[{id:"coast",label:"只看沿海站点"},{id:"inland",label:"只看内陆站点"}])}:{}),
+    ...(childWait?{paperRecords:[acquiredPaper]}:{}),
+    runTrace:{started:1,stages:[],searches:childWait?[acquiredSearch]:[],calls:[{id:"turn-action",status:"done",output:JSON.stringify({goal:normalizedGoal})},
+      ...(childWait?[{id:childMessageId+":discovery",status:"done",input:JSON.stringify({focus})}]:[])]}}});
   const services={tasks,push:{latest(){return{records:[]};}},
     coverage:async({cell}:any)=>({cellId:cell.id,gridKey:cell.grid.key,status:"unknown",reason:"expired"}),researchRegionService:{locate:async()=>null},adminBoundaryDir:directory,canonicalCache:new Map()} as unknown as RuntimeServices;
   t.after(async()=>{server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));tasks.close();rmSync(directory,{recursive:true,force:true});

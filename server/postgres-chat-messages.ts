@@ -8,7 +8,7 @@ import type {WorkspaceResearchReference} from "../src/domain/workspace-research-
 import {newWorkspaceEffect,retainedWorkspaceEffectResult,saveWorkspaceEffect} from "./postgres-workspace-effects";
 import type {WorkspaceEffectCommand} from "../src/domain/workspace-action-effect";
 import {readAgUiWorkspaceRecord,pendingAgUiWorkspaceCalls,bindAgUiWorkspaceReplies,agUiWorkspaceResults,type AgUiWorkspaceReply} from "./postgres-ag-ui-workspace";
-import {readAgUiInterrupt,pendingAgUiInterrupt,readAgUiOperationInterrupt} from "./postgres-ag-ui-interrupt";
+import {readResumeParent,readAgUiInterrupt,pendingAgUiInterrupt,readAgUiOperationInterrupt} from "./postgres-ag-ui-interrupt";
 import {agUiSchema,admitAgUi,appendAgUiText,finishAgUi,projectAgUiProgress,projectAgUiResearchProgress,projectAgUiSummary,type AgUiAdmission} from "./ag-ui-persistence";
 import {readResearchDelivery} from "./runtime-research-context";
 import {createHash} from "node:crypto";
@@ -454,6 +454,7 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
     async agUiFingerprint(id:string){return (await pool.query<{fingerprint:string}>("SELECT fingerprint FROM runtime_agui_runs WHERE id=$1",[id])).rows[0]?.fingerprint;},
     researchDelivery:(id:string,message?:string)=>readResearchDelivery(pool,id,message),
     agUiInterrupt:(id:string)=>readAgUiInterrupt(pool,id),
+    resumeParent:(id:string)=>readResumeParent(pool,id),
     agUiPending:(threadId:string)=>pendingAgUiInterrupt(pool,threadId),
     agUiOperationInterrupt:(threadId:string,operation:OneEarthOperationReply)=>readAgUiOperationInterrupt(pool,threadId,operation),
     async agUiEvents(id:string,after=0){return (await pool.query<{seq:string;event:Payload}>("SELECT seq,event FROM runtime_agui_events WHERE run_id=$1 AND seq>$2 ORDER BY seq LIMIT 128",[id,after])).rows.map(row=>({seq:Number(row.seq),event:row.event}));},

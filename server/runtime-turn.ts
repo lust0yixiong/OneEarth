@@ -1,3 +1,5 @@
+import {delegationScope} from "./discovery-delegation-owner";
+import {finishSynthesis} from "./synthesis-projection";
 import {plainPublicAnswer} from "./public-answer-stream";
 import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
 import {runtimeStepContext} from "./runtime-step";
@@ -8,7 +10,7 @@ import {providerReasoningArchive} from "./provider-reasoning";
 import {isDeepStrictEqual} from "node:util";
 import { requestPerformance } from "./request-performance";
 import type { TaskStore } from "./task-store";
-import type { researchRegions } from "./research-region";
+import type { spatialRegions } from "./spatial-research-client";
 import type { spatialCoverageClient } from "./spatial-coverage-client";
 import {runtimeTurnPapers} from "./runtime-turn-papers";
 import type {RuntimeWebToolAuthority} from "./runtime-web-tool-store";
@@ -30,7 +32,10 @@ import {prepareTurn,parseTurnPlan,turnPlanningTargets,turnMetadata,turnPlanningS
 import {randomUUID} from "node:crypto";
 import {researchExecutor,discoveryProtocol} from "./research-executor";
 import {discoveryConfirmation} from "./discovery-bindings";
-import {assertDiscoveryWaiting,queryPapers,type DiscoveryBinding,type DiscoveryA2AInput} from "./discovery-a2a-client";
+import {AgUiInputError} from "./ag-ui-input";
+import {currentPaperRecords} from "./runtime-paper-publication";
+import {assertServiceDatasets,readRuntimePaperTableCitation} from "./runtime-dataset-input";
+import {assertDiscoveryWaiting,type DiscoveryBinding,type DiscoveryA2AInput} from "./discovery-a2a-client";
 import {clarificationParent,guardClarification,clarificationGuardSchema,type ClarificationReply} from "./clarification-guard";
 import {continueResearch, evidenceDecisionSchema, scopedDiscoverySources,researchEvidenceAuthority} from "./research-evidence";
 import type {DiscoveryInput} from "./discovery-contract";
@@ -42,8 +47,8 @@ import { numberedReference } from "./follow-up-reference";
 import { parentResearchEvidence } from "./parent-research-evidence";
 import {AnswerReferenceError,synthesisFailureDiagnostic} from "./scientific-answer";
 import {scopeLabel} from "../src/domain/question-scope";
-import {navigationTarget,parseCoordinates,placeVariants,canonicalPlaceNames,placeLookupSchema,type NavigationTarget} from "./place-lookup";
-import {trustedPlaceResolver} from "./place-navigation";
+import {navigationTarget,placeVariants,canonicalPlaceNames,placeLookupSchema,type NavigationTarget} from "./place-lookup";
+import {trustedPlaceResolver,explicitCoordinates} from "./spatial-research-client";
 import type {ResearchRegion} from "../src/domain/research-region";
 import type { AnswerReference, DiscoveryResponse, RunTrace, ToolCall, SearchRun } from "../src/domain/types";
 import { discoverObservations } from "./observation-query";
@@ -75,7 +80,7 @@ export interface RuntimeServices {
   tasks: TaskStore;
   push: ReturnType<typeof constellationService>;
   coverage: ReturnType<typeof spatialCoverageClient>;
-  researchRegionService: ReturnType<typeof researchRegions>;
+  researchRegionService: typeof spatialRegions;
   adminBoundaryDir: string;
   canonicalCache: Map<string,{at:number;names:string[]}>;
 }
@@ -130,7 +135,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
   const cachedPapers=runtimeTurnPapers();
   const haina=runtimeTurnHaina();
   const savedMaterials=runtimeStepContext.getStore()?.state.cancelledResult as DiscoveryResponse|undefined;
-  if(savedMaterials?.paperRecords?.length)cachedPapers.remember(savedMaterials.paperRecords);
+  let paperHead:import("./discovery-materials-contract").PaperCurrentHead|undefined;
   const currentAssertionReadings:CurrentAssertionReading[]=[];
   let idSequence=0;const nextId=()=>runtimeStepContext.getStore()?.stableId("turn-"+idSequence++)??randomUUID();
   let context=stripLayerObservationContext(boundTurnContext(body.context,turnContext));
@@ -261,8 +266,41 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
     const priorOverridden=Object.hasOwn(internal,"priorResult");
     const archived=await runtimeMaterialHistory(tasks,body.conversationId,[priorOverridden?undefined:body.previousTaskId,decision?.checkMessageId,body.clarificationReply?.parentTaskId],
       {paperIds:candidatePaperIds.filter(paperId),includeSources:!prior&&!priorOverridden});
-    cachedPapers.remember(archived.papers);
-    if(priorOverridden)cachedPapers.remember(prior?.paperRecords||[]);
+    // A read-only reopen can use the original answer without entrusting
+    // archived text to a planner. New research always revalidates the IDs.
+    const attached=context.attachedScope??[];
+    const single=attached.length===1&&attached[0].kind==="dataset"?attached[0]:undefined;
+    const reopened=single&&prior?.paperRecords?.find(row=>row.id===single.id&&paperId(row.id));
+    if(reopened&&!context.citation&&!decision&&!clarification&&!internal.handoff&&
+       /^(?:请|帮我)?(?:打开|查看|预览)(?:已保存|保存|原档|历史)(?:的)?(?:版本|资料|记录)(?:[A-Za-z0-9._-]+)?[。！]?$/u.test(query.trim())){
+      return {result:{message:"正在查看原回答保存的历史版本。",inspectId:reopened.id,paperRecords:[reopened],runTrace}};
+    }
+    assertServiceDatasets(attached);
+    const quoted=attached.filter(item=>item.kind==="reference"&&item.reference.kind==="asset"&&paperId(item.reference.id));
+    for(const item of quoted){
+      if(item.kind!=="reference"||item.messageId!==body.previousTaskId||
+        !isDeepStrictEqual(prior?.answerNotes?.references?.[item.number-1],item.reference))
+        throw new AgUiInputError("所引出处与原答复不一致。",409,"EXECUTOR_ANSWER_REFERENCE_CHANGED");
+    }
+    const cited=readRuntimePaperTableCitation(context.citation);
+    const chosen=attached.flatMap(item=>item.kind==="dataset"?[item.id]:
+      item.kind==="reference"&&item.reference.kind==="asset"?[item.reference.id]:[]);
+    if(cited)chosen.push(cited.attachment.id);
+    const selectedIds=[...new Set(chosen.filter(paperId))];
+    async function currentRecords(ids:string[]){
+      if(!ids.length)return [];
+      const page=await currentPaperRecords(ids,signal,paperHead);
+      paperHead=page.head;
+      return page.records;
+    }
+    if(selectedIds.length){
+      const current=await currentRecords(selectedIds);
+      for(const row of current){
+        const earlier=archived.papers.find(p=>p.id===row.id)??savedMaterials?.paperRecords?.find(p=>p.id===row.id);
+        if(earlier&&earlier.dsKey!==row.dsKey)throw new AgUiInputError("资料身份已变化。",409,"EXECUTOR_DATASET_CHANGED");
+      }
+      cachedPapers.remember(current);
+    }
     haina.remember(archived);
     const savedReadings=prior?.conversationEvidence?.length?prior.conversationEvidence:archivedReadEvidence(archived);
     if(savedReadings.length||prior?.conversationAssertionEvidence?.length){
@@ -289,19 +327,13 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
         ...(material.hainaRecords?{hainaRecords:material.hainaRecords}:{}),...(material.hainaCatalog?{hainaCatalog:material.hainaCatalog}:{})});
     }
     async function loadPapers(ids:string[]){
-      const wanted=[...new Set(ids.filter(paperId))],missing=wanted.filter(id=>!cachedPapers.get(id));
-      for(let i=0;i<missing.length;i+=20){
-        try{
-          const papers=await queryPapers({operation:"records",ids:missing.slice(i,i+20)},signal);
-          await retainMaterials({papers,searches:[],issues:[]});
-          report({id:"paper-details-"+i,kind:"tool",name:"取得精确版本的已发布论文记录",status:"done",
-            input:JSON.stringify(missing.slice(i,i+20)),output:JSON.stringify({papers:papers.map(p=>p.id),level:"published-record"})});
-        }catch(error){
-          signal.throwIfAborted();report({id:"paper-details-"+i,kind:"tool",name:"取得精确版本的已发布论文记录",status:"failed",
-            input:JSON.stringify(missing.slice(i,i+20)),error:error instanceof Error?error.message:"发现服务未返回指定版本。"});
-        }
-      }
-      return wanted.flatMap(id=>cachedPapers.get(id)||[]);
+      const wanted=[...new Set(ids.filter(paperId))];
+      if(!wanted.length)return [];
+      const papers=await currentRecords(wanted);
+      await retainMaterials({papers,searches:[],issues:[]});
+      report({id:"paper-details",kind:"tool",name:"核对当前发布的精确资料版本",status:"done",input:String(wanted.length),
+        output:JSON.stringify({count:papers.length,level:"published-record"})});
+      return papers;
     }
     const conversationContext=validHistory(history)
       ?history.filter(t=>t.role==="assistant" && t.conversationContext!==undefined).at(-1)?.conversationContext:undefined;
@@ -319,9 +351,17 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       ...(attachedTime?{time:scopeLabel(attachedTime),months:[]}:{}),...(attachedGrid?{region:scopeLabel(attachedGrid)}:{})}:priorIntent;
     // An explicit "move the view" request is resolved without a model call: the
     // command and the place are both local, so quota and planner drift cannot block it.
-    function navigationTurn(target:NavigationTarget){
+    const coordinateChecks=new Map<string,ReturnType<typeof explicitCoordinates>>();
+    function checkCoordinates(place:string){
+      const prior=coordinateChecks.get(place);
+      if(prior)return prior;
+      const result=explicitCoordinates(place,signal);
+      coordinateChecks.set(place,result);
+      return result;
+    }
+    async function navigationTurn(target:NavigationTarget){
       const meta=turnMetadata(query,{previousResearchIntent:planningIntent,history,conversationContext});
-      const coordinate=parseCoordinates(target.place);
+      const coordinate=await checkCoordinates(target.place).catch(()=>{signal.throwIfAborted();return null;});
       const goal=("移动地图视野到「"+target.place+"」").slice(0,1200);
       const plan:TurnPlan={action:"workspace",goal,evidenceNeed:"none",targets:[],
         reason:"用户明确要求定位或移动地图视野；这是界面操作，直接定位，不进入数据检索。",
@@ -373,7 +413,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       const a2a=discoveryProtocol()==="a2a";
       let discoveryId=a2a?undefined:messageId;
       const confirmation=clarification?{continuedFrom:clarification.binding.discoveryId,options:{target:{discoveryId:clarification.binding.discoveryId,
-        contextId:clarification.binding.contextId},afterSeq:clarification.binding.lastSeq}}:
+        contextId:clarification.binding.contextId,...(clarification.binding.owner?{owner:clarification.binding.owner}:{})},afterSeq:clarification.binding.lastSeq}}:
         decision?await discoveryConfirmation(tasks,body.conversationId,decision.checkMessageId):undefined;
       const newTarget=confirmation&&"newTask" in confirmation&&confirmation.newTask?decision!.dataQuestion:undefined;
       const prefix=continuation?messageId+":":"";
@@ -405,7 +445,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
           if(update.planned&&!continuation){
             const plan = update.planned;
             regionTask=researchRegionService.locate(plan.questionMode==="reframe"?null:plan.researchIntent?.region,
-              plan.questionMode==="reframe"?undefined:attachedGrid?.selection).then(region=>{
+              plan.questionMode==="reframe"?undefined:attachedGrid?.selection,signal).then(region=>{
               researchRegion=region;event({researchRegion});
             }).catch(()=>{researchRegion=null;event({researchRegion});});
           }
@@ -422,7 +462,8 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
             runTrace.findings=findings;
             event({finding,traceStarted:runTrace.started});
           }
-        },{onAccepted:saveBinding,onCheckpoint:saveBinding,webToolQuestion:clarification?.delegation.query,executionSignal,onEvent:async update=>{
+        },{...(process.env.ONEEARTH_DISCOVERY_ROUTES?{scope:delegationScope({runId:taskId,conversationId:body.conversationId},messageId)}:{}),
+          onAccepted:saveBinding,onCheckpoint:saveBinding,webToolQuestion:clarification?.delegation.query,executionSignal,onEvent:async update=>{
           if(!runtimeStepContext.getStore()?.replaying){
             const fact=delegatedResearchProgress(messageId,update.researchProgressFact,discoveryProgressAreas);
             if(fact)await tasks.append(taskId,{researchProgressFact:fact});
@@ -504,7 +545,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       internal.approvedConfirmation?approvedPlan():internal.handoff?{plan:resumedPlan(),retrieval:undefined as import("./data-search").DataSearchResult|undefined}:clarification?{plan:{action:"search",evidenceNeed:"discover",goal:clarification.goal,targets:[],
       reason:"研究者明确补充原委托，沿已受理发现身份和等待水位继续。",clarification:null,
       ...turnMetadata(query,{previousResearchIntent:planningIntent,history,conversationContext})} as TurnPlan,retrieval:undefined as import("./data-search").DataSearchResult|undefined}:
-      navigation ? navigationTurn(navigation) : await prepareTurn(planningInput, signal, {
+      navigation ? await navigationTurn(navigation) : await prepareTurn(planningInput, signal, {
       run: (prompt,modelSignal,schema) => executor.model(prompt, {outputSchema:schema??turnPlanningSchema({...planningInput,workspaceView:context.workspaceView})},modelSignal||signal),
       stage, report,
       search:p=>internal.foreground||p.gridIntent==="count"||p.gridIntent==="catalogue"||!discoveryAuthority(p).allowDiscovery?Promise.resolve(undefined):find(p),
@@ -540,7 +581,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(!coverageAllowsNewDirectoryAction(gridCoverage))return {result:{
         message:gridCoverageSummary(gridCoverage),clarification:true,
         gridCoverage:coverageForNewDirectoryAction(gridCoverage),runTrace}};
-      const archivedIds=gridCataloguePaperIds(gridCoverage).filter(id=>cachedPapers.get(id));
+      const archivedIds:string[]=[];
       const papers=gridQuestion==="catalogue"?await loadPapers(gridCataloguePaperIds(gridCoverage)):[];
       const coveredHaina=gridQuestion==="catalogue"&&gridCoverage.status==="ready"
         ? [...new Set(gridCoverage.sourceIds.filter(id=>/^haina:[1-9][0-9]*$/.test(id)))].slice(0,20) : [];
@@ -586,7 +627,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
         else if(result.answerNotes)
           result.answerNotes.limitation+="\n本轮目录中没有可核对版本的绘制对象，未提交球面呈现。";
       }
-      return {result:literatureDisplay(result)};
+      return {result:finishSynthesis(reply,literatureDisplay(result),batchOwner,signal)};
     }
     if(gridCoverage&&gridLimits?.noDiscovery&&turn.action==="search")return {result:{message:"本轮已限定不另行搜索，尚未执行新发现。可依据已有材料继续，或明确要读取的具体来源。",clarification:true,gridCoverage,runTrace}};
     let retrieved=prepared.retrieval;
@@ -669,12 +710,12 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       }
     }
     if(turn.action!=="search"||blockedDiscovery){
-      const complete=(reply:DiscoveryResponse)=>{
+      const complete=(reply:DiscoveryResponse,material?:import("./data-search").DataSearchResult)=>{
         reply.runTrace=literatureDisplay(runTrace);
         if(gridCoverage)reply.gridCoverage=gridCoverage;
         if(haina.records().length)reply.hainaRecords=haina.records();
         if(haina.status())reply.hainaCatalog=haina.status();
-        return {result:literatureDisplay(reply)};
+        return {result:finishSynthesis(reply,literatureDisplay(reply),batchOwner,signal,material,body.query)};
       };
       const continuity={researchIntent:turn.researchIntent,conversationContext:turn.conversationContext,conversationEvidence,conversationAssertionEvidence};
       const pending=internal.pending??internal.handoff?.pending;
@@ -818,7 +859,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       const targetQuery=decision?.dataQuestion||query;
       const pinnedIds=turn.targets.flatMap(t=>t.id?[t.id]:[]);
       const pinnedPapers=turn.action==="workspace"?await loadPapers(pinnedIds.length?pinnedIds:context.workspaceView||internal.semanticDecision?[]:context.candidateIds||[]):
-        pinnedIds.flatMap(id=>cachedPapers.get(id)||[]);
+        await currentRecords([...new Set([...selectedIds,...pinnedIds.filter(paperId)])]);
       if(pinnedPapers.length)registerPapers(pinnedPapers,false);
       if(turn.workspaceReply)return complete({...turn.workspaceReply,...continuity,...(pinnedPapers.length?{paperRecords:pinnedPapers}:{})});
       const placeReplyFor=trustedPlaceResolver(services,controller.signal);
@@ -875,7 +916,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
           if(navigation){
             navigationHandled=true;
             try{
-              const coordinate=parseCoordinates(navigation.place);
+              const coordinate=await checkCoordinates(navigation.place);
               if(coordinate)
                 operation={message:"已定位到 "+coordinate.label+"。",camera:{center:coordinate.center,zoom:coordinate.zoom??60,reason:"地名定位 · "+coordinate.label},fly:true,placeLabel:coordinate.label};
               else
@@ -917,7 +958,8 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       const currentBatch=acquired?discoveryResultBatch(batchOwner,actualDiscoveryQuery||query,acquired):undefined;
       if(currentBatch)event({resultBatch:currentBatch});
       const reply=await modelReply(targetQuery,context,{message:summary,gridCoverage},history,executor,signal,
-        stage,papers,"",undefined,acquired,report,{plan:deliveryPlan,searches:readRuns,priorEvidence,discoveryAttempt},currentAssertionReadings,{record:prior,searches:archived.searches},await synthesisContext(),currentBatch,{onProgress:synthesisProgress});
+        stage,papers,"",undefined,acquired,report,{plan:deliveryPlan,searches:readRuns,priorEvidence,discoveryAttempt},currentAssertionReadings,{record:prior,searches:archived.searches},await synthesisContext(),currentBatch,{onProgress:synthesisProgress,originalQuestion:body.query});
+      if(pinnedPapers.length)await currentRecords(pinnedPapers.map(item=>item.id));
       if(reply.answerNotes && deliveryPlan.action==="respond" && deliveryPlan.evidenceNeed==="existing" &&
           !discoveryAttempt && !combinedSearches.length && body.previousTaskId){
         const selected=new Set(context.attachedScope?.flatMap(item=>
@@ -931,7 +973,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(papers.length)reply.paperRecords=literatureDisplay(papers);
       reply.hainaRecords=pinnedIds.flatMap(id=>id.startsWith("haina:")?haina.records().filter(r=>String(r.id)===id.slice(6)):[]);
       if(reply.answerNotes)reply.answerNotes.elapsedMs=Date.now()-runTrace.started;
-      return complete(reply);
+      return complete(reply,acquired);
     }
     if(retrieved?.questionCheck || retrieved?.clarification){
       const reply:DiscoveryResponse= retrieved.questionCheck
@@ -959,8 +1001,10 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
     if(restricted?.length===1&&restricted[0]==="constellation"){
       scopedContext.filters={...scopedContext.filters,source:"constellation"};
     }
-    const observation=gridCoverage||!allowConstellation?undefined:discoverObservations(lookupQuery,scopedContext,push);
-    const constellationFeed=allowConstellation?(observation?.pushFeed||push.latest()):undefined;
+    let observationUnavailable=false;
+    const observation=gridCoverage||!allowConstellation?undefined:await discoverObservations(lookupQuery,scopedContext,push,signal)
+      .catch(()=>{signal.throwIfAborted();observationUnavailable=true;return {message:"本轮观测筛选暂不可用，未能核对符合全部条件的观测记录。"} as DiscoveryResponse;});
+    const constellationFeed=allowConstellation&&!observationUnavailable?(observation?observation.pushFeed:push.latest()):undefined;
     if(constellationFeed)registerObservations(constellationFeed.records,!observation);
     const localResult=async()=>{
       const action={id:"local-catalogue",area:"catalog"} as const;
@@ -977,14 +1021,14 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
     const result=gridCoverage?{message:gridCoverageSummary(gridCoverage),gridCoverage}:
       scopedReply(observation || (restricted&&!restricted.includes("web")?{message:"按用户限定的来源整理本轮实得资料。"}:
         await localResult()),scopedContext,retrieved?.plan);
-    report({...catalogCall,status:gridCoverage?.status==="unknown"?"partial":"done",output:result.message});
+    report({...catalogCall,status:observationUnavailable||gridCoverage?.status==="unknown"?"partial":"done",output:result.message});
     {
       const paperTrace=retrieved!.sourceStatus.map(s=>s.source+" "+(s.status==="done"?"完成":s.status==="partial"?"部分完成":s.status==="not_requested"?"未请求":"未完成")+" · "+s.count+" 项").join("；");
       const currentBatch=discoveryResultBatch(batchOwner,actualDiscoveryQuery||query,retrieved!);
       event({resultBatch:currentBatch});
       const reply:DiscoveryResponse=await modelReply(decision?.dataQuestion||query,scopedContext,result,history,executor,signal,
         stage,retrieved!.papers,paperTrace,
-        !context.filters.source || context.filters.source==="constellation"?constellationFeed:undefined,retrieved,report,undefined,currentAssertionReadings,{record:prior,searches:archived.searches},await synthesisContext(),currentBatch,{onProgress:synthesisProgress});
+        !context.filters.source || context.filters.source==="constellation"?constellationFeed:undefined,retrieved,report,undefined,currentAssertionReadings,{record:prior,searches:archived.searches},await synthesisContext(),currentBatch,{onProgress:synthesisProgress,originalQuestion:body.query});
       reply.resultBatch=currentBatch;
       if(retrieved!.papers.length)reply.paperRecords=literatureDisplay(retrieved!.papers);
       reply.hainaRecords=retrieved!.haina.flatMap(asset=>{
@@ -1000,13 +1044,13 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(reply.answerNotes)reply.answerNotes=literatureDisplay(reply.answerNotes);
       reply.runTrace=literatureDisplay(runTrace);
       reply.researchRegion=researchRegion;
-      return {result:reply};
+      return {result:finishSynthesis(reply,reply,batchOwner,signal,retrieved,body.query)};
     }
   } catch(err) {
     if(err instanceof TaskParked)throw err;
     if(signal.aborted)throw err;
     const error=modelSafeText(err instanceof SyntaxError?"模型回复格式异常，请重试。":err instanceof Error?err.message:"数据发现请求未能完成。");
-    const code=err instanceof AnswerReferenceError||err instanceof ExecutorFailure||err instanceof TurnPlanningFailure?err.code:undefined;
+    const code=err instanceof AgUiInputError||err instanceof AnswerReferenceError||err instanceof ExecutorFailure||err instanceof TurnPlanningFailure?err.code:undefined;
     const executorDiagnostic=err instanceof ExecutorFailure?err.diagnostic:undefined;
     if(err instanceof AnswerReferenceError)runTrace.calls.push({id:"synthesis-validation",kind:"tool",name:"回答引用校验",input:"核对本轮来源编号与正文引用",status:"failed",error,output:JSON.stringify(synthesisFailureDiagnostic(err))});
     for(const call of runTrace.calls) if(call.status==="running") {call.status="failed";call.error=error;}

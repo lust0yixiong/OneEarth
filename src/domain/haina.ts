@@ -1,4 +1,3 @@
-import snapshot from "../data/evidence/haina.json";
 import type { Need, SourceProfile } from "./types";
 import type {HainaRecord} from "./haina-record";
 
@@ -28,7 +27,3 @@ export function hainaNeed(record:HainaRecord,synced:string,endpoint?:string):Nee
       tabs:[{kind:"code",language:"json",label:"海纳目录元数据",body:JSON.stringify({...record,synced,endpoint,areaId:"2",fileAccess:"dataAddress 为数据地址字段，不能仅凭此字段认定可直接下载；文件按海纳登录和授权获取。",earthMetadata:hainaExtentEvidence(record.id,record.name)},null,2),url}],
     };
 }
-export const hainaGroup = {
-  id: "haina", title: "海纳地学专区",
-  needs: snapshot.records.map(record=>hainaNeed(record,snapshot.synced,snapshot.endpoint)),
-};

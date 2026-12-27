@@ -1,3 +1,4 @@
+import {publishedHainaSnapshot} from "./spatial-grant-publication";
 import express from "express";
 import path from "node:path";
 import { mkdirSync } from "node:fs";
@@ -57,7 +58,9 @@ function executeDiscoveryModel(config:Parameters<typeof runExecutor>[0], prompt:
   modelAvailable = run.then(()=>{},()=>{});
   return run;
 }
-app.use(discoveryA2aRouter(delegations,prepare.a2a,{catalog,fetchAllowed,haina,paperProjection:papers}));
+app.use(discoveryA2aRouter(delegations,prepare.a2a,{catalog,fetchAllowed,haina,paperProjection:papers,
+  grantHaina:publishedHainaSnapshot(haina),
+}));
 app.use(express.json({limit:"384kb"}));
 app.use("/api/paper-records",paperCatalogRoutes(catalog));
 app.get("/api/health", (_req, res) => res.json({status:"ok", service:"discovery"}));

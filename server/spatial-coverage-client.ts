@@ -1,3 +1,4 @@
+import {runtimeAudit,runtimeRequestHeaders} from "./runtime-request";
 import type {GridCoverageEvidence,GridCoverageScope,GridCoverageSnapshot} from "../src/domain/grid-coverage";
 import type {Filters,Selection} from "../src/domain/types";
 import {isBoundCoverageSummary,type CoverageAttachment,type CoverageSelection} from "../src/domain/coverage-attachment";
@@ -6,7 +7,7 @@ import type {PaperProjectionWatermark} from "./paper-projection-watermark";
 
 type CoverageQuery = {
   cell: Pick<Selection,"id"|"grid">;
-  scope: GridCoverageScope;
+  scope: GridCoverageScope & {summary?:import("../src/domain/coverage").CoverageScopeSummary};
 };
 type CellResponse = {
   watermark?:unknown;
@@ -30,18 +31,24 @@ export function spatialCoverageClient(origin = process.env.ONEEARTH_SPATIAL_URL 
     const unknown = (reason: "unavailable" | "pending" | "expired",summary?:GridCoverageSnapshot): GridCoverageEvidence =>
       ({...cellEvidence,status:"unknown",reason,revision:scope.revision,...(summary?{summary}:{})});
     try {
+      const trace=runtimeRequestHeaders();
       const response = await fetch(new URL("/api/coverage/cells",origin),{
-        method:"POST",headers:{"Content-Type":"application/json"},
+        method:"POST",headers:{...trace,"Content-Type":"application/json"},
         body:JSON.stringify({id:scope.id,revision:scope.revision,grid:cell.grid,cells:[cell.id],
           includeProducts:true,includeReferences:true,requireSelection:true}),
         signal:deadline,redirect:"error",
       });
+      runtimeAudit("coverage-check",{requestId:trace["X-OneEarth-Request-Id"],status:response.status});
       if ([404,409,410].includes(response.status)) return unknown("expired");
       if (!response.ok) return unknown("unavailable");
       const result = await response.json() as CellResponse;
       if (result.revision!==scope.revision) return unknown("expired");
       const summary=result.scope;
       if (!isBoundCoverageSummary(summary,cell.id,cell.grid.key) || !Array.isArray(result.ready)) return unknown("unavailable");
+      if (scope.summary && (scope.summary.candidateIdentity!==summary.candidateIdentity||
+        scope.summary.candidateCount!==summary.candidateCount||scope.summary.metric!==summary.metric||
+        !scope.summary.selection||scope.summary.selection.id!==summary.selection.id||scope.summary.selection.grid.key!==summary.selection.grid.key))
+        return unknown("expired");
       if (!result.ready.includes(cell.id)) return unknown("pending",summary);
       if (!Array.isArray(result.members) || !Array.isArray(result.cells)) return unknown("unavailable");
       const members = result.members.find(([id])=>id===cell.id)?.[1];
@@ -50,6 +57,7 @@ export function spatialCoverageClient(origin = process.env.ONEEARTH_SPATIAL_URL 
       if (!Array.isArray(members) || members.length!==count || new Set(members).size!==count ||
           !members.every(key=>typeof key==="string") || !Array.isArray(sourceIds) || !sourceIds.every(key=>typeof key==="string"))
         return unknown("unavailable");
+      if(summary.candidateCount===0&&(count!==0||members.length||sourceIds.length))return unknown("unavailable");
       const watermark=coverageResponseWatermark(result.watermark,result.revision);
       if(result.watermark&&typeof result.watermark==="object"&&
         "coverageRevision" in result.watermark&&result.watermark.coverageRevision!==result.revision)return unknown("unavailable",summary);
@@ -63,7 +71,7 @@ export function spatialCoverageClient(origin = process.env.ONEEARTH_SPATIAL_URL 
   read.registerSelection=async(filters,selection,signal,revision)=>{
     try{
       const response=await fetch(new URL("/api/coverage/scopes",origin),{
-        method:"POST",headers:{"Content-Type":"application/json"},redirect:"error",
+        method:"POST",headers:{...runtimeRequestHeaders(),"Content-Type":"application/json"},redirect:"error",
         body:JSON.stringify({revision,filters,selection,batch:null}),
         signal:AbortSignal.any([signal,AbortSignal.timeout(2500)]),
       });

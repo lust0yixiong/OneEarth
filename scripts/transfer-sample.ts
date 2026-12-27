@@ -1,3 +1,4 @@
+import "./guard-layer-transfer.mjs";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

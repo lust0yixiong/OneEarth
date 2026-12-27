@@ -1,6 +1,5 @@
 import { paperId } from "./paper-record";
 import {regionalGroup} from "./regional-cases";
-import { hainaGroup } from "./haina";
 import { observationGroup, pushPrefix } from "./push-observations";
 import { earthSearchGroup, earthSearchId } from "./earth-search";
 import { windCase } from "./visualization-catalog";
@@ -63,7 +62,7 @@ export const cases: CaseStudy[] = Object.entries(questions).map(([id, q]) => {
 });
 cases.push(...explorations, windCase);
 export const caseById = (id: string | null) => cases.find((c) => c.id === id);
-export const catalogGroups = [...cases, earthSearchGroup, hainaGroup, regionalGroup];
+export const catalogGroups = [...cases, earthSearchGroup, regionalGroup];
 export const catalogGroupById = (id: string) => catalogGroups.find(g => g.id === id) || observationGroup(id);
 export function originsFor(caseId: string, i: number) {
   if (paperId(caseId)) return ["paper"];
@@ -163,10 +162,4 @@ export const resources: Resource[] = catalogGroups.flatMap((c) =>
   }),
 );
 export const resourceById = (id: string) => resources.find((r) => r.id === id);
-export const sourceLabels: Record<string, string> = {
-  constellation: "星座直推",
-  public: "公开发布 / 归档",
-  paper: "论文研究数据",
-  haina: "海纳收录",
-  expert: "科学家推荐",
-};
+export {sourceLabels} from "./source-labels";

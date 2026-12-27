@@ -1,3 +1,4 @@
+import "./guard-layer-transfer.mjs";
 import {createHash} from "node:crypto";
 import {existsSync} from "node:fs";
 import {mkdir, readFile, readdir, rename, writeFile} from "node:fs/promises";

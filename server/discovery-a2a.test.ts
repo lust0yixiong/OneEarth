@@ -312,6 +312,8 @@ test("isolated PostgreSQL and loopback exercise the A2A provider and legacy comp
   const imported = await queryValue({operation:"list",view:"catalog",cursor:"",limit:1},"list");
   assert.notEqual(imported.catalog.revision,changed.catalog.revision);
   assert.equal(imported.records[0].id,nextPaper.id);
+  assert.equal((await query({operation:"current",ids:[paper.id]})).status,404);
+  cache.save(paper); // The following fresh evidence and source reads require a current record.
   assert.deepEqual(await queryValue({operation:"questions",id:paper.id,cursor:"fixture-cursor"},"questions"),
     await (await request("/api/paper-records/"+paper.id+"/questions?cursor=fixture-cursor")).json());
   const evidence=await queryValue({operation:"evidence",id:paper.id},"evidence");

@@ -52,6 +52,7 @@ test("normal HTTP coverage visits only the paper IDs returned by the spatial que
   const publication = coveragePublication();
   publication.activate({ generation: "candidate-fixture", revision: "candidate-fixture",
     publishedCount: entries.length - 1, versionCount: entries.length, entries });
+  publication.recordVerified(publication.head()!,true);
   const directory = await mkdtemp(path.join(tmpdir(),"oneearth-coverage-hot-"));
   const index = coverageIndex(path.join(directory,"coverage.sqlite"));
   const app = express();
@@ -60,7 +61,7 @@ test("normal HTTP coverage visits only the paper IDs returned by the spatial que
     ...publication,
     async paperCandidates(_generation, _filters, batch, _grid, cells) {
       // The router sees the same list it would get after local SQL filtering.
-      if (batch) return [exactPast.id];
+      if (batch) return [chosen.id,exactPast.id];
       return cells.includes(id) ? [chosen.id] : [];
     },
   }));
@@ -111,12 +112,16 @@ test("normal HTTP coverage visits only the paper IDs returned by the spatial que
     assert.deepEqual(zeroReads,{assetRows:0, groupRows:0, resourceRows:0, paperIdLookups:[]});
     t.diagnostic(JSON.stringify({publishedPaperRecords:entries.length-1,oneCandidate:oneReads,zeroCandidates:zeroReads}));
 
-    // An explicitly selected old record remains selectable without promoting it to the live catalogue.
+    // Only the current ID of this dataset may be used in a new calculation.
     assetById.get = getAsset;
     assetRows.restore(); groupRows.restore(); resourceRows.restore();
-    const old = await read(selection,[exactPast.id]);
-    assert.deepEqual(old.products,[chosen.dsKey]);
-    assert.deepEqual(old.records,[[chosen.dsKey,[exactPast.id]]]);
+    const current = await read(selection,[chosen.id]);
+    assert.deepEqual(current.products,[chosen.dsKey]);
+    assert.deepEqual(current.records,[[chosen.dsKey,[chosen.id]]]);
+    const old=await fetch(base+"scopes",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({filters,selection,batch:{ids:[exactPast.id],caseId:null,layer:"all",selection}})});
+    assert.equal(old.status,503);
+    assert.equal((await old.json()).code,"coverage_inputs_unavailable");
   } finally {
     assetById.get = getAsset;
     assetRows.restore(); groupRows.restore(); resourceRows.restore();

@@ -1,18 +1,22 @@
+import {validPaperHead} from "../src/domain/current-paper";
 import {parseSourceReadLocators} from "../src/domain/source-read-locator";
 import type {PaperRecord} from "../src/domain/paper-record";
 import {paperId} from "../src/domain/paper-record";
-import {paperResultKind, sourceReadKind, type PaperQueryOutput, type SourceReadInput,
+import {paperResultKind, sourceReadKind, type PaperCurrentHead, type PaperQueryOutput, type SourceReadInput,
   type SourceReadResult, type SourceReadTarget} from "./discovery-materials-contract";
 import {publicPage} from "./fetch-pages";
 import {PaperCatalogError, type PaperCatalogAccess} from "./paper-catalog-access";
 import {readPlannedSources, type TurnSourceReader} from "./turn-reading";
 import type {Payload} from "./task-store";
 import {webToolGrantPattern} from "./web-tool-contract";
+import {GrantHeadMismatch} from "./spatial-grant-publication";
+import {EntryTooLarge} from "./comparison-entry";
 
 const only = (value: Record<string,unknown>, keys: string[]) => Object.keys(value).every(key => keys.includes(key));
 const text = (value: unknown, limit: number): value is string =>
   typeof value === "string" && !!value.trim() && value.length <= limit;
 const paperIdentity = (value: unknown): value is string => typeof value === "string" && paperId(value);
+const headToken = (value:unknown):value is string=>text(value,1200) && value===value.trim() && !/[\x00-\x1f\x7f]/.test(value);
 const object = (value: unknown): value is Record<string,unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -20,26 +24,63 @@ export async function queryPaperCatalog(catalog: PaperCatalogAccess, input: Reco
   signal.throwIfAborted();
   const {operation} = input;
   const invalid = () => new PaperCatalogError(400,"论文目录操作或参数无效。");
+  function parentHead():PaperCurrentHead|undefined {
+    const {expectedHead}=input;
+    if(expectedHead===undefined)return;
+    if(!validPaperHead(expectedHead))throw invalid();
+    return {generation:expectedHead.generation,revision:expectedHead.revision};
+  }
   function result<K extends keyof PaperQueryOutput>(operation: K, value: PaperQueryOutput[K]) {
+    signal.throwIfAborted();
     return {kind:paperResultKind,operation,value};
   }
   switch (operation) {
+    case "comparison-entry": {
+      const {expectedHead,query,type,source,section}=input;
+      if (!only(input,["operation","expectedHead","query","type","source","section"]) ||
+          !object(expectedHead) || !only(expectedHead,["generation","revision"]) ||
+          !headToken(expectedHead.generation) || !headToken(expectedHead.revision) ||
+          !text(query,1000) || query.includes("\0") || typeof type!=="string" || type.length>1000 ||
+          type.includes("\0") || (source!=="" && source!=="paper") || section!=="clues") throw invalid();
+      try {
+        if(!catalog.comparisonEntry) throw new PaperCatalogError(503);
+        return result(operation,await catalog.comparisonEntry({operation,query:query.trim(),type,source,section,
+          expectedHead:{generation:expectedHead.generation,revision:expectedHead.revision}},signal));
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof EntryTooLarge) throw error;
+        if (error instanceof GrantHeadMismatch) throw new PaperCatalogError(409,"对照目录版本已变更。");
+        throw new PaperCatalogError(503,"当前对照入口无法完整核验。");
+      }
+    }
+    case "current": {
+      const {ids,expectedHead}=input;
+      if (!only(input,["operation","ids","expectedHead"]) || !Array.isArray(ids) || !ids.every(paperIdentity)) throw invalid();
+      let expected:{generation:string;revision:string}|undefined;
+      if (expectedHead!==undefined) {
+        if (!validPaperHead(expectedHead)) throw invalid();
+        expected={generation:expectedHead.generation,revision:expectedHead.revision};
+      }
+      const value=await catalog.current(ids,expected);
+      signal.throwIfAborted();
+      return {kind:paperResultKind,operation,value};
+    }
     case "records":
       if (!only(input,["operation","ids"])) throw invalid();
       return result(operation,await catalog.batch(input.ids));
     case "list":
       if (!only(input,["operation","cursor","limit","view"]) || typeof input.cursor !== "string" ||
-        typeof input.limit !== "number" || !["full","catalog","map"].includes(input.view as string)) throw invalid();
-      const page = await catalog.page(input);
+        typeof input.limit !== "number" || !["full","catalog","map","question-index"].includes(input.view as string)) throw invalid();
+      const page = await catalog.page(input,input.view==="question-index");
       const value = page.read();
       const list = {...value,catalog:{...value.catalog,revision:page.revision}};
       return result(operation,list);
     case "questions":
-      if (!only(input,["operation","id","cursor"]) || !paperIdentity(input.id) || typeof input.cursor !== "string") throw invalid();
-      return result(operation,await catalog.questions(input.id,input.cursor));
+      if (!only(input,["operation","id","cursor","expectedHead"]) || !paperIdentity(input.id) || typeof input.cursor !== "string") throw invalid();
+      return result(operation,await catalog.questions(input.id,input.cursor,{signal,expectedHead:parentHead()}));
     case "evidence":
-      if (!only(input,["operation","id"]) || !paperIdentity(input.id)) throw invalid();
-      return result(operation,(await catalog.evidence(input.id,{signal})).data);
+      if (!only(input,["operation","id","expectedHead"]) || !paperIdentity(input.id)) throw invalid();
+      return result(operation,(await catalog.evidence(input.id,{signal,expectedHead:parentHead()})).data);
     case "search":
       if (!only(input,["operation","query"])) throw invalid();
       return result(operation,await catalog.search(input.query,signal));
@@ -48,7 +89,7 @@ export async function queryPaperCatalog(catalog: PaperCatalogAccess, input: Reco
   }
 }
 
-export type SourceReadJob = {kind:typeof sourceReadKind;input:SourceReadInput};
+export type SourceReadJob = {kind:typeof sourceReadKind;input:SourceReadInput;paperHead?:{generation:string;revision:string}};
 
 export function prepareSourceRead(input: Record<string,unknown>, fetchAllowed: boolean): {body:SourceReadJob} | {issue:string} {
   const invalid = {issue:"精确读取须指定问题和 1–3 项有效的稳定来源，且只接受读取所需的工具许可。"};
@@ -79,60 +120,80 @@ export function prepareSourceRead(input: Record<string,unknown>, fetchAllowed: b
 }
 
 export async function runSourceRead(job: SourceReadJob, signal: AbortSignal, emit: (event:Payload) => void,
-  catalog: Pick<PaperCatalogAccess,"detail"|"evidence">, fetchAllowed: boolean, read:TurnSourceReader): Promise<Payload> {
+  catalog: Pick<PaperCatalogAccess,"detail"|"evidence"> & Partial<Pick<PaperCatalogAccess,"current">>,
+  fetchAllowed: boolean, read:TurnSourceReader): Promise<Payload> {
+  signal.throwIfAborted();
   const {question,targets,deepseekFetch} = job.input;
   const papers: PaperRecord[] = [], issues:string[] = [];
   const paperEvidence: NonNullable<SourceReadResult["paperEvidence"]> = [];
   const web = targets.filter(target => target.kind === "web");
+  const ids=targets.flatMap(target=>target.kind==="paper"?[target.id]:[]);
+  const head=job.paperHead;
+  const verify=async()=>{
+    signal.throwIfAborted();
+    if (!catalog.current || !head) throw new PaperCatalogError(503);
+    const result=await catalog.current(ids,head);
+    signal.throwIfAborted();
+    return result.records;
+  };
   let timedOut=false;
   const progress={id:"source-read",area:"reading"} as const;
   emit({researchProgressFact:{...progress,status:"running"}});
-  const readPaper = async (id:string) => {
+  const denied=()=>{
     signal.throwIfAborted();
+    emit({researchProgressFact:{...progress,status:"failed"}});
+    const error="所选资料当前发布无法核验，请重新选择。";
+    return {sourceReadResult:{papers:[],searches:[],issues:[error]},error,code:"source_read_unavailable"};
+  };
+  const pending:Payload[]=[];
+  const readPaper = async (paper:PaperRecord) => {
+    signal.throwIfAborted();
+    const id=paper.id;
     const call = {id:"read-paper-" + id,kind:"tool",name:"读取指定文献资料",input:id};
     emit({stage:"正在读取指定文献资料",call:{...call,status:"running"}});
-    let paper: PaperRecord;
-    try {paper = await catalog.detail(id);}
-    catch (error) {
-      if (!(error instanceof PaperCatalogError)) throw error;
-      const issue = id + "：指定版本的文献资料不存在或不可用。";
-      issues.push(issue);
-      emit({call:{...call,status:"failed",error:issue}});
-      return;
-    }
     papers.push(paper);
     const metadataOnly=paper.assertionCatalogKind==="metadata-only";
-    emit({finding:{id:call.id,source:"文献资料",summary:metadataOnly?"已读取指定版本的数据集元数据。":"已读取指定版本的论文记录。",items:[{assetId:paper.id,title:paper.need.product}]},
+    pending.push({finding:{id:call.id,source:"文献资料",summary:metadataOnly?"已读取指定版本的数据集元数据。":"已读取指定版本的论文记录。",items:[{assetId:paper.id,title:paper.need.product}]},
       sourceReadProgress:{papers:[paper]}});
     if(metadataOnly){
-      emit({call:{...call,status:"done",output:JSON.stringify({id,stage:"assertion-record",papers:0,assertionCatalogKind:paper.assertionCatalogKind})}});
+      pending.push({call:{...call,status:"done",output:JSON.stringify({id,stage:"assertion-record",papers:0,assertionCatalogKind:paper.assertionCatalogKind})}});
       return;
     }
     try {
-      const {data} = await catalog.evidence(id,{fresh:true,signal});
+      const {data} = await catalog.evidence(id,{fresh:true,signal,expectedHead:head});
       signal.throwIfAborted();
       if (!data.dataset && !data.papers.length) throw new PaperCatalogError(404,"断言库未返回此记录的内容。");
       const material = {id,evidence:data,readAt:new Date().toISOString()};
       paperEvidence.push(material);
-      emit({call:{...call,status:"done",output:JSON.stringify({id,stage:"assertion-excerpt",papers:data.papers.length})},
+      pending.push({call:{...call,status:"done",output:JSON.stringify({id,stage:"assertion-excerpt",papers:data.papers.length})},
         sourceReadProgress:{paperEvidence:[material]}});
     } catch (error) {
       signal.throwIfAborted();
-      if (!(error instanceof PaperCatalogError)) throw error;
+      if (!(error instanceof PaperCatalogError) || error.status!==503) throw error;
       const issue = id + "：" + error.message + " 已保留指定版本的论文记录。";
       issues.push(issue);
-      emit({call:{...call,status:"partial",error:issue,output:JSON.stringify({id,stage:"assertion-record"})}});
+      pending.push({call:{...call,status:"partial",error:issue,output:JSON.stringify({id,stage:"assertion-record"})}});
     }
   };
-  const [searches] = await Promise.all([
-    readPlannedSources({action:"read",targets:web},question,signal,{
+  // No web callback or partial finding until the entire explicit selection passes.
+  if (ids.length) {
+    try {
+      const selected=await verify();
+      for (const paper of selected) await readPaper(paper);
+      await verify();
+    } catch {return denied();}
+    for (const event of pending) {signal.throwIfAborted();emit(event);}
+  }
+  signal.throwIfAborted();
+  const searches=await readPlannedSources({action:"read",targets:web},question,signal,{
       read,configuredFetch:deepseekFetch === true && fetchAllowed,
       stage:(stage,runs) => emit({stage,...(runs ? {searches:runs.map(row=>({...row,hits:[...row.hits]}))} : {})}),
       report:call => emit({call}),
       onTimeout:()=>{timedOut=true;},
-    }),
-    Promise.all(targets.flatMap(target => target.kind === "paper" ? [readPaper(target.id)] : [])),
-  ]);
+    });
+  if (web.length && ids.length) {
+    try {await verify();} catch {return denied();}
+  }
   for (const run of searches) {
     if (run.status === "failed") issues.push(run.query + "：" + (run.error || "指定来源不可用。"));
     else for(const hit of run.hits)if(hit.locatorResults?.some(result=>result.status!=="found"))

@@ -1,3 +1,6 @@
+import {currentArchiveReader} from "./account-ownership";
+import {assertServiceDatasets} from "./runtime-dataset-input";
+import {AccountAccessError} from "./account-store";
 import {agUiObservationDelivery} from "./ag-ui-observation-delivery";
 import {protectedObservationDelivery} from "./observation-delivery";
 import type {ChatExecutorSelection} from "../src/domain/chat-executor-selection";
@@ -48,7 +51,8 @@ import type {runtimeMapOperations} from "./runtime-map-operation";
 export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresChatMessages},prepare:(id:string,input:unknown,observation?:CaseObservationBinding,layerObservation?:LayerObservationBinding,operationKey?:string,sources?:ExecutorSourceRequest,pageHash?:string)=>Promise<ChatPreparation>,
  resolveObservation?:ResolveCaseObservation,resolveLayerObservation?:ResolveLayerObservation,workspaceResearch?:WorkspaceResearchStateStore,
  requireWorkspacePage=false,mapOperations?:Pick<ReturnType<typeof runtimeMapOperations>,"start">,
- workspaceDiscovery?:Pick<WorkspaceDiscovery,"admitInTransaction"|"readReference"|"authorizeArchive"|"authorityForReference">,productExecutor?:(body:RuntimeTurnInput)=>boolean,productOperations?:RuntimeOperationsStore,recovery?:(id:string,body:RuntimeTurnInput)=>Promise<boolean>,configForSelection?:(selection:ChatExecutorSelection,profileOwner?:string)=>ChatModel){
+ workspaceDiscovery?:Pick<WorkspaceDiscovery,"admitInTransaction"|"readReference"|"authorizeArchive"|"authorityForReference">,productExecutor?:(body:RuntimeTurnInput)=>boolean,productOperations?:RuntimeOperationsStore,recovery?:(id:string,body:RuntimeTurnInput)=>Promise<boolean>,configForSelection?:(selection:ChatExecutorSelection,profileOwner?:string)=>ChatModel,
+ authorizeProfile?:(id:string,owner?:string)=>boolean){
  const {chat}=tasks;await chat.acquire(recovery);nativeWorkspaceReceiptRoutes(app,chat);let stopping=false;
  const active=new Map<string,{controller:AbortController;done:Promise<void>}>();
  function start(id:string,prepared:Exclude<ChatPreparation,{error:string}>,body:RuntimeTurnInput,pageHash:string|undefined){
@@ -94,6 +98,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
   active.set(id,{controller,done});
  }
  async function stream(id:string,res:Response,body:RuntimeTurnInput,checkpoint?:Payload){
+  if(res.destroyed||res.writableEnded)return;
   let cursor=0,closed=false,lastWrite=Date.now();const controller=new AbortController();
   const close=()=>{closed=true;controller.abort();};res.once("close",close);
   const project=agUiObservationDelivery(id,body,checkpoint,async event=>{
@@ -108,6 +113,10 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    const events=await chat.agUiEvents(id,cursor);
    for(const {seq,event} of events){
     if(closed)return;
+    if(event.type==="RUN_FINISHED"&&!await currentArchiveReader()){
+     if(!closed)res.end('data: {"type":"RUN_ERROR","code":"ACCESS_EXPIRED","message":"当前会话不可读。"}\n\n');
+     return;
+    }
     await project(event);
     cursor=seq;if(event.type==="RUN_FINISHED"||event.type==="RUN_ERROR"){res.end();return;}
    }
@@ -116,6 +125,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
   }}catch{if(!closed)res.destroy();}finally{res.off("close",close);}
  }
  async function allowPreviousRun(input:ReturnType<typeof readAgUiInput>,res:Response,operationKey?:string){
+  res.set("Cache-Control","no-store");
   const archive=await chat.workspaceDiscoveryArchive(input.id);
   if(!archive){
    const authority=await productOperations?.transaction(db=>readExecutorAuthority(db,input.id));
@@ -129,6 +139,15 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
   res.status(404).json({error:"找不到这项资料发现操作。",code:"DISCOVERY_OPERATION_NOT_FOUND"});
   return false;
  }
+ // A concurrent winner can commit after the first lookup. Its authorization
+ // and request fingerprint, not the losing request, decide the response.
+ async function duplicate(input:ReturnType<typeof readAgUiInput>,res:Response,key?:string){
+  if(!await allowPreviousRun(input,res,key))return;
+  const same=await chat.agUiFingerprint(input.id)===input.fingerprint;
+  res.status(409).set("Location","/api/tasks/"+input.id).json({
+   error:same?"该运行已受理，请只读原状态与归档。":"该运行编号已用于另一份提交。",
+   code:same?"RUN_ALREADY_ACCEPTED":"RUN_ID_CONFLICT"});
+ }
  app.post(nativeAgUiPath,async(req,res)=>{
   if(!req.is("application/json")){res.status(415).json({error:"AG-UI 需要 application/json。"});return;}
   if(!req.accepts("text/event-stream")){res.status(406).json({error:"AG-UI 需要 text/event-stream。"});return;}
@@ -139,11 +158,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    decoded=readAgUiInput(req.body);
    const {id,fingerprint,resume}=decoded;
    const previous=await tasks.get(id);
-   if(previous){
-    if(!await allowPreviousRun(decoded,res,operationKey))return;
-    const same=await chat.agUiFingerprint(id)===fingerprint;
-    res.status(409).set("Location","/api/tasks/"+id).json({error:same?"该运行已受理，请只读原状态与归档。":"该运行编号已用于另一份提交。",code:same?"RUN_ALREADY_ACCEPTED":"RUN_ID_CONFLICT"});return;
-   }
+   if(previous){await duplicate(decoded,res,operationKey);return;}
    if(!resume)assertRuntimeFreshAdmissionOpen();
    if(decoded.executorSelection){
     if(!configForSelection)throw new AgUiInputError("当前运行时暂停新执行器轮受理。",503,"EXECUTOR_NEW_RUNS_DISABLED");
@@ -155,13 +170,23 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
     const parent=await tasks.get(decoded.body.previousTaskId),parentBody=parent?JSON.parse(parent.body) as RuntimeTurnInput:undefined;
     if(parentBody?.serverRuntimeAction&&(await chat.agUiInterrupt(decoded.body.previousTaskId))?.status==="pending")throw new AgUiInputError("请明确回答或放弃原执行器确认卡。",409,"ACTION_CONFIRMATION_REQUIRED");
    }
+   if(resume&&productOperations){
+    const parent=await productOperations.transaction(db=>readExecutorAuthority(db,resume.interruptId));
+    if(parent&&(parent.conversation_id!==decoded.body.conversationId||
+       !equalExecutorKey(parent.access_hash,decoded.clarificationReference?.accessKey)))
+     throw new AgUiInputError("无法核对原追问的读取权限。",404,"EXECUTOR_SOURCE_NOT_AUTHORIZED");
+   }
    const pendingWorkspaceToolCallIds=await chat.checkAgUiWorkspace(decoded.body.conversationId,decoded.body.previousTaskId,decoded.workspaceReplies);
    const resumed=await bindAgUiResume(tasks,decoded.body,resume);
    const actionBody=productOperations?await productOperations.transaction(db=>bindRuntimeActionResume(db,resumed,resume,decoded!.clarificationReference?.accessKey,decoded!.body.context)):undefined;
    const body=actionBody??(productOperations?await bindProductClarification(productOperations,resumed,resume,decoded.clarificationReference?.accessKey):resumed);
+   if(resume?.status==="resolved"&&body.config?.modelServiceId&&userModelServiceId(body.config.modelServiceId)&&
+     (!allowsPersonalModelRequest(req)||!authorizeProfile?.(body.config.modelServiceId,modelProfileOwner(req,res))))
+    throw new AgUiInputError("原模型服务授权不可用。",409,"EXECUTOR_MODEL_BINDING_CHANGED");
    if((body.serverProductClarification||body.serverRuntimeAction)&&(!validWorkspaceDiscoveryKey(operationKey)||equalExecutorKey(body.serverProductClarification?.accessHash??body.serverRuntimeAction?.claimParentHash,operationKey)))
     throw new AgUiInputError("补答运行须使用与原卡不同的独立访问凭据。",409,"PRODUCT_CLARIFICATION_CHILD_KEY_CONFLICT");
    if(body.serverRuntimeAction&&validWorkspaceDiscoveryKey(operationKey))assertRuntimeActionPrivateInput({query:body.query,humanAnswer:body.serverRuntimeAction.humanAnswer},[body.serverRuntimeAction.context.accessHash],[operationKey]);
+   if(resume?.status!=="cancelled"&&Array.isArray(body.context?.attachedScope))assertServiceDatasets(body.context.attachedScope);
    const agUiAdmission={threadId:body.conversationId,turnId:body.turnId,fingerprint,workspaceTool:decoded.workspaceTool,
     workspaceReplies:decoded.workspaceReplies,pendingWorkspaceToolCallIds,previousTaskId:decoded.body.previousTaskId,...(resume?{resume}:{})};
    const discovery=decoded.discovery;
@@ -169,6 +194,8 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    if(!resume&&!discovery&&!decoded.discoveryRunReference&&decoded.body.previousTaskId&&await chat.workspaceDiscoveryArchive(decoded.body.previousTaskId))
      throw new WorkspaceDiscoveryConflict(404,"DISCOVERY_OPERATION_NOT_FOUND","继续引用原资料需要同会话原轮凭据。");
    if(decoded.discoveryRunReference&&!productExecutor?.(body))throw new AgUiInputError("所选模型组合未注册授权历史资料的执行能力。",422,"EXECUTOR_CAPABILITY_UNSUPPORTED");
+   if(decoded.paperHead&&discovery&&!productReference)
+    throw new AgUiInputError("此资料操作不能核验论文附件。",422,"EXECUTOR_DATASET_AUTHORITY_UNCONFIRMED");
    if(discovery&&!productReference){
     res.set("Cache-Control","no-store");
     if(!workspaceDiscovery){res.status(503).json({error:"会话发现暂时不可用。",code:"WORKSPACE_DISCOVERY_UNAVAILABLE"});return;}
@@ -188,7 +215,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
     }
     const admitted=await chat.admit(id,body,4,{...agUiAdmission,workspaceTool:false},undefined,txAdmission,referenceAuthority);
     if(!admitted){res.status(429).set("Retry-After","2").json({error:"前台正在处理其他运行。"});return;}
-    if(!admitted.started){res.status(409).set("Location","/api/tasks/"+id).json({error:"该运行已受理，请只读原状态与归档。",code:"RUN_ALREADY_ACCEPTED"});return;}
+    if(!admitted.started){await duplicate(decoded,res,operationKey);return;}
     await stream(id,res,body);return;
    }
    if((decoded.research||decoded.researchAction)&&!workspaceResearch){
@@ -215,6 +242,7 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    const cancellationAuthority=(body.serverProductClarification||body.serverRuntimeAction)&&resume?.status==="cancelled"
     ?{accessHash:executorAccessHash(operationKey!),sources:[],parentRunId:body.serverProductClarification?.parentRunId??(body as RuntimeTurnInput).previousTaskId}:undefined;
    const prepared=resume?.status==="cancelled"?{kind:"research" as const}:await prepare(id,body,observation,layerObservation,operationKey,{
+     ...(decoded.paperHead?{paperHead:decoded.paperHead}:{}),
      ...(productReference&&discovery?.kind==="reference"?{discoveryReference:discovery.reference}:{}),
      ...(body.serverProductClarification&&decoded.clarificationReference?{discoveryRunReference:decoded.clarificationReference}:{}),
      ...(decoded.discoveryRunReference?{discoveryRunReference:decoded.discoveryRunReference}:{}),
@@ -229,12 +257,14 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    const checkpoint=prepared.kind==="research"&&"checkpoint" in prepared?prepared.checkpoint:undefined;
    const observationAuthority=protectedObservationDelivery(body,undefined,checkpoint)&&validWorkspaceDiscoveryKey(operationKey)?
     {accessHash:executorAccessHash(operationKey),sources:[],parentRunId:agUiAdmission.previousTaskId}:undefined;
+   if(resume?.status!=="cancelled"&&body.serverRuntimeAction?.context.paperUse&&!await currentArchiveReader())
+    throw new AgUiInputError("当前工作区已无法核验该附件。",403,"EXECUTOR_DATASET_FORBIDDEN");
    const admitted=await chat.admit(id,{...body,...(observation?{serverCaseObservation:observation}:{}),
     ...(layerObservation?{serverLayerObservation:layerObservation}:{})},4,agUiAdmission,reference,undefined,
     cancellationAuthority??(prepared.kind==="foreground"?prepared.executorAuthority:undefined)??observationAuthority,
     "legacyExecutorBudget" in prepared?prepared.legacyExecutorBudget:undefined);
    if(!admitted){res.status(429).set("Retry-After","2").json({error:"前台正在处理其他运行。"});return;}
-   if(!admitted.started){res.status(409).set("Location","/api/tasks/"+id).json({error:"该运行已受理，请只读原状态与归档。",code:"RUN_ALREADY_ACCEPTED"});return;}
+   if(!admitted.started){await duplicate(decoded,res,operationKey);return;}
    if(!resume?.operation){
     if(resume?.status==="cancelled")await tasks.finish(id,"cancelled",{error:"研究者明确放弃原追问。",code:"cancelled"});
     else start(id,prepared,body,decoded.pageHash);
@@ -242,12 +272,13 @@ export async function agUiWorkbench(app:Router,tasks:TaskStore&{chat:PostgresCha
    await stream(id,res,body,checkpoint);
   }catch(error){
    if(res.headersSent){res.destroy();return;}
+   if(error instanceof AccountAccessError){res.status(error.status).json({error:error.message});return;}
    if(error instanceof AgUiWorkspacePendingError){res.status(409).json({error:error.message,code:"WORKSPACE_TOOL_RESULTS_REQUIRED",pendingToolCallIds:error.pendingToolCallIds});return;}
    if(error instanceof WorkspaceResearchConflict){res.status(409).json({error:error.message,code:error.code,state:error.state});return;}
    if(error instanceof WorkspaceDiscoveryConflict){res.status(error.status).json({error:error.message,code:error.code});return;}
    if(error instanceof AgUiInputError||error instanceof RuntimeFreshAdmissionPaused){res.status(error.status).json({error:error.message,...(error.code?{code:error.code}:{})});return;}
    if(error instanceof TaskConflict){
-    if(decoded&&!await allowPreviousRun(decoded,res,operationKey))return;
+    if(decoded&&await tasks.get(decoded.id)){await duplicate(decoded,res,operationKey);return;}
     res.status(409).json({error:error.message});return;
    }
    res.status(503).json({error:"运行未能持久受理。"});

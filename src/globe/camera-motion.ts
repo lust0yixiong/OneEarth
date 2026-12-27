@@ -18,7 +18,9 @@ export function createCameraMotion({read,commit,changed,flightChanged=()=>{},can
     }
     return current || external;
   }
-  function move(next:Camera){camera();current=next;changed();}
+  // The renderer can advance an ambient view without reporting a user action.
+  function preview(next:Camera){camera();current=next;}
+  function move(next:Camera){preview(next);changed();}
   function settle(){camera();if(frame)return;if(current && current!==read() && current!==lastCommit){lastCommit=current;commit(current);}}
   function flyTo(target:Camera) {
     const from=camera(),start=now();stopFlight();
@@ -34,5 +36,5 @@ export function createCameraMotion({read,commit,changed,flightChanged=()=>{},can
     };
     frame=requestFrame(step);
   }
-  return {camera,move,settle,flyTo,stopFlight,dispose:stopFlight};
+  return {camera,preview,move,settle,flyTo,stopFlight,dispose:stopFlight};
 }

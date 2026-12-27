@@ -1,3 +1,4 @@
+import {restrictedImerg,rejectLegacyImerg,requireImergPins} from "./imerg-restriction.mjs";
 import type { PoolClient } from "pg";
 import { productDatabase } from "./product-database";
 import { createHash } from "node:crypto";
@@ -23,12 +24,17 @@ export type Chunk = {route:string; layer_id:string; starts:string|null; ends:str
   bounds:Bounds|null; hash:string; size:number; media:string};
 type ObjectRow = Pick<Chunk,"hash"|"size"|"media">;
 
-export async function spatialStore() {
-  const pg=productDatabase("SPATIAL");
+export type DisplayBinding={revision:string;inventory:Buffer;expiresAt:string;sealRevision:string;seal:Buffer};
+export async function spatialStore(pg = productDatabase("SPATIAL"), readOnly=false) {
   async function query<T>(sql:string,values:unknown[]=[]):Promise<T[]> {
     return (await pg.query(sql,values)).rows as T[];
   }
-  try{await pg.query(schema);}
+  const guarded=restrictedImerg();
+  const denyLegacy=()=>{
+    if(guarded)throw Error("受限展示禁止旧写入。");
+    rejectLegacyImerg();
+  };
+  try{if (!readOnly&&!guarded) await pg.query(schema);}
   catch(error){await pg.end();throw error;}
   const writeLayer = async (layer: Layer, target: Pick<PoolClient,"query"> = pg) => {
     await target.query(`INSERT INTO layers SELECT * FROM jsonb_populate_record(null::layers,$1::jsonb)
@@ -48,16 +54,52 @@ export async function spatialStore() {
       WHERE (layer_chunks.layer_id,layer_chunks.starts,layer_chunks.ends,layer_chunks.level,layer_chunks.geom,layer_chunks.hash,layer_chunks.size,layer_chunks.media)
         IS DISTINCT FROM (EXCLUDED.layer_id,EXCLUDED.starts,EXCLUDED.ends,EXCLUDED.level,EXCLUDED.geom,EXCLUDED.hash,EXCLUDED.size,EXCLUDED.media)`,[JSON.stringify(rows)]);
   };
+  async function assertEmpty(target:Pick<PoolClient,"query">=pg) {
+    const result=await target.query(`SELECT EXISTS(SELECT FROM layers) OR EXISTS(SELECT FROM layer_chunks)
+      OR to_regclass('imerg_display_scope') IS NOT NULL AS occupied`);
+    if(result.rows[0]?.occupied!==false)throw Error("仅允许独立空图层索引。");
+  }
   return {
     engine:"postgresql" as const,
     async version() {return (await query<{version:string}>("SELECT PostGIS_Lib_Version() AS version"))[0].version;},
     layers:() => query<Layer>("SELECT * FROM layers ORDER BY id"),
-    writeLayer,
-    writeChunks,
-    async publishLayerSet(entries: {layer: Layer; chunks: Chunk[]}[]) {
+    async writeLayer(...args:Parameters<typeof writeLayer>){denyLegacy();await writeLayer(...args);},
+    async writeChunks(...args:Parameters<typeof writeChunks>){denyLegacy();await writeChunks(...args);},
+    assertEmpty,
+    async displayBinding():Promise<DisplayBinding|null|undefined> {
+      const [schema]=await query<{exists:boolean}>("SELECT to_regclass('imerg_display_scope') IS NOT NULL AS exists");
+      if(!schema.exists)return undefined;
+      const [scope]=await query<DisplayBinding>(`SELECT revision,inventory,expires_at AS "expiresAt",seal_revision AS "sealRevision",seal
+        FROM imerg_display_scope WHERE singleton AND enabled`);
+      return scope??null;
+    },
+    async publishLayerSet(entries: {layer: Layer; chunks: Chunk[]}[],display?:DisplayBinding) {
+      if(!display)denyLegacy();
+      else if(guarded||restrictedImerg()){
+        requireImergPins();
+        if(display.revision!==process.env.ONEEARTH_IMERG_DISPLAY_SHA256||display.sealRevision!==process.env.ONEEARTH_IMERG_SEAL_SHA256)
+          throw Error("封存绑定与本次受限展示不一致。");
+      }
       const client = await pg.connect();
       try {
         await client.query("BEGIN");
+        if (display) {
+          if(entries.length!==1 || entries[0].layer.id!=="imerg" || entries[0].chunks.length!==506 ||
+              createHash("sha256").update(display.inventory).digest("hex")!==display.revision ||
+              createHash("sha256").update(display.seal).digest("hex")!==display.sealRevision)
+            throw Error("限定发布身份无效。");
+          await client.query("LOCK TABLE layers, layer_chunks IN EXCLUSIVE MODE");
+          await assertEmpty(client);
+          // Created only during the reviewed import. Removing the row revokes
+          // the scope; the empty table still prevents legacy route fallback.
+          await client.query(`CREATE TABLE imerg_display_scope (
+            singleton boolean PRIMARY KEY CHECK(singleton), enabled boolean NOT NULL,
+            inventory bytea NOT NULL, revision text NOT NULL, expires_at text NOT NULL,
+            seal_revision text NOT NULL, seal bytea NOT NULL
+          )`);
+          await client.query(`INSERT INTO imerg_display_scope VALUES (true,true,$1,$2,$3,$4,$5)`,
+            [display.inventory,display.revision,display.expiresAt,display.sealRevision,display.seal]);
+        }
         for (const {layer,chunks} of [...entries].sort((a,b)=>a.layer.id.localeCompare(b.layer.id))) {
           await writeLayer(layer,client);
           // Keep old immutable URLs readable while removing them from active spatial/temporal queries.
@@ -68,6 +110,7 @@ export async function spatialStore() {
             await writeChunks(chunks.slice(start, start + 240), client);
           }
         }
+        if(display && !(Date.parse(display.expiresAt)>Date.now()))throw Error("限定发布已过期。");
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
@@ -95,9 +138,14 @@ export async function spatialStore() {
 }
 
 export function layerObjects() {
+  const guarded=restrictedImerg();
+  if(guarded)requireImergPins();
   const bucket=process.env.ONEEARTH_OBJECT_BUCKET;
   if(!bucket)throw Error("ONEEARTH_OBJECT_BUCKET 缺失，产品图层需要 S3 对象存储。");
+  const {AWS_ACCESS_KEY_ID:accessKeyId,AWS_SECRET_ACCESS_KEY:secretAccessKey,AWS_SESSION_TOKEN:sessionToken}=process.env;
+  if(guarded&&(!accessKeyId||!secretAccessKey||!process.env.ONEEARTH_OBJECT_ENDPOINT))throw Error("受限展示只允许独立的对象读取配置。");
   const client=new S3Client({
+    ...(guarded&&accessKeyId&&secretAccessKey?{credentials:{accessKeyId,secretAccessKey,...(sessionToken?{sessionToken}:{})}}:{}),
     endpoint:process.env.ONEEARTH_OBJECT_ENDPOINT,
     region:process.env.AWS_REGION || "us-east-1",
     forcePathStyle:process.env.ONEEARTH_OBJECT_PATH_STYLE === "1",
@@ -109,13 +157,21 @@ export function layerObjects() {
   };
   return {
     backend:"s3" as const,
+    bucket,prefix,
     async read(hash:string) {
+      if(guarded||restrictedImerg()){
+        requireImergPins();
+        if(!guarded||bucket!==process.env.ONEEARTH_OBJECT_BUCKET||prefix!=="v21-159/imerg/"+process.env.ONEEARTH_IMERG_DISPLAY_SHA256+"/")
+          throw Error("展示对象范围已变化。");
+      }
       const key = checkedKey(hash);
       const object = await client.send(new GetObjectCommand({Bucket:bucket,Key:prefix+key}));
       if (!object.Body) throw Error("图层对象无内容。");
       return Buffer.from(await object.Body.transformToByteArray());
     },
     async put(bytes:Buffer) {
+      if(guarded)throw Error("受限展示不允许对象写入。");
+      rejectLegacyImerg();
       const hash = createHash("sha256").update(bytes).digest("hex");
       const key = checkedKey(hash);
       try {

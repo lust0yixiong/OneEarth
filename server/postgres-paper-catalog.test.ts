@@ -1,9 +1,10 @@
+import {accessFixture,grant} from "./fixtures/service-grants";
 import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
+import {execFileSync,spawnSync} from "node:child_process";
 import {randomUUID,createHash} from "node:crypto";
 import {once} from "node:events";
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {copyFileSync,mkdirSync,mkdtempSync,symlinkSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import path from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import test from "node:test";
@@ -17,6 +18,10 @@ import {paperCatalogRoutes} from "./paper-catalog";
 import {readPaperCatalogSqlite,writePaperCatalogSqlite} from "./paper-catalog-sqlite";
 import {paperProjectionQueryKind,paperProjectionResultKind,type PaperProjectionResult} from "./paper-projection-contract";
 import {paperQueryKind} from "./discovery-materials-contract";
+import {assertionCatalogSource,assertionReader} from "./assertion-postgres";
+import {assertionDataset} from "./spatial-dataset-geometry";
+import {prepareAuthorizedBatch,type AuthorizedBatch} from "./authorized-paper-batch";
+import {publishAuthorizedCatalogChange,ControlledPublicationError} from "./controlled-paper-publication";
 import {postgresPaperCatalog,withPaperCatalogSync} from "./postgres-paper-catalog";
 
 const record = (key:string,tag:string):PaperRecord => ({
@@ -29,6 +34,17 @@ const A=record("doi:the-same","f"),B=record("doi:the-same","a"),C=record("doi:ot
 const full={source:"fixture publication",sourceTotal:1,filteredOut:0,updatedAt:"2026-01-01T00:00:00.000Z"};
 const cliPath = "scripts/migrate-paper-catalog.ts";
 const pgBin = process.env.ONEEARTH_A2A_TEST_PG_BIN;
+test("retired direct synchronization refuses even a complete request without network access",()=>{
+  const script=path.resolve("scripts/sync-assertion-postgres.ts");
+  const result=spawnSync(process.execPath,["--permission","--allow-fs-read="+script,script,"--expected-count","3"],{
+    env:{},encoding:"utf8",timeout:5000,
+  });
+  assert.equal(result.status,1);
+  assert.equal(result.stdout,"");
+  assert.match(result.stderr,/断言库直连同步已停用/);
+  assert.doesNotMatch(result.stderr,/ERR_ACCESS_DENIED/);
+});
+
 test("real discovery PostgreSQL migrates v2, preserves publication order, and serves bounded projection deltas",
   {skip:!pgBin && "set ONEEARTH_A2A_TEST_PG_BIN",timeout:45000}, async t=>{
   assert.ok(pgBin);
@@ -69,8 +85,10 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
   const address=http.address();
   assert.ok(address && typeof address!=="string");
   const origin="http://127.0.0.1:"+address.port;
-  const send=(input:object,kind=paperProjectionQueryKind)=>fetch(origin+"/message:send",{method:"POST",
-    headers:{"A2A-Version":"1.0","Content-Type":"application/a2a+json"},
+  const spatial=grant("sync",address.port,"spatial","discovery");
+  accessFixture("discovery",spatial);
+  const send=(input:object,kind=paperProjectionQueryKind,authorized=true)=>fetch(origin+"/message:send",{method:"POST",
+    headers:{"A2A-Version":"1.0","Content-Type":"application/a2a+json",...(authorized && kind===paperProjectionQueryKind ? {Authorization:"Bearer "+spatial.token} : {})},
     body:JSON.stringify({message:{role:"ROLE_USER",messageId:randomUUID(),parts:[{data:{kind,input}}]}})});
   async function projection(input:object) {
     const response=await send(input);
@@ -85,6 +103,7 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
     assert.equal(view.operation,"page");
     return view;
   }
+  assert.equal((await send({operation:"head"},paperProjectionQueryKind,false)).status,403);
   assert.equal((await send({operation:"head"})).status,503);
   assert.equal((await fetch(origin+"/api/paper-records")).status,503);
 
@@ -148,6 +167,7 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
   assert.equal((await stalePage.json()).error.details[0].reason,"CATALOG_GENERATION_CHANGED");
   const records=await send({operation:"records",ids:[A.id,B.id]},paperQueryKind);
   assert.deepEqual((await records.json()).message.parts[0].data.value.map((r:PaperRecord)=>r.id),[A.id,B.id]);
+  assert.equal((await send({operation:"current",ids:[A.id,B.id]},paperQueryKind)).status,404);
   const compressed=await fetch(origin+"/api/paper-records",{headers:{"Accept-Encoding":"gzip"}});
   assert.equal(compressed.headers.get("Content-Encoding"),"gzip");
   assert.equal((await compressed.json()).total,0);
@@ -173,15 +193,24 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
   const exportedJson=path.join(work,"catalog.json");
   writeFileSync(exportedJson,JSON.stringify({schema:"oneearth-assertion-dataset-catalog-v1",complete:true,source:"fixture export",
     exportedAt:"2026-01-03T00:00:00.000Z",totalDatasets:1,records:[C]}));
-  const formal=cli(["--import",exportedJson],"postgres","scripts/sync-assertion-catalog.ts");
+  // The offline import writes a report relative to the script. Keep it inside this fixture.
+  const importer=path.join(work,"scripts","sync-assertion-catalog.ts");
+  mkdirSync(path.dirname(importer));
+  for(const dir of ["server","src","node_modules"])symlinkSync(path.resolve(dir),path.join(work,dir),"dir");
+  copyFileSync("scripts/sync-assertion-catalog.ts",importer);
+  const formal=cli(["--import",exportedJson],"postgres",importer);
   assert.equal(formal.publishedCount,1);
   assert.equal(formal.versionCount,3);
   assert.deepEqual((await papers.page("",10)).records.map(r=>r.id),[C.id]);
   const restarted=await postgresPaperCatalog(pool);
   assert.equal((await restarted.status()).generation,formal.generation);
 
-  await pool.query("CREATE DATABASE assertion_fixture");
-  const upstream=new Pool({connectionString:database("assertion_fixture")});
+  await pool.query("CREATE DATABASE offline_fixture");
+  // Two connections to the same synthetic fixture on the private Unix socket.
+  // Only the test writer can mutate it. No deployment or assertion DSN is loaded.
+  const connectionString=database("offline_fixture");
+  const upstream=new Pool({connectionString});
+  const reader=assertionReader({},new Pool({connectionString,options:"-c default_transaction_read_only=on"}));
   try {
     await upstream.query(`
       CREATE TABLE dataset_metadata(ds_key text,title text,version text,publisher text,abstract text,extent_geographic_bbox jsonb,
@@ -206,21 +235,38 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
       INSERT INTO ds_axis_meta VALUES ('doi:new-from-source',1);
       INSERT INTO ev_axis VALUES ('doi:new-from-source','local-use','paper-extra',3,'Usage without richer catalogue','observed','wind','fixture');
     `);
-    const sourceEnv={
-      ONEEARTH_ASSERTION_PG_HOST:work,ONEEARTH_ASSERTION_PG_PORT:"5432",ONEEARTH_ASSERTION_PG_USER:"paper_fixture",
-      ONEEARTH_ASSERTION_PG_DATABASE:"assertion_fixture",
+    const fixtureSnapshot=async()=>{
+      const records:PaperRecord[]=[];
+      const summary=await reader.snapshot(rows=>{
+        for(const row of rows){
+          const {record}=assertionDataset(row);
+          assert.ok(record);
+          records.push(record);
+        }
+      });
+      assert.equal(records.length,summary.total);
+      // Match the JSON batch consumed by the CLI (no undefined metadata keys).
+      return {records:JSON.parse(JSON.stringify(records)) as PaperRecord[],summary};
     };
-    const sync=(args:string[]=[])=>cli(args,"postgres","scripts/sync-assertion-postgres.ts",sourceEnv);
-    const formalPg=sync(["--expected-count","3"]);
-    assert.equal(formalPg.readOnly,true);
-    assert.equal(formalPg.state,"published");
-    assert.equal(formalPg.linkedDatasets,2);
-    assert.equal(formalPg.source,"public.ds_meta");
-    assert.equal(formalPg.sourceRows,5);
-    assert.equal(formalPg.enriched,2);
-    assert.equal(formalPg.dsMetaOnly,1);
-    assert.equal(formalPg.metadataOnly,1);
-    assert.equal(formalPg.preservedCurrent,1);
+    const {records:seed,summary}=await fixtureSnapshot();
+    assert.equal(summary.readOnly,true);
+    assert.equal(assertionCatalogSource,"public.ds_meta");
+    assert.equal(summary.sourceRows,5);
+    assert.equal(summary.enriched,2);
+    assert.equal(summary.dsMetaOnly,1);
+    assert.equal(seed.filter(r=>r.assertionCatalogKind==="metadata-with-usage").length,2);
+    assert.equal(seed.filter(r=>r.assertionCatalogKind==="metadata-only").length,1);
+    const batch:AuthorizedBatch={schema:"oneearth.authorized-papers/1",expectedHead:await papers.status(),
+      complete:true,sourceVersion:"fixture-v1",authorizationRevision:"fixture-approval-1",operationCount:3,approvalCount:0,
+      operations:seed.map(record=>({operation:"add",record,spatialApprovals:[]}))};
+    const batchFile=path.join(work,"batch.json");
+    writeFileSync(batchFile,JSON.stringify(batch));
+    const apply=(digest:string)=>cli(["--apply",batchFile,digest],"postgres","scripts/publish-authorized-papers.ts");
+    assert.throws(()=>apply("0".repeat(64)),/受控发布未确认/);
+    assert.equal((await papers.status()).generation,formal.generation);
+    const published=apply(hash(batchFile));
+    assert.equal(published.state,"published");
+    const formalPg=published.head;
     assert.equal(formalPg.versionCount,6);
     assert.equal(formalPg.publishedCount,4);
     const current=(await papers.page("",10)).records;
@@ -246,32 +292,54 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
     assert.equal(extraEvidence.dataset?.version,"A");
     assert.equal(extraEvidence.papers[0].paperId,"paper-extra");
     assert.deepEqual(await quietCatalog.questions(quiet.id),{items:[],nextCursor:null});
-    const noop=sync();
+    // Reassert the same records under the same authority, using their exact current IDs.
+    const idFor=(key:string)=>current.find(r=>r.dsKey===key)!.id;
+    const unchanged=prepareAuthorizedBatch({...batch,expectedHead:formalPg,
+      operations:seed.map(record=>({operation:"change",record,previousId:idFor(record.dsKey),spatialApprovals:[]}))});
+    const noop=await publishAuthorizedCatalogChange(pool,unchanged);
     assert.equal(noop.state,"unchanged");
-    assert.equal(noop.revision,formalPg.revision);
-    assert.equal(noop.generation,formalPg.generation);
-    const guard=await withPaperCatalogSync(pool,async()=>sync());
+    assert.equal(noop.unchanged.length,3);
+    assert.equal(noop.head.revision,formalPg.revision);
+    assert.equal(noop.head.generation,formalPg.generation);
+    const guard=await withPaperCatalogSync(pool,async()=>{
+      await assert.rejects(publishAuthorizedCatalogChange(pool!,unchanged),
+        error=>error instanceof ControlledPublicationError && error.code==="CONFLICT" && /同步/.test(error.message));
+    });
     assert.ok(guard.acquired);
-    assert.equal(guard.value.state,"already-running");
 
     const beganBeforeUpdate=await papers.beginLookup();
     await upstream.query("UPDATE dataset_metadata SET version='v2' WHERE ds_key='doi:pg-fixture'");
     await upstream.query("DELETE FROM ds_meta WHERE ds_key='doi:standalone'");
     await upstream.query("INSERT INTO ds_meta(ds_key,source,title) VALUES ('doi:new-metadata','new source','New metadata')");
-    assert.throws(()=>sync(["--expected-count","4"]),/条数或身份 SHA-256/);
+    const {records:next}=await fixtureSnapshot();
+    const revised=next.find(r=>r.dsKey==="doi:pg-fixture")!,added=next.find(r=>r.dsKey==="doi:new-metadata")!;
+    const changes:AuthorizedBatch={...batch,expectedHead:formalPg,sourceVersion:"fixture-v2",
+      authorizationRevision:"fixture-approval-2",operations:[
+        {operation:"change",record:revised,previousId:idFor(revised.dsKey),spatialApprovals:[]},
+        {operation:"add",record:added,spatialApprovals:[]},
+        {operation:"revoke",dsKey:quiet.dsKey,previousId:quiet.id},
+      ]};
+    assert.throws(()=>prepareAuthorizedBatch({...changes,operationCount:4}),/授权发布批次不完整/);
+    await assert.rejects(publishAuthorizedCatalogChange(pool,prepareAuthorizedBatch({...changes,expectedHead:batch.expectedHead})),
+      error=>error instanceof ControlledPublicationError && error.code==="HEAD_MISMATCH");
     assert.equal((await papers.status()).generation,formalPg.generation);
     assert.equal((await papers.getMany([quiet.id])).length,1);
-    const updated=sync();
+    const applied=await publishAuthorizedCatalogChange(pool,prepareAuthorizedBatch(changes));
+    const updated=applied.head;
+    assert.equal(applied.state,"published");
     assert.equal(updated.publishedCount,formalPg.publishedCount);
-    assert.equal(updated.added,1);
-    assert.equal(updated.retired,1);
-    assert.equal(updated.changed,2);
-    assert.equal(updated.preservedCurrent,1);
+    assert.deepEqual(applied.added.map(r=>r.dsKey),[added.dsKey]);
+    assert.deepEqual(applied.revoked.map(r=>r.id),[quiet.id]);
+    assert.deepEqual(applied.changed.map(r=>r.dsKey),[revised.dsKey]);
+    assert.equal(applied.added.length+applied.changed.length,2);
     assert.notEqual(updated.revision,formalPg.revision);
     const updatedPage=(await papers.page("",10)).records;
     assert.ok(updatedPage.every(record=>record.id!==quiet.id));
     assert.ok(updatedPage.some(record=>record.dsKey==="doi:new-metadata"));
     assert.ok(updatedPage.some(record=>record.id===C.id));
+    assert.equal(updatedPage.find(record=>record.dsKey===extra.dsKey)?.id,extra.id);
+    const revisedId=updatedPage.find(record=>record.dsKey===revised.dsKey)?.id;
+    assert.ok(revisedId && revisedId!==idFor(revised.dsKey));
     const before=current.find(record=>record.dsKey==="doi:pg-fixture")!;
     assert.deepEqual((await papers.getMany([quiet.id,before.id,C.id])).map(record=>record.id),[quiet.id,before.id,C.id]);
     const delta=await page(updated.generation,formalPg.generation);
@@ -280,7 +348,7 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
     assert.equal((await papers.status()).revision,updated.revision);
     assert.equal((await upstream.query("SELECT count(*) FROM dataset_metadata")).rows[0].count,"2");
     assert.equal((await upstream.query("SELECT to_regclass('paper_catalog_head') AS table")).rows[0].table,null);
-  } finally {await upstream.end();}
+  } finally {await reader.close();await upstream.end();}
 
   await pool.query("CREATE DATABASE legacy_fixture");
   const legacy=new Pool({connectionString:database("legacy_fixture")});
@@ -305,6 +373,12 @@ test("real discovery PostgreSQL migrates v2, preserves publication order, and se
     assert.equal(recovered.records[0].id,B.id);
     assert.equal(recovered.catalog.complete,false);
     assert.match(recovered.catalog.source,/有限回放/);
+    await legacy.query("ALTER TABLE paper_catalog_head DROP COLUMN public_map_policy");
+    const original=await legacyPapers.status();
+    const upgrades=await Promise.all([legacyPapers.upgradePublicMap(original),legacyPapers.upgradePublicMap(original)]);
+    assert.deepEqual(upgrades.map(value=>value.state).sort(),["current","upgraded"]);
+    assert.deepEqual(upgrades[0].head,upgrades[1].head);
+    assert.deepEqual((await legacyPapers.getPublished([B.id])).records,[],"replayed history never grants current use");
   } finally {await legacy.end();}
 
   t.diagnostic(JSON.stringify({initial:initial.publishedCount,historyAdded:archived.entries.length,

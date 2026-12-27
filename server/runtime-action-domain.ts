@@ -10,6 +10,7 @@ import type {ResearchWorkflowRoute} from "./research-workflow-route";
 
 export type ExecutorBinding={version:2;originRunId:string;originTurnId:string;sessionId:string;conversationId:string;adapter:{kind:ChatModel["executor"];id?:string;revision:string;metadata?:Record<string,string>};config:ChatModel;budgetOwnerId:string;capabilities:RuntimeActionCapability[];researchDelivery?:"unified-v1";researchWorkflow?:ResearchWorkflowRoute;discoverySourceAuthority?:DiscoverySourceAuthority;discoveryManagedWeb?:true};
 export type RuntimeActionContext={operationId:string;stepId:string;conversationId:string;actionId:string;accessHash:string;request?:unknown;confirmed:boolean;
+ paperUse?:import("./runtime-paper-publication").PaperUseBinding;
  originRunId?:string;turnId?:string;body?:RuntimeTurnInput;pageHash?:string;executorBinding?:ExecutorBinding;
  frozen:{researchRevision:number;scope?:unknown};
  previousResearchIntent?:import("../src/domain/research-intent").ResearchIntent;

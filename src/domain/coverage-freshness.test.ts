@@ -240,3 +240,30 @@ test("grid details retain only a validated error category on cold 503",async()=>
     return true;
   });
 });
+
+test("11 archived zero retains its handle, rejects a null retry and mismatched same-revision summaries", async t => {
+  const batch: CandidateSet = { ids: [], title: "empty", filters, selection, caseId: null, layer: "all", gridSystem: "h3",
+    camera: { center: selection.point, zoom: 1, reason: "restored" } };
+  const empty = { ...scope, layer: "all" as const, metric: "products" as const, candidateCount: 0, candidateIdentity: "d".repeat(64) };
+  const range = { kind: "grid" as const, place: "上海", conditionRevision: 1, selection,
+    coverageScope: { id, revision, summary: empty } };
+  let returned: unknown = empty;
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push(url);
+    const input = JSON.parse(String(init.body));
+    if (url.endsWith("/scopes")) assert.deepEqual(input.batch.ids, []);
+    else assert.deepEqual([input.id, input.revision, input.cells], [id, revision, [selection.id]]);
+    return respond({ ...ok, scope: returned });
+  });
+  await assert.rejects(prepareResearchRange({ scope: range, batch: null }, signal));
+  assert.equal(calls.length, 0);
+  const restored = await prepareResearchRange({ scope: range, batch }, signal);
+  await waitForBoundCoverage(restored.coverageScope, selection, signal);
+  assert.equal(await prepareResearchRange({ scope: range }, signal), range);
+  assert.deepEqual(calls, ["/api/coverage/scopes", "/api/coverage/cells", "/api/coverage/cells"]);
+  for (returned of [scope, { ...empty, candidateIdentity: next }, { ...empty, candidateCount: 1 }, { ...empty, metric: "scenes" }]) {
+    await assert.rejects(prepareResearchRange({ scope: range }, signal));
+    await assert.rejects(waitForBoundCoverage(restored.coverageScope, selection, signal));
+  }
+});

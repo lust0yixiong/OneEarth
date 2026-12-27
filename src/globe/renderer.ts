@@ -1,6 +1,9 @@
+import type {QuestionAnchorFrame} from "./desktop-question-anchors";
 import type {ViirsPublication} from "../domain/haina-published-raster";
 import type {CesiumDatasetPick} from "./cesium-dataset-layers";
 import type {PublishedRasterTarget} from "../domain/published-raster-observation";
+import {atlasEdgeLight,atlasLight,atlasOpeningMesh,atlasSurfaceShade} from "./desktop-atlas-style";
+import {loadDesktopRelief} from "./desktop-relief";
 import {createViirsPainter,type ViirsRaster} from "./haina-viirs-painter";
 import {hainaBoundsOnScreen,type HainaViewport} from "./haina-viewport";
 import {pointInHainaFootprint,type HainaPatch} from "../domain/haina-published-raster";
@@ -74,6 +77,11 @@ export type GlobeLayerRender=
   | {id:string;kind:"data";selection:DataView;filters:Filters;gridSelection:Selection|null};
 
 export interface Scene {
+  desktopEntry?:boolean;
+  desktopLanding?:boolean;
+  desktopQuestionFrame?:QuestionAnchorFrame;
+  desktopAtlas?:boolean;
+  catalogueVisible?:boolean;
   datasetLayers?:GlobeLayerRender[];
   datasetFocus?:string|null;
   onDatasetPick?:(pick:CesiumDatasetPick,grid:GridSpec)=>boolean;
@@ -119,6 +127,7 @@ export interface Scene {
   dataView: DataView | null;
 }
 export interface FrameInfo {
+  desktopOpening?:boolean;
   paintedRasters?:PublishedRasterTarget[];
   viirs?:{ready:boolean;failed:boolean;empty:boolean};
   publicPoints?:PublicLayerPoint[];
@@ -151,6 +160,8 @@ export function createRenderer(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw Error("浏览器未提供 Canvas 绘图环境");
+  const desktopBackdrop=canvas.closest<HTMLElement>(".main-workspace");
+  let backdropCircle="";
   let drawingFailed = false;
   let hoverIntent:ReturnType<typeof createHoverIntent<GridHover>>|undefined;
   let hovered:GridHover|null=null;
@@ -173,6 +184,32 @@ export function createRenderer(
   let backgroundPending: Promise<void> | undefined;
   let drawPolitical: typeof import("../data/evidence/geo-orientation.mjs").drawPolitical | undefined;
   let firstFrame = true;
+  let desktopRelief: Awaited<ReturnType<typeof loadDesktopRelief>>;
+  let reliefStarted: number|undefined;
+  let reliefRequested = false;
+  let reliefSettled = false;
+  let initialDesktopView = true;
+  let lastAmbientTime:number|undefined;
+  let ambientHeld = false;
+  let wasDesktopLanding = false;
+  const reduceMotion=matchMedia("(prefers-reduced-motion: reduce)");
+  function desktopOpening(now:number,scene:Scene) {
+    if(!scene.desktopEntry || !scene.desktopLanding || reduceMotion.matches)return 4470;
+    if(!reliefRequested){
+      reliefRequested=true;
+      void loadDesktopRelief().then(relief=>{
+        if(disposed){relief?.dispose();return;}
+        if(relief && getScene().desktopLanding){
+          desktopRelief=relief;
+          reliefStarted=performance.now();
+        }else relief?.dispose();
+      }).catch(error=>rememberClientError(error,"desktop-relief")).finally(()=>{
+        reliefSettled=true;
+        schedule();
+      });
+    }
+    return reliefStarted===undefined?4470:Math.min(4470,now-reliefStarted);
+  }
   import("../data/evidence/geo-orientation.mjs").then(atlas => {
     if (!disposed) { drawPolitical = atlas.drawPolitical; schedule(); }
   }).catch(error => rememberClientError(error, "globe-orientation"));
@@ -204,7 +241,11 @@ export function createRenderer(
         flight?.kind==="place" || flight?.kind==="layer-control");
     },
     flightChanged:flying=>{canvas.dataset.flying=String(flying);if(flying)hoverIntent?.cancel();}});
-  const stopFlight=motion.stopFlight,flyTo=motion.flyTo;
+  const stopFlight=motion.stopFlight;
+  const flyTo=(target:Camera)=>{
+    if(getScene().desktopLanding && target.reason!=="全球总览")ambientHeld=true;
+    motion.flyTo(target);
+  };
   let interacting = false,pendingNavigation=false;
   let interactionTimer: ReturnType<typeof setTimeout> | undefined;
   const markInteraction = () => {
@@ -217,18 +258,20 @@ export function createRenderer(
   let overlays: { key: string; cluster?: ReturnType<typeof clusterOverlay>; paper?: ReturnType<typeof paperOverlay> } | undefined;
   let observationRevision=0;
   let width = 0,
-    height = 0;
+    height = 0,
+    canvasBleed = 0,
+    canvasTopBleed = 0;
   const radius = () =>
     Math.max(
       1,
       Math.min(
-        canvas.clientWidth - (getScene().rightInset || 0),
-        canvas.clientHeight,
-      ) * 0.455,
+        (width || canvas.clientWidth) - (getScene().rightInset || 0),
+        height || canvas.clientHeight,
+      ) * (getScene().desktopEntry ? 0.481 : 0.455),
     );
   function paint(
     geometry: any,
-    fill: string | null,
+    fill: string | CanvasGradient | null,
     stroke: string | null,
     alpha = 1,
     lineWidth = 0.6,
@@ -454,7 +497,35 @@ export function createRenderer(
   function draw() {
     frame = 0;
     if (disposed) return;
-    const scene = {...getScene(),camera:motion.camera()};
+    const current=getScene();
+    if(current.desktopLanding!==wasDesktopLanding){
+      lastAmbientTime=undefined;
+      if(current.desktopLanding)ambientHeld=false;
+      wasDesktopLanding=!!current.desktopLanding;
+    }
+    const now=performance.now();
+    let camera=motion.camera();
+    if(current.desktopLanding && initialDesktopView){
+      initialDesktopView=false;
+      if(!current.flight && !reduceMotion.matches){
+        camera={...camera,center:[90,27]};
+        motion.preview(camera);
+      }
+    }
+    const ambient=current.desktopLanding&&(!reliefRequested||reliefSettled)&&!reduceMotion.matches&&!ambientHeld&&!document.hidden&&
+      canvas.dataset.flying!=="true"&&!interacting&&!canvas.parentElement?.matches(":hover")&&
+      !(document.activeElement instanceof HTMLTextAreaElement)&&
+      !document.activeElement?.matches(".desktop-question-flight,.desktop-history-card,[data-history-hit],[data-history-node-hit]");
+    if(ambient){
+      const elapsed=lastAmbientTime===undefined?0:Math.min(46,now-lastAmbientTime);
+      lastAmbientTime=now;
+      if(elapsed){
+        const lon=(camera.center[0]+2.12*elapsed/1000+540)%360-180;
+        camera={...camera,center:[lon,camera.center[1]]};
+        motion.preview(camera);
+      }
+    }else lastAmbientTime=undefined;
+    const scene={...current,camera};
     if(!scene.pending)pendingNavigation=false;
     const stack=scene.datasetLayers;
     const catalog = !stack?.length && !scene.dataView && !scene.caseId && !scene.fieldLayer && !scene.publicLayer && !scene.visualization && scene.overview !== "simulation";
@@ -463,23 +534,46 @@ export function createRenderer(
     const showMesh = scene.mesh;
     canvas.dataset.gridVisible=String(showMesh);
     canvas.dataset.basemap=scene.basemap?(scene.basemapId||"on"):"";
-    width = canvas.clientWidth;
-    height = canvas.clientHeight;
+    const backdropMode=scene.desktopEntry&&catalog&&!scene.basemap?(scene.desktopLanding?"landing":"workbench"):undefined;
+    if(desktopBackdrop){
+      if(backdropMode&&desktopBackdrop.dataset.desktopGlobeEffects!==backdropMode)
+        desktopBackdrop.dataset.desktopGlobeEffects=backdropMode;
+      else if(!backdropMode&&desktopBackdrop.hasAttribute("data-desktop-globe-effects")){
+        delete desktopBackdrop.dataset.desktopGlobeEffects;
+        backdropCircle="";
+      }
+    }
+    const wrap=canvas.parentElement;
+    const logicalWidth=wrap?.clientWidth??canvas.clientWidth, logicalHeight=wrap?.clientHeight??canvas.clientHeight;
+    const zoomedLanding=scene.desktopLanding&&scene.camera.zoom>1&&
+      Math.min(logicalWidth-(scene.rightInset||0),logicalHeight)*.481*scene.camera.zoom>Math.min(logicalWidth,logicalHeight)/2;
+    wrap?.toggleAttribute("data-desktop-zoom-overflow",zoomedLanding);
+    const bitmapWidth=canvas.clientWidth,bitmapHeight=canvas.clientHeight;
+    canvasBleed=backdropMode==="workbench"||zoomedLanding?Math.max(0,-canvas.offsetLeft):0;
+    canvasTopBleed=zoomedLanding?Math.max(0,-canvas.offsetTop):0;
+    width=canvasBleed?logicalWidth:bitmapWidth;
+    height=canvasTopBleed?logicalHeight:bitmapHeight;
     if (!width || !height) return;
     const baseOnly = firstFrame && !stack?.length && !scene.caseId && !scene.dataView && !scene.fieldLayer && !scene.publicLayer && !scene.visualization;
     firstFrame = false;
     // Pointer coordinates and evidence stay in CSS pixels. Avoid four times the
     // raster work on Retina displays during motion; restore sharpness at rest.
     const dpr = Math.min(devicePixelRatio, interacting?1:2);
-    const w = Math.round(width * dpr),
-      h = Math.round(height * dpr);
+    const w = Math.round(bitmapWidth * dpr),
+      h = Math.round(bitmapHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
-    ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx!.clearRect(0, 0, width, height);
-    const { center, zoom } = scene.camera;
+    ctx!.setTransform(dpr, 0, 0, dpr, canvasBleed*dpr, canvasTopBleed*dpr);
+    ctx!.clearRect(-canvasBleed, -canvasTopBleed, bitmapWidth, bitmapHeight);
+    const openingTime=desktopOpening(now,scene);
+    if(scene.desktopLanding && reliefRequested && !reliefSettled && !reduceMotion.matches)return;
+    const opening=openingTime<4470;
+    const zoom=scene.camera.zoom;
+    const center=scene.camera.center;
+    if(opening||ambient) schedule();
+    canvas.dataset.opening=String(opening);
     const band = resolution(zoom);
     const g = gridSpec(scene.gridSystem, band);
     projection
@@ -487,9 +581,25 @@ export function createRenderer(
       .translate([(width - (scene.rightInset || 0)) / 2, height / 2])
       .scale(radius() * zoom)
       .clipExtent([
-        [0, 0],
-        [width, height],
+        [-canvasBleed, -canvasTopBleed],
+        [bitmapWidth-canvasBleed, bitmapHeight-canvasTopBleed],
       ]);
+    if(backdropMode&&desktopBackdrop){
+      // Use the same frame's circle as the base globe and the opening relief.
+      const [x,y]=projection.translate(), r=projection.scale();
+      const circle=[x,y,r,height,scene.desktopLanding].join(",");
+      if(circle!==backdropCircle){
+        backdropCircle=circle;
+        desktopBackdrop.style.setProperty("--desktop-globe-x",x+"px");
+        desktopBackdrop.style.setProperty("--desktop-globe-y",y+"px");
+        desktopBackdrop.style.setProperty("--desktop-globe-radius",r+"px");
+        desktopBackdrop.style.setProperty("--desktop-globe-bottom",y+r+"px");
+        // The landing backdrop has its own paint margin, without resizing the map.
+        const spill=scene.desktopLanding?Math.min(r*.061+2,innerHeight*.05):0;
+        const shadowDepth=Math.min(r*.061,Math.max(0,height+spill-y-r-1.5));
+        desktopBackdrop.style.setProperty("--desktop-globe-shadow-depth",shadowDepth+"px");
+      }
+    }
     if(scene.observationGlobe){
       paint({type:"Sphere"},"#f5f7f7","#c6d2cf",1,0.8);
       paint(land,"#fcfcf9","#b9c6c1",1,0.7);
@@ -611,14 +721,20 @@ export function createRenderer(
     } else {
       ctx!.save();
       ctx!.shadowColor = "#37698735";
-      ctx!.shadowBlur = interacting?0:30;
-      paint({ type: "Sphere" }, "#dcebf2", "#9bb6c3");
+      // At landing scale the outer glow is painted by the separate, extended backdrop.
+      ctx!.shadowBlur = interacting||(backdropMode==="landing"&&!zoomedLanding)?0:30;
+      const [atlasX,atlasY]=projection.translate();
+      const atlasRadius=projection.scale();
+      const atlasTheme=scene.desktopAtlas&&catalog&&!scene.basemap;
+      const landingOptics=atlasTheme&&scene.desktopLanding&&!opening&&!zoomedLanding;
+      paint({ type: "Sphere" }, atlasTheme?atlasLight(ctx!,atlasX,atlasY,atlasRadius):"#dcebf2", landingOptics?null:"#9bb6c3");
       ctx!.restore();
-      paint(land, "#f5f8f4", "#b4c6bf");
+      if(landingOptics)paint({type:"Sphere"},atlasSurfaceShade(ctx!,atlasX,atlasY,atlasRadius),null);
+      paint(land, atlasTheme?"#91b2ad39":"#f5f8f4", atlasTheme?null:"#b4c6bf");
       // The raster basemap covers the visible cap; vector coastlines and graticule
       // stay on top so orientation does not depend on imagery being available.
       if(scene.basemap)drawGeoImage(ctx!,projection,scene.basemap,width,height,interacting);
-      if (zoom < 15) paint(graticule, null, "#bad0d7", 0.7);
+      if (zoom < 15 && !atlasTheme) paint(graticule, null, "#bad0d7", 0.7);
       if (!catalog) drawPolitical?.(ctx, projection, interacting ? 1 : zoom);
       ctx!.save();
       ctx!.beginPath();
@@ -756,16 +872,29 @@ export function createRenderer(
         const localHeat=displayMode==="heatmap" && scene.researchRegion?.visible &&
           scene.researchRegion.region.status==="located";
         const opacity=localHeat ? 1-.55*Math.max(0,Math.min(1,(scene.camera.zoom-2)/5)) : 1;
-        ctx!.globalAlpha=Math.min(scene.basemap ? .62 : 1,opacity);
-        distributionPainters[displayMode]({ctx:ctx!,projection,grid:evidenceGrid,counts:paintedCounts,width,height,dragging:interacting,scenes:pushMode,mesh:showMesh});
+        ctx!.globalAlpha=Math.min(scene.basemap ? .62 : 1,opacity)*(atlasTheme ? .97 : 1);
+        if(scene.catalogueVisible!==false)distributionPainters[displayMode]({ctx:ctx!,projection,grid:evidenceGrid,counts:paintedCounts,width,height,dragging:interacting,scenes:pushMode,mesh:showMesh,atlas:atlasTheme});
         ctx!.restore();
         if (showMesh) {
           ctx!.save();
-          if (frozenSelection && frozenSelection.grid.key !== g.key) ctx!.globalAlpha = 0.35;
-          drawGrid(ctx, projection, center, g, width, height, zoom,evidenceGrid.key===g.key && !frozenSelection?visible:undefined,interacting);
+          if (frozenSelection && frozenSelection.grid.key !== g.key) ctx!.globalAlpha *= 0.35;
+          const meshStyle=atlasTheme?{width:.56,stroke:"#37699335"}:undefined;
+          if(canvasBleed&&zoom>=2){
+            // Draw geometry through the visual margin without expanding indexed coverage.
+            ctx!.save();
+            ctx!.beginPath();
+            ctx!.rect(-canvasBleed,-canvasTopBleed,bitmapWidth,bitmapHeight);
+            ctx!.rect(0,0,width,height);
+            ctx!.clip("evenodd");
+            drawGrid(ctx,projection,center,g,width,height,zoom,undefined,interacting||ambient,meshStyle,
+              -canvasBleed,zoomedLanding?bitmapWidth-canvasBleed:0,-canvasTopBleed,bitmapHeight-canvasTopBleed);
+            ctx!.restore();
+            ctx!.beginPath();ctx!.rect(0,0,width,height);ctx!.clip();
+          }
+          drawGrid(ctx, projection, center, g, width, height, zoom,evidenceGrid.key===g.key && !frozenSelection?visible:undefined,interacting||ambient,meshStyle);
           ctx!.restore();
         }
-        paint(land, null, "#516d7466");
+        paint(land, null, atlasTheme?"#2e6d84a3":"#516d7466");
         drawPolitical?.(ctx, projection, interacting ? 1 : zoom);
         const showClusters = scene.mapResult?.clusterOverlay === true;
         const paperBatch = !frozenSelection && scene.filters.source === "paper" ? scene.mapResult : null;
@@ -794,7 +923,7 @@ export function createRenderer(
             ctx!.setLineDash([]);
           }
         }
-        if(cellLabels.length) drawCellCounts(ctx!,cellLabels,width-(scene.rightInset || 0),height);
+        if(scene.catalogueVisible!==false&&cellLabels.length) drawCellCounts(ctx!,cellLabels,width-(scene.rightInset || 0),height);
         if (!scene.mapResult?.selection && !coarse) {
           const visible=observationAssets(scene.mapResult?.ids).flatMap(a=>{
             const r=observationById(a.id)!;
@@ -812,7 +941,7 @@ export function createRenderer(
           paint(geometry, null, "#245448", 1, 2);
           const extent = projection.clipExtent();
           const focusWidth = Math.max(1, width - (scene.rightInset || 0));
-          projection.clipExtent([[0, 0], [focusWidth, height]]);
+          projection.clipExtent([[-canvasBleed, 0], [focusWidth, height]]);
           const [x, y] = geoPath(projection).centroid(geometry);
           projection.clipExtent(extent);
           if(coverage.ready.has(frozenSelection.id)) productCell = { level: evidenceGrid.label, count: cells.get(frozenSelection.id) ?? 0,
@@ -1012,6 +1141,28 @@ export function createRenderer(
       paint(shape,null,"#007d91",1,2.5);
       ctx!.restore();
     }
+    if(desktopRelief && opening){
+      const [x,y]=projection.translate(),r=projection.scale();
+      desktopRelief.draw(ctx!,scene.camera,x,y,r,width,height,openingTime);
+      if(showMesh && openingTime>920){
+        ctx!.save();
+        ctx!.globalAlpha=Math.min(1,(openingTime-920)/650,(4470-openingTime)/700);
+        drawGrid(ctx,projection,center,g,width,height,zoom,undefined,true,
+          {width:.78,stroke:atlasOpeningMesh(ctx!,x,y,r,openingTime)});
+        ctx!.restore();
+      }
+    }
+    if(scene.desktopLanding&&scene.desktopAtlas&&catalog&&!scene.basemap&&!opening&&!zoomedLanding){
+      const [x,y]=projection.translate(),r=projection.scale();
+      ctx!.save();
+      ctx!.globalAlpha=1;
+      ctx!.beginPath();ctx!.arc(x,y,r,0,Math.PI*2);
+      ctx!.fillStyle=atlasEdgeLight(ctx!,x,y,r);
+      ctx!.fill();
+      ctx!.beginPath();ctx!.arc(x,y,Math.max(0,r-.5),0,Math.PI*2);
+      ctx!.lineWidth=1.1;ctx!.strokeStyle="#eaf7ffbd";ctx!.stroke();
+      ctx!.restore();
+    }
     if(hovered)paint(cellShape(hovered.selection.id,hovered.selection.grid).geometry,"#eef8f222","#38785b",1,1.4);
     let anchor = null;
     if (
@@ -1019,13 +1170,22 @@ export function createRenderer(
       geoDistance(center, scene.selection.point) < Math.PI / 2
     ) {
       const p = projection(scene.selection.point)!;
-      if (p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height)
-        anchor = { x: p[0], y: p[1] };
+      if (p[0] >= -canvasBleed && p[0] <= width && p[1] >= 0 && p[1] <= height)
+        anchor = { x: Math.max(0,p[0]), y: p[1] };
     }
     const focusedPublic=stack?.find(layer=>layer.id===scene.datasetFocus&&layer.kind==="public");
-    onFrame({ paintedRasters, publicPoints:focusedPublic?.kind==="public" ? focusedPublic.publicPoints : scene.publicPoints, publicMarkers, publicViewport, answerPins,clusterKeys, coloredProducts, coloredSelection, coverageSelection, productCell, gridLabel: g.label, level: band, visibleCells, loading, anchor });
+    if(!opening&&scene.desktopQuestionFrame){
+      const overlayLeft=scene.desktopLanding?0:canvasBleed;
+      if(scene.desktopQuestionFrame(point=>{
+        const pixel=geoDistance(center,point)<Math.PI/2?projection(point):null;
+        return pixel?[pixel[0]+overlayLeft,pixel[1]]:null;
+      },width+overlayLeft,height))schedule();
+    }
+    onFrame({ desktopOpening:opening, paintedRasters, publicPoints:focusedPublic?.kind==="public" ? focusedPublic.publicPoints : scene.publicPoints, publicMarkers, publicViewport, answerPins,clusterKeys, coloredProducts, coloredSelection, coverageSelection, productCell, gridLabel: g.label, level: band, visibleCells, loading, anchor });
     canvas.dataset.painted = "true";
     canvas.dataset.focusWidth = String(width - (scene.rightInset || 0));
+    if(canvasBleed)canvas.dataset.visualLeftBleed=String(canvasBleed);
+    else delete canvas.dataset.visualLeftBleed;
   }
   let selectVersion = 0;
   async function pick(x: number, y: number) {
@@ -1094,9 +1254,12 @@ export function createRenderer(
     getScale: () => motion.camera().zoom,
     baseRadius: radius,
     getOrigin: () => projection.translate(),
+    getLeftBleed: () => canvasBleed,
+    getTopBleed: () => canvasTopBleed,
     pick,
     setCamera: (zoom: number, center: Coordinate) => {
       onManualNavigation?.();
+      if(getScene().desktopLanding)ambientHeld=true;
       motion.move({
         center,
         zoom,
@@ -1113,7 +1276,7 @@ export function createRenderer(
   };
   function onGlobe(x:number,y:number) {
     const [ox,oy]=projection.translate();
-    return width>0 && height>0 && x>=0 && y>=0 && x<=width-(getScene().rightInset||0) && y<=height && Math.hypot(x-ox,y-oy)<projection.scale();
+    return width>0 && height>0 && x>=-canvasBleed && y>=-canvasTopBleed && x<=canvas.clientWidth-canvasBleed-(getScene().rightInset||0) && y<=canvas.clientHeight-canvasTopBleed && Math.hypot(x-ox,y-oy)<projection.scale();
   }
   if(onHover)hoverIntent=createHoverIntent<GridHover>({
     resolve:(x,y)=>{
@@ -1131,11 +1294,18 @@ export function createRenderer(
   const cancelHover=()=>{hoverIntent?.cancel();delete canvas.dataset.gridHoverable;};
   const pointerMove=(event:PointerEvent)=>{
     if(!hoverIntent)return;
-    const rect=canvas.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
+    const rect=canvas.getBoundingClientRect();
+    if(!rect.width || !rect.height)return;
+    const x=(event.clientX-rect.left)*canvas.clientWidth/rect.width-canvasBleed;
+    const y=(event.clientY-rect.top)*canvas.clientHeight/rect.height-canvasTopBleed;
     if(event.buttons || event.pointerType==="touch" || !hoverEnabled() || !onGlobe(x,y)){cancelHover();return;}
     canvas.dataset.gridHoverable="true";hoverIntent.move(x,y);
   };
-  const visibility=()=>{if(document.hidden)cancelHover();};
+  const visibility=()=>{lastAmbientTime=undefined;if(document.hidden)cancelHover();else schedule();};
+  const resumeAmbient=()=>{if(getScene().desktopLanding)schedule();};
+  const canvasStage=canvas.parentElement;
+  canvasStage?.addEventListener("pointerleave",resumeAmbient);
+  document.addEventListener("focusout",resumeAmbient);
   if(onHover){
     canvas.addEventListener("pointermove",pointerMove);
     for(const event of ["pointerdown","pointerleave","pointercancel","wheel"] as const)canvas.addEventListener(event,cancelHover,{passive:true});
@@ -1167,6 +1337,9 @@ export function createRenderer(
     dispose() {
       disposed = true;
       cancelHover();
+      canvasStage?.removeEventListener("pointerleave",resumeAmbient);
+      canvasStage?.removeAttribute("data-desktop-zoom-overflow");
+      document.removeEventListener("focusout",resumeAmbient);
       if(onHover){
         canvas.removeEventListener("pointermove",pointerMove);
         for(const event of ["pointerdown","pointerleave","pointercancel","wheel"] as const)canvas.removeEventListener(event,cancelHover);
@@ -1186,6 +1359,12 @@ export function createRenderer(
       nav.dispose?.();
       particles?.dispose();
       rainPainter?.dispose();
+      desktopRelief?.dispose();
+      if(desktopBackdrop){
+        delete desktopBackdrop.dataset.desktopGlobeEffects;
+        for(const property of ["x","y","radius","bottom","shadow-depth"])
+          desktopBackdrop.style.removeProperty("--desktop-globe-"+property);
+      }
     },
   };
 }

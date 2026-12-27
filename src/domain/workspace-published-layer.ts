@@ -1,10 +1,10 @@
 import type {DiscoveryResponse} from "./types";
-import {datasetLayers, globeCases, isForestDate} from "./regional-cases";
+import {datasetLayers, publishedLayerTitles, isForestDate} from "./published-layer-identity";
 
 /** Capabilities provided by the existing published-layer viewers. */
 export const publishedWorkspaceLayerRecipes = {
-  [datasetLayers.c40]: {layerId:"c40", controlId:"city", title:globeCases.c40.title},
-  [datasetLayers.forest]: {layerId:"forest", controlId:"time", title:globeCases.forest.title},
+  [datasetLayers.c40]: {layerId:"c40", controlId:"city", title:publishedLayerTitles.c40},
+  [datasetLayers.forest]: {layerId:"forest", controlId:"time", title:publishedLayerTitles.forest},
 } as const;
 
 export type PublishedWorkspaceLayerId = keyof typeof publishedWorkspaceLayerRecipes;
