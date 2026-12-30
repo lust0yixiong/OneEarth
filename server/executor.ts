@@ -1,3 +1,4 @@
+import {runClaudeGlm} from "./claude-glm";
 import {ModelRequestNotSent} from "./model-request-delivery";
 import {requestPerformance,type ExecutorTiming} from './request-performance';
 import {ExecutorFailure,executorDiagnostic} from "./executor-failure";
@@ -73,14 +74,22 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
   const reserveRequest:ReserveModelRequest|undefined=execution?.taskId?async (body,kind)=>{
     signal.throwIfAborted();
     assertRuntimeModelRequestSize(body.length);
-    const reservation=await resource?.reserveRequest(body,kind,kind==="responses-api"?options?.directActionPhase:undefined);
+    const reservation=await resource?.reserveRequest(body,kind,kind==="responses-api"||kind==="claude-messages"?options?.directActionPhase:undefined);
     // Direct Responses owns the post-reservation abort witness in its ledger.
-    if(kind!=="responses-api")signal.throwIfAborted();
+    if(kind!=="responses-api"&&kind!=="claude-messages")signal.throwIfAborted();
     return reservation;
   }:undefined;
   let dir:string|undefined;
   let relay:Awaited<ReturnType<typeof providerReasoningRelay>>|undefined;
   try {
+    if(config.executor==="claude" && config.model==="glm-5.4" && config.modelServiceId==="zhipu"){
+      if(config.provider!=="native"||config.endpoint||options?.webSearch||
+        options?.directModel&&(options.directModel.modelId!==config.model||options.directModel.modelServiceId!=="zhipu"))
+        throw new ModelRequestNotSent("configuration","claude-identity");
+      timing.transport="cli";
+      const {text}=await runClaudeGlm(prompt,signal,{schema:options?.outputSchema,reserveRequest,onTransportEntered});
+      timing.outputBytes=Buffer.byteLength(text);return text;
+    }
     if(options?.directModel||(configure===configureService||execution?.role==="foreground"||options?.directFlash)&&authorizedFlashApi(config)){
       if(options?.webSearch)throw Error("前台模型未获准直接调用网络工具。");
       const target=options?.directModel;
@@ -131,8 +140,10 @@ async function executeModel(config:ChatModel,prompt:string,signal:AbortSignal,op
     if(summaryOutput)args.push("--json","-c",'model_reasoning_summary="auto"');
     if(config.model) args.push("--model",config.model);
     if(config.executor==="codex") args.push("-");
-    if(!relay&&reserveRequest)
-      await reserveRequest(Buffer.from(JSON.stringify({prompt,outputSchema:schema,webSearch:options?.webSearch})),"cli-visible-input");
+    if(!relay&&reserveRequest){
+      const reservation=await reserveRequest(Buffer.from(JSON.stringify({prompt,outputSchema:schema,webSearch:options?.webSearch})),"cli-visible-input");
+      if(reservation?.authorizeDispatch)await reservation.authorizeDispatch();
+    }
     return await new Promise<string>((resolve,reject)=>{
       signal.throwIfAborted();
       const child=spawn(config.executor,args,{cwd:dir,stdio:"pipe",env,signal,killSignal:"SIGKILL"});

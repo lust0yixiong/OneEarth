@@ -141,6 +141,41 @@ test("versioned Flash adapters preserve legacy decisions and bind V12 evidence, 
  assert.match(lastPrompt(),/上一阶段的回复格式未通过校验/u);
  assert.equal((await decide(v6,JSON.stringify(action),corrected)).kind,"operations");
  assert.doesNotMatch(lastPrompt(),/上一阶段的回复格式未通过校验/u);
+ await assert.rejects(decide("flash-structured.v12",JSON.stringify(action),
+  {previousPhase:6,reason:"invalid-shape",repair:"source-witness"}),{code:"EXECUTOR_DECISION_INVALID",repair:"answer-focus"});
+ assert.match(lastPrompt(),/引文、定位或观测值未通过核验/);
+ assert.doesNotMatch(lastPrompt(),/原件身份未绑定|audited_method|firstAction/);
+ assert.deepEqual(JSON.parse(lastPrompt().split("ONEEARTH_EXECUTOR_INPUT\n").at(-1)!).capabilities,[]);
+ assert.equal((await decide("flash-structured.v12",JSON.stringify({kind:"answer",message:"未取得可核对的原文。"}),
+  {previousPhase:6,reason:"invalid-shape",repair:"source-witness"})).kind,"answer");
+ {
+  const bound:ExecutorBinding={...binding,config,capabilities:["research_web"],adapter:{kind:"codex",id:"flash-structured",revision:"flash-structured.v28"}};
+  const adapter=registry.resolve(bound)!;
+  bound.adapter.metadata=adapter.bindingMetadata?.(config);
+  const url="https://public.example/humidity",quote="Sampling intervals do not establish vertical resolution.";
+  const phase:RuntimeActionAdapterInput={...original,binding:bound,phase:6,callId:"phase.6",
+   prior:[{phase:5,ready:true,input:{phase:5,binding:bound,receipts:[]},decision:{kind:"record_research_audit",
+    brief:{target:"核对湿度廓线",method:{kind:"limited_delivery",state:"limited",scope:"间隔不足以证明分辨率。",
+     plan:{work:"检查平均核",deliverable:"响应表",readyWhen:"仪器相符"}},evidence:{claims:"有采样间隔",limits:"缺少平均核"},action:"核实响应"}}}],
+   receipts:[{operationId:randomUUID(),stepId:randomUUID(),capability:"research_web",status:"complete",
+    result:{mode:"read",complete:true,receiptVersion:1,searches:[{kind:"source-read",engine:"原站读取",query:url,requestUrl:url,status:"done",
+     hits:[{url,title:"Humidity",snippet:"Not evidence",stage:"page-excerpt",readBy:"platform",pageExcerpt:quote}]}]}}]};
+  const select=async(source:unknown)=>{
+   fixedOutput=JSON.stringify({kind:"reviewed_answer",review:{method:"limited",evidence:"limited",context:"supported",action:"supported",check:"待核原件"},
+    answer:{kind:"audited_method",ref:"L1",sources:[source]}});
+   return (await adapter.decide(phase,AbortSignal.timeout(3000))).decision as ResearchContinuityAnswer;
+  };
+  await assert.rejects(select({ref:"W1",sentenceId:"invented"}),{repair:"source-witness"});
+  const data=JSON.parse(lastPrompt().split("ONEEARTH_EXECUTOR_INPUT\n").at(-1)!);
+  const {ref,sentences}=data.researchEvidence[0];
+  assert.equal(sentences[0].text,quote);
+  const choice={ref,sentenceId:sentences[0].sentenceId};
+  const answer=await select(choice);
+  assert.deepEqual(answer.researchEvidence?.[0].witness,{quote});
+  assert.equal(answer.researchEvidence?.[0].document?.actualUrl,url);
+  assert.ok(answer.message.includes(quote)&&!answer.message.includes(choice.sentenceId));
+  await assert.rejects(select({...choice,witness:{quote:"fake"}}),{repair:"source-witness"});
+ }
  const v8="flash-structured.v8";
  assert.deepEqual(await decide(v8,JSON.stringify(draft)),{kind:"answer",message:"现有记录不足以配对。",researchSummary:summary});
  assert.match(lastPrompt(),/按来源系统和原条目 ID 去重/u);
@@ -212,7 +247,12 @@ test("versioned Flash adapters preserve legacy decisions and bind V12 evidence, 
  assert.deepEqual(await decide(v11,heading+"\n\n"+example),{kind:"answer",message:example});
  for(const raw of [example,heading+"\n\n"+example])await assert.rejects(decide(v12,raw),
   {code:"EXECUTOR_DECISION_INVALID",issue:"invalid-json"});
- assert.deepEqual(await decide(v12,json,corrected),{kind:"answer",message:example,retainedFindings:[]});
+ // The legacy fixture includes an internal action name. In v12 it must
+ // stay private even when it is nested inside the response message.
+ await assert.rejects(decide(v12,json,corrected),{code:"EXECUTOR_DECISION_INVALID",repair:"internal-wording"});
+ const publicExample=example.split("\n{")[0].trim();
+ assert.deepEqual(await decide(v12,JSON.stringify({kind:"answer",message:publicExample}),corrected),
+  {kind:"answer",message:publicExample,retainedFindings:[]});
  assert.match(lastPrompt(),/上一阶段的回复格式未通过校验/u);
  assert.match(lastPrompt(),/Markdown 写在 message 内/u);
  const source={version:"v".repeat(64),sourceRunId:randomUUID(),sourceTurnId:randomUUID()};

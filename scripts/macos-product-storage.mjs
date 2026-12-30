@@ -1,14 +1,33 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 
 const [action,name="primary",pgRaw="55432",s3Raw="5900"]=process.argv.slice(2);
+const installationRoot=home=>path.join(home,"Library/Application Support/OneEarth Next");
+// Offline provisioning is independent of storage init/start and never touches running jobs.
+if(process.platform==="darwin" && action==="policy"){
+  // Match macos-product-service even when a wrapper overrides HOME.
+  const home=userInfo().homedir;
+  if(!path.isAbsolute(home) || (process.env.HOME!==undefined && process.env.HOME!==home)){
+    console.error("HOME 与系统账号主目录不一致，启动策略未登记。");
+    process.exit(1);
+  }
+  try{
+    if(process.argv.length!==5)throw Error();
+    const {installRolePolicy}=await import("./macos-role-launch.mjs");
+    installRolePolicy(installationRoot(home),name,pgRaw);
+  }catch{
+    console.error("启动策略未登记。请核对外部文件、角色及私有权限。");
+    process.exit(1);
+  }
+  process.exit(0);
+}
 if(process.platform!=="darwin"||!["init","start","stop"].includes(action)||!/^[a-z][a-z0-9-]{0,29}$/.test(name))
-  throw Error("用法：macos-product-storage.mjs init|start|stop <实例名> <PG端口> <S3端口>");
-const locations=path.join(homedir(),"Library/Application Support/OneEarth Next");
+  throw Error("用法：macos-product-storage.mjs init|start|stop <实例名> <PG端口> <S3端口> | policy workbench|worker <外部策略绝对路径>");
+const locations=installationRoot(homedir());
 const state=path.join(locations,"storage-"+name);
 const metaFile=path.join(state,"installation.json");
 const envFile=path.join(state,"deployment.env");

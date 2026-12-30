@@ -181,7 +181,15 @@ export function comparisonEntryReader(pool:Pick<Pool,"query">,getHead:()=>Promis
     const {entry,db}=cache;
     const {purpose,sourceVersion,authorizationRevision,scopeId,expiresAt}=entry;
     check(Date.parse(expiresAt)>Date.now());
-    const entryItems=match(db,entry,input,signal);
+    // Only the explicitly approved comparison closure can feed the home globe.
+    // Empty full-text searches have no implicit catalogue-wide authority.
+    if(input.entryPoint==="home"){
+      check(input.source==="paper" && input.section==="clues" && input.query==="" && input.type==="");
+      checkEntrySize(entry.rows.length);
+    }
+    const entryItems=input.entryPoint==="home"
+      ? entry.rows.map(({assetId,dsKey,paperId,usageId})=>({assetId,dsKey,paperId,usageId}))
+      : match(db,entry,input,signal);
     const entryDigest=comparisonEntryDigest(entryItems);
     await recheck();
     check(Date.parse(expiresAt)>Date.now());

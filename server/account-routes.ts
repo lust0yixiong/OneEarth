@@ -82,7 +82,10 @@ export async function createAccountAccess(options:{store?:AccountStore;enabled?:
    const collection=path.match(/^\/api\/workspace-collection-snapshots\/([^/]+)\/([^/]+)/u);
    if(collection&&req.method!=="POST")bindings.push(["conversation",collection[1]],["task",collection[2]]);
    for(const [kind,id] of bindings){
-    if(kind==="conversation")await claimAccountConversation(store.pool,principal,accountHash(sessionToken!),id);
+    // The proof reader never claims an empty conversation on behalf of a caller.
+    if(kind==="conversation" && (req.method==="GET"||req.method==="HEAD")&&path.endsWith("/advance"))
+     await assertOwnedResource(store.pool,kind,id,principal);
+    else if(kind==="conversation")await claimAccountConversation(store.pool,principal,accountHash(sessionToken!),id);
     else await assertOwnedResource(store.pool,kind,id,principal);
    }
    for(const [key,value] of Object.entries(req.query))if(["anchorRunId","taskId","runId","previousTaskId","sourceRunId","accessRunId"].includes(key)){

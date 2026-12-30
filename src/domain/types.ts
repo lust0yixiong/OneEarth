@@ -451,6 +451,9 @@ export interface CapabilityGap {
   verification: string;
 }
 export interface DiscoveryResponse {
+  // A damaged saved layout must remain distinct from an absent legacy one.
+  // Readers predating this marker reject the object because it has no spans.
+  answerComposition?:import("./answer-composition").AnswerComposition|{version:1;view:"none";invalid:true};
   answerProjection?:import("./answer-projection").AnswerProjection;
   answerProjectionInvalid?:true;
   observationView?:import("./observation-delivery").ObservationDeliveryView;

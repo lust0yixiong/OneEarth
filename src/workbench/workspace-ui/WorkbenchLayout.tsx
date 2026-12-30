@@ -1,14 +1,19 @@
-import { ArrowLeft, Maximize2, Minimize2, SlidersHorizontal, X } from "lucide-react";
+import type { EarthView } from "../earth-view";
+import { ChevronLeft, ChevronRight, ArrowLeft, Maximize2, Minimize2, SlidersHorizontal, X } from "lucide-react";
 import {
-  useId, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref, type RefObject,
 } from "react";
-import { resolveSplit, splitByKey, splitMaximum, splitMinimum, tailToKeepScrollTop, visiblePanes,
+import { visibleReadingOffset, sameReadingPosition, resolveSplit, splitByKey, splitMaximum, splitMinimum, tailToKeepScrollTop, visiblePanes,
   type WorkbenchMode, type WorkbenchSplitKind, type WorkbenchView } from "./layout-rules";
 import type { ObjectCanvasMode } from "./object-canvas";
 
 export interface WorkbenchLayoutProps {
   layout: WorkbenchMode;
+  earthView?: EarthView;
+  onEarthView?: (view: EarthView) => void;
+  rememberEarthLine?: Ref<() => void>;
+  earthLocated?: boolean;
   discovery?: boolean;
   mapReading?: boolean;
   view: WorkbenchView;
@@ -102,7 +107,7 @@ function protectScrollTail(stage: HTMLDivElement, dock: HTMLDivElement) {
   };
 }
 
-export function WorkbenchLayout({ layout, discovery, mapReading, view, onViewChange, map, conversation, reading, composer, announcement, objectCanvas, onToggleCanvas,
+export function WorkbenchLayout({ earthView, onEarthView, rememberEarthLine, earthLocated, layout, discovery, mapReading, view, onViewChange, map, conversation, reading, composer, announcement, objectCanvas, onToggleCanvas,
   headerStart, headerEnd, leftStatus, rightStatus, readingTitle, onBack, readingBackRef, conversationScrollRef,
   splitKind = "standard", splitPercent, onSplitChange }: WorkbenchLayoutProps) {
   const width = useSyncExternalStore(subscribeViewport, viewportWidth, serverWidth);
@@ -133,6 +138,14 @@ export function WorkbenchLayout({ layout, discovery, mapReading, view, onViewCha
     view === "reading" && !hasReading ? (layout === "home" ? "globe" : "chat") : view;
   const canvas = currentView === "reading" ? objectCanvas : undefined;
   const panes = visiblePanes(layout, currentView, narrow, canvas ?? (readingWithMap ? "side" : undefined));
+  const earth = narrow ? undefined : earthView;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const edgeDrag = useRef<number | null>(null);
+  const lastEarth = useRef<EarthView | undefined>(undefined);
+  const edgePosition = useRef<{top:number;last:Element | null;splitTop?:number} | undefined>(undefined);
+  const savedLine = useRef<{element:Element; offset:number; bottom:boolean} | undefined>(undefined);
+  const returnLabel = earth === "wide" ? "返回对话" : earth === "split" ? "收起地球" :
+    earthLocated ? "展开地球，查看本轮研究位置" : "展开地球";
   const split = resolveSplit(width, splitKind, splitPercent);
   const showSplit = !narrow && layout === "spatial" && !!onSplitChange && canvas !== "wide";
   const hideDock = short && layout !== "home" && currentView !== "chat" &&
@@ -183,11 +196,74 @@ export function WorkbenchLayout({ layout, discovery, mapReading, view, onViewCha
     }
   }, [currentView, layout, searching]);
 
+  function rememberLine() {
+    const scroll = conversationPane.current?.querySelector<HTMLElement>(".oe-workspace-conversation-scroll");
+    if (!scroll || !earth || earth === "wide") return;
+    if (earth === "edge") edgePosition.current={top:scroll.scrollTop,last:scroll.querySelector(".v21-turn:last-of-type")};
+    if (earth === "split" && edgePosition.current &&
+        !sameReadingPosition(edgePosition.current.splitTop, scroll.scrollTop)) {
+      // Keep the new visible paragraph instead of rewinding to the old offset.
+      edgePosition.current = undefined;
+    }
+    const top = scroll.getBoundingClientRect().top;
+    const elements = scroll.querySelectorAll(".v21-question, p, li, h2, h3, blockquote, table, summary");
+    const element = Array.from(elements).find(node => node.getBoundingClientRect().bottom > top + 2);
+    savedLine.current = element && {element,offset:element.getBoundingClientRect().top-top,
+      bottom:scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight < 3};
+  }
+  useImperativeHandle(rememberEarthLine, () => rememberLine);
+  const resizing = useRef(false);
+  function switchEarth(next:EarthView) {
+    rememberLine();
+    onEarthView?.(next);
+    requestAnimationFrame(() => toggle.current?.focus({preventScroll:true}));
+  }
+  useLayoutEffect(() => {
+    const previous = lastEarth.current;
+    lastEarth.current = earth;
+    if (!earth) edgePosition.current=undefined;
+    const resize = resizing.current && previous === "split" && earth === "split";
+    resizing.current = false;
+    if (!earth || !previous || (previous === earth && !resize)) return;
+    const scroll = conversationPane.current?.querySelector<HTMLElement>(".oe-workspace-conversation-scroll");
+    const line = savedLine.current;
+    if (earth !== "wide" && scroll && line?.element.isConnected) {
+      const bounds = line.element.getBoundingClientRect();
+      const offset = visibleReadingOffset(line.offset, bounds.height, parseFloat(getComputedStyle(line.element).lineHeight));
+      scroll.scrollTop = line.bottom ? scroll.scrollHeight :
+        scroll.scrollTop + bounds.top - scroll.getBoundingClientRect().top - offset;
+    }
+    if (earth === "split" && scroll && edgePosition.current) {
+      edgePosition.current.splitTop = scroll.scrollTop;
+    }
+    if (earth === "edge" && scroll && edgePosition.current &&
+      edgePosition.current.last === scroll.querySelector(".v21-turn:last-of-type")) {
+      scroll.scrollTop = edgePosition.current.top;
+      edgePosition.current = undefined;
+    }
+    if (earth !== "wide") savedLine.current = undefined;
+    if (resize || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const direction = earth === "edge" || previous === "wide" ? -1 : 1;
+    for (const [pane, delta] of [[mapPane.current, Math.min(380,width*.24)], [conversationPane.current, Math.min(260,width*.16)]] as const) {
+      if (!pane || !pane.animate) continue;
+      pane.animate([{transform:"translateX("+direction*delta+"px)",opacity:.25},{transform:"translateX(0)",opacity:1}],
+        {duration:380,easing:"cubic-bezier(.22,.75,.2,1)"});
+    }
+  }, [earth, width, split]);
+
+  function resizeSplit(next: number) {
+    if (!onSplitChange || next === split) return;
+    if (earth === "split") {
+      rememberLine();
+      resizing.current = true;
+    }
+    onSplitChange(next);
+  }
   function changeSplit(event: KeyboardEvent<HTMLDivElement>) {
     const next = splitByKey(event.key, split);
     if (next === undefined) return;
     event.preventDefault();
-    onSplitChange?.(next);
+    resizeSplit(next);
   }
 
   function startSplit(event: PointerEvent<HTMLDivElement>) {
@@ -205,15 +281,26 @@ export function WorkbenchLayout({ layout, discovery, mapReading, view, onViewCha
     const bounds = stage.current?.getBoundingClientRect();
     if (drag?.id !== event.pointerId || !bounds?.width) return;
     const next = (event.clientX - bounds.left - drag.offset) * 100 / bounds.width;
-    onSplitChange?.(resolveSplit(width, splitKind, Math.round(next * 10) / 10));
+    resizeSplit(resolveSplit(width, splitKind, Math.round(next * 10) / 10));
   }
 
   function endSplit(event: PointerEvent<HTMLDivElement>) {
-    if (pointer.current?.id === event.pointerId) pointer.current = null;
+    if (pointer.current?.id !== event.pointerId) return;
+    pointer.current = null;
+    const bounds = stage.current?.getBoundingClientRect();
+    if (earth === "split" && bounds && event.type === "pointerup") {
+      const x = (event.clientX - bounds.left) / bounds.width;
+      if (x < .24 || x > .72) switchEarth(x < .24 ? "wide" : "edge");
+    }
   }
 
   const style = { "--oe-workspace-split": `${split}%` } as CSSProperties;
-  return <main className="oe-workspace" data-layout={layout} data-view={currentView} data-narrow={narrow} data-discovery={searching}
+  return <main className="oe-workspace" data-layout={layout} data-earth={earth} onKeyDown={event=>{
+    if (earth && earth!=="edge" && event.key==="Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+      !(event.target as Element).closest("textarea,input,[role=dialog],[role=menu],[contenteditable]")) {
+      event.preventDefault();switchEarth(earth==="wide"?"split":"edge");
+    }
+  }} data-view={currentView} data-narrow={narrow} data-discovery={searching}
     data-map-reading={readingWithMap} data-de-panel={canvas} data-dock-hidden={hideDock} style={style} onFocusCapture={event => { lastFocused.current = event.target; }}>
     <header className="oe-workspace-header">
       <div className="oe-workspace-header-start">{headerStart}</div>
@@ -231,11 +318,15 @@ export function WorkbenchLayout({ layout, discovery, mapReading, view, onViewCha
     <div className="oe-workspace-stage" ref={stage}>
       <section id={conversationId} className="oe-workspace-conversation" aria-label="研究对话" ref={conversationPane} tabIndex={-1}
         aria-hidden={!panes.conversation} inert={!panes.conversation}>
-        <div className="oe-workspace-conversation-scroll" ref={conversationScrollRef}>
+        <div className="oe-workspace-conversation-scroll" ref={conversationScrollRef}
+          onWheel={()=>{edgePosition.current=undefined}} onTouchMove={()=>{edgePosition.current=undefined}}
+          onPointerDown={()=>{edgePosition.current=undefined}}
+          onKeyDown={e=>{if(["PageDown","PageUp","ArrowUp","ArrowDown","Home","End"].includes(e.key))edgePosition.current=undefined}}>
           <div className="oe-workspace-conversation-content">{conversation}</div>
         </div>
       </section>
       <section id={mapId} className="oe-workspace-map" aria-label="数据地球" ref={mapPane} tabIndex={-1}
+        onClickCapture={()=>{if (earth==="split") rememberLine();}}
         data-compact-tools={compactTools ? (toolsOpen ? "open" : "closed") : undefined}
         onKeyDown={event => {
           if (!toolsOpen || event.key !== "Escape" || event.defaultPrevented) return;
@@ -268,6 +359,22 @@ export function WorkbenchLayout({ layout, discovery, mapReading, view, onViewCha
         </header>}
         <div className="oe-workspace-reading-scroll">{reading}</div>
       </section>
+      {earth && <button type="button" className="oe-earth-toggle" ref={toggle} data-located={!!earthLocated}
+        aria-label={returnLabel} aria-controls={mapId} aria-expanded={earth!=="edge"} title={returnLabel}
+        onPointerDown={e=>{
+          if(!e.isPrimary || e.button!==0)return;
+          edgeDrag.current=e.clientX;e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerCancel={()=>{edgeDrag.current=null;}}
+        onClick={e=>{
+          const dx=e.detail && edgeDrag.current!==null ? e.clientX-edgeDrag.current : 0;
+          edgeDrag.current=null;
+          if(earth==="edge") switchEarth(dx < -window.innerWidth*.7 ? "wide":"split");
+          else if(earth==="wide") switchEarth("split");
+          else switchEarth(dx < -70 ? "wide":"edge");
+        }}>
+        <span>{earth==="edge"?<ChevronLeft/>:<ChevronRight/>}{earth==="wide" && "返回对话"}</span>
+      </button>}
       <div className="oe-workspace-divider" hidden={!showSplit} role="separator" tabIndex={0}
         aria-label="调整对话与地图宽度" aria-orientation="vertical" aria-controls={readingWithMap ? readingId : conversationId}
         aria-valuenow={Math.round(split * 10) / 10} aria-valuemin={splitMinimum} aria-valuemax={splitMaximum}

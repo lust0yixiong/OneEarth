@@ -1,4 +1,7 @@
-import {guardService} from "./service-access";
+import {validFitRequest, type FitRequest} from "../src/domain/spatial-fit";
+import {cellAt} from "../src/domain/grid-input";
+import {matchRegisteredSpace} from "./spatial-fit";
+import {guardService,denyService} from "./service-access";
 import express from "express";
 import {assetById} from "../src/domain/datasets";
 import {hainaSpace} from "../src/domain/haina-space";
@@ -29,6 +32,7 @@ export interface MappabilityItem {
 }
 
 export interface MappabilityRequest {
+  fit?:FitRequest;
   head?: MappabilityHead;
   items: readonly MappabilityItem[];
 }
@@ -67,9 +71,12 @@ type ParsedRequest =
 function parseMappabilityRequest(value: unknown): ParsedRequest {
   if (!isRecord(value)) return { ok: false, status: 400 };
   const keys = Object.keys(value);
-  if (!keys.every(key => key === "items" || key === "head") || !Object.hasOwn(value, "items")) {
+  if (!keys.every(key => key === "items" || key === "head" || key === "fit") || !Object.hasOwn(value, "items")) {
     return { ok: false, status: 400 };
   }
+  const fit=value.fit;
+  if(fit!==undefined && (!validFitRequest(fit)||cellAt(fit.selection.point,fit.selection.grid)!==fit.selection.id))
+    return {ok:false,status:400};
   let head: MappabilityHead | undefined;
   if (Object.hasOwn(value, "head")) {
     const rawHead = value.head;
@@ -96,7 +103,8 @@ function parseMappabilityRequest(value: unknown): ParsedRequest {
     if(footprint!==undefined && !assetId.startsWith("constellation:"))return {ok:false,status:400};
     items.push({key,assetId,datasetId,hainaName,footprint});
   }
-  return { ok: true, request: { ...(head ? { head } : {}), items } };
+  if(fit && items.length>60)return {ok:false,status:400};
+  return { ok: true, request: { ...(fit ? {fit}:{}), ...(head ? { head } : {}), items } };
 }
 
 
@@ -141,13 +149,23 @@ export function spatialAccessMappabilityRouter(publication:HighlightPublication 
     if (req.body && Object.hasOwn(req.body,"operation"))return res.sendStatus(400);
     const parsed=parseMappabilityRequest(req.body);
     if(!parsed.ok)return res.sendStatus(parsed.status);
-    if(!guardService(req,res,"mappability",parsed.request.items.flatMap(i=>[i.assetId,i.datasetId])))return;
+    const {fit}=parsed.request;
+    const resources=parsed.request.items.flatMap(i=>[i.assetId,i.datasetId]);
+    if(fit)resources.push(fit.selection.id);
+    const permit=guardService(req,res,"mappability",resources);
+    if(!permit)return;
     const expected=parsed.request.head??publication.head();
     if(!expected)return res.sendStatus(503);
     const state=publication.anchorPublication(expected);
     if(state.state!=="ready")return res.sendStatus(state.state==="mismatch"?409:503);
-    const items=parsed.request.items.map(item=>({key:item.key,mappable:mappable(item,state.published)}));
-    res.json({head:state.head,items});
+    if(fit && fit.coverageRevision!==publication.revision())return res.sendStatus(409);
+    const items=parsed.request.items.map(item=>({
+      key:item.key,mappable:mappable(item,state.published),
+      ...(fit?{space:matchRegisteredSpace(item,fit,state.published,publication.publicMapKeys())}:{})
+    }));
+    if(fit && fit.coverageRevision!==publication.revision())return res.sendStatus(409);
+    try{permit.check();}catch(error){return denyService(res,error);}
+    res.json({head:state.head,items,...(fit?{coverageRevision:fit.coverageRevision,cellId:fit.selection.id}:{})});
   },(req,res,next)=>req.body?.operation==="comparison-geo"?compare(req,res,next):highlight(req,res,next));
   router.all(mappabilityPath,(_req,res)=>res.set("Allow","POST").sendStatus(405));
   router.use(mappabilityPath,((error,_req,res,_next)=>{

@@ -1,3 +1,5 @@
+import {checkAdvanceProof,checkLegacyBranch,readableLinearHead,recordAdvanceAdmission,type AdvanceProof} from "./research-advance";
+import {AgUiInputError} from "./ag-ui-input";
 import {assertRuntimeFreshAdmissionOpen} from "./runtime-fresh-admission";
 import {accountsEnabled,bindAccountTask} from "./account-ownership";
 import {admitLegacyExecutorBudget,type LegacyExecutorBudgetBinding} from "./runtime-action-legacy-continuation";
@@ -63,7 +65,19 @@ type Queue = (db: PoolClient, id: string, body: unknown, checkpoint?: Payload, o
   created: number; handoff: true;workspaceEffectExpires?:number;
 }) => Promise<Task>;
 
+// All runtime stores share the startup migration lock. Seed only on creation:
+// an existing table without its singleton must never repair itself to compat.
 export const chatSchema = `
+  DO $policy$
+  BEGIN
+    IF to_regclass('runtime_advance_policy') IS NULL THEN
+      CREATE TABLE runtime_advance_policy (
+        singleton boolean PRIMARY KEY CHECK(singleton), enforced boolean NOT NULL
+      );
+      INSERT INTO runtime_advance_policy(singleton,enforced) VALUES(true,false);
+    END IF;
+  END $policy$;
+
   CREATE TABLE IF NOT EXISTS runtime_chat_messages (
     id uuid PRIMARY KEY, body text NOT NULL, fingerprint text NOT NULL,
     status text NOT NULL CHECK(status IN ('planning','handed_off','complete','failed','cancelled')),
@@ -84,6 +98,17 @@ export const chatSchema = `
     receipt jsonb NOT NULL
   );
 ` + agUiSchema + executorAuthoritySchema;
+
+// A compatible writer holds the shared row lock through its original commit.
+// The sole transition only needs this row, never a task or account lock.
+export async function readAdvanceEnforcement(db: Pool | PoolClient, lock: "read" | "share" | "update") {
+  const suffix=lock==="share"?" FOR SHARE":lock==="update"?" FOR UPDATE":"";
+  const {rows}=await db.query<{singleton:boolean;enforced:boolean}>(
+    "SELECT singleton,enforced FROM runtime_advance_policy"+suffix);
+  if(rows.length!==1 || rows[0].singleton!==true || typeof rows[0].enforced!=="boolean")
+    throw Error("无法核对原库推进策略。");
+  return rows[0].enforced;
+}
 
 export const submissionFingerprint = (raw: string) => createHash("sha256").update(raw).digest("hex");
 
@@ -115,8 +140,19 @@ function view(row: ChatRow): Task {
     created: Number(row.created), updated: Number(row.updated)};
 }
 
-export function postgresChatMessages(pool: Pool, transaction: Transaction, queue: Queue) {
+export function postgresChatMessages(pool: Pool, transaction: Transaction, queue: Queue,
+  advanceMode: "compat" | "enforce" = "compat") {
+  // One policy per Chat instance. Neither a request nor an empty head selects
+  // compatibility. A resume still has to claim the saved card in admitAgUi.
+  const requiresProof=(db:Pool|PoolClient,lock:"read"|"share")=>
+    advanceMode==="enforce" && accountsEnabled() || readAdvanceEnforcement(db,lock);
+  async function checkLegacyAdmission(db: Pool | PoolClient, thread: string, card?: string, tools?: string[], locked=false) {
+    await checkLegacyBranch(db,thread,card,tools);
+    if(!card && (locked || await requiresProof(db,"read")))
+      throw new AgUiInputError("请刷新当前会话后重新提交。",409,"ADVANCE_REFRESH_REQUIRED");
+  }
   let owner: PoolClient | undefined;
+  let readyOwner: PoolClient | undefined;
   const recovering=new Set<string>();
   const columns = "id,body,fingerprint,status,created,updated";
   async function write(db: PoolClient, id: string, payload: Payload, now: number) {
@@ -342,7 +378,10 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
           ...(advice?{state:"complete",...advice}:{state:"failed"})}});
       });
     },
+    checkAdvance:(thread:string,proof:AdvanceProof,previous?:string,scope?:number,tools?:string[])=>checkAdvanceProof(pool,thread,proof,previous,scope,tools),
+    checkLegacyBranch:(thread:string,card?:string,tools?:string[])=>checkLegacyAdmission(pool,thread,card,tools),
     async latestCompleted(conversationId: string) {
+      if(accountsEnabled())return readableLinearHead(pool,conversationId);
       return (await pool.query<{id: string}>(`
         SELECT id FROM (
           SELECT id,created FROM runtime_chat_messages WHERE status='complete' AND body::jsonb->>'conversationId'=$1
@@ -374,15 +413,44 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
             try{retained=await recover(id,JSON.parse(body) as RuntimeTurnInput);}
             finally{recovering.delete(id);}
           }
-          if(!retained)await transaction(db=>finish(db,id,"failed",{error:"服务重启中断了本轮消息。请重新发送以继续。",code:"chat_interrupted"}));
+          if(!retained)await transaction(db=>finish(db,id,"failed",{error:"服务重启中断了本轮消息。请按原编号查看记录，避免重复提交。",code:"chat_interrupted"}));
         }
+        readyOwner=client;
       } catch (error) { owner=undefined; client.release(true); throw error; }
+    },
+    // Only the API requests this after assembly, on its original session.
+    async persistAdvanceEnforcement() {
+      const client=readyOwner;
+      if(!client || client!==owner || advanceMode!=="enforce" || !accountsEnabled())
+        throw Error("当前实例无权持久收紧推进策略。");
+      try {
+        if((await client.query("BEGIN")).command!=="BEGIN")throw Error("推进策略事务未开始。");
+        // Cap this transaction only. pg_settings exposes lock_timeout in ms; zero is unlimited.
+        const {rows:limits}=await client.query<{set_config:string}>(`
+          SELECT set_config('lock_timeout',least(coalesce(nullif(setting::int,0),5000),5000)::text || 'ms',true)
+          FROM pg_catalog.pg_settings WHERE name='lock_timeout' AND unit='ms' AND setting ~ '^[0-9]+$'`);
+        if(limits.length!==1 || typeof limits[0]?.set_config!=="string" || !limits[0].set_config.trim())
+          throw Error("未能限制推进策略锁等待。");
+        const enforced=await readAdvanceEnforcement(client,"update");
+        const {rows}=await client.query(`SELECT 1 FROM pg_locks
+          WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted
+            AND mode='ExclusiveLock' AND classid=0 AND objid=7142531 AND objsubid=1
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`);
+        if(rows.length!==1 || client!==owner || !accountsEnabled())throw Error("未持有原 Chat 单活。");
+        if(!enforced && (await client.query(
+          "UPDATE runtime_advance_policy SET enforced=true WHERE singleton AND NOT enforced")).rowCount!==1)
+          throw Error("推进策略未生效。");
+        if((await client.query("COMMIT")).command!=="COMMIT")throw Error("推进策略事务未提交。");
+      } catch(error) {
+        await client.query("ROLLBACK").catch(()=>{});
+        throw error;
+      }
     },
     async admit(id: string, body: unknown, limit: number, agUi?:AgUiAdmission, research?:WorkspaceResearchReference, discovery?:DiscoveryChatAdmission,executorAuthority?:ExecutorRunAuthority,legacyExecutorBudget?:LegacyExecutorBudgetBinding) {
       return transaction(async db => {
         await db.query("SELECT pg_advisory_xact_lock(7142532)");
-        await lockRuntimeSubmission(db, id);
         await bindAccountTask(db,id,body);
+        await lockRuntimeSubmission(db, id);
         const raw = JSON.stringify(body), fingerprint = submissionFingerprint(raw);
         const task = (await db.query<Task>(`SELECT ${columns} FROM runtime_tasks WHERE id=$1`, [id])).rows[0];
         const existing = task ?? (await find(db, id));
@@ -396,12 +464,27 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
         // A real interrupt resume bypasses this only if admitAgUi atomically
         // claims the persisted original card in the same transaction.
         if(!agUi?.resume)assertRuntimeFreshAdmissionOpen();
+        // Before a normal capacity return could commit a newly bound task.
+        if(!agUi?.advanceProof && !agUi?.resume?.interruptId && await requiresProof(db,"share")){
+          await checkLegacyAdmission(db,agUi?.threadId ?? (body as RuntimeTurnInput).conversationId,
+            undefined,agUi?.workspaceReplies?.map(reply=>reply.runId),true);
+        }
         if(discovery){
           if(!agUi)throw Error("发现操作必须绑定原生会话运行。");
         }else{
           const {rows} = await db.query<{active: number}>(`SELECT count(*)::int AS active FROM runtime_chat_messages m WHERE status='planning'
             ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=m.id AND a.enabled)":""}`);
           if(rows[0].active>=limit)return;
+        }
+        // The global Chat gate and submission/account locks already protect
+        // duplicate detection. Acquire Y before checking the signed view.
+        if(agUi?.advanceProof){
+          await lockWorkspaceResearchState(db,agUi.threadId);
+          await checkAdvanceProof(db,agUi.threadId,agUi.advanceProof,agUi.previousTaskId,
+            research?.revision??(body as RuntimeTurnInput).serverWorkspaceResearchAction?.expectedRevision,
+            agUi.workspaceReplies?.map(reply=>reply.runId));
+        }else if(agUi&&accountsEnabled()){
+          await checkLegacyBranch(db,agUi.threadId,agUi.resume?.interruptId,agUi.workspaceReplies?.map(reply=>reply.runId));
         }
         if(research && agUi)await assertWorkspaceResearchBinding(db,agUi.threadId,research);
         if(executorAuthority&&agUi&&(body as RuntimeTurnInput).serverExecutorInput&&!(agUi.resume&&(body as RuntimeTurnInput).serverRuntimeAction)){
@@ -413,7 +496,10 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
         const {rows: [saved]} = await db.query<ChatRow>(`
           INSERT INTO runtime_chat_messages(id,body,fingerprint,status,created,updated)
           VALUES ($1,$2,$3,'planning',$4,$4) RETURNING ${columns}`, [id, raw, fingerprint, now]);
-        if(agUi)await admitAgUi(db,id,agUi,body as RuntimeTurnInput);
+        if(agUi){
+          await admitAgUi(db,id,agUi,body as RuntimeTurnInput);
+          await recordAdvanceAdmission(db,agUi.threadId,id,agUi.advanceProof?2:1);
+        }
         await admitRuntimeActionSession(db,id,body as RuntimeTurnInput,agUi?.resume);
         if(legacyExecutorBudget)await admitLegacyExecutorBudget(db,id,body as RuntimeTurnInput,legacyExecutorBudget,agUi?.threadId);
         if(executorAuthority){if(!agUi)throw new TaskConflict("执行器授权必须绑定原生会话。");await admitExecutorAuthority(db,id,agUi.threadId,agUi.turnId,executorAuthority);}
@@ -437,10 +523,17 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
             await db.query("UPDATE runtime_chat_messages SET status='handed_off' WHERE id=$1",[id]);return {task,started:true};
           }
           const checkpoint:RuntimeStepState={kind:"runtime-turn-step.v1",fingerprint:runtimeTurnFingerprint(body as RuntimeTurnInput),
-            startedAt:now,models:[],delegations:[],ids:{},windows:[]};
+            startedAt:now,models:[],delegations:[],discoveryLog:{runId:id,messages:[]},ids:{},windows:[]};
           const task=await queue(db,id,body,checkpoint,{created:now,handoff:true});
           await db.query("UPDATE runtime_chat_messages SET status='handed_off' WHERE id=$1",[id]);
           return {task,started:true};
+        }
+        if(agUi?.resume?.status==="cancelled"){
+          if(!await finish(db,id,"cancelled",{error:"研究者明确放弃原追问。",code:"cancelled"}))
+            throw Error("未能保存原追问的放弃结果。");
+          const closed=await find(db,id);
+          if(closed?.status!=="cancelled")throw Error("无法核对原追问的放弃结果。");
+          return {task:view(closed),started:true};
         }
         await write(db, id, {chatPhase: "foreground"}, now);
         return {task: view(saved), started: true};
@@ -448,7 +541,7 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
     },
     agUiWorkspaceRecord:(id:string)=>readAgUiWorkspaceRecord(pool,id),
     async agUiWorkspaceCall(id:string){return (await readAgUiWorkspaceRecord(pool,id))?.call;},
-    agUiPendingWorkspaceCalls:(threadId:string)=>pendingAgUiWorkspaceCalls(pool,threadId),
+    agUiPendingWorkspaceCalls:(threadId:string,anchor?:string)=>pendingAgUiWorkspaceCalls(pool,threadId,anchor),
     checkAgUiWorkspace:(threadId:string,previousTaskId:string|undefined,replies:AgUiWorkspaceReply[])=>bindAgUiWorkspaceReplies(pool,threadId,previousTaskId,replies),
     agUiWorkspaceResults:(runId:string,threadId:string)=>agUiWorkspaceResults(pool,runId,threadId),
     async agUiFingerprint(id:string){return (await pool.query<{fingerprint:string}>("SELECT fingerprint FROM runtime_agui_runs WHERE id=$1",[id])).rows[0]?.fingerprint;},
@@ -502,7 +595,7 @@ export function postgresChatMessages(pool: Pool, transaction: Transaction, queue
       return (await pool.query<{handoff: Payload | null}>(
         "SELECT handoff FROM runtime_chat_messages WHERE id=$1 AND status='handed_off'", [id])).rows[0]?.handoff ?? undefined;
     },
-    release() { owner?.release(true); owner = undefined; },
+    release() { readyOwner=undefined; owner?.release(true); owner = undefined; },
   };
 }
 

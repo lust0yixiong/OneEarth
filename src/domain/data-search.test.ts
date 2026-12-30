@@ -1,3 +1,4 @@
+import {historicalHaina,isolatedHaina} from "./haina-unit.fixture";
 import {researchExecutor} from "../../server/research-executor";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -63,8 +64,12 @@ test("invalid planning never sends invalid Chinese assertion parameters, while p
   assert.ok(fallbackDataSearch("English task").web[0].dataset.length<=80);
 });
 
-test("Haina searches operate on the actual Haina snapshot and all-source evidence survives source and candidate filters",()=>{
+test("Haina searches operate on the actual Haina snapshot and all-source evidence survives source and candidate filters",async t=>{
+  const {assets,load,snapshot}=await historicalHaina(t);
+  const {searchHaina}=await load<typeof import("../../server/haina-search")>("../../server/haina-search.ts");
+  const {catalogueRows}=await load<typeof import("../../server/research-answer")>("../../server/research-answer.ts");
   const matches=searchHaina(["ERA5"]);
+  assert(matches.every(item=>snapshot.records.some(r=>item.id==="haina:"+r.id&&item.title===r.name)));
   assert.ok(matches.length);
   assert.ok(matches.every(a=>a.origins.includes("haina")));
   assert.ok(matches.some(a=>/ERA5/i.test(a.title)));
@@ -278,7 +283,9 @@ test("nullable planning fallback keeps the selected channel and validates meanin
   assert.deepEqual(repaired.executed,["web"]);
 });
 
-test("a named fallback waits for confirmed zero hits, including when web is the leading source",async()=>{
+test("a named fallback waits for confirmed zero hits, including when web is the leading source",async t=>{
+  const {local}=await isolatedHaina(t);
+  assert.deepEqual(searchHaina(["ERA5"],local).map(a=>a.id),["haina:980877001"]);
   for(const status of ["hit","zero","failed"] as const){
     let start!:()=>void,finish!:(value:typeof emptyHaina)=>void,fail!:(reason:Error)=>void;
     const entered=new Promise<void>(resolve=>{start=resolve;});
@@ -292,7 +299,7 @@ test("a named fallback waits for confirmed zero hits, including when web is the 
     await entered;
     assert.deepEqual(actual,["haina"]);assert.deepEqual(fixture.executed,[]);
     if(status==="failed")fail(Error("upstream unavailable"));
-    else finish({...emptyHaina,assets:status==="hit"?searchHaina(["ERA5"]).slice(0,1):[]});
+    else finish({...emptyHaina,assets:status==="hit"?searchHaina(["ERA5"],local).slice(0,1):[]});
     const result=await running;
     assert.deepEqual(actual,status==="zero"?["haina","paper"]:["haina"]);
     assert.deepEqual(fixture.executed,[]);
@@ -309,13 +316,15 @@ test("a named fallback waits for confirmed zero hits, including when web is the 
   assert.equal(result.sourceStatus.find(row=>row.source==="文献资料检索")?.status,"not_requested");
 });
 
-test("a same-turn supplement inherits only the conditional channels actually opened by its parent",async()=>{
+test("a same-turn supplement inherits only the conditional channels actually opened by its parent",async t=>{
+  const {local}=await isolatedHaina(t);
+  assert.deepEqual(searchHaina(["ERA5"],local).map(a=>a.id),["haina:980877001"]);
   const question="优先海纳，找不到再看论文";
   const parentResults=["hit","zero","failed"] as const;
   for(const status of parentResults){
     const parentFixture=fakeDeps(JSON.stringify(plan),{haina:()=>{
       if(status==="failed")throw Error("fixture outage");
-      return {...emptyHaina,assets:status==="hit"?searchHaina(["ERA5"]).slice(0,1):[]};
+      return {...emptyHaina,assets:status==="hit"?searchHaina(["ERA5"],local).slice(0,1):[]};
     }});
     const parent=await requiredDataSearch(question,new AbortController().signal,parentFixture.deps);
     const lockedSourcePolicy=continuationSourcePolicy(JSON.parse(JSON.stringify(parent)),question);
@@ -330,7 +339,9 @@ test("a same-turn supplement inherits only the conditional channels actually ope
   }
 });
 
-test("preferred search completes its leading lookup before deciding whether to use other channels",async()=>{
+test("preferred search completes its leading lookup before deciding whether to use other channels",async t=>{
+  const {local}=await isolatedHaina(t);
+  assert.deepEqual(searchHaina(["ERA5"],local).map(a=>a.id),["haina:980877001"]);
   for(const [question,status,expected] of [
     ["优先海纳","hit",["haina"]],
     ["优先海纳","zero",["haina","paper","web"]],
@@ -350,7 +361,7 @@ test("preferred search completes its leading lookup before deciding whether to u
     await entered;
     assert.deepEqual(actual,["haina"]);
     if(status==="failed")fail(Error("fixture outage"));
-    else finish({...emptyHaina,assets:status==="hit"?searchHaina(["ERA5"]).slice(0,1):[]});
+    else finish({...emptyHaina,assets:status==="hit"?searchHaina(["ERA5"],local).slice(0,1):[]});
     const result=await running;
     assert.deepEqual(actual,expected);
     if(expected.length===1)assert.ok(result.sourceStatus.filter(row=>row.source!=="海纳专区检索")

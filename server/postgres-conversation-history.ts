@@ -1,4 +1,6 @@
 import type { Pool } from "pg";
+import {accountsEnabled} from "./account-ownership";
+import {researchAncestorCtes,researchAncestorViewer} from "./research-ancestor";
 import type { AnswerReference, EvidenceStage } from "../src/domain/types";
 import {taskIdPattern,type ConversationHistoryTurn} from "./task-store";
 import {conversationTokenLimit,type ConversationHistoryRequest} from "./conversation-history";
@@ -38,11 +40,22 @@ export function postgresConversationHistory(pool:Pool) {
     const selections=request?.mode==="read"?request.selections:undefined;
     if(selections&&(!selections.length||selections.length>3||selections.some(s=>!taskIdPattern.test(s.taskId))))return [];
     const ids=selections?.map(s=>s.taskId)??null,limit=ids?ids.length:indexTurns+1;
+    const scoped=accountsEnabled();
+    const viewer=scoped?researchAncestorViewer(currentTaskId):undefined;
+    if(scoped&&(!viewer||!taskIdPattern.test(conversationId)))return [];
+
+    // Membership is checked before ranking, limiting or expanding an explicit
+    // selection. In account mode a handoff may have only a queue admission event.
+    const lineage=viewer?`RECURSIVE ${researchAncestorCtes(1,2,10,11,12)}, `:"";
+    const currentEvent=viewer
+      ?"SELECT h.admitted FROM research_lineage h WHERE h.id=m.id AND h.depth=0"
+      :"SELECT seq FROM runtime_chat_events e WHERE e.id=m.id ORDER BY seq LIMIT 1";
+    const priorEvent=(alias:"m"|"t")=>viewer
+      ?`SELECT h.admitted AS seq FROM research_ancestors h WHERE h.id=${alias}.id`
+      :`SELECT seq FROM ${alias==="m"?"runtime_chat_events":"runtime_events"} e WHERE e.id=${alias}.id ORDER BY seq LIMIT 1`;
     const {rows}=await pool.query<HistoryRow>(`
-      WITH current_admission AS (
-        SELECT (
-          SELECT seq FROM runtime_chat_events e WHERE e.id=m.id ORDER BY seq LIMIT 1
-        ) AS admitted
+      WITH ${lineage}current_admission AS (
+        SELECT (${currentEvent}) AS admitted
         FROM runtime_chat_messages m WHERE id=$2 AND ${conversationKey("body")}=$1
       ), prior AS (
         SELECT m.id,m.created,first_event.seq AS admitted,false AS legacy
@@ -52,14 +65,14 @@ export function postgresConversationHistory(pool:Pool) {
           AND NOT EXISTS(SELECT 1 FROM runtime_executor_run_authority auth WHERE auth.run_id=m.id)
           AND (m.terminal->'result' ? 'workspaceDiscovery') IS NOT TRUE
         JOIN LATERAL (
-          SELECT seq FROM runtime_chat_events e WHERE e.id=m.id ORDER BY seq LIMIT 1
+          ${priorEvent("m")}
         ) first_event ON first_event.seq<c.admitted
         UNION ALL
         SELECT t.id,t.created,first_event.seq,true
         FROM current_admission c
         JOIN runtime_tasks t ON t.task_type='run' AND ${conversationKey("t.body")}=$1 AND ($4::uuid[] IS NULL OR t.id=ANY($4))
         JOIN LATERAL (
-          SELECT seq FROM runtime_events e WHERE e.id=t.id ORDER BY seq LIMIT 1
+          ${priorEvent("t")}
         ) first_event ON first_event.seq<c.admitted
         WHERE NOT EXISTS (SELECT 1 FROM runtime_chat_messages m WHERE m.id=t.id)
       ), chosen AS MATERIALIZED (
@@ -124,7 +137,7 @@ export function postgresConversationHistory(pool:Pool) {
         ) selected_refs
       ) refs ON true
       ORDER BY admitted,id`,
-      [conversationId,currentTaskId,limit,ids,recentTurns,selections?.map(s=>s.turnId)??null,historyTextBytes,referenceBytes,referenceCount]);
+      [conversationId,currentTaskId,limit,ids,recentTurns,selections?.map(s=>s.turnId)??null,historyTextBytes,referenceBytes,referenceCount,...(viewer??[])]);
     const windowLimited=!selections&&rows.length>indexTurns;
     return (windowLimited?rows.slice(-indexTurns):rows).map(({taskId,turnId,submittedAt,question,taskState,assistantText,references,webStages,observationRestricted,indexOnly,bodyOmitted},index)=>{
       const saved={taskId,...(turnId?{turnId}:{}),submittedAt:Number(submittedAt),taskState,observationRestricted};

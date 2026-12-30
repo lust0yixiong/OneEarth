@@ -1,10 +1,12 @@
+import {workspaceCollectionRevision as digest} from "../domain/workspace-collection-action";
+import {accountSignal} from "../domain/account-runtime";
 import { readWorkspaceDiscoveryBatches, readWorkspaceDiscoveryResult, type WorkspaceDiscoveryItem,
   type WorkspaceDiscoveryResult } from "../domain/workspace-discovery";
 import { readResearchProgress } from "../domain/native-agui-research-progress";
 import { workspaceIdPattern } from "../domain/workspace-research-state";
 import type { ResearchRecord } from "../domain/runtime-client";
 import { readResearchDelivery } from "../domain/research-delivery";
-import { currentDiscoveryPreviews, type RuntimeRunOperationInventory } from "../domain/runtime-operation-client";
+import { currentDiscoveryReceiptBatches, type RuntimeRunOperationInventory } from "../domain/runtime-operation-client";
 import { readAnswerProjection } from "../domain/answer-projection";
 import { hasReadWebExcerpt, webUrl } from "../domain/web-preview";
 import { webMaterial } from "../domain/web-material";
@@ -19,17 +21,19 @@ import { savedEvidence, savedSourceDisplay, savedSourceKey, type ReadableSourceR
 function sameBatch(saved: WorkspaceDiscoveryResult, actual?: WorkspaceDiscoveryResult) {
   return !!actual && actual.batchId === saved.batchId && actual.query === saved.query &&
     actual.complete === saved.complete && actual.truncated === saved.truncated &&
+    actual.receiptVersion === saved.receiptVersion && actual.limitation === saved.limitation &&
+    (actual.channels === saved.channels || digest(actual.channels ?? null) === digest(saved.channels ?? null)) &&
+    (actual.diagnostic === saved.diagnostic || digest(actual.diagnostic ?? null) === digest(saved.diagnostic ?? null)) &&
     actual.items.length === saved.items.length && saved.items.every((item, index) => {
       const row = actual.items[index];
       return item.kind === row.kind && item.id === row.id && item.source === row.source && item.title === row.title &&
-        item.url === row.url && item.catalogue?.version === row.catalogue?.version &&
-        item.catalogue?.access === row.catalogue?.access;
+        item.url === row.url && item.excerpt === row.excerpt && digest(item.catalogue??null) === digest(row.catalogue??null);
     });
 }
 
 export function checkRecordedBatches(record: ResearchRecord, inventory: RuntimeRunOperationInventory) {
   const { batches, receipts } = serviceEvidence(record);
-  const live = currentDiscoveryPreviews(inventory, {runId:record.id,turnId:record.turnId,conversationId:record.conversationId});
+  const live = currentDiscoveryReceiptBatches(inventory, {runId:record.id,turnId:record.turnId,conversationId:record.conversationId});
   const known = live.filter(batch => {
     const saved = batches.find(b => b.current && b.operationId === batch.operationId);
     const action = inventory.runtimeOperations.find(op => op.operationId === batch.operationId);
@@ -57,6 +61,13 @@ export function serviceEvidence(record: ResearchRecord) {
   });
   const operations = delivery?.receipts ?? (record.researchDelivery === undefined ? verifiedActions : []);
   const receipts = operations.filter(r => r.capability === "find_materials");
+  // A mismatched saved receipt must not turn a partial match into "all
+  // verified". Count each recorded batch once without authorizing a lookup.
+  const expected = new Set(receipts.filter(r => r.status === "complete").map(r => r.operationId));
+  for (const receipt of actionReceipts) {
+    if (receipt?.capability === "find_materials" && receipt.status === "complete" && !receipt.humanResponse &&
+        saved.some(batch => batch.operationId === receipt.operationId)) expected.add(receipt.operationId);
+  }
   const batches = saved.map(b => {
     const receipt = receipts.find(r => r.status === "complete" && r.operationId === b.operationId);
     const raw = actionReceipts.some(item => item?.operationId === b.operationId);
@@ -65,7 +76,7 @@ export function serviceEvidence(record: ResearchRecord) {
   });
   const itemCount = batches.reduce((n,b)=>n+b.items.length,0);
   const distinct = new Set(batches.flatMap(b=>b.items.map(item=>JSON.stringify([item.source,item.id])))).size;
-  return {batches, itemCount, distinct, receipts, operations, progress, parent:!!delivery?.parent};
+  return {batches, itemCount, distinct, receipts, expectedBatches:expected.size, operations, progress, parent:!!delivery?.parent};
 }
 
 export type EvidenceRow = {
@@ -114,6 +125,41 @@ function catalogueSource(item: WorkspaceDiscoveryItem) {
   return /^haina:[1-9]\d*$/.test(item.id) && !source.includes("海纳") ? ["海纳数据枢纽",source].filter(Boolean).join(" · ") : source;
 }
 
+// A non-unified response can carry a successful read inside a partially
+// failed operation. Show that exact archived entry only. It cannot authorize
+// a citation anchor, a new attachment, or a claim about a different turn.
+export function recordedWebEntry(record:ResearchRecord, n:number) {
+  const result=record.result,ref=result.answerNotes?.references?.[n-1];
+  if(accountSignal.aborted || record.researchDelivery || record.catalogueRead || result.answerProjectionInvalid ||
+    result.answerProjection || result.observationView==="restricted" || ref?.kind!=="web" ||
+    ref.catalogueOrigin || ref.sourceChannel!=="web" || !webUrl(ref.url) || !workspaceIdPattern.test(record.id) ||
+    !workspaceIdPattern.test(record.turnId) || !workspaceIdPattern.test(record.conversationId))return;
+  const facts=result.answerReferenceFacts?.filter(f=>f.citationNumber===n);
+  if(facts?.length!==1)return;
+  const [fact]=facts, origin=fact.workspaceWebReceipt;
+  if(!origin || fact.origin || fact.batch || fact.datasetMetadata || fact.publishedVersion!==undefined ||
+    fact.number!==n || fact.sourceRunId!==record.id || fact.sourceTurnId!==record.turnId ||
+    !workspaceIdPattern.test(origin.operationId) || !workspaceIdPattern.test(origin.stepId) ||
+    digest(fact.reference)!==digest(ref))return;
+  const operations=result.runtimeActionReceipts?.filter(op=>op.operationId===origin.operationId);
+  if(operations?.length!==1)return;
+  const [op]=operations;
+  if(op.capability!=="research_web" || op.stepId!==origin.stepId || op.humanResponse ||
+    !["complete","failed"].includes(op.status) || op.result?.receiptVersion!==1 || !Array.isArray(op.result.searches))return;
+  const matches=op.result.searches.flatMap(row=>row && (row.status==="partial" || row.status==="done") && Array.isArray(row.hits)
+    ?row.hits.filter(hit=>hit?.url===ref.url && hit.title===ref.title).map(hit=>({row,hit})):[]);
+  if(!matches.length)return;
+  if(op.result.mode==="search" && !fact.savedSource &&
+    matches.every(({row,hit})=>row.kind==="search" && !hit.pageExcerpt && !hit.previousRead))
+      return {url:ref.url,status:"检索条目" as const};
+  if(op.result.mode!=="read" || matches.length!==1 || !fact.savedSource)return;
+  const [{row,hit}]=matches;
+  if(row.kind!=="source-read" || row.query!==ref.url || hit.previousRead || hit.readBy!=="platform" ||
+    (hit.stage!=="page-excerpt" && hit.stage!=="pdf-excerpt") || !hasReadWebExcerpt(hit) ||
+    digest(hit)!==digest(fact.savedSource))return;
+  return {url:ref.url,status:"已读摘录" as const,excerpt:hit.pageExcerpt};
+}
+
 export function evidenceRows(record: ResearchRecord, origins?: ReadableSourceRecords): EvidenceRow[] {
   const { batches } = serviceEvidence(record);
   const anchors = readAnswerProjection(record)?.anchors ?? [];
@@ -126,6 +172,7 @@ export function evidenceRows(record: ResearchRecord, origins?: ReadableSourceRec
     const citation = index + 1;
     const saved = savedEvidence(record, citation, origins);
     const source = saved?.source;
+    const entry = source ? undefined : recordedWebEntry(record,citation);
     // A web envelope also transports signed catalogue references and older
     // listings. Resolve the display role separately from the right to open.
     const portal = reference.kind === "web" ? portalItemId(reference.url) : undefined;
@@ -150,7 +197,7 @@ export function evidenceRows(record: ResearchRecord, origins?: ReadableSourceRec
       source?.kind === "paper" || reference.referenceType === "paper" ? "文献" :
       portal || reference.kind === "asset" || reference.referenceType === "data" ? "数据" : "网页";
     const link = source?.reference.kind === "web" ? sourceHref(source.reference.url)
-      : source?.kind === "paper" ? sourceHref(source.paper.need.url) : undefined;
+      : source?.kind === "paper" ? sourceHref(source.paper.need.url) : sourceHref(entry?.url);
     const title = publicText(reference.title) || "未命名来源";
     const display = saved && savedSourceDisplay(saved);
     const anchor = anchors.find(a => a.citationNumber === citation);
@@ -158,14 +205,14 @@ export function evidenceRows(record: ResearchRecord, origins?: ReadableSourceRec
       citation, title, kind,
       source: item ? catalogueSource(item) : portal ? "海纳数据目录" :
         publicText(reference.kind === "asset" ? reference.source : link ? new URL(link).hostname : undefined),
-      status: source?.kind === "web" && hasReadWebExcerpt(source.savedSource) ? "已读摘录" :
+      status: entry ? entry.status : source?.kind === "web" && hasReadWebExcerpt(source.savedSource) ? "已读摘录" :
         source?.kind === "paper" || item?.kind === "paper" ? "论文索引" : source?.kind === "search" ? "检索条目" : item ? "仅目录" : "待核对",
       key: saved && savedSourceKey(record,citation,saved), link,
       inherited: !!saved?.inheritedVersion,
       edition: item ? editionOf(item) : undefined,
       paper: source?.kind === "paper" && paperId(source.paper.id) ? source.paper.id : undefined,
       context: saved && anchor ? anchoredText(record.result.message,anchor.start) : undefined,
-      detail: publicText(display?.summary ?? item?.catalogue?.description ?? item?.excerpt),
+      detail: publicText(display?.summary ?? entry?.excerpt ?? item?.catalogue?.description ?? item?.excerpt),
       limitation: publicText(display?.limitation),
     };
   });

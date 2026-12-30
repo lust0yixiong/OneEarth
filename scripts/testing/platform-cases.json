@@ -486,7 +486,7 @@
    ]
   },
   "server/executor-catalogue-followup-pg.test.ts": {
-   "sha256": "6b5eda3c18ca545dd1de81f7993988269d5ceda3c5dfdd5ff23f2769d84e4eb9",
+   "sha256": "f7b755fd99cab9bd6ec41e3d85a352323810e30c4bb85614f4780545d523126e",
    "default": [
     "natural catalogue follow-up reads only the latest authorized and delivered original selection"
    ],
@@ -602,7 +602,7 @@
    ]
   },
   "server/foreground-directory.test.ts": {
-   "sha256": "eca070b7812ec6444dea930648e1d649680645574a4fa76efde16468ef2e12f7",
+   "sha256": "44e6cfea517b0f4f82993b7cebddf2d03205d91631e8b2a57074f289d8d151ad",
    "default": [
     "a verified complete 95-name inventory is separate from the current neighbor window",
     "unregistered-language names use the model's canonical publication name rather than a runtime city dictionary",
@@ -656,7 +656,7 @@
    ]
   },
   "server/foreground-turn.test.ts": {
-   "sha256": "1aac6ab356788153dca87199cb81d1f8fd891701cc0f8308a60b09ca77cc81a8",
+   "sha256": "036825d08596fc5b6a2d9222fb01b17d43c2c9555a3b3834d689705da8c31005",
    "default": [
     "ordinary view answers use one light model call, no task row and no source execution",
     "expired adopted coverage allows ordinary view answers and blocks dependent research before any delegation",
@@ -698,7 +698,7 @@
    ]
   },
   "server/grid-catalogue-answer.test.ts": {
-   "sha256": "45d034da9642477e27a7cfd4267e4cc11f073ad5e3f3104312c425bd0d39801c",
+   "sha256": "3c7bce39ff90dba8b3192f87188b3752d0a1151161bb854894e83bbf3f95f2cd",
    "default": [
     "original scoped catalogue question retains clickable exact A when planner chooses read",
     "original scoped catalogue question retains clickable exact A when planner chooses respond",
@@ -710,6 +710,7 @@
     "exact catalogue lookup failure remains a gap, not current B or zero: missing",
     "exact catalogue lookup failure remains a gap, not current B or zero: wrongId",
     "exact catalogue lookup failure remains a gap, not current B or zero: unavailable",
+    "optional grid details never bypass a refusal, changed version or mandatory attachment check",
     "unverified scope blocks mistaken search/read without inventing catalogue references: expired",
     "unverified scope blocks mistaken search/read without inventing catalogue references: pending",
     "unverified scope blocks mistaken search/read without inventing catalogue references: unavailable",
@@ -763,7 +764,7 @@
    ]
   },
   "server/literature-topic-search.test.ts": {
-   "sha256": "9bf85e20d0cbb10b72cccbc0f2c10461f8af9c0a20287da653ac3039b838fc47",
+   "sha256": "211c94f895a7166f1c0a8250eaf7038638edf8a606358f7943855b30496fa2ef",
    "default": [
     "literature topics are serial, expose only verified materials after publication and retain partial results",
     "actual deadline and failed publication never become empty or clickable, cancellation stops later themes",
@@ -776,6 +777,8 @@
     "actual deadline and failed publication never become empty or clickable, cancellation stops later themes",
     "named, single and redundant topics retain existing matching and restricted source rules",
     "native topic facts have stable order, keep immutable labels and exact safe evidence at settlement",
+    "an expired original lookup cannot publish an unnormalized record, count or evidence",
+    "failed optional evidence preserves a clickable verified usage but no original text",
     "actual MCP topic loop and exact-ID PostgreSQL HTTP publication work before the next lookup completes"
    ]
   },
@@ -834,7 +837,7 @@
    ]
   },
   "server/native-executors/isolation.test.ts": {
-   "sha256": "84dda16500e912cfa708ef0e1a04c263e3713dfd7bd9f38bd8350b830032e02c",
+   "sha256": "388ae420d093dd2d954170cd27cdfde2628cf026f71112aa812146008d9ca275",
    "default": [
     "digest checks the opened regular file across replacement and same-size rewrites",
     "native digest rereads the opened file when metadata is unchanged",
@@ -966,8 +969,10 @@
    ]
   },
   "server/original-source-revision.test.ts": {
-   "sha256": "293dd899481e388e1d7c1d0c06f8ca7bc877ea7c0afe368187aa984af47a0129",
+   "sha256": "dc89a500c1f623aea2ab663e23da752396d5fa2fa3f0505a5b5522493d88b1fc",
    "default": [
+    "server sentence IDs bind exact redirected text and section; stale, mixed or invented selectors fail",
+    "native PDF sentences are page bound and cannot cite extraction notes or another source",
     "the native read binds its own title and declared version to the exact source excerpt",
     "missing or conflicting original version declaration never upgrades caller metadata",
     "the original reading retains both the requested URL and the actual document after redirect",
@@ -1057,7 +1062,7 @@
    ]
   },
   "server/postgres-paper-catalog.test.ts": {
-   "sha256": "e50f14d2468da515cfb777ef2621a94829369a22a8911b3fc3336991874f0777",
+   "sha256": "76ab041d15bb42b0b072b2c071fd30617ba41afba03076cfb1d3cd2246ae1541",
    "default": [
     "retired direct synchronization refuses even a complete request without network access",
     "real discovery PostgreSQL migrates v2, preserves publication order, and serves bounded projection deltas"
@@ -1236,7 +1241,7 @@
    ]
   },
   "server/research-executor-web-tool.test.ts": {
-   "sha256": "bb2f49a32292d31d66b3de93b7632b37eaaf0c5638a3e8574bb81d81375d2b83",
+   "sha256": "85712b1392dc9f1be146da3fb827f19df223abb7d684d7f0041bbe70f8226cf3",
    "default": [
     "actual outbound acceptance persists ownership before grant binding and cleanup failure preserves a completed result",
     "initial, continuation, confirmation and trusted clarification get independent message-scoped grants; explicit Haina gets none"
@@ -1262,8 +1267,9 @@
    ]
   },
   "server/research-handoff-evidence.test.ts": {
-   "sha256": "e2a959692cf1571bf48c074c34a4dfc8ab15b9a2858208e0ab16cc235886c59a",
+   "sha256": "3e2e0b96b27a9579d9b298139130fddbd3411de8b76d7e940f6581447d88cd99",
    "default": [
+    "repair categories distinguish unknown sources, false quotes, mismatched document identity and handoff fields",
     "handoff evidence resolves only actual web excerpts and confirmed observation fields",
     "ordinary answers and typed handoffs share the same deterministic evidence checks",
     "literal receipt markers cannot turn into catalogue references in a V10 answer",
@@ -1271,7 +1277,8 @@
     "a partially read PDF retains its found table and original reader",
     "compact evidence selections derive level and values from bound original receipts",
     "V20 still delivers an authorized observation's exact field and artifact version",
-    "compact handoff renders verified links, levels, field values and catalogue counts"
+    "compact handoff renders verified links, levels, field values and catalogue counts",
+    "deployed v12 can select a recorded platform sentence without copying the text or changing its source"
    ]
   },
   "server/research-independent-mechanism.test.ts": {
@@ -1389,7 +1396,7 @@
    ]
   },
   "server/runtime-action-decision-repair-pg.test.ts": {
-   "sha256": "40db192be6699db60044c5964abcfa804a4c818517ab74a5159cdb9e1c38227b",
+   "sha256": "a4e73a567aa5194af0b68cd9da723a1cbe4036d54a7e6897b032e0933ee1824d",
    "default": [
     "Flash v7 and v8 preserve the one confirmed format correction and its original budget and inputs"
    ],
@@ -1490,7 +1497,7 @@
    ]
   },
   "server/runtime-action-phase-refusal.test.ts": {
-   "sha256": "896471e6c057ccb71a35f65ef1fbe88a1948706682c122d8fb410fcf2fd92659",
+   "sha256": "7dc49b4ac836a760057c6cdc77a3c1b1f3c9a2da6a63fc000ebbc35ea4253d43",
    "default": [
     "synthetic initial trusted phase refusal is durable, preserves exact input/native facts, and cold recovery never redispatches",
     "synthetic worker next phase returns exact refusal with original catalogue and materials intact",
@@ -1513,7 +1520,7 @@
    ]
   },
   "server/runtime-action-registry.test.ts": {
-   "sha256": "e3c98bba0853dae5dbddb1a50106cb0ac2665a418fcdcc7c51d38bc49b490603",
+   "sha256": "017c72021c4144decca9b6f8928c6b3b232750be876c1328dc797a2a5464a393",
    "default": [
     "registry resolves exact old Flash binding without confusing UI Codex with native",
     "independent model directory routes across executors by protocol and capabilities",
@@ -1553,7 +1560,7 @@
    ]
   },
   "server/runtime-assertion-evidence.test.ts": {
-   "sha256": "f4cb881566af9595360608e2444e01db70454a7b3857bfb9406408f8ceec0fdf",
+   "sha256": "29fd6de3ec919d76f69247c2f3a5befd4320f8ab33f827c34652f2b6c89905e6",
    "default": [
     "current assertion receipts remain separate, are bounded to actual supplied windows and remember only cited identities",
     "a new exact assertion paragraph enters Task decisions, answer and reopenable cited memory without replacing the old PaperRecord"
@@ -1816,7 +1823,7 @@
    ]
   },
   "server/runtime-observation-research.test.ts": {
-   "sha256": "73e1317689d7024dfd6873a9025023c09e93c4ebdacf3cd8afe292743e3a21cc",
+   "sha256": "1de518dbf7c15f100962a95abc633349615143edbe5610e1980c2ac4a57f85f9",
    "default": [
     "natural API freezes trusted material and server-only digest; list projects only approved metadata",
     "natural describe releases the production worker, keeps no sentinel compare fields, and reopens one real receipt",
@@ -1866,7 +1873,7 @@
    ]
   },
   "server/runtime-observation.test.ts": {
-   "sha256": "d47c0df3393b8592ff81a640ed016e7a04e5fdcf0a49ca4ffe7ce66116b84eb6",
+   "sha256": "0d5243a87381fd57ee9d40dca2bda930e1335483897cacf37ca23bea68a1e60c",
    "default": [
     "real task route/worker parks the parent, runs an ordinary queued task, and archives one exact result",
     "lost acknowledgement reconciles one discovery Task and one engine execution: lostInitial",
@@ -1903,7 +1910,7 @@
    ]
   },
   "server/runtime-ordinary-resume.test.ts": {
-   "sha256": "d966234baa02429d3bce2735dad24d70e8ff42da90bd7c1ee7ae0953c11b60e0",
+   "sha256": "33596e9348398e82d9dc60a795ab88a92530220e5017a38fbd1a46bcfd6d3fea",
    "default": [
     "ordinary production worker durable A2A: accepted-restart",
     "ordinary production worker durable A2A: lost-accepted",
@@ -1981,7 +1988,7 @@
    ]
   },
   "server/runtime-source-resume.test.ts": {
-   "sha256": "6df45562e6af33dfedb04e31a3e28856bd98cb8f22be18c0b7d38cd961eb059a",
+   "sha256": "4718e81fd59f5dc7885adb1c943d5962629577dbe0da2d880cb63b25598273be",
    "default": [
     "exact source durable read keeps its material, original grant and wire: restore-progress",
     "exact source durable read keeps its material, original grant and wire: expired",
@@ -2231,7 +2238,7 @@
    ]
   },
   "server/workspace-c40-publication.test.ts": {
-   "sha256": "bbee2226cfe23ed2eb3170e891dcc0fcd05b59dc3bd756daf0a553e99c132b45",
+   "sha256": "66c8133626de3b3ed3099f46d9bcb4e0c882e170d88fcc8c4d940d248a607312",
    "default": [
     "published city 50 resolves into a small authoritative window and the same single planner",
     "current neighbors and named late entries remain bounded as a publication grows from 60 to 95",
@@ -2292,7 +2299,7 @@
    ]
   },
   "server/workspace-discovery-source-policy.test.ts": {
-   "sha256": "c8cae24fd551e186ce10d047381c713fb83e018ca821d35f12c1b5e9fd36766d",
+   "sha256": "3d919cfd9252e9e85ecb6575ac047c03621c96182bae53dc9a70930738ea627d",
    "default": [
     "only the original request can set a channel limit, fallback order or evidence-only boundary",
     "frozen source authority distinguishes open, explicit and inherited authorization",
@@ -2337,7 +2344,7 @@
    ]
   },
   "server/workspace-forest-publication.test.ts": {
-   "sha256": "35723dd01f3bef219332f4fa1196925ec36bb9dbb5468a73a42be5fa67585327",
+   "sha256": "9e297c564be206b78d321571b02dffd5894daef4c41757bd3bdd815689e37747",
    "default": [
     "published dates use a bounded authoritative window, exact lookup and actual sequence gaps",
     "first and last dates do not wrap or select a near date",
@@ -2599,7 +2606,7 @@
    ]
   },
   "src/domain/answer-sources.test.ts": {
-   "sha256": "1d9c2d6bd4186961bcef95d30d23c3938ef635bf2bf2427073290e6bbb2ab86f",
+   "sha256": "34f2fc991734372a8297d47a93a5cbd5d6b74035a8c4361c46ba914819bf9b8a",
    "default": [
     "a URL-less saved literature index enters the drawer without changing citations",
     "source tabs keep publisher catalogues apart from Haina data and paper evidence",
@@ -2815,13 +2822,13 @@
    ]
   },
   "src/domain/citation-provenance.test.ts": {
-   "sha256": "3d1d68aef9562fc957ddbab6d7d2b1f88897196ed6f8f2142433528f84f91a9e",
+   "sha256": "609be08fe7f5e6e489886ef59293d4593b759ea56e186dff80a80a56f01f0089",
    "default": [
     "the real reply builder records acquisition channels without overwriting retrieval document metadata"
    ]
   },
   "src/domain/citation-types.test.ts": {
-   "sha256": "20764724da254474f49c3a82a066dc82275176cccd176804097fae578a12d920",
+   "sha256": "2f74be9eaa41582552051df19e19a49064d2f583d9139e50b6836f72a247ab16",
    "default": [
     "document metadata identifies publications without turning network papers into assertion-library citations",
     "assertion datasets are literature evidence, managed Haina entities are local data, and public catalogues are web sources",
@@ -2955,7 +2962,7 @@
    ]
   },
   "src/domain/data-search.test.ts": {
-   "sha256": "8c9aecfede126cb48ee2b59f0731cc0e79e699fcbe657fb93cfbc5a7134dc933",
+   "sha256": "89b72507ce11ed860c65a2e6923ff7665328c31d3c66dafc0cc2bd9da7936ce0",
    "default": [
     "general and follow-up questions are not implicit workspace operations",
     "an explicitly requested discovery executes all three sources and one failure does not cancel the others",
@@ -3331,7 +3338,7 @@
    ]
   },
   "src/domain/paper-metadata-identity.test.ts": {
-   "sha256": "e65a565dfa5e0e4c533f6180150a5405e3b96108c16c71fe94eb42e7906d3d4a",
+   "sha256": "5530f3f8a8fc804395c6820825f0b8223f776e40202615ed0d739f4390fdc73e",
    "default": [
     "SN212 download snapshot and SN218 eBird isolate conflicting GBIF values before building spatial evidence",
     "SN295 mismatched figshare article and version URLs are not treated as the requested DOI",
@@ -3396,7 +3403,7 @@
    ]
   },
   "src/domain/product-distribution.test.ts": {
-   "sha256": "a091f67332665449caf8eb13bfdbf3ed02204e0e838ef7bd241b8bbf5ab6586b",
+   "sha256": "a464b7d2d6a8c68a335239a71faf8ac000a661136e1f4b25d01d699159798a62",
    "default": [
     "global, national and state coverage count products independently of source, revision and grid scheme",
     "two July acquisitions count as one Landsat product, and an exact selection keeps its scene",
@@ -3590,12 +3597,14 @@
    ]
   },
   "src/domain/runtime-executor-client.test.ts": {
-   "sha256": "890df3d3efe1ad88b47d4257aa9d173e45713fdd1a237522d429077c82a8b785",
+   "sha256": "d4949f99eaeeeb8b096b038958c0bbbfdc46ed6679fb56b1a88119965c22ee8d",
    "default": [
     "registered combination identity distinguishes Flash from native Codex and retains legacy selection",
     "unavailable registered configurations retain explicit reasons and malformed identities are rejected",
     "executor availability is independent of preset model availability",
-    "opening settings reads the local registry only and never lists or tests a model account"
+    "opening settings reads the local registry only and never lists or tests a model account",
+    "the runtime designates one GLM default independently of ordering and explicitly publishes the reasoning policy",
+    "new and reopened conversations honor the deployment without overriding explicit profile choices"
    ]
   },
   "src/domain/runtime-operation-client.test.ts": {
@@ -3618,7 +3627,7 @@
    ]
   },
   "src/domain/scientific-answer.test.ts": {
-   "sha256": "d0d9ac4ccab04451be73a101cec39df683196484a0bf3037d4a2ed1d1dc552cc",
+   "sha256": "6f6dd2360e93caf6966c5d96a8c049d14250043f47c5d7165170670d22e45e8c",
    "default": [
     "one claim can cite web, paper and catalogue evidence, in first-citation order, beyond four",
     "unmatched questions can use no references and invented evidence numbers cannot become citations",
@@ -3930,9 +3939,16 @@
    ]
   },
   "scripts/launch-isolation.test.mjs": {
-   "sha256": "21bd14b8e3dcff12c92418df282d65c75543cf5c3da7cb268f8241dcb121207a",
+   "sha256": "260a5370b051b0f7bbed211cc04a9f40edc1fee9990df48797184bdbf14513e9",
    "boundary": [
-    "the launcher rejects prototype paths and conflicting listener ports before starting services"
+    "the launcher rejects prototype paths and conflicting listener ports before starting services",
+    "role policies protect both model profile directories and reject mismatched state roots",
+    "the launcher constructs role environments from named inputs only, including seed",
+    "catalog and recovery references need explicit role-scoped grants before lookup",
+    "a service receives only the model selected for its own execution path",
+    "runtime and both spatial consumers share a single boundary base, seed has no service grant",
+    "managed launch reads live role policy, sends only used names over fd 3 and blocks revocation before spawn",
+    "offline managed policy provisioning requires explicit private inputs and replaces or revokes one role atomically"
    ]
   },
   "scripts/repository-boundaries.test.mjs": {
@@ -3990,7 +4006,7 @@
    ]
   },
   "scripts/testing/platform-acceptance.test.mjs": {
-   "sha256": "bb6fdad22ef28fff0874b3aa39599b38e5c26abf3bcf9fea54076c5fad76beb9",
+   "sha256": "fc7ba7eb8ac1c5f3043f230a5fb44e560f93f386f844815c80ffaf8bc9da044f",
    "control": [
     "platform plans separate native cases and keep overlapping suites and duplicate names",
     "complete platform reports match the independent plan and lock",
@@ -4066,13 +4082,16 @@
    ]
   },
   "server/discovery-publication-access.test.ts": {
-   "sha256": "4954c5fc3ea1156ab035bbd7918958aeaf508193b56414afe1cfd143f21d647e",
+   "sha256": "c51a61a701f6b42d0538c7ee38c6ed921991c5a3b8ddd5554f671114cc465038",
    "default": [
     "loopback current Message binds a whole ordered selection to both head fields and never accepts browser grants",
     "questions bind page cursor to the record and revision and reject missing or conflicting uses",
+    "published questions accept only a proven prefix of one complete value per field",
+    "study tables and usage counts cannot certify an empty question snapshot",
     "source read rejects mixed, expired and mid-read revoked selections before other tools or delivery",
     "MCP outage, unavailable normalization and cancellation never manufacture a current result",
-    "published evidence joins the exact usage, original locator and block index without reading an upstream"
+    "published evidence joins the exact usage, original locator and block index without reading an upstream",
+    "only an explicit same-record preview may yield to its stored complete reading"
    ]
   },
   "server/discovery-query-highlight.test.ts": {
@@ -4107,8 +4126,10 @@
    ]
   },
   "server/runtime-query-highlight.test.ts": {
-   "sha256": "e4be516639ff7b2b2b6dff12ad91c9d99650c527236fb4c6c140e6222abc1c22",
+   "sha256": "23853b1ca27c08b8fe116eb7f86677522b6d42d8509d8fa875341167aefb0b71",
    "default": [
+    "a missing batch is never a negative source decision, and later failures discard earlier hits",
+    "the spatial client rejects unsolicited, malformed and impossible partial receipts",
     "outside-viewport primary hit on a later batch prevents fallback; page and view keep the query identity",
     "empty primary still needs a verified negative, mixed epochs discard all, and cancellation stops the next batch",
     "registered mappability HTTP operation uses exact seven fields and same SQLite section before pagination",
@@ -4140,8 +4161,10 @@
    ]
   },
   "server/spatial-query-highlight.test.ts": {
-   "sha256": "f7634ed79fe117b1a013db922dd801d4e891909f503455d4e17b48aee71f7767",
+   "sha256": "e8b409d91fa7057640ed33cc36fb6e0406b6a0d8ac846641751ecfb07c6f5748",
    "default": [
+    "ERA5 search checks all 162 candidates over the real runtime and spatial routes, independent of list paging",
+    "partial mode skips only absent pairs, never denial, invalid evidence, publication drift or errors",
     "independent authorization is mandatory even for empty searches, legacy mappability remains separate",
     "matched precedes clipping and the final paper batch can preclude Haina even with no visible hits",
     "Haina-only requests check their own version and the ordinary head without consulting paper grants",
@@ -4165,7 +4188,7 @@
    ]
   },
   "src/workbench/chat-wire.test.ts": {
-   "sha256": "958b0e67e95d581a8f6dbc37eb1b9fcf0aa5a98fd19890249f6462bc63dda0a8",
+   "sha256": "08c5ba31c657c25aed2c010847bbd5c3b26e239e94e4ef719639626bf244adca",
    "default": [
     "real HttpAgent serialization sends adopted new turn, ordinary continuation and minimal protected confirmation",
     "confirmation follows only the parent's authorized winning claim, without accepting the losing local draft",
@@ -4234,7 +4257,7 @@
    ]
   },
   "src/workbench/search-highlight.test.ts": {
-   "sha256": "afe3ba5edb4c170c03ccc1624517b4df32d97b1904836bbc3a2cd02f22c66551",
+   "sha256": "c80cc5996dfb309d5fb02beb13da839389f4f9da4744b40f96593b8e132bf236",
    "default": [
     "whole-query identity survives page, limit and viewport changes but the request does not",
     "a valid explicit empty projection represents zero, absent or untrusted fields never do",
@@ -4244,7 +4267,10 @@
     "only 1–512 distinct H3 R2 cells enter a ticket and a layer change removes stale R2 hits",
     "viewport batches are atomic, use the complete query and never supply a guessed token",
     "visible zero is not whole-query zero and missing or denied projection does not mutate the valid list",
-    "cancellation before a late batch prevents publishing any response or launching the rest"
+    "cancellation before a late batch prevents publishing any response or launching the rest",
+    "partial mode is explicit, query-bound and rejected on unsuspecting or malformed responses",
+    "a signed partial remains partial across viewport batches, even when known matches are outside the viewport",
+    "a verified subset must never survive a failed, denied, stale or unrelated second batch"
    ]
   },
   "server/discovery-comparison-geo.test.ts": {
@@ -4274,7 +4300,7 @@
    ]
   },
   "server/runtime-comparison.test.ts": {
-   "sha256": "bfea255591f401a94d2d8e0b5b68453a6d2dd427a7a1ea1e0dc73bfe310df3c0",
+   "sha256": "9fe7adbc41d2c9c432f0c27cea43915f7b3462d0ead3f303ebbb9184e813c74a",
    "default": [
     "D4 comparison binds one released usage set to its conversation, receipts and explicit expansion"
    ]
@@ -4286,13 +4312,14 @@
    ]
   },
   "server/spatial-comparison.test.ts": {
-   "sha256": "39affab1903defe67127af0b33d8516a0d5796c6ab41d24ba46a0a32ccd8b734",
+   "sha256": "dd3f6c551818eea736246a2b80b172a58789dc5e4237f35dbe72f06b6d023518",
    "default": [
     "comparison preserves exact uses, scoped pairs, two members in one cell, expansion and return",
     "list pages are scoped, non-expandable groups never widen and the whole request is bounded",
     "grants reject inconsistent members, scope, version, cell and unauthorized sources",
     "head change, incomplete pagination, denial and expiry invalidate cached comparisons",
-    "client cancellation interrupts a large scope without changing the next read"
+    "client cancellation interrupts a large scope without changing the next read",
+    "home returns only cross-cell pairs of exact granted uses with the same DOI"
    ]
   },
   "src/domain/research-object-archive.test.ts": {
@@ -4330,7 +4357,7 @@
    ]
   },
   "src/workbench/geo-overlay/geometry.test.ts": {
-   "sha256": "f9df68d4650126abb641338fcf83a6c2144cfc3939746203dd11adaeb46678f7",
+   "sha256": "181661b85dac44ee5e1b02c4135d837f0a8672597baf04d4eacd559d5cde04fb",
    "default": [
     "callout prefers the original north position, then the first clear weighted candidate",
     "callout can use a diagonal when four axis candidates collide with projected nodes",
@@ -4341,7 +4368,8 @@
     "projected relation clips at map edges and each chrome obstacle with no synthetic join",
     "gaps, zero-length pieces and nonfinite points never create a drawable or hittable edge",
     "gold is in front of teal, with touch tolerance applied only to visible input",
-    "points alone do not supply a relationship and the background cap does not suppress gold"
+    "points alone do not supply a relationship and the background cap does not suppress gold",
+    "comparison label avoids the translucent reader and divider without moving the real point"
    ]
   },
   "src/workbench/grid-workspace.test.ts": {
@@ -4385,7 +4413,7 @@
    ]
   },
   "src/workbench/workspace-ui/workspace-ui.test.tsx": {
-   "sha256": "b30508f5ffeb712d0453a15773a74a9260531771c604b256375fe6f02cbe5764",
+   "sha256": "2d4874f79829e795977b34e5e0479dd7fda99318c9d8a0ace19d60c674e9f28e",
    "default": [
     "initial proportions follow the desktop variants and the manual value takes priority",
     "the separator keys move two points and stay within bounds",
@@ -4396,7 +4424,9 @@
     "the addition menu only presents supplied actions when it can open",
     "confirmation uses the supplied choices and surfaces controlled acceptance and errors",
     "only visible licensed side objects outrank an expanded conversation table at 1100px",
-    "G08 outputs a status announcement with no focus or action affordance"
+    "G08 outputs a status announcement with no focus or action affordance",
+    "returning from split view respects actual movement even without wheel or pointer events",
+    "reflow to fewer lines keeps the same paragraph visible when its old offset no longer fits"
    ]
   },
   "server/answer-projection.test.ts": {
@@ -4418,7 +4448,7 @@
    ]
   },
   "server/discovery-child-head.test.ts": {
-   "sha256": "d75555eb3ef5d1255380cf6defec20a1328040c2e37080af79ffe973490686c9",
+   "sha256": "bcdc117d91e6cc8ef10a09e26a9dc80544057d3e42ea99818abcf7ff000825cb",
    "default": [
     "direct paper children reject malformed or mismatched bindings before reading any child",
     "pinned and legacy paper children recheck local results, metadata and cancellation immediately before delivery",
@@ -4439,7 +4469,7 @@
    ]
   },
   "server/runtime-current-paper.test.ts": {
-   "sha256": "444c84068484e46d5833c1b69ec1dd2f35e755cfde7996bf1f5eaf036197b107",
+   "sha256": "7042e8ac7ae9850921749e6559cce85fd73a4a3a183e25b8f44b11d44669ea4b",
    "default": [
     "current detail rechecks a complete publication and rejects a historical bare array",
     "a head change during a read or later batch invalidates the entire result including identical IDs",
@@ -4447,7 +4477,9 @@
     "workspace switch, revoked holdings and cancellation cannot deliver an earlier readable row",
     "a missing child never proves parent access, and unavailable reads allow only an independent same-head retry",
     "changed dsKey, broken membership or an unexpected child payload cannot be combined with an accepted parent",
-    "cancelling an in-flight current read discards a late result before a second check"
+    "cancelling an in-flight current read discards a late result before a second check",
+    "MODIS-shaped current questions reconcile clipped title and text without changing the parent",
+    "published usage record without published questions returns 404 while distinguishing verified empty, foreign integrity failure, stale head and revocation"
    ]
   },
   "server/runtime-paper-admission.test.ts": {
@@ -4469,9 +4501,12 @@
     "current attachment proof spans every SDK batch and does not issue a head if the final batch changes",
     "HttpAgent sends the verified paper head only for an explicit new paper attachment and submits once on refusal",
     "paper refusal invalidates only the sent proof, preserving edits, replacements and other attachments",
-    "03 current, questions and evidence bound each head field in UTF-16 code units"
+    "03 current, questions and evidence bound each head field in UTF-16 code units",
+    "published study tables remain readable without inferring public question or excerpt identities",
+    "a verified follow-up selection survives both live and recovered receipts for the previous question",
+    "a dismissed follow-up selection leaves the submitted attachment unchanged"
    ],
-   "sha256": "cedc9ab1bfc1d87d7e444441b77b5595960777ab9a4ae301b75213254a48b330"
+   "sha256": "b337b8073c2437aeb5a9cc4a6d641c38befb2e50c006709e7b1f323efdb451b9"
   },
   "src/workbench/follow-up-draft.test.ts": {
    "sha256": "d71b6eb60bc08c4ff868f86c3f0df7a3c0cf480bb6563a265f73075ed5671adb",
@@ -4482,12 +4517,15 @@
    ]
   },
   "src/workbench/home-rotation.test.ts": {
-   "sha256": "45b412dcc36afe76712440d7d38c3068a9541a9842f822b316c2ddd4823ec368",
+   "sha256": "731e73cd9a8539485255ecd3459b897315e893c46a64f6dcd7b0de9b3f0ca2bd",
    "default": [
     "settings loads an anchored item from a short first page; pause and one signed cursor control advancement",
     "unanchored entries are skipped; a 409 clears the whole prior rotation before a new settings request",
     "failed, conflicting, looping and canceled pages cannot populate the old rotation",
-    "public materials keep unknown counts and reject false inventory claims"
+    "public materials keep unknown counts and reject false inventory claims",
+    "back-facing questions do not leave the opening blank or replace a visible callout",
+    "spatial pool snapshots are validated, ranked on screen and withdrawn on conflict",
+    "the empty hemisphere waits for a visible location and does not publish rear-facing questions"
    ]
   },
   "src/workbench/map-box-selection.test.ts": {
@@ -4553,7 +4591,7 @@
    ]
   },
   "server/discovery-delegation-owner.test.ts": {
-   "sha256": "a65a3b5af2428d3972fbc1f0c2c5ad105a8adbf2c2f6af1d9646199f03bcdfc9",
+   "sha256": "e5f66f0b01d361c612e8e413c13e35796a30143ee4d10f13ad85e972d858039d",
    "default": [
     "persist before send, save lookup id before GET, rotate only on the original ledger",
     "missing history never probes the default, exact evidence restores only its original step",
@@ -4563,7 +4601,8 @@
     "a continuation snapshots A and sends its own identity with the original task and context",
     "no submission on persistence failure, expired permission or unavailable configuration",
     "a conflicting receipt cannot replace a known context or roll a terminal task back to working",
-    "lookup fingerprint conflicts remain frozen and never issue a task read or replay"
+    "lookup fingerprint conflicts remain frozen and never issue a task read or replay",
+    "a terminal status is persisted before returning to a caller without a stop ledger"
    ]
   },
   "server/service-access.test.ts": {
@@ -4575,6 +4614,1088 @@
     "09: prequery cannot sample, current run and worker lease are rechecked before and after each batch",
     "10: response order, completeness, version and entitlement must all survive the round trip",
     "11: scopes through the real runtime proxy preserve zero, expiry, re-selection and cache boundaries"
+   ]
+  },
+  "server/claude-glm.test.ts": {
+   "sha256": "87909dc06f2c38322581a7a56a826a49983eb97626cd5510d552da8780c8fdad",
+   "default": [
+    "GLM sends exactly one approved Claude Code turn, no CLI metadata or extra history",
+    "GLM transport rejects model, effort, tool and conversation mismatches before dispatch"
+   ]
+  },
+  "server/data-access-region.test.ts": {
+   "sha256": "ba79257ea1ced81c079b63595030a1346a166dcf4368cdcda80ffd763c49a951",
+   "default": [
+    "regional access ranks a matching product first and retains literal identifier and title priorities",
+    "HTTP pages, count, comparison/highlight domain and map eligibility use the same authorized rows and fresh revision"
+   ]
+  },
+  "server/discovery-config.test.ts": {
+   "sha256": "e1e86fcea49bf2a49f3414be3bf01b8309d38723d85e502e882f635405891c62",
+   "default": [
+    "only the pinned Claude GLM service may plan under the GLM deployment flag",
+    "A2A discovery retains deployment identity and source tools cannot be enlarged by a caller",
+    "GLM rate limits are not treated as malformed plans or permission to widen source scope",
+    "a continuation never fabricates a plan when discovery GLM was not dispatched"
+   ]
+  },
+  "server/flow-queue.test.ts": {
+   "sha256": "28a7483be088f2709e24a1b3fd761106a980d1dda945ae1e40a673097598f947",
+   "default": [
+    "long research cannot block another session, stop drains all slots",
+    "short web-only plan preserves the topic and never searches other channels"
+   ]
+  },
+  "server/partial-web-projection.test.ts": {
+   "sha256": "1bafaf882832bbf642f93bddcbdf1063ab298aa5a64fba0f4296f81cb7fda5d3",
+   "default": [
+    "incomplete search retains a hit as partial",
+    "incomplete search cannot certify zero",
+    "only a completed empty web search permits a no-match fallback"
+   ]
+  },
+  "server/postgres-paper-published-only.test.ts": {
+   "sha256": "05e3158c7fd9599a9f111974f276fd4d708aa37ba375a527e6fea4bd0f311d64",
+   "default": [
+    "published-only lookup preserves the clock, current records, version and grants, and evicts on metadata changes"
+   ]
+  },
+  "server/product-provenance.test.ts": {
+   "sha256": "1da66be6c2df5b4c9b4eb1763c3acf602ced14e5b93aa4a5145283bc8e4a36fc",
+   "default": [
+    "bind a paper and a product only on the same DOI",
+    "explicit catalogue scope stays out of web search when proposal drops the restriction"
+   ]
+  },
+  "server/regional-discovery.test.ts": {
+   "sha256": "dcecf54df33447f5cd73c9b7d3a84fe2bf819a4550b89c134e885cb8d6534de3",
+   "default": [
+    "direction, instrument, fallback, identity and strict local topic",
+    "Haina keeps regional instrument hits ahead of global, unrelated place-only hits excluded",
+    "authorized regional searches recheck exact published IDs, never write, cancel or amplify revoked rows",
+    "commissioned geographic instrument beats model subqueries but retains correct channel state and original identity",
+    "instrument alternatives stay alternatives, unscoped, negated and named DOI questions are preserved"
+   ]
+  },
+  "server/runtime-action-rc1.test.ts": {
+   "sha256": "0378c7229853431886a3a0e80288f348e733ae9efef6097b0fc8669ccb18489c",
+   "default": [
+    "RC1 ordered acceptance transcript travels through the deployed v12 adapter without editing any question",
+    "v12 source-shape repair cannot issue operations or import another protocol",
+    "short lookup rejects another search with reordered keywords while allowing a new targeted read",
+    "catalogue routing requires existing capability and never bypasses scope, restricted sources or an earlier attempt",
+    "different disciplines route by request, carrying only the user goal and acquisition condition",
+    "ordinary follow-ups retain context and an explicit topic boundary drops only earlier turns",
+    "only the verified branch carries early raw user constraints beyond the history window",
+    "v12 separates a successful HTML read from a failed PDF and rejects invented claims",
+    "v12 uses verified place and coverage revision only while the research revision matches",
+    "v12 native PDF selection binds a physical page, with a separate failed page request",
+    "existing results bind a single batch; the selected table cannot silently acquire unrelated items",
+    "a pinned older batch wins, new items keep the current source and a paper remains only a lead",
+    "a previous scope revision is not a present candidate; a new explicit topic starts with no prior batch",
+    "an initial keyword batch retains distinct permitted proposals; reordered variants do not erase the first search",
+    "a question assessing existing data returns a scoped answer without opening another data search",
+    "a scoped material query with results can be assessed directly, explicit original reading remains available",
+    "assessment writer sees the active batch without stale product names while validation retains full inventory",
+    "access status is rendered from bound results only and never certifies the file",
+    "RC2 repairs citation and file claims with an evidence gap and still validates the response",
+    "RC3 v12 answers carry an optional layout without changing evidence or allowing new actions",
+    "RC3 v12 invalid-JSON retry preserves the explicit layout protocol and escaped paragraph example"
+   ]
+  },
+  "server/runtime-claude-glm.test.ts": {
+   "sha256": "92b5abaf3884ad8347caab0dacfe7817cc217877fc16203b03e6d8583420906d",
+   "default": [
+    "opt-in Claude GLM uses a distinct CLI identity with the original v12 decision capabilities",
+    "missing credentials, switch off, and mismatched model/adapter never select another executor",
+    "a GLM relay receipt is counted once under the original phase and cannot use a Responses receipt"
+   ]
+  },
+  "server/runtime-web-recovery.test.ts": {
+   "sha256": "1293e7c1d6b42b9199a55fe957504d321c145c615d0cf56003df78f0205591e7",
+   "default": [
+    "fast keyword hit stops slow lanes, deduplicates and ignores late delivery",
+    "fallback starts before hanging primaries finish, and parent cancellation is never a partial success",
+    "recovery counts distinct verified reads only and exposes no supplied strings",
+    "AG-UI keeps the failed terminal and carries only a bounded recovery instruction",
+    "only repeated same-session successful searches are suppressed, never reads or retries after failure"
+   ]
+  },
+  "server/spatial-fit.test.ts": {
+   "sha256": "29773506b0c5156c6e9be4f4d12f076b1a4080219b23ce16a6792269ae62e65a",
+   "default": [
+    "declared UTC windows stay half-open; catalogue and open-ended dates never prove observations",
+    "only explicit published geometries are checked against the selected cell",
+    "workbench and spatial validate caller, exact selection and revision; failures never masquerade as outside"
+   ]
+  },
+  "server/spatial-model.test.ts": {
+   "sha256": "62554430aadb44c784e4b2732a0b194d48dd11370951186ae7d4ce59855c1266",
+   "default": [
+    "spatial semantics uses the pinned deployment profile only"
+   ]
+  },
+  "server/study-directory.test.ts": {
+   "sha256": "bbc7d351d39a5c9e06bfefdd094b8205dd2b853c15064589355434eb75f01db7",
+   "default": [
+    "a separately bound browse policy stops cross-version or cross-purpose publication",
+    "the public discovery projection cannot request another view, caller-defined members or arbitrary scopes"
+   ]
+  },
+  "server/study-haina.test.ts": {
+   "sha256": "48c34a4bf9cf8ab16f86eeb66f073dcfc7f59c581f187412a5151ddf83df573d",
+   "default": [
+    "primary DOI takes priority over the product codes and cited DOIs in a usage",
+    "encoded source identifiers preserve known nested paths, versions and DOI suffix underscores",
+    "ambiguity, missing versions, restricted access and conflicting authority fail closed",
+    "only explicit products qualify and catalogue versions must agree when supplied"
+   ]
+  },
+  "server/translation-check.test.ts": {
+   "sha256": "f5a82dae9bb17644b2e0f5ef0ce8eb1ef53022b0e7b1701c73b128843cacebd6",
+   "default": [
+    "seed terms are unique and retain important scientific distinctions",
+    "numeric and scientific typography can vary without changing the measurement",
+    "hard errors include numerical loss, scale, time, place, identifiers and reversed meaning",
+    "short questions are allowed to omit detail, while both fields need Chinese"
+   ]
+  },
+  "server/translation-engine.test.ts": {
+   "sha256": "5d031f9afe75f7b8407eb36a71c0929e4238d1959d931aa3e04a07155dba35be",
+   "default": [
+    "strict translation binding rejects dropped dates, shuffled rows and extra outputs",
+    "public card queue includes only approved display fields and deduplicates them",
+    "translation requests contain a published key, never a browser supplied original",
+    "GLM translates only validated public text, refunds interrupted requests and stores the actual model revision"
+   ]
+  },
+  "server/translation-search.test.ts": {
+   "sha256": "834aebcea8cb3aebaafdfdda783e5f91e89023502a9bc4090777145b1b835572",
+   "default": [
+    "an exact source, full translation or short question outranks loose and topic matches",
+    "approved acronyms and bilingual terms align in both directions without arbitrary OR matching",
+    "only explicitly supported abbreviation senses expand, with literal product numbers and decimal precision retained",
+    "one result per key, deterministic limits and no cross-revision or source mutation"
+   ]
+  },
+  "server/translation-store.test.ts": {
+   "sha256": "e1a41074b2dd5b0e659040055ea84628f58203c908a3046f349e33c167fe2b93",
+   "default": [
+    "migration reruns, exact trimmed SHA-256 and kind isolation, terminology and batch rejection",
+    "seed short survives subsequent machine versions and batch ordering, reviewed wins",
+    "one 20,000-hash read returns only translated entries, without duplicates",
+    "priority promotion, skip full, concurrent claims and atomic completion of a seeded job",
+    "failure backoff cannot be bypassed by promotion, third failure is terminal",
+    "expired leases reject writes, recycle with a fresh token, and stop after three claims",
+    "provider outages back off without charging attempts or touching stale leases and reviewed translations"
+   ]
+  },
+  "src/domain/data-access-client.test.ts": {
+   "sha256": "ae7b953b7a4fc3fe6cec5a7001fa93265ae12bb9ebce192337bbea1c34ad1098",
+   "default": [
+    "partial projection needs both caller consent and the literal flag in a valid ready response",
+    "bad partial geometry or publication cannot create a verified zero or hide list results"
+   ]
+  },
+  "src/domain/research-history.test.ts": {
+   "sha256": "719b8986f5906ce6a791cec32aed016f656110a500de9eba8b6cb6c719e3a365",
+   "default": [
+    "research history uses the first question as a title, most recent activity for ordering and every question for search",
+    "blank, confirmation-only and invalid histories do not produce phantom studies",
+    "history summaries preserve redaction and never expose storage metadata or pasted capabilities",
+    "a generated title fits a rename input without cutting a surrogate pair or losing the question",
+    "invalid titles and stale identifiers fail before opening storage"
+   ]
+  },
+  "src/workbench/ResearchExplorer.test.tsx": {
+   "sha256": "6ef93a4895c6262c6869bca2e400044b8b26f2250d7eb0562199eeeab7416a89",
+   "default": [
+    "the spatial list is counted in questions and only previews a use in the selected grid",
+    "the topic retains the original and the paper, DOI and study grid as distinct actions",
+    "malformed locations and identifiers do not produce actionable links",
+    "a failed or pending read is distinct from a verified empty grid",
+    "an untranslated question stays identifiable without a fabricated theme",
+    "the local language control defaults to the full translation and preserves original identifiers",
+    "only an authorized, source-backed detail with no pending job can offer translation",
+    "draft budget preserves exact DOI values, both languages, and complete Unicode characters"
+   ]
+  },
+  "src/workbench/ResearchHistory.test.tsx": {
+   "sha256": "a04d991447af74c2295fa3ccbe1ad5fbc78e0a69c38958ff01c09604f81d5280",
+   "default": [
+    "history is available before the first question without rendering a transcript or duplicate start action",
+    "a busy workspace leaves history accessible and blocks new research",
+    "history search combines title and turn text, normalizes width/case and never mixes archived entries"
+   ]
+  },
+  "src/workbench/answer-flow.test.ts": {
+   "sha256": "0e7d122cf2e7e80e113d532eb06423a09a3b8a248a5337a248e827d64ac60162",
+   "default": [
+    "placed table and two unique current-batch anchors keep their original identities and order",
+    "scope, message, receipt or stored answer tampering drops model layout",
+    "no composition on withdrawn, cross-batch ambiguous, partial product identifiers or a bare concept",
+    "same-row name and DOI share a strict anchor without resolving collisions across rows or batches",
+    "untrusted layout instructions cannot create objects and citation positions remain authoritative",
+    "explicit presentation constraints override a model table and plain text without breaking anchors",
+    "a single preferred source focuses the resource card, keeping the complete original batch",
+    "two distinct verified aliases of one item select the item only once",
+    "the inline cap alone does not truncate the comparison table without explicit highlights",
+    "a later verified casing takes precedence over a different earlier spelling",
+    "table selection uses every verified highlight before applying the inline cap",
+    "an ineligible first occurrence cannot hide a later ordinary-text anchor",
+    "code and linked highlights cannot displace verified ordinary text, reserved spans stay reserved",
+    "footnote relocation cannot hide subsequent body highlights"
+   ]
+  },
+  "src/workbench/candidate-presentations.test.tsx": {
+   "sha256": "d79aa655e1cb58efd51ce607442603bc3c191805b9c4cca0b55dcb42da00acb1",
+   "default": [
+    "product preview binds the exact receipt and DOI, keeping observation and access limits",
+    "a named product without its own DOI cannot use the paper URL as a product action",
+    "ordered subset keeps full DOI values and original row numbers when sorted or selected",
+    "a legacy batch cannot become a numbered table and a reordered receipt cannot supply row numbers",
+    "a filtered ten-item receipt keeps positions 2 and 10 independently of focus order",
+    "unknown, empty, duplicate and cross-version selections leave the original result untouched"
+   ]
+  },
+  "src/workbench/candidate-table.test.tsx": {
+   "sha256": "7c7b087db6c0ada29be5b20935b9fae249d76e5bd0af5ac3d5e23253f655cb93",
+   "default": [
+    "candidate projections preserve batch, version, source and row identity across sorting",
+    "catalogue metadata and publication year do not establish an observation period or file access",
+    "empty, malformed, mixed-version, duplicated and unbound candidates cannot form a projection",
+    "V2.1 ResourceList only offers explicit per-item read actions, never bulk or download access"
+   ]
+  },
+  "src/workbench/discovery-conversation.test.tsx": {
+   "sha256": "bdf4b3a1c9ce4f48ca6efc4786c5f249fe14de9976aadd00d5951fa0226de6a1",
+   "default": [
+    "only the matching public progress appears, never unbound live state or provider summaries",
+    "long lists do not render until opened, small lists stay inline",
+    "operation receipt text discloses the outcome and does not leak internal IDs",
+    "catalogue rows stay metadata even with an exact service receipt; inaccessible origins cannot be opened",
+    "wrong step, stale title, changed edition and changed source invalidate a service match",
+    "archived material rows keep original citation numbers when filtered or sorted and never invent citations",
+    "only a validated historical web reading supplies a link and excerpt",
+    "legacy Haina web envelopes resolve by original item, title and canonical portal URL without granting reads"
+   ]
+  },
+  "src/workbench/discovery-summary.test.tsx": {
+   "sha256": "616260b243ae1b24e5cd55ed6edd357e43fdf721e9130e08587a92eb143330dd",
+   "default": [
+    "discovery groups one research question across exact uses without copying source IDs to text",
+    "discovery rejects mismatched heads, asset order, dataset identity and incomplete batches",
+    "only exact paper and dataset usage pairs contribute questions, never unresolved or conflicting text",
+    "unavailable sections do not claim zero and stale revisions cannot request associations",
+    "search to model preserves literal questions and requires an explicit enabled action",
+    "entity metadata retains the published date range and never surfaces untrusted destinations",
+    "parallel terms distinguish an empty hit from an unverified catalogue",
+    "search narrative distinguishes literal titles, metadata and exact research roles",
+    "a missing variable cannot be inferred from another hit or from years in a title",
+    "material numbers reflect the complete original page, question numbers only the visible slice",
+    "the explicit draft action announces editable text and never sends a question from rendering",
+    "multiple approved comparisons have one explicit open action, and no action without a pair"
+   ]
+  },
+  "src/workbench/earth-view.test.ts": {
+   "sha256": "e4ca3e0125128f32d6e742b54de3fb2074235e568ed4e476e239955f5632080a",
+   "default": [
+    "standalone globe commands never absorb a research question",
+    "lost, expired and untrusted map positions cannot navigate",
+    "only matching archived web excerpts are visible after a partially successful operation"
+   ]
+  },
+  "src/workbench/embedding-painter.test.ts": {
+   "sha256": "74c0d3bce10f65c4e58811f8edc4b991699acf22b3b4a196a919ac4025e8b988",
+   "default": [
+    "forest 0.03° raster addresses cell centres from north to south",
+    "C40 retains already-reprojected lon/lat edges and rejects the far hemisphere"
+   ]
+  },
+  "src/workbench/embedding.test.ts": {
+   "sha256": "4354b501982279b58d64f9a6356186f6afa19f0e3b39c36bff594973aa2b669f",
+   "default": [
+    "C40 city snapshots never need a fabricated observation date or selected grid",
+    "embedding metadata cannot redirect, change identity or select a non-geographic raster",
+    "forest options preserve real acquisition days and bind a unique file to each date"
+   ]
+  },
+  "src/workbench/exploration-camera.test.ts": {
+   "sha256": "114422770da6d713e4c7996ecf10eba9aad22f65e997241cb206d5cb29c9f6b7",
+   "default": [
+    "focus keeps the selected H3 grid and the click evidence separate",
+    "question framing keeps the antimeridian and unlocated questions honest"
+   ]
+  },
+  "src/workbench/geo-overlay/geo-tools.test.ts": {
+   "sha256": "72b13b751a4ea329b16edf48be59fa6b904fa1e112430b5a4e14986d4108023c",
+   "default": [
+    "map actions use a single five-button rail with a secondary layers disclosure",
+    "only the desktop search projection extends past the pane and clipped cells are excluded"
+   ]
+  },
+  "src/workbench/geo-overlay/orbit.test.ts": {
+   "sha256": "a7177ba739283558702e4950738917a7035a1984aa0828c00d4cbdacb841bb23",
+   "default": [
+    "gold and shared DOI orbits have fixed endpoints, different elevations and finite centre crossings",
+    "a mid-span pair is preferred to clusters of short links even when listed last",
+    "magnifying the disc excludes invisible corners and retains the centre"
+   ]
+  },
+  "src/workbench/geo-overlay/question-frame.test.ts": {
+   "sha256": "4fce66542aef6373a417c3a2673dc0f2cb9fadab933f95e4ea0da7dfef138daf",
+   "default": [
+    "golden foreground uses one visible hub and preserves both titles without introducing material relations",
+    "leader hits select only the current question, never an obstructed or previous label",
+    "callout avoids the active golden curve while retaining a stable direction if still clear"
+   ]
+  },
+  "src/workbench/geo-overlay/shared-doi.test.ts": {
+   "sha256": "d4b3e7970ac612e294654ba5ad4b37dc7dd762e7553243c865fba215e9d30392",
+   "default": [
+    "shared DOI paths rotate with the sphere and the full curve disappears beyond the limb",
+    "only distinct published H3 R2 pairs enter the five visible background links",
+    "mouse, touch and keyboard share one relation id, gold wins overlaps, stale activations do nothing",
+    "desktop data-globe centre remains open for grid exploration under a background DOI endpoint"
+   ]
+  },
+  "src/workbench/geo-overlay/useResultProductCoverage.test.ts": {
+   "sha256": "8545dbcd9a3a0c8b2daf8273730dc799232dc81b56b84efd55dc9a26d6ecb3fa",
+   "default": [
+    "only the visible page's individually mappable product IDs enter the scope",
+    "a catalogue page footprint only uses ordinary products in current cells",
+    "wrong revision, a mismatched batch and a changed publication never highlight a product",
+    "outside cells and refused batches never become an authorised product layer"
+   ]
+  },
+  "src/workbench/geo-surface.test.ts": {
+   "sha256": "2076a3b06e2e3bc5b492b66bff2604b7d67204f9b44967ad5473414a51cce6f6",
+   "default": [
+    "the globe follows V2.1 dimensions and never clips a pole",
+    "product colours have their own scale; heat cells and publication gaps cannot borrow it",
+    "a published question only links distinct front-visible groups; an off-screen first anchor yields to a visible peer"
+   ]
+  },
+  "src/workbench/grid-questions.test.ts": {
+   "sha256": "1c2af8ed88285e949a8a54a16f0c93ea5cef7e953df4c4fcfb5a59a5435adf6e",
+   "default": [
+    "one question per identity, local outranks adjacent, distant or unlocated entries stay out",
+    "a change in H3 resolution recomputes membership, never falls back to a coarse area",
+    "unavailable, incompatible, mixed, duplicate or malformed anchors never become data",
+    "a point-only draft never asserts an adopted scope, even in western or southern hemispheres",
+    "product use links require the exact paper and dataset pair, ambiguous tables are hidden"
+   ]
+  },
+  "src/workbench/home-globe-motion.test.ts": {
+   "sha256": "a83f85f0945fc1e8e99a595529ce090496e3a7e0393ffbe098ab6ccb6a649197",
+   "default": [
+    "focus takes the short arc across the date line and never stores an animation command",
+    "a heat band, product count and public DOI count are independent grid readings",
+    "R2 study metrics only use the supplied research release, preserving unknown and zero"
+   ]
+  },
+  "src/workbench/home-question-visibility.test.ts": {
+   "sha256": "e73120adb781ac9b4817b0903b4c0444ca03b441c42034dfe0c67aa5d4ee19ce",
+   "default": [
+    "keep clear of the limb, use current zoom, and prefer complete questions and distinct visible material groups",
+    "occluded endpoints cannot emit a clickable arc or count as visible locations"
+   ]
+  },
+  "src/workbench/integration-v21.test.ts": {
+   "sha256": "9432c6667e4ca11aa934043fd9a0cfb3a634999a34625610631ffcdc7e220fd3",
+   "default": [
+    "first-turn research questions and keyword searches take distinct routes",
+    "a turn snapshot is a placement hint, never a grant or a dataset",
+    "restore reuses only verified navigation fields and no stored credentials",
+    "controlled variable union keeps the location and excludes false broadening",
+    "parallel variable queries deduplicate the same identity and reject revision drift",
+    "a saved discovery must bind the current operation, service step, batch and exact items"
+   ]
+  },
+  "src/workbench/material-fit.test.tsx": {
+   "sha256": "9f6b8a8297de3ce9517fef30281b249a4f4f1d19c2fcdeed63671d7cd63cea84",
+   "default": [
+    "adopted cells travel in plain access searches and parallel variables, never in comparison or highlight",
+    "no extra material label without an adopted range, even when a stray receipt is returned",
+    "coverage identity is exact, world registration is not local evidence, catalogue year is separate",
+    "a changed time range cannot reuse stale gap claims"
+   ]
+  },
+  "src/workbench/projected-composition.test.tsx": {
+   "sha256": "603fd565afd912dd5d98ca135a85bc9ffddf0294434507c86af4cffa2f98a07e",
+   "default": [
+    "RC3 inserts once at the end of the selected paragraph, preserving UTF-16 and Markdown emphasis",
+    "a placement through closing emphasis stays after the original paragraph",
+    "RC3 promotes an anchor in a nested list to the end of the outer list",
+    "RC3 insertion zero is the first visible block, unusable positions go to the end",
+    "RC3 code, links, HTML and mismatched source representations never turn into inline objects",
+    "RC3 rejects split surrogates, empty ranges and conflicting additions, archive wins regardless of sort order",
+    "RC3 only exposes a canonical DOI source from a single available dataset action",
+    "RC3 a revoked object cannot keep a preview or canvas alive even under the original identity"
+   ]
+  },
+  "src/workbench/research-candidates.test.ts": {
+   "sha256": "ffe981083792b1f03a01f02cc26ad4f82bf616034df936f650067b6dc8a57e90",
+   "default": [
+    "one bound candidate batch, publication date and rights do not imply coverage or download",
+    "altered licence, changed batch, missing receipts and failed sources do not create verified candidates",
+    "selection drafts stay attached to the chosen product and its data DOI"
+   ]
+  },
+  "src/workbench/research-restoration.test.ts": {
+   "sha256": "16b27b88c49e5b3b604b215998bb7655ac99540e1d5184281b096a7ff002794e",
+   "default": [
+    "same-session restoration reserves chronological slots before concurrent reads, including a linked older answer",
+    "same-millisecond submissions retain index order and a confirmation keeps its original parent",
+    "an unverified tail or missing credentials cannot be silently replaced by an earlier successful answer",
+    "opening one archive link never grants recovery of a different identity or a missing local thread",
+    "a new research context cannot use the old answer or resume an old confirmation",
+    "a late confirmed child replaces only its own attempt without becoming the newest answer",
+    "a stale tab refuses an unseen newer run or a lost capability before preparing the next POST",
+    "a delayed pending snapshot cannot reopen a confirmation already resolved by its child"
+   ]
+  },
+  "src/workbench/research-set.test.ts": {
+   "sha256": "920309119a54efa201a60b108320931dd3f365985e9242e2965506f77df66b5f",
+   "default": [
+    "study set restores only valid, distinct locators without titles, credentials or payloads",
+    "study set candidates require a current catalogue and the requested section",
+    "study set rechecks exact IDs and editions, keeping separate sections independent",
+    "a late study set reply cannot make a revoked list readable"
+   ]
+  },
+  "src/workbench/result-intent.test.ts": {
+   "sha256": "319871fa21ea7e0831c8f84d01fa0d386df2e0c91bce4b18e48bbe4300ce62ec",
+   "default": [
+    "short continuations retain the current research context without taking away explicit search",
+    "question and material numbers stay distinct and ambiguous shorthand waits for a choice",
+    "a page ordinal is resolved to a visible title and never forwarded as an answer citation",
+    "stale source, wrong question members and pagination cannot assign a reference by title",
+    "dictation only appends, preserving manual edits and the length bound"
+   ]
+  },
+  "src/workbench/study-directory.test.ts": {
+   "sha256": "b707e1df405d9771a8a6ab511b68c492223f91873cc8512eff66de398b012d43",
+   "default": [
+    "grid questions cannot be rebound across location, catalogue or permission expiry",
+    "gold selection prefers independently usable visible materials and never links two points of one asset"
+   ]
+  },
+  "src/workbench/use-home-comparisons.test.ts": {
+   "sha256": "8a46f6a096d128b5d90a9e90ff6e4215b5dfebd8785e0a8a83a90a614e87fd13",
+   "default": [
+    "a public home offer opens through the existing operation, using the same owner and ordered members",
+    "an invalid cell, relation, order, extra wire field or stale publication withdraws the entire page",
+    "non-default conditions, missing release and invalid conversation issue no comparison request",
+    "denial, conflicts, cancellation, malformed responses and network failures have no fallback"
+   ]
+  },
+  "server/research-advance-policy.test.ts": {
+   "sha256": "8791b9cb90f02974cc3ae0e7a398bcbeb910ee65e5e0fde05615bc302536dd22",
+   "default": [
+    "a first write requires current proof and an omitted parent",
+    "after the first run fails, only fresh proof permits another write without a parent",
+    "each state gate rejects an otherwise current request",
+    "conflicts take precedence in state, proof, scope and parent order",
+    "the same parent cannot replace proof or an exact nonzero scope revision",
+    "only the exact effective parent matches and frozen inputs remain reusable"
+   ]
+  },
+  "server/research-advance-history.test.ts": {
+   "sha256": "58c1e25b6e657ef535483479d30bdc02a69df009a8dd1db17d32d5929ca09b1d",
+   "default": [
+    "empty and unsuccessful first attempts still permit the first completed root",
+    "unsuccessful children retain the last completed parent for later attempts",
+    "pending work is thread-wide, even when the current head has no pending item",
+    "a single live attempt occupies the conversation without advancing it",
+    "several live attempts or a completed sibling of an active attempt require review",
+    "two completed roots, siblings, missing parents, cycles and gaps never elect a winner",
+    "case variants of the same run cannot introduce a duplicate or hide a branch",
+    "unresolved handoffs, unknown states and ownership gaps cannot silently disappear"
+   ]
+  },
+  "server/ag-ui-advance-input.test.ts": {
+   "sha256": "cd3dbfb12717ce451ffe73dc9bf0637e7adb907690dc936063c4cafaa62064c5",
+   "default": [
+    "legacy plain, page-bound and resume identities retain their exact canonical bytes",
+    "v2 fingerprint binds the exact proof and old identity, without forwarding proof to the turn",
+    "advance versions are canonical decimal strings and never coerced to numbers",
+    "proof and version are required together and reject extensions, malformed tokens and wrong layers",
+    "neither cancelled nor resolved resume can carry a fresh advance proof"
+   ]
+  },
+  "server/advance-pending.test.ts": {
+   "sha256": "2cffb3594f7ede4f47e197bf9af39ab20a0bb357aa791538c4e7ea0b9b217127",
+   "default": [
+    "empty tool sets match even when the chain has other runs",
+    "an exact permutation matches without changing inputs",
+    "missing, extra and already consumed replies are rejected",
+    "neither pending nor supplied duplicates may collapse to a match",
+    "a sibling on either side blocks even an otherwise exact match",
+    "chain membership takes precedence over count and duplicate conflicts"
+   ]
+  },
+  "src/domain/advance-draft.test.ts": {
+   "sha256": "1bb3a0b8bd128b2fa35223ab3d0b9546373763a4582ceaff637a69b0bcfe3a3d",
+   "default": [
+    "only the current user-visible read can bind a proof",
+    "proof version is decimal without coercion, parent and scope must be the ones displayed",
+    "no dispatch before durable preparation; expired or edited snapshots require a new read",
+    "cross-account, cross-workspace, cross-conversation and previous mount callbacks do nothing",
+    "conflicts and refusals retain the draft, stale acknowledgements cannot consume it",
+    "only the matching accepted run may consume the original draft once",
+    "unknown attempts allow only an original lookup, never replay or promotion by a stale callback",
+    "restore keeps unmarked legacy rows isolated and confirmed dispatches lookup-only",
+    "pending workspace calls bind the displayed proof and must survive preparation"
+   ]
+  },
+  "src/domain/advance-client.test.ts": {
+   "sha256": "5889387e0865fe1b5cdca6d815c78400649635a0e00db7e10e0c9d0f71de51fa",
+   "default": [
+    "only a strict, immutable version 2 snapshot can be displayed",
+    "GET is scoped, uncached and has no fallback, even on a hidden parent",
+    "only exact v2 HTTP 409 advance refusals carry the definitive marker",
+    "duplicate, unrelated conflict, unconfirmed response and disconnect never consume a draft",
+    "a failed snapshot or changed editor stops before Chat POST",
+    "a changed editor during account revalidation cancels the final send",
+    "a confirmed snapshot followed by a capacity refusal never accepts chat",
+    "an accepted stream reporting the same conflict code is a runtime failure",
+    "advance reads and single-dispatch classification use distinct evidence"
+   ]
+  },
+  "src/domain/session-delivery.test.ts": {
+   "sha256": "55d757506b8bca2b9bfbe3ee951d48272c39a429042ab0ddd124da48aeb1c774",
+   "default": [
+    "nothing becomes visible before begin, discard is idempotent",
+    "dispatch survives a connection reopen without localStorage, confirmation alone publishes it",
+    "explicit rejection and pre-POST abandonment only clear the matching preparation",
+    "competing prepared handles serialize checks and cannot replace a capability",
+    "an accepted intervening submission invalidates another page's stale prepare",
+    "commit failures cannot publish a half-written or spuriously accepted run",
+    "a legacy dispatch bit permits lookup only and a missing bit stays invisible",
+    "account-scoped re-open and draft bindings neither leak keys nor persist live proofs",
+    "prepared chat delivery through the real store with an in-memory IndexedDB adapter"
+   ]
+  },
+  "src/workbench/advance-binding.test.ts": {
+   "sha256": "3781705c083cdd2e7d4bcfe335a0940a28ee63bc9ae47973741c65810dfab8e7",
+   "default": [
+    "the displayed tool set is checked before preparation and again before dispatch",
+    "an edit or cancellation during durable begin revokes the original marker before POST",
+    "only the original editor and verified run may consume a matching draft"
+   ]
+  },
+  "src/workbench/advance-react.test.ts": {
+   "sha256": "256db9d066ed824054dd6af545f0a1130bc3e70f579f93862ac422b8a42d2e83",
+   "default": [
+    "React research and visible proof hooks submit once, defer ambiguity and restore by exact ID"
+   ]
+  },
+  "src/workbench/use-study-position.test.ts": {
+   "sha256": "aec158086493b71f69ddbe0554eab6837875b2b66a5206eec349624d4db4f5f6",
+   "default": [
+    "manual reading during preparation belongs to the send, not the previous run",
+    "one explicit submission can place one reply; completion and rollback do not jump",
+    "fresh mount restores only matching positions; a different conversation never inherits intent",
+    "space and navigation keys yield to editing, composition, shortcuts and cancelled defaults",
+    "vertical scrollbar hit excludes content, borders, horizontal track and non-overflow",
+    "an instant response can finish in the render that introduces its new run"
+   ]
+  },
+  "server/delivery-lifetime.test.ts": {
+   "sha256": "186317461b3474ffc0f95a326a3cb8b810d4a2569e1300daf054c3c5161893ed",
+   "default": [
+    "an authorized observation emits exactly the final prose and authorized terminal",
+    "denial before delivery publishes only a restricted terminal without opening text",
+    "a revoked snapshot grant cannot reopen protected text even if access later returns",
+    "revocation during text start permits a bodyless close but no replacement prose",
+    "revocation after the body suppresses buffered tools and ends without a repeated result",
+    "authorization failure before delivery propagates without synthesizing a denial",
+    "a failed authorization check cannot append text or expose the internal failure",
+    "a cancelled observation does not replay a buffered draft or synthesize text",
+    "a denied first snapshot stays closed for that stream, while a new authorized read can proceed"
+   ]
+  },
+  "server/reader-boundary.test.ts": {
+   "sha256": "c552f793815d918cb5915f8407c860ad2b405060f8e36962a191620320bbd015",
+   "default": [
+    "each visible AG-UI frame checks the same reader, including progress, text, tool events and error recovery",
+    "the session is rechecked after drain and a closed response cannot receive a late frame",
+    "a current reader gets the original AG-UI sequence without reordering or duplicate endings",
+    "status and archive do not release data after the reader or original task permission changes",
+    "a material change during archive aggregation hides the answer without fabricating a new stored outcome"
+   ]
+  },
+  "server/worker-lease-lifetime.test.ts": {
+   "sha256": "79167eb01801b344017b76cc1c15a5ddaf1cde44afb1997b7181f2b1e53c0f41",
+   "default": [
+    "lease renewal denied suppresses queued events and late success or failure",
+    "lease renewal exception suppresses queued events and late success or failure",
+    "unanswered renewal cannot hold settlement open or revive an expired step",
+    "late renewal after TaskParked cannot rearm the watchdog",
+    "a confirmed renewal releases queued writes in order",
+    "persisted user cancellation keeps TaskCancelled and does not write a second terminal",
+    "cancellation committed before renewal keeps the original cancellation and never settles again",
+    "shutdown with an existing checkpoint releases without re-park or user cancellation",
+    "a lost terminal response cannot be followed by worker_error",
+    "ordinary unleased jobs still settle without a lease"
+   ]
+  },
+  "server/postgres-task-lease.test.ts": {
+   "sha256": "e52c016cf98687d4f4e0b0b16d339bd62aec44e8f5fa6761878dc447fab664e5",
+   "default": [
+    "a short wait renews from the post-lock millisecond",
+    "a wait ending at or beyond the deadline cannot revive the lease",
+    "replacement, cancellation or disappearance during the wait stops before update",
+    "disablement during a wait is visible to the account guard only",
+    "query failures propagate to the transaction owner without retry",
+    "only a locked cancellation of this generation carries a cancellation reason",
+    "a delayed release or close cannot remove a replacement lease"
+   ]
+  },
+  "server/runtime-lease-check.test.ts": {
+   "sha256": "b048514f608b69eafbc4403ccc611ceb358dc052b2c17e5ab72d5a12303949c6",
+   "default": [
+    "runtime lease SQL rejects expired, replaced and disabled owners and rolls back renewals"
+   ]
+  },
+  "server/restricted-reader.test.ts": {
+   "sha256": "568dcb680488d913c7cf3ec0483951c21474688b611cfd627783ef3bedd11e2b",
+   "default": [
+    "a restricted ending with no text recovers the original redacted archive without resubmitting"
+   ]
+  },
+  "server/model-budget-lifetime.test.ts": {
+   "sha256": "ae427eb06b1e0fa9088a2694b8d384f96ed1915ff34f6150108e03e68cd8278d",
+   "default": [
+    "a disabled account cannot start a new dispatch, but a late receipt settles its original reservation once",
+    "a continuation cannot charge a foreign budget and reactivation never replays a used phase",
+    "anonymous dispatch keeps the existing lease and budget rules without account tables"
+   ]
+  },
+  "server/stop-lifetime.test.ts": {
+   "sha256": "7923443c2de0daf09f0e49165c18857f240d0ff778d24b23b34e0e1f807ce591",
+   "default": [
+    "a rejected stop confirmation leaves the original obligation open until its durable receipt exists",
+    "a refused cancellation checkpoint retires only that turn without a retry or a false stop",
+    "a deferred stop outside this batch prevents premature completion of the cancellation checkpoint",
+    "a checkpoint-only store can still persist a verified terminal receipt",
+    "a due stop is removed from this sweep before either accepting or declining a confirmation"
+   ]
+  },
+  "src/workbench/mixed-layout.test.tsx": {
+   "sha256": "2e9b97234f2696d21428bab8e76a1d97437ebc56fe9b9b6f6518ba91b2cbe276",
+   "default": [
+    "a saved repeated mention cannot disappear and authorize inferred highlights or a fallback table",
+    "a damaged placement or explicit null is not a missing layout",
+    "a genuinely absent layout preserves legacy fallback and the original citation"
+   ]
+  },
+  "server/advance-handoff.test.ts": {
+   "sha256": "0c119bbcf9c9a86e8783ebc98bf0e042d505d374bc264d4f18c4036609b9a94f",
+   "default": [
+    "advance follows the original chat during ordinary handoff",
+    "advance follows the original chat during discover-materials handoff",
+    "advance follows the original chat during workspace-map handoff",
+    "advance follows the original chat during linked-discovery handoff",
+    "advance follows the original chat during map-received handoff"
+   ]
+  },
+  "src/workbench/advance-delayed.test.ts": {
+   "sha256": "2adb5bba30a3df01321042ca6346a6b45e868e0de18c0ad7fba5fcd4ae515f7e",
+   "default": [
+    "between acceptance and draft update a new view, parent, scope or pending tool preserves the draft",
+    "a missing editor during delayed local promotion leaves the original revision untouched",
+    "an unchanged original revision may be consumed, never an edit queued in the same update"
+   ]
+  },
+  "src/workbench/advance-view-lifetime.test.ts": {
+   "sha256": "c92648a009f7e03bb36536916ed4dd5c38147126cfeb27d80a42449d77cde3c8",
+   "default": [
+    "returning to the same scope after a reload cannot revive an earlier draft callback"
+   ]
+  },
+  "server/claude-attempt.test.ts": {
+   "sha256": "2eeb28c33b8d33d357cfe445dc3440667db6bd01c64d8735a8c1d7aa2d09ab81",
+   "default": [
+    "a late Claude reservation or permission cannot outlive the command or its request",
+    "a dispatched Claude request has one original receipt even when the exit callback races settlement"
+   ]
+  },
+  "server/dispatch-boundary.test.ts": {
+   "sha256": "6bbc347227c7a1d23617f1ac7d31ed6bf4c19a058ad05a1e4a070bd731589455",
+   "default": [
+    "direct requests stay unsent if the last dispatch decision is denied or interrupted",
+    "one authorized entry followed by transport failure remains unconfirmed",
+    "delayed connection authorizes at body handoff and a closed request never resumes"
+   ]
+  },
+  "server/model-relay-lifetime.test.ts": {
+   "sha256": "ab515239f60b0dcfa2f1f77a69e02f2ee69bf1a5fb7c759926e932c8a446849c",
+   "default": [
+    "the relay does not forward when authorization fails or the relay closes during the check",
+    "the native bridge leaves no dispatch observation after denial or closure during authorization"
+   ]
+  },
+  "server/model-dispatch-lifetime.test.ts": {
+   "sha256": "11248e1af6d97e212167baae28fd6973675de55d365427168831690d0f2acc54",
+   "default": [
+    "a model reservation cannot survive disable or a later re-enable of the same account",
+    "dispatch revalidates original ownership, live capacity and the undecided action phase",
+    "one caller can dispatch and its late provider result settles exactly once after disable",
+    "anonymous model reservations need no account tables or mandatory new callback",
+    "an account disabled between actual reservation and transport retains one unsent receipt",
+    "lost dispatch acknowledgement never permits a retry or a second reservation"
+   ]
+  },
+  "server/recover-direct-receipt.test.ts": {
+   "sha256": "35a40e0d09afa24c08db33317e0b5f2cf619519ed68325ac2942ef61c7d03c2c",
+   "default": [
+    "cold planning recovery distinguishes an original not-sent receipt from ambiguous direct delivery"
+   ]
+  },
+  "server/recovery-message.test.ts": {
+   "sha256": "b201483fdea0df8a19ca65f7bf32b179878fc74863bae6688526557d1ea21223",
+   "default": [
+    "planning without a recoverable call keeps the original uncertain receipt and never requests a resend",
+    "only consistent delivery facts select fixed messages for an authorized reader"
+   ]
+  },
+  "server/layout-checkpoint.test.ts": {
+   "sha256": "30a195fcf0ce18de009783510b116995e95fa43f8460b093375656b124fcf4eb",
+   "default": [
+    "cold answer recovery distinguishes absent, valid and damaged layout without losing the original citation"
+   ]
+  },
+  "src/domain/pending-compatibility.test.ts": {
+   "sha256": "40febdb1ee127596ee229c806ceae91dd6823af944cb07b3318c15eaea126400",
+   "default": [
+    "begin rechecks deferred delivery after prepare: lost",
+    "begin rechecks deferred delivery after prepare: prepared",
+    "begin rechecks deferred delivery after prepare: missing-reservation",
+    "begin rechecks deferred delivery after prepare: wrong-reservation",
+    "begin rechecks deferred delivery after prepare: missing-advance",
+    "direct accepts an absent first index but never repairs an unfamiliar index by overwrite",
+    "resume accepts an absent first index but never repairs an unfamiliar index by overwrite",
+    "a temporarily unreadable attempt or index stays confined to its conversation"
+   ]
+  },
+  "src/workbench/rollback-recovery.test.ts": {
+   "sha256": "e38cd87ff67d10c40fb0eb995fa26ca40fd387d383a0c4a753924709405b419e",
+   "default": [
+    "an unreadable pending row permits only the exact verified card, never a new question or an incomplete history"
+   ]
+  },
+  "server/advance-billing.test.ts": {
+   "sha256": "f13f73a56e4f7341ae790e93e732b534c167ca7c250f83a9a9928745dd0fc77f",
+   "default": [
+    "empty and same-parent contenders settle one original answer and one provider usage receipt"
+   ]
+  },
+  "server/advance-card.test.ts": {
+   "sha256": "1092d492c448545c6db558d174f6a1452341f95a7fd20c3a7cdabe037814c9fb",
+   "default": [
+    "opposing answers to one stored confirmation consume its claim once and leave the losing child unused"
+   ]
+  },
+  "server/advance-snapshot.test.ts": {
+   "sha256": "558eafe754775c63a4d58eb501e041bf053f5a5b0d576aeaa4dfe3c97249306c",
+   "default": [
+    "a committed collection snapshot followed by actual Chat capacity refusal cannot spend or advance"
+   ]
+  },
+  "src/workbench/rapid-answer.test.ts": {
+   "sha256": "417d04343b20aead233129bf02058236537f74021ee5bb9798ed0b0a01d5cdaa",
+   "default": [
+    "original revision is consumed",
+    "new revision stays intact",
+    "rapid AG-UI answer while the accepted history transaction is still open"
+   ]
+  },
+  "src/domain/legacy-refresh.test.ts": {
+   "sha256": "15141f0f5303f8f1e4966cbec00f2269479bf19de8a3e1ee3881b1d3663d429b",
+   "default": [
+    "only an exact legacy account new-write refusal requests refresh without resubmission"
+   ]
+  },
+  "src/workbench/advance-refresh.test.ts": {
+   "sha256": "976606e4b77619c5aa12ecd5e73e465223291f9794ed71ca96acb09339710f4e",
+   "default": [
+    "v2 treats a legacy-only refresh code like a lost response and looks up only the original run"
+   ]
+  },
+  "server/advance-upgrade.test.ts": {
+   "sha256": "58589c6b19c3d12557fa1c7f5f42526ed320752cd4a464b63479ed118b2a05d6",
+   "default": [
+    "legacy replay survives proof enforcement while only a refreshed reader can advance"
+   ]
+  },
+  "server/advance-enforcement.test.ts": {
+   "sha256": "1948b653d8f1e5da5e13ed06567631d49126979e8cc8822ab387556b2da85a80",
+   "default": [
+    "account Chat enforcement preserves authenticated legacy replay and rejects new unproved submissions",
+    "enforced v2 rechecks both a failed empty head and same-parent contenders in the admission transaction",
+    "enforcement exempts only a persisted card claim and keeps a fabricated or consumed resume closed",
+    "only a proved new Chat can hand off a discovery action under enforcement",
+    "Chat enforcement keeps pause priority and leaves anonymous admission unchanged",
+    "ordinary abandonment is already terminal on admission and survives a cold owner handoff",
+    "a failed cancellation event rolls back the child and leaves the original question claimable"
+   ]
+  },
+  "server/advance-direct.test.ts": {
+   "sha256": "370d172249d2c4b4e156e447f0dcea857504ab1166b8f6b893c6dd613dca78bf",
+   "default": [
+    "a strict runtime store only replays direct tasks and retains a previously admitted Chat handoff"
+   ]
+  },
+  "server/advance-runtime.test.ts": {
+   "sha256": "f0963184343c2c1fea4607a2f190cc2309078511bc089dbc38aa065587c45555",
+   "default": [
+    "runtime assembly authenticates before enforcing and accepts a proved first turn once"
+   ]
+  },
+  "src/workbench/batch-consistency.test.ts": {
+   "sha256": "80a3a3aac6717b3648ac36fcad0061fe95681081c0d52bdbb7e99325723781c4",
+   "default": [
+    "two consistent batches retain their counts, including legacy records without receipt versions",
+    "only the affected batch loses verification: savedBatch / limitation",
+    "only the affected batch loses verification: savedBatch / excerpt",
+    "only the affected batch loses verification: savedBatch / receiptVersion",
+    "only the affected batch loses verification: savedBatch / channels",
+    "only the affected batch loses verification: savedBatch / diagnostic",
+    "only the affected batch loses verification: savedAction / limitation",
+    "only the affected batch loses verification: savedAction / excerpt",
+    "only the affected batch loses verification: savedAction / receiptVersion",
+    "only the affected batch loses verification: savedAction / channels",
+    "only the affected batch loses verification: savedAction / diagnostic",
+    "only the affected batch loses verification: liveResult / limitation",
+    "only the affected batch loses verification: liveResult / excerpt",
+    "only the affected batch loses verification: liveResult / receiptVersion",
+    "only the affected batch loses verification: liveResult / channels",
+    "only the affected batch loses verification: liveResult / diagnostic",
+    "only the affected batch loses verification: liveAction / limitation",
+    "only the affected batch loses verification: liveAction / excerpt",
+    "only the affected batch loses verification: liveAction / receiptVersion",
+    "only the affected batch loses verification: liveAction / channels",
+    "only the affected batch loses verification: liveAction / diagnostic"
+   ]
+  },
+  "server/submission-lock-order.test.ts": {
+   "sha256": "5c06dcaddd3342b48af2ce39de5b1beebe5320c85864d68015b7a245a8c4e4f4",
+   "default": [
+    "account Chat, direct tasks and operations serialize the same ID after the owner checks"
+   ]
+  },
+  "src/workbench/history-repair.test.ts": {
+   "sha256": "d991c4790aa3161bc1ece0d608b8406abed70ded9c12ee79e360c8708e11a0fb",
+   "default": [
+    "retry",
+    "other tab",
+    "unmount during lookup",
+    "pending confirmation",
+    "unchanged draft",
+    "an acknowledged answer can repair local history without another submission"
+   ]
+  },
+  "server/advance-reopen.test.ts": {
+   "sha256": "2c01739bd521b1533875a1c8167d33c6e80247c885d514b00896a6126f64700d",
+   "default": [
+    "only an explicit successful cutover makes the proof rule survive runtime reconstruction"
+   ]
+  },
+  "server/advance-policy-commit.test.ts": {
+   "sha256": "e7cb5183317f0c2c8751a183f1fd3ced22a75047b704ba9e6138059a34666f08",
+   "default": [
+    "a failed cutover and a lost commit acknowledgement leave different durable policies"
+   ]
+  },
+  "server/advance-persistence.test.ts": {
+   "sha256": "ce4dabdcb1369d5f83680114aa4b8adec7289996ff2ed048628dabe1f39b4372",
+   "default": [
+    "only the ready enforcing Chat owner can pin admission across live and reopened compatible stores",
+    "losing the actual Chat session lock prevents the irreversible policy write",
+    "an existing empty policy table is neither reseeded nor accepted by old writers"
+   ]
+  },
+  "server/advance-lock-timeout.test.ts": {
+   "sha256": "7101e391dcacb617f8192705e79910798f2456f72c996e12980eb89292434a2a",
+   "default": [
+    "cutover caps only its own lock wait, preserves shorter limits and leaves the policy unchanged on timeout"
+   ]
+  },
+  "server/runtime-release-compatibility.test.ts": {
+   "sha256": "aa64093376526edd8a1df7852ea5b9c15dc776ff29ae1382ec66c6b2933597da",
+   "default": [
+    "an enforced database rejects a key-compatible release without proof-policy support",
+    "proof-policy checks also apply before composite keys exist and do not silently repair missing state"
+   ]
+  },
+  "server/source-policy-boundary.test.ts": {
+   "sha256": "30ab81a70d069b6dd02e63f8b5fc566ffe43c312711fd4b2fd11f64c3a586bc6",
+   "default": [
+    "lookup-only",
+    "expired",
+    "revoked",
+    "missing-hook",
+    "unknown",
+    "an exact read retains its original policy and checks the grant only for eligible historical recovery"
+   ]
+  },
+  "server/discovery-protocol-restore.test.ts": {
+   "sha256": "e5e39b089618924b13824cbc7b03dc9581751a06baf5b596811cb8f51438a4f4",
+   "default": [
+    "an interrupted discovery never dispatches a second request after switching from a2a",
+    "an interrupted discovery never dispatches a second request after switching from v1",
+    "a failed discovery checkpoint cannot leak into a later save: entry",
+    "a failed discovery checkpoint cannot leak into a later save: reservation",
+    "a failed discovery checkpoint cannot leak into a later save: attempt"
+   ]
+  },
+  "src/workbench/study-recheck.test.ts": {
+   "sha256": "1107433e16a48d17d5eb6de01cc38fc985e7b72690f47e91d59eaaaed70e5ac9",
+   "default": [
+    "a history recheck holds the current reading position through empty and partial panels exactly once",
+    "the reader regains control during a recheck, including when the panel has no answers yet",
+    "a recheck never transfers its saved offset across a different tail, a send or a workspace switch"
+   ]
+  },
+  "server/executor-cycle-lease.test.ts": {
+   "sha256": "5794b7fc6f5cc6f286903c230f81eb04383fa4141b97de4213fa4aaa1509aba4",
+   "default": [
+    "expiry during discovery admission or sealing cannot commit a stale executor cycle"
+   ]
+  },
+  "server/executor-seal-interruption.test.ts": {
+   "sha256": "4ebf6fa124bef7abfd765a581d98e6bf9337e87da19369610f94d3605174944f",
+   "default": [
+    "stop at a declined or interrupted executor seal: ready / declined",
+    "stop at a declined or interrupted executor seal: ready / interrupted",
+    "stop at a declined or interrupted executor seal: reconciled / declined",
+    "stop at a declined or interrupted executor seal: reconciled / interrupted",
+    "stop at a declined or interrupted executor seal: independent / declined",
+    "stop at a declined or interrupted executor seal: independent / interrupted",
+    "stop at a declined or interrupted executor seal: next / declined",
+    "stop at a declined or interrupted executor seal: next / interrupted",
+    "adapter interruption outside sealing retains the invalid-binding decision"
+   ]
+  },
+  "src/workbench/batch-limitations.test.tsx": {
+   "sha256": "69b2d56b6e2a77f6812cb02018473ffd52f3723707480e53ab50df358cd843c2",
+   "default": [
+    "a saved empty batch keeps its own limitation before the current batch without renumbering",
+    "batch limitations are plain text and cannot expose internal ids or add links",
+    "a restricted observation or ended account cannot expose the saved batch note",
+    "an incomplete saved search stays with its own note, not the current receipt",
+    "a truncated saved batch without a note stays visible beside an independently partial current batch",
+    "unmatched or unfinished operations cannot turn saved warnings into a verified current batch",
+    "hiding batch notes preserves the existing general warning without a batch identity"
+   ]
+  },
+  "server/discovery-v1-cancel.test.ts": {
+   "sha256": "54d74c58f73e314df2569878b5e22ccaefb5a02342adb361ec7b932b9cc30cff",
+   "default": [
+    "offline cancellation of an ordinary v1 discovery: after-202",
+    "offline cancellation of an ordinary v1 discovery: lost-post-reply",
+    "offline cancellation of an ordinary v1 discovery: before-post",
+    "offline cancellation of an ordinary v1 discovery: result"
+   ]
+  },
+  "server/discovery-v1-backlog.test.ts": {
+   "sha256": "47c1c54cd01249b2b9feef5a74462d5b63caf95895922c057b37f5f6cd248884",
+   "default": [
+    "previously skipped attempts remain inspectable without crowding out the next cancellation",
+    "legacy ambiguous reservations keep their own identity and do not borrow the current route"
+   ]
+  },
+  "server/runtime-release-delegation.test.ts": {
+   "sha256": "269364bb0f6880a8ac8f262909b6cf55d207a4bf2dd7ddfd58bcb8fb1a76cd6e",
+   "default": [
+    "runtime restart checks the actual discovery obligations independently of advance policy"
+   ]
+  },
+  "src/workbench/empty-batch-receipt.test.ts": {
+   "sha256": "138848d00c24e67d50a7cefc714d6f9b5ad59baac8844ee9f8c83d5ea6f838d2",
+   "default": [
+    "an empty signed receipt counts as a batch, never a preview or candidate: complete=true",
+    "an empty signed receipt counts as a batch, never a preview or candidate: complete=false",
+    "an empty result needs the same exact proof as every other batch"
+   ]
+  },
+  "server/cancellation-account-order.test.ts": {
+   "sha256": "1733bb9b81e68750724cbe0c823c7fdae00a54cd51b8df58314ab2e429dd88b2",
+   "default": [
+    "cancellation checks the current owner after taking the task lock"
+   ]
+  },
+  "server/unconfirmed-discovery-progress.test.ts": {
+   "sha256": "1b76af5c05b2cbeae14c50112d083dcc148e4297af47fbf6ef53fa8c401d8b5f",
+   "default": [
+    "unacknowledged discover projects a fixed wait, receipt clears it, and the original identity remains private",
+    "unacknowledged read projects a fixed wait, receipt clears it, and the original identity remains private",
+    "an unknown or unrelated phase cannot manufacture a pending discovery notice"
+   ]
+  },
+  "src/workbench/unconfirmed-discovery.test.tsx": {
+   "sha256": "3fd4c77876dcffb9034a496b0859c1a4f72dec8c24e3fe93b6ae2f585afb770a",
+   "default": [
+    "workbench discover keeps the original task through stream handoff and clears pending on receipt",
+    "workbench read keeps the original task through stream handoff and clears pending on receipt"
+   ]
+  },
+  "server/unconfirmed-discovery-store.test.ts": {
+   "sha256": "0c8917488a2a3c480dbedbb011690e6cba5b876547c38b3c52f196beb6dfaff1",
+   "default": [
+    "a direct delegation keeps its pending admission across claim and interrupted lookup"
+   ]
+  },
+  "server/runtime-release-account-cancellation.test.ts": {
+   "sha256": "3f9a138c705f8b7600b89077ad35db3d99ad76a6e38e00d4c824fa5888eeb141",
+   "default": [
+    "anonymous cancellation",
+    "empty account tables",
+    "queued ordinary discovery",
+    "running discovery operation",
+    "ordinary cancellation before a stop row exists",
+    "disabled account still owns the operation",
+    "observation check",
+    "observation research",
+    "pending stop despite reconciled checkpoint",
+    "disabled owner, unconfirmed stop",
+    "workspace cancellation retains a pending stop after stale settlement",
+    "an incomplete workspace checkpoint cannot erase an unconfirmed stop",
+    "workspace cancellation already confirmed and reconciled",
+    "remote terminal and reconciled cancellation",
+    "completed archive",
+    "unrelated map operation",
+    "queued before the first discovery step: research-web",
+    "queued before the first discovery step: discover-materials",
+    "v1 attempt despite stale settlement",
+    "manual review only without a pending stop",
+    "cancelled turn without a delegation",
+    "legacy reservation awaiting manual classification",
+    "legacy rescan with a separate submitted delegation in the same turn",
+    "second check sees a new stop after an idle first check",
+    "account cancellation obligations survive a release handoff even when the queue is empty"
+   ]
+  },
+  "server/cancellation-dispatch.test.ts": {
+   "sha256": "244d043a4a4c0142ab261ffd44e6252abae1b04d0962ccd319b7570fd81fc024",
+   "default": [
+    "a cancelled delegation survives account disable at selected",
+    "a cancelled delegation survives account disable at pending",
+    "a cancelled delegation survives account disable at finished",
+    "a cancelled delegation survives account disable at stopping",
+    "a cancelled delegation survives account disable at confirmed",
+    "a cancelled workspace operation can recover its original pending stop after a stale settlement",
+    "a cancelled workspace operation can recover its original unconfirmed stop after a stale settlement"
+   ]
+  },
+  "src/workbench/study-storage.test.ts": {
+   "sha256": "40aa4d54476b39b1b8b19ed1c52aa7ec57a0f625c0c47075e060d27e18f321cd",
+   "default": [
+    "a full tab cannot shadow a durable edit after reload or a delayed receipt",
+    "failed saves and tab-only edits keep the last recoverable draft",
+    "healthy tab edits remain private when another tab changes the shared copy"
    ]
   }
  },
@@ -5706,19 +6827,23 @@
   "scripts/test-legacy-executor.mjs": "d980992d390cdeb7a761c06deb91198fb56fdabc2efb39bb39282fb045e34bb0",
   "scripts/testing/candidate-gates.mjs": "49b716991363b1a460e63f4f91955d67e8697de3bdc9f1e356bdb4f681c881f6",
   "scripts/testing/candidate-seatbelt.mjs": "dace605b86ae74f3d559b3aade874db8e7860260d0f1ce755f978147e1ff1a73",
-  "package.json": "5d68d63657fd2e8094557b217be557ef0d182ae87a78f132c428399ad31f1841",
+  "package.json": "9aecb1ceda2b1a1c3d1be0aa24f75aaf1d652479e8c11b257a58bd17ff53e208",
   "scripts/test-linux.mjs": "9c0607d6cfba120913ec101649435312ad7e31b080252652b0a82dc4e4a09ab3",
   "scripts/test-mac-native.mjs": "ee2a703f793a40c5c7431c8a4fb77542b265522320e924c8bbbc32ceac51b2a7",
   "scripts/testing/linux-runner.mjs": "428d6b38377e154ba5fe116d1062965e620b231e507e490a95971d20a55a5437",
   "scripts/test-candidate.mjs": "6bcf65563d446d88dad8a9ea8a6f85ae13b16b11439eb8843ce9a8edb3de083c",
   "scripts/test-v12-seatbelt.mjs": "69c9e141662e0d0f443f03b124964ea24f20995c6366691cb40dec8a529eba30",
-  "scripts/testing/platform-acceptance.mjs": "2a04bb495c09153f5ecb9dae59d06090dba588ecd4948bc1c1f7cccb9153c533",
+  "scripts/testing/platform-acceptance.mjs": "864cc3822201524e0017aea973f759f51738a3e4fe150ddb6c314a71609e341f",
   "scripts/testing/mac-observer.py": "f164c4c60c8f451245987750e9dae3f4c64577c0916ce9582f6aa338545dfab4",
   "scripts/testing/mac-denial.mjs": "f35164d5376a30745da2c65bd5ee909e61b1aea65cdc51609871f32573663603",
   "scripts/platform-summary.mjs": "07587f533991283a9a566045d4427d44f1bd03a3008e5402145835c4a9d685d0",
   "scripts/testing/platform-ci.mjs": "ad4167f514807ac37991d8bb73569291fe738b11a44574b590f0a34ea9aabb37",
   "scripts/testing/node-tap.mjs": "3f4a0ed7d4d1fc35626e85a07c0056e77e2880f1ab02f31f31dd5764cf200f99",
-  "server/native-executors/binary.mjs": "549d2aa340cca94d79a076a8678931ac9fffc077037c04db98eedd18c52e78d8"
+  "server/native-executors/binary.mjs": "549d2aa340cca94d79a076a8678931ac9fffc077037c04db98eedd18c52e78d8",
+  "src/domain/memory-idb.fixture.ts": "3822f2b10a9f5b4a42f3089cb831ffe6c83b5ee441443a5551b0c4ca41ad253b",
+  "src/domain/haina-unit.fixture.ts": "3901d4292086a8a9c981aee2ecb6f4555f3ea6f83ef3b6320fc012d64154b417",
+  "server/fixtures/spatial-turn.ts": "45805f953ebf39dd13674c3b819baac60af8e2be423f0c0a04b517a0b1dec49f",
+  "server/fixtures/spatial-turn-peer.mjs": "ce9b79fdf3f8be0fce70977b3c0a6beca2617417d68079e49380c3c6aafa75b8"
  },
  "pgGates": {
   "server/invite-admin.test.ts": [

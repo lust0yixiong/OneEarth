@@ -8,7 +8,7 @@ type Run=(operation:WebToolOperation,signal:AbortSignal,options:{nativeModel?:Ch
 /** This scheduler lives in the runtime API process, independently of a parent
  * research worker awaiting A2A. POST only submits or reads a durable receipt. */
 export async function runtimeWebToolChannel(store:RuntimeWebToolStore,options:{run?:Run;capacity?:number;pollMs?:number}={}){
-  const capacity=options.capacity??2,pollMs=options.pollMs??40,run=options.run??runWebTool;
+  const capacity=options.capacity??4,pollMs=options.pollMs??40,run=options.run??runWebTool;
   if(!Number.isSafeInteger(capacity)||capacity<1||capacity>8)throw Error("Invalid runtime web tool capacity");
   let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,tick:Promise<void>|undefined;
   const active=new Map<string,{call:WebToolClaim;controller:AbortController;done:Promise<void>}>();

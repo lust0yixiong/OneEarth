@@ -1,3 +1,4 @@
+import {hasRunningLease,lockRunningLease} from "./runtime-lease-check";
 import {createClarificationPrompt,clarificationOptions} from "../src/domain/clarification";
 import {agUiInterruptDefinition} from "./ag-ui-interrupt";
 import {workspaceDiscoveryQuery} from "../src/domain/workspace-discovery";
@@ -113,14 +114,13 @@ export async function productExecutorAdapters(operations:RuntimeOperationsStore,
     [context.runId,context.conversationId,context.turnId])).rowCount;
    if(!original)throw new ExecutorLoopAdmissionInterrupted("原运行已经停止。");
    if(execution.role==="background"){
-    if(lease?.id!==context.runId||!(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND status='running'
-     AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,[context.runId,lease.owner,lease.fence,Date.now()])).rowCount)
+    if(!await lockRunningLease(db,context.runId,lease))
      throw new ExecutorLoopAdmissionInterrupted("原运行租约已经改变。");
     const checkpoint=(await db.query("SELECT checkpoint FROM runtime_steps WHERE id=$1",[context.runId])).rows[0]?.checkpoint;
     const cycleId=invocationId==="start"?0:Number(invocationId.split(":").at(-1))+1;
     if(!(checkpoint?.cycleId===cycleId&&checkpoint?.resumeStarted!==true||checkpoint?.cycleId===cycleId-1&&checkpoint?.resumeStarted===true))
      throw new ExecutorLoopAdmissionInterrupted("原受理恢复阶段已经改变。");
-   }else if((await db.query("SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_until>$2",[context.runId,Date.now()])).rowCount)
+   }else if(await hasRunningLease(db,context.runId))
     throw new ExecutorLoopAdmissionInterrupted("原运行已经由后台接手。");
    const saved=(await db.query<Stored>("SELECT * FROM runtime_product_executor_calls WHERE run_id=$1 AND invocation_id=$2 FOR UPDATE",[context.runId,invocationId])).rows[0];
    // v1 already persisted operations-only handoffs. After every original call

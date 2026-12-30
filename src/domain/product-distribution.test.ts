@@ -1,4 +1,5 @@
 import test from "node:test";
+import {historicalHaina} from "./haina-unit.fixture";
 import assert from "node:assert/strict";
 import type { Polygon } from "geojson";
 import { assetById, type Asset } from "./datasets";
@@ -90,8 +91,15 @@ test("two July acquisitions count as one Landsat product, and an exact selection
   assert.equal(checkedScenes({ ...b, sceneKey: rows[0].id }).length, 1);
 });
 
-test("latitude-band products remain available without painting remote ocean cells", () => {
+test("latitude-band products remain available without painting remote ocean cells", async t => {
+  const {assetById,load,snapshot}=await historicalHaina(t);
+  const {hainaScopeReview}=await load<typeof import("./haina-space")>("./haina-space.ts");
+  const {addCoverage}=await load<typeof import("../globe/coverage-grid")>("../globe/coverage-grid.ts");
   const band = assetById.get("haina:1832681")!;
+  const original=snapshot.records.find(r=>r.id===1832681);
+  assert.ok(original&&original.name===band.title);
+  assert.deepEqual(hainaScopeReview(original.id,original.name)?.box,[-180,-54,180,54]);
+  assert.ok(band.profile?.area);
   const grid = gridSpec("h3", 2);
   const id = cellAt([-150, 10], grid);
   const cell = cellShape(id, grid);
@@ -99,7 +107,12 @@ test("latitude-band products remain available without painting remote ocean cell
   assert.equal(addCoverage(new Map(), [cell], regions, false).has(id), false);
 });
 
-test("exact published CLCD years match annual products without treating catalogue dates as evidence", () => {
+test("exact published CLCD years match annual products without treating catalogue dates as evidence", async t => {
+  const {assetById,load,snapshot}=await historicalHaina(t);
+  const {regionRecords}=await load<typeof import("./product-distribution")>("./product-distribution.ts");
+  assert.equal(snapshot.records.find(r=>r.id===1825346)?.sourceIdentifier,"10.5281_zenodo.12779975");
+  assert.deepEqual(assetById.get("haina:1825346")?.profile?.publishedYears?.ranges,[[1985,1985],[1990,2023]]);
+  assert.match(assetById.get("haina:1845571")?.title??"",/Transportation Atlas Database: 2024/);
   const source = "haina:1825346";
   const matching = (filters: CandidateSet["filters"]) =>
     new Set(regionRecords({...filters, source:"haina"}).map(row => row.asset.id));

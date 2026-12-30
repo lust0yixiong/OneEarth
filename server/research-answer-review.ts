@@ -243,7 +243,8 @@ const versionedProductFinalInstructions=`
 涉及具体产品或版本自身的算法、阈值、误差方向或精度时，只可选择同一产品名称、同一版本的实际原件见证。sources 中用 {ref,product:{title,version},witness}，title 和 version 精确取自该条 researchEvidence，witness 要确实包含拟展示的原文或实测字段。只有定位线索、同名异版本、其它产品的机制或无确切见证时，省略这个产品项。通用机制仍作为条件性判断交付。运行时只装配原文原值和原版本，不能在字段中补写产品自己没有给出的结论。
 `;
 export const documentEvidenceInstructions=`
-有 documentReading 的已读原件，在 sources 中用 {ref,document:{title,revision},witness:{quote,locator?}} 选择其原句；交接的来源表单还填写 use。title 与 revision 逐字复制同一个来源给出的值，缺失照填 null。quote 逐字复制原件同一连续正文片段。已按章节定位时可给相同的 section locator；工具排版的表格、公式和拼接标头仅供定位。普通 answer 引用原站原句时，改用带 sources 的交接表单。不填链接、产品身份或 claim。文档修订仅标识原件，实际链接由运行时填写。选中原句仅表示原件有该原句。判断机制、阈值和偏差仍需核对是否直接说明同一对象、适用条件和目标量。只出现相同术语时，保留通用机制的条件式判断。
+原件引用首选选句。查看当前 researchEvidence 各项的 sentences，按 text 判断相关性，只复制同条 ref 和 sentenceId。audited_method 或 independent_mechanism 的 sources 每项仅填 {ref,sentenceId}，handoff.firstAction.sources 另填 use。不要复写 text、document、witness、level、claim、URL 或页码。运行时从同条回执恢复原句、文档和定位。没有合适原句时只给 {ref}（交接另填 use），不作实读断言。原句只证明该段记载，机制、阈值和偏差须另核对象、条件与目标量。
+兼容旧网页引用 document:{title,revision} 与 witness:{quote,locator?}，只能逐字匹配同一原站原件及章节，不能与 sentenceId 混填。PDF 只选已列出的句子。
 没有 documentReading 的网页仅作为定位来源，省略 witness。观测记录可通过实际字段见证支持明确的可核事实；记录版本仅描述该记录。sources 不接收 product。
 `;
 
@@ -298,6 +299,11 @@ export function blindResearchReviewPrompt(stage:"audit"|"review",input:RuntimeAc
   `当前普通核对额度为 ${ordinaryRemaining} 次；另保留 1 次给本轮必需的单因素核对。\n`:
   `当前共余 ${remaining} 次核对读取或核算。\n`;
  const scope=stage==="audit"&&supportsScientificMethodChecks(revision)?scientificScopeInstructions:"";
+ // The method was already sealed. A source-format repair should not restart
+ // planning or introduce another unrelated calculation.
+ if(stage==="review"&&sealed&&documents&&input.decisionCorrection?.repair)
+  return correction+stageInstructions+
+   "\n保留 reviewed_answer 和已核方法编号。只选本阶段能核对的来源。只能定位时，sources 每项仅写 ref；没有对应来源用空数组并标明局限。check 一句写清限制。";
  return correction+stageInstructions+scope+quota+reads+(canCheckLinearTarget(input)?linearTargetCheckInstructions:"");
 }
 

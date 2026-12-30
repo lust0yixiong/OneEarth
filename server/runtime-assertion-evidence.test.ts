@@ -45,9 +45,22 @@ test("a new exact assertion paragraph enters Task decisions, answer and reopenab
   const tasks=openTaskStore(":memory:"),conversationId=randomUUID(),parentId=randomUUID();
   tasks.submit(parentId,{conversationId});tasks.claim();tasks.finish(parentId,"complete",{result:{message:"Saved metadata",paperRecords:[record],answerNotes:{references:[{kind:"asset",id:record.id,title:record.need.product,source:"文献资料",sourceChannel:"assertion"}]}}});
   const archivedBefore=JSON.stringify(tasks.terminal(parentId)),recordBefore=JSON.stringify(record),requests:any[]=[];
+  const head={generation:"fixture-assertion",revision:"1"};
+  const current={kind:"oneearth.paper.query.v1",input:{operation:"current",ids:[record.id]}};
+  const pinned={...current,input:{...current.input,expectedHead:head}};
+  const checks:any[]=[];
   const app=express();app.use(express.json({type:["application/a2a+json","application/json"]}));
   app.post("/message:send",(req,res)=>{
-    requests.push(req.body);assert.equal(req.body.message.parts[0].data.kind,"oneearth.source.read.v1");
+    const data=req.body.message.parts[0].data;
+    if(data.kind==="oneearth.paper.query.v1"){
+      checks.push(data);
+      assert.deepEqual(data,checks.length===1?current:pinned);
+      res.type("application/a2a+json").json({message:{role:"ROLE_AGENT",messageId:randomUUID(),contextId:randomUUID(),
+        parts:[{data:{kind:"oneearth.paper.result.v1",operation:"current",value:{head,records:[record]}}}]}});
+      return;
+    }
+    assert.deepEqual(checks,[current]);
+    requests.push(req.body);assert.equal(data.kind,"oneearth.source.read.v1");
     assert.deepEqual(req.body.message.parts[0].data.input.targets,[{kind:"paper",id:record.id}]);
     res.type("application/a2a+json").json({task:{id:randomUUID(),contextId:randomUUID(),status:{state:"TASK_STATE_COMPLETED"},artifacts:[{artifactId:"actual-assertion-receipt",parts:[{data:{kind:"oneearth.discovery.event.v1",event:{seq:1,sourceReadResult:{searches:[],papers:[record],issues:[],paperEvidence:[reading]}}}}]}]}});
   });
@@ -59,6 +72,7 @@ test("a new exact assertion paragraph enters Task decisions, answer and reopenab
   const services={tasks,push:{latest(){return{records:[]};}},coverage:async()=>assert.fail(),researchRegionService:{locate:async()=>null},adminBoundaryDir:dir,canonicalCache:new Map()} as unknown as RuntimeServices;
   const run=async(value:typeof body)=>{const id=randomUUID();tasks.submit(id,value);tasks.claim();const outcome=await executeTurn(services,id,value,new AbortController().signal,event=>tasks.append(id,event));tasks.finish(id,outcome.error?"failed":"complete",outcome);return{id,outcome};};
   const first=await run(body);assert.equal(first.outcome.error,undefined);assert.equal(requests.length,1);
+  assert.deepEqual(checks,[current,pinned,pinned]);
   const reply=first.outcome.result as any;assert.deepEqual(reply.paperRecords,[record]);assert.equal(reply.answerNotes.references[0].id,record.id);
   const memory=reply.conversationAssertionEvidence;assert.equal(memory.length,1);assert.equal(memory[0].quote,fact);assert.equal(memory[0].recordedAt,readAt);
   assert.equal(memory[0].block,"B009871");assert.equal(memory[0].paperId,"PAPER-CONSERVATION");assert.equal(memory[0].datasetId,"DATASET-1");
@@ -70,8 +84,11 @@ test("a new exact assertion paragraph enters Task decisions, answer and reopenab
   const actual=JSON.parse(actualPrompt.slice(actualPrompt.lastIndexOf("\n{")+1));assert.deepEqual(actual.executionScope.currentSourceReads,[]);assert.equal(actual.executionScope.currentAssertionReads.length,1);
   assert.ok(!JSON.stringify(reply.runTrace.calls).includes(fact),"call logs keep receipt identities, not source full text");
   const reopened=await (await fetch(origin+"/api/tasks/"+first.id+"/record")).json();assert.deepEqual(reopened.result.conversationAssertionEvidence,memory);
+  assert.deepEqual(checks,[current,pinned,pinned],"reopening an answer only reads the stored evidence");
+  checks.length=0;
   const second=await run({...body,query:"解释刚才存下的 conservation 节选。",previousTaskId:first.id,turnId:randomUUID()});
   assert.equal(second.outcome.error,undefined);assert.equal(requests.length,1,"archived follow-up does not re-read the provider");
+  assert.deepEqual(checks,[current,pinned,pinned],"new use rechecks the exact original without repeating the read");
   assert.ok((second.outcome.result as any).conversationAssertionEvidence.some((entry:any)=>entry.quote===fact&&entry.recordedAt===readAt));
   t.diagnostic(JSON.stringify({runtimeTask:first.id,citedAsset:record.id,readAt,paperId:memory[0].paperId,datasetId:memory[0].datasetId,block:memory[0].block,providerTasks:requests.length,recordUnchanged:true,archivedFollowup:true}));
 });

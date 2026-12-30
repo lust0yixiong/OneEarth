@@ -2,19 +2,20 @@ import {execFileSync} from "node:child_process";
 import {randomBytes} from "node:crypto";
 import {createConnection} from "node:net";
 import {accessSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,statSync,unlinkSync,writeFileSync} from "node:fs";
-import {homedir} from "node:os";
+import {userInfo} from "node:os";
 import {fileURLToPath} from "node:url";
 import path from "node:path";
 import {setTimeout as wait} from "node:timers/promises";
 import {parseEnv} from "node:util";
 import {Pool} from "pg";
+import {managedPlan, managedRoleArgs} from "./macos-role-launch.mjs";
 import {roleSandbox} from "./macos-role-profile.mjs";
 import {macosApplicationJobs} from "./macos-application-jobs.mjs";
 import {requireRuntimeReleaseCompatibility} from "./runtime-release-schema-guard.mjs";
 
 if(process.platform!=="darwin")throw Error("此命令用于 macOS。");
 const [action,releaseArg,dataArg]=process.argv.slice(2);
-const home=homedir();
+const home=userInfo().homedir;
 const root=path.join(home,"Library/Application Support/OneEarth Next");
 const storage=path.join(root,"storage-primary");
 const agents=path.join(home,"Library/LaunchAgents");
@@ -70,7 +71,8 @@ function inheritedSandbox(label){
   const args=JSON.parse(execFileSync("/usr/bin/plutil",["-extract","ProgramArguments","json","-o","-",file(label)],{encoding:"utf8"}));
   const directory=execFileSync("/usr/bin/plutil",["-extract","WorkingDirectory","raw","-o","-",file(label)],{encoding:"utf8"}).trim();
   const profile=Array.isArray(args)&&(args[0]==="/usr/bin/sandbox-exec"&&args[1]==="-p"
-    ? args[2] : args[1]===path.join(directory,"scripts/macos-native-supervisor.mjs") ? args[3] : undefined);
+    ? args[2] : args[1]===path.join(directory,"scripts/macos-native-supervisor.mjs") ? args[3] :
+      args[1]===path.join(directory,"scripts/macos-role-launch.mjs") ? args[4] : undefined);
   if(typeof profile!=="string"||!profile.trim())throw Error("现有应用启动项缺少可保留的隔离配置。");
   return profile;
 }
@@ -142,7 +144,16 @@ async function requireCompatibleRuntime(jobs) {
       {input:runtime.content,encoding:"utf8",stdio:["pipe","pipe","pipe"]}).trim();
     const release=applicationPath(plist("WorkingDirectory","raw"));
     const environment=JSON.parse(plist("EnvironmentVariables","json"));
-    const pool=applicationDatabase("RUNTIME",environment);
+    const args=JSON.parse(plist("ProgramArguments","json"));
+    const role=applicationRoles.find(job=>job.label===runtime.label)?.role;
+    if (!role || !Array.isArray(args) || ![5,6].includes(args.length) ||
+        args[1]!==path.join(release,"scripts/macos-role-launch.mjs"))
+      throw Error("运行时启动项缺少受管授权入口，须使用 install。");
+    const checked=managedPlan(root,role,environment);
+    const expected=managedRoleArgs(args[0],release,root,role,args[4],checked.env.ONEEARTH_NATIVE_STATE_DIR||undefined);
+    if(args.length!==expected.length || !expected.every((v,i)=>args[i]===v))
+      throw Error("运行时启动项缺少受管授权入口，须使用 install。");
+    const pool=applicationDatabase("RUNTIME",{ONEEARTH_RUNTIME_DATABASE_URL:checked.env.ONEEARTH_RUNTIME_DATABASE_URL});
     try { await requireRuntimeReleaseCompatibility(pool,release); }
     finally { await pool.end(); }
   }
@@ -229,9 +240,12 @@ if(action==="install"){
   mkdirSync(logDir,{recursive:true,mode:0o700});
   mkdirSync(socket,{recursive:true,mode:0o700});
   const env={HOME:home,PATH:[path.join(home,".local/bin"),path.dirname(node),"/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin","/usr/sbin","/sbin"].join(":")};
-  const roleArgs=[node,"--env-file="+config,path.join(release,"scripts/launch.mjs")];
-  const previousAppEnvironment=appEnvironment(applicationLabels[2]);
-  const legacyEnvironment=appEnvironment(labels.app);
+  // Validate before any stop or storage change, then again on every managed launch.
+  const savedRecoveryToken = appEnvironment(applicationLabels[3]).ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
+  const recoveryToken = savedRecoveryToken || randomBytes(32).toString("base64url");
+  for (const {role} of applicationRoles)
+    managedPlan(root,role,role==="worker" || role==="discovery" ? {ONEEARTH_DISCOVERY_RECOVERY_TOKEN:recoveryToken} : {});
+  accessSync(path.join(release,"scripts/macos-role-launch.mjs"));
   const haveStorage=!!registered(labels.db)&&!!registered(labels.objects);
   if(!haveStorage){
     // Adopt only this installation's previously initiated PostgreSQL and Garage.
@@ -244,9 +258,8 @@ if(action==="install"){
     await boot(labels.db);await boot(labels.objects);
   }
   await portsMatch([pg,s3],true);
-  const previous = {...legacyEnvironment,...previousAppEnvironment};
-  for (const name of ["ONEEARTH_RUNTIME_PORT","ONEEARTH_RUNTIME_URL","ONEEARTH_DISCOVERY_RECOVERY_TOKEN"]) delete previous[name];
-  const environment={...env,...previous,ONEEARTH_PORT:"5474",ONEEARTH_DISCOVERY_PORT:"5475",
+  // Do not copy a previous role's environment into the new launch agents.
+  const environment={...env,ONEEARTH_PORT:"5474",ONEEARTH_DISCOVERY_PORT:"5475",
     ONEEARTH_SPATIAL_PORT:"5476",ONEEARTH_DATA_DIR:data,ONEEARTH_DIST_DIR:path.join(release,"dist"),ONEEARTH_HOST:"127.0.0.1"};
   const flags={...parseEnv(readFileSync(config,"utf8")),...environment};
   const nativeState=flags.ONEEARTH_NATIVE_STATE_DIR;
@@ -263,8 +276,6 @@ if(action==="install"){
   }
   const modulePaths=["NODE_PATH","DYLD_LIBRARY_PATH","DYLD_FRAMEWORK_PATH","DYLD_FALLBACK_LIBRARY_PATH","DYLD_FALLBACK_FRAMEWORK_PATH","DYLD_INSERT_LIBRARIES"]
     .flatMap(key=>(flags[key]??"").split(path.delimiter)).filter(Boolean).map(value=>path.resolve(release,value));
-  const savedRecoveryToken = appEnvironment(applicationLabels[3]).ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
-  const recoveryToken = savedRecoveryToken || randomBytes(32).toString("base64url");
   const jobs = applicationRoles.map(({role,label})=>{
     const roleEnvironment = {...environment};
     if (role==="worker" || role==="discovery") roleEnvironment.ONEEARTH_DISCOVERY_RECOVERY_TOKEN = recoveryToken;
@@ -281,8 +292,8 @@ if(action==="install"){
         if(flags[name])roleEnvironment[name]=flags[name];
       }
     }
-    const launcher=supervised?[node,path.join(release,"scripts/macos-native-supervisor.mjs"),nativeState,sandbox]:["/usr/bin/sandbox-exec","-p",sandbox];
-    return {label,content:jobContent(label,release,[...launcher,...roleArgs,role],roleEnvironment)};
+    const args=managedRoleArgs(node,release,root,role,sandbox,supervised?nativeState:undefined);
+    return {label,content:jobContent(label,release,args,roleEnvironment)};
   });
   await requireCompatibleRuntime(jobs);
   await requireIdleQueues();
@@ -311,6 +322,7 @@ if(action==="install"){
   await requireCompatibleRuntime(applicationJobs.snapshot(runtimeLabels));
   await applicationJobs.stop(stopOrder);
   await quiescent();
+  await requireCompatibleRuntime(applicationJobs.snapshot(runtimeLabels));
   for (const label of applicationLabels) await applicationJobs.boot(label);
   await applicationHealthy(applicationLabels);
 }else if(action==="stop"){

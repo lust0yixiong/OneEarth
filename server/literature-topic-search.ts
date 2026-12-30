@@ -1,3 +1,4 @@
+import {canSearchPublished,regionalScope} from "./regional-discovery";
 import {publicResearchLabel,type ResearchProgressEvidence} from "../src/domain/native-agui-research-progress";
 import {validPaperRecord,type PaperRecord} from "../src/domain/paper-record";
 import {searchPapers,type PaperPlan,type PaperSearchResult,type PaperTopicLookup} from "./earthnano";
@@ -13,12 +14,28 @@ export type LiteratureTopicTiming = {totalMs:number;minimumMs:number;maximumMs:n
 const defaultTiming:LiteratureTopicTiming = {totalMs:30_000,minimumMs:11_000,maximumMs:13_000};
 
 /** Return an existing lookup batch only once its immutable record IDs can be read. */
-export function publishedPaperLookup(papers:Pick<PaperCatalogStorage,"beginLookup"|"publishLookup"|"getPublished">,signal:AbortSignal,
+export function publishedPaperLookup(papers:Pick<PaperCatalogStorage,"beginLookup"|"publishLookup"|"getPublished"|"matchPublishedKeys"|"searchPublished">,signal:AbortSignal,
   stage:(message:string)=>void,report:(call:ToolCall)=>void,lookup=searchPapers):PaperLookup {
   return async (plan,topic)=>{
     signal.throwIfAborted();
     const stamp=await papers.beginLookup(plan.name);
     signal.throwIfAborted();
+    if(process.env.ONEEARTH_DISCOVERY_PUBLISHED_ONLY==="1" && papers.searchPublished && lookup===searchPapers && canSearchPublished(plan)){
+      const limit=topic?6:12;
+      const deadline=topic?AbortSignal.any([signal,topic.deadline]):signal;
+      stage("正在核对已发布资料的区域、主题和论文用法");
+      const selection=await papers.searchPublished(plan,limit,deadline);
+      deadline.throwIfAborted();
+      if(selection.records.length||regionalScope(plan)){
+        // Apply the regular redaction path and require the same immutable content
+        // IDs after rechecking current membership. Never silently replace a version.
+        const admitted=await publishPaperMatches(papers,{records:selection.records,incomplete:[],tools:[]},stamp,deadline);
+        const ids=new Set(selection.records.map(row=>row.id));
+        const records=admitted.filter(row=>ids.has(row.id));
+        const incomplete=records.length===ids.size?[]:["部分候选记录的发布版本发生变化，请重新检索。"];
+        return {records,incomplete,tools:["已发布论文与资料目录"],notices:selection.notices,truncated:selection.truncated};
+      }
+    }
     // Raw tool payloads can contain candidates the publisher never admits.
     const batch=await lookup(plan,signal,stage,call=>{
       signal.throwIfAborted();

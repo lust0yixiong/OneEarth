@@ -160,7 +160,12 @@
 .oe-ro .oe-ro-table tbody tr[data-located="true"] { background: var(--oe-verified-bg, #e9f6f0); }
 .oe-ro .oe-ro-table tbody tr[data-selected="true"] { background: var(--ro-selected); }
 .oe-ro .oe-ro-column { display: flex; align-items: center; gap: 3px; }
-.oe-ro .oe-ro-references { margin: 0; padding: 0; list-style: none; }
+.oe-ro .oe-ro-column > button { white-space: nowrap; flex-shrink: 0; }
+.oe-ro .oe-ro-column > .oe-ro-check { flex-shrink: 0; }
+/* The existing horizontal table viewport absorbs long identifiers. Keep
+   names and source labels readable without shrinking V2.1 text. */
+.oe-ro-table:has(.oe-ro-references) tbody th[scope=row] { min-inline-size: 11em; }
+.oe-ro .oe-ro-references { min-inline-size: 11em; margin: 0; padding: 0; list-style: none; }
 .oe-ro .oe-ro-sr { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 
 .oe-ro :is(.oe-ro-tools, .oe-ro-paging, .oe-ro-switches) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }

@@ -112,7 +112,10 @@ test("no archive fallback on absent or unrelated child evidence; cancellation re
   for(const input of children){
     const request={...input,expectedHead:head};
     const missing=paperCatalogAccess(store(async()=>({...head,records:[{...record,researchQuestions:[],evidenceLinks:[]}]})));
-    await assert.rejects(queryPaperCatalog(missing,request,signal),{status:503});
+    await assert.rejects(queryPaperCatalog(missing,request,signal),{status:input.operation==="questions"?404:503});
+    const stripped=paperCatalogAccess(store(async()=>({...head,records:[{...record,
+      researchQuestions:[{...row,datasetId:"foreign"}],evidenceLinks:[]}]})));
+    await assert.rejects(queryPaperCatalog(stripped,request,signal),{status:503});
     const foreign=paperCatalogAccess(store(async()=>({...head,records:[record]})),{
       assertion:()=>({
         async questions(){return {items:[{...row,datasetId:"foreign"}],nextCursor:null};},

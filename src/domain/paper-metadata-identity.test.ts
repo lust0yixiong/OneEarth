@@ -1,4 +1,9 @@
-import {startSpatialFixture} from "../../server/fixtures/spatial";
+import {fork} from "node:child_process";
+import {once} from "node:events";
+import {mkdtempSync,realpathSync,rmSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {accessFixture,grant} from "../../server/fixtures/service-grants";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
@@ -50,7 +55,35 @@ test('unrelated task fallback never expands usages while normal independent GEDI
  assert.deepEqual(r.records.map(r=>r.dsKey),['doi:10.1234/gedi']);assert.ok(!used.slice(2).some(r=>JSON.stringify(r.arguments).includes('mars')));assert.match(r.notices!.join(' '),/未继续读取/);
 });
 test('controlled SN212 MCP workflow emits the registry title and excludes quarantined provider coordinates',async t=>{
-  await startSpatialFixture(t);
+ // The caller and spatial router validate different process roles.
+ // Use the existing paper peer and one test-only grant bound to its port.
+ const dir=realpathSync(mkdtempSync(join(tmpdir(),"oe-sn212-")));
+ const serverFile=join(dir,"spatial.json"),oldOrigin=process.env.ONEEARTH_SPATIAL_URL;
+ let closePeer:(()=>Promise<void>)|undefined;
+ t.after(async()=>{
+  if(oldOrigin===undefined)delete process.env.ONEEARTH_SPATIAL_URL;
+  else process.env.ONEEARTH_SPATIAL_URL=oldOrigin;
+  try{await closePeer?.();}finally{rmSync(dir,{recursive:true,force:true});}
+ });
+ const peer=fork(new URL("../../server/fixtures/spatial-role-test.mjs",import.meta.url),[],{
+  execArgv:["--import","tsx"],env:{HOME:dir,TMPDIR:dir,TSX_DISABLE_CACHE:"1",
+   ONEEARTH_ROLE:"spatial",ONEEARTH_SERVICE_ACCESS_FILE:serverFile}
+ });
+ const closed=new Promise<void>(resolve=>{peer.once("exit",()=>resolve());peer.once("close",()=>resolve());});
+ closePeer=async()=>{
+  if(!peer.pid||peer.exitCode!==null||peer.signalCode!==null)return closed;
+  const deadline=setTimeout(()=>{if(peer.exitCode===null&&peer.signalCode===null)peer.kill("SIGKILL");},1500);
+  try{if(peer.connected)peer.disconnect();await closed;}finally{clearTimeout(deadline);}
+ };
+ const [{port}]=await Promise.race([
+  once(peer,"message",{signal:AbortSignal.timeout(8000)}),
+  closed.then(()=>{throw Error("SN212 spatial fixture exited before readiness");}),
+ ]);
+ if(!Number.isInteger(port)||port<=0||port>65535)throw Error("Invalid SN212 fixture port");
+ const permission=grant("normalize",port,"discovery","spatial");
+ writeFileSync(serverFile,JSON.stringify([permission]),{mode:0o600,flag:"wx"});
+ accessFixture("discovery",permission);
+ process.env.ONEEARTH_SPATIAL_URL=permission.origin;
  t.mock.method(Client.prototype,'connect',async()=>{});t.mock.method(Client.prototype,'close',async()=>{});
  const key='doi:10.15468/dl.5hvdxz',raw=metadata(key,'Occurrence Download','Lichen occurrences from epiphytic communities in Quercus forests in northern Portugal (2004)');
  raw.fields.spatial.values.push(value({raw_kind:'geoLocations',bbox:[-180,-90,180,90]},'datacite'));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readRuntimeExecutorCatalog,readRuntimeExecutorProfiles,runtimeExecutorProfileForConfig,runtimeExecutorProfileForSelection,runtimeExecutorCatalog} from "./runtime-executor-client";
+import {deploymentProfile,preferredResearchProfile,rememberResearchExecutor,readResearchExecutor,runtimeExecutorLabel,readRuntimeExecutorCatalog,readRuntimeExecutorProfiles,runtimeExecutorProfileForConfig,runtimeExecutorProfileForSelection,runtimeExecutorCatalog} from "./runtime-executor-client";
 import {validChatModel} from "./chat-model";
 import type {RuntimeExecutorProfile} from "./runtime-executor-capabilities";
 const flash:RuntimeExecutorProfile={id:"flash-structured",label:"OneEarth 内置执行器",selection:{executorId:"oneearth",modelServiceId:"deepseek",modelId:"deepseek-flash"},config:{executor:"codex",provider:"deepseek",model:"deepseek-flash",adapterId:"flash-structured"},adapter:{id:"flash-structured",revision:"flash-structured.v3"},availability:{state:"available"},capabilities:["find_materials"],inputKinds:["query","authorized-history"],recoveryMode:"application-checkpoint-only",stopMode:"abort-http",usageSource:"provider-response"};
@@ -38,4 +38,58 @@ test("opening settings reads the local registry only and never lists or tests a 
  assert.equal((await runtimeExecutorCatalog()).profiles[0].id,flash.id);
  assert.equal(calls.length,1);assert.equal(calls[0][0],"/api/runtime/executors");
  assert.equal((calls[0][1] as RequestInit).method,undefined);assert.equal((calls[0][1] as RequestInit).body,undefined);
+});
+
+const glm:RuntimeExecutorProfile={
+ ...flash,id:"claude-glm-structured",label:"Claude Code",serviceLabel:"智谱",
+ selection:{executorId:"claude",modelServiceId:"zhipu",modelId:"glm-5.4"},
+ config:{executor:"claude",provider:"native",modelServiceId:"zhipu",model:"glm-5.4",adapterId:"claude-glm-structured"},
+ adapter:{id:"claude-glm-structured",revision:"flash-structured.v12"},
+ stopMode:"local-process-group",usageSource:"cli-observed",effort:"xhigh",isDefault:true,
+};
+test("the runtime designates one GLM default independently of ordering and explicitly publishes the reasoning policy",()=>{
+ const catalog=readRuntimeExecutorCatalog({
+  executors:[{id:"oneearth",label:flash.label},{id:"claude",label:glm.label}],
+  models:[{modelId:"deepseek-flash",modelServiceId:"deepseek",serviceLabel:"DeepSeek"},
+   {modelId:"glm-5.4",modelServiceId:"zhipu",serviceLabel:"智谱"}],
+  profiles:[flash,glm],
+ });
+ assert.equal(deploymentProfile(catalog.profiles),glm);
+ assert.equal(runtimeExecutorProfileForConfig(catalog.profiles,glm.config),glm);
+ assert.equal(runtimeExecutorProfileForSelection(catalog.profiles,glm.selection),glm);
+ assert.equal(runtimeExecutorLabel(glm),"Claude Code · GLM 5.4 · 极高");
+ assert.equal(runtimeExecutorLabel({...glm,effort:undefined}),"Claude Code · GLM 5.4");
+ assert.equal(deploymentProfile([flash]),flash);
+ assert.equal(deploymentProfile([flash,{...glm,availability:{state:"unavailable"}}])?.availability.state,"unavailable");
+ assert.throws(()=>readRuntimeExecutorProfiles({profiles:[{...flash,isDefault:true},glm]}));
+ for(const row of [{...glm,isDefault:"true"},{...glm,effort:"auto"},
+    {...glm,config:{...glm.config,modelServiceId:"anthropic"}},
+    {...glm,config:{...glm.config,executor:"codex"}},
+    {...glm,selection:{...glm.selection,executorId:"oneearth"}}])
+  assert.throws(()=>readRuntimeExecutorProfiles({profiles:[row]}));
+});
+
+test("new and reopened conversations honor the deployment without overriding explicit profile choices",t=>{
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,"localStorage"),values=new Map<string,string>();
+ Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
+   getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),
+ }});
+ t.after(()=>{if(descriptor)Object.defineProperty(globalThis,"localStorage",descriptor);else Reflect.deleteProperty(globalThis,"localStorage");});
+ const profiles=[flash,glm];
+ const forStudy=(id:string)=>preferredResearchProfile(profiles,readResearchExecutor(id));
+ assert.equal(forStudy("first"),glm);
+ assert.equal(forStudy("restored"),glm);
+ assert.equal(values.size,0);
+ assert.ok(rememberResearchExecutor("first",flash.selection));
+ assert.equal(forStudy("first"),flash);
+ assert.equal(forStudy("second"),glm);
+ assert.deepEqual([...values.values()].map(text=>JSON.parse(text)),[flash.selection]);
+ values.set("oneearth.chat-model.v1",JSON.stringify({...flash.config,executorSelection:flash.selection}));
+ assert.equal(forStudy("third"),flash);
+ assert.ok(rememberResearchExecutor("third",glm.selection));
+ assert.equal(forStudy("third"),glm);
+ assert.equal(forStudy("first"),flash);
+ assert.equal(preferredResearchProfile([flash],readResearchExecutor("third")),undefined);
+ values.set("oneearth.chat-model.v1",JSON.stringify(flash.config));
+ assert.equal(forStudy("legacy"),flash);
 });

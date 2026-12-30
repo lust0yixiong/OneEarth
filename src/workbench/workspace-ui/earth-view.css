@@ -1,0 +1,42 @@
+@media (min-width:781px) {
+  .oe-workspace[data-earth] {
+    --oe-earth-lip:clamp(46px,calc(30vw - 238px),86px);
+    --oe-earth-side:min(55vw,78dvh);
+  }
+  .oe-workspace[data-earth=edge] .oe-workspace-map[inert] {
+    position:absolute; visibility:visible; opacity:1;
+    inset:0 auto 0 calc(100% - var(--oe-earth-lip) - var(--oe-earth-side) * .019);
+    width:var(--oe-earth-side); overflow:hidden;
+    mask-image:linear-gradient(to right,transparent,#000 9%);
+    transition:transform 230ms ease;
+  }
+  .oe-workspace[data-earth=edge] .oe-workspace-map :is(.v21-geo > :not(canvas),.oe-workspace-tool-switch){display:none}
+  .oe-workspace[data-earth=edge] .oe-workspace-conversation-scroll {
+    padding-inline: min(calc(var(--oe-earth-lip) + 10px),max(28px,calc((100% - 740px)/2)));
+  }
+  .oe-workspace[data-earth=edge] .oe-workspace-conversation-content {max-width:min(740px,calc(100vw - 2 * var(--oe-earth-lip) - 28px))}
+  .oe-earth-toggle {
+    position:absolute; top:50%; transform:translateY(-50%); z-index:2;
+    display:grid; place-items:center; color:var(--oe-workspace-primary); padding:0;
+    background:none; border:none; touch-action:pan-y; cursor:pointer;
+  }
+  .oe-earth-toggle svg { width:18px;height:18px;stroke-width:1.7 }
+  .oe-earth-toggle span {
+    display:flex; align-items:center; gap:4px; justify-content:center;
+    border-radius:100px; height:40px; min-width:40px; font-size:13px;
+    background:var(--oe-glass-bg-strong,white); box-shadow:var(--oe-workspace-shadow);
+    border:1px solid var(--oe-workspace-rule);
+  }
+  .oe-earth-toggle:is(:hover,:focus-visible) span { background:var(--oe-workspace-selected) }
+  [data-earth=edge] .oe-earth-toggle {right:0;width:var(--oe-earth-lip);height:42%;cursor:w-resize}
+  [data-earth=edge] .oe-earth-toggle span { opacity:.82 }
+  [data-earth=edge] .oe-earth-toggle[data-located=true] span { border-color:var(--oe-workspace-primary) }
+  [data-earth=edge]:has(.oe-earth-toggle:is(:hover,:focus-visible)) .oe-workspace-map[inert] {transform:translateX(-14px)}
+  [data-earth=split] .oe-earth-toggle {left:calc(var(--oe-workspace-split) + 12px);top:28px}
+  [data-earth=wide] .oe-earth-toggle {left:var(--oe-workspace-edge);top:28px}
+  [data-earth=wide] .oe-earth-toggle span {padding:0 14px 0 10px}
+  .oe-workspace[data-earth] .oe-workspace-stage {overflow:clip}
+  @media (prefers-reduced-motion:reduce) {
+    .oe-workspace[data-earth=edge] .oe-workspace-map[inert] {transition:none;transform:none}
+  }
+}

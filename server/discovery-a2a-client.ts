@@ -155,7 +155,8 @@ async function cancelTask(base:string,binding:DiscoveryBinding) {
 }
 
 /** Only a previously verified runtime binding or fingerprint lookup may call this. */
-export async function stopAcceptedDiscovery(entry:Pick<DurableDelegation,"binding"|"receipt"|"parent"|"owner">,persist:()=>Promise<void>){
+export async function stopAcceptedDiscovery(entry:Pick<DurableDelegation,"binding"|"receipt"|"parent"|"owner">,persist:()=>Promise<void>,
+ checks?:{beforeRead?:()=>Promise<void>;beforeFollowUp:()=>Promise<void>;rememberTerminal?:()=>void}){
  const known=entry.binding;
  const discoveryId=known?.discoveryId??entry.receipt?.taskId;
  if(!discoveryId)throw new OwnershipError("unconfirmed");
@@ -164,11 +165,14 @@ export async function stopAcceptedDiscovery(entry:Pick<DurableDelegation,"bindin
  const read=()=>getTask(resolveOwner(entry.owner,"read").base,binding,deadline);
  if(known&&terminal.has(known.state))return known.state;
  if(entry.receipt?.state&&terminal.has(entry.receipt.state))return entry.receipt.state;
+ if(checks?.beforeRead)await checks.beforeRead();
  const before=await read();
  binding.contextId=before.contextId;
  entry.receipt={taskId:discoveryId,contextId:before.contextId,state:before.status.state};
- await persist();
- if(terminal.has(before.status.state))return before.status.state;
+ const done=terminal.has(before.status.state);
+ if(done&&checks?.rememberTerminal)checks.rememberTerminal();
+ else await persist();
+ if(done)return before.status.state;
  const base=resolveOwner(entry.owner,"cancel").base;
  try{
   const response=await fetch(new URL("/tasks/"+encodeURIComponent(discoveryId)+":cancel",base),
@@ -178,6 +182,7 @@ export async function stopAcceptedDiscovery(entry:Pick<DurableDelegation,"bindin
  }catch(error){
   if(!(error instanceof DiscoveryA2AError&&error.reason==="TASK_NOT_CANCELABLE"))throw error;
  }
+ if(checks)await checks.beforeFollowUp();
  const after=await read();
  if(terminal.has(after.status.state))return after.status.state;
 }
@@ -397,7 +402,7 @@ async function taskThroughA2A<Result>(messageId:string,data:{kind:string;input:u
         accepted=task(receipt.task,options.target);break;
       }catch(error){
         signal.throwIfAborted();
-        if(attempt===2||error instanceof OwnershipError||(error instanceof DiscoveryA2AError&&!error.retryable))throw error;
+        if(options.recovery==="lookup-only"||attempt===2||error instanceof OwnershipError||(error instanceof DiscoveryA2AError&&!error.retryable))throw error;
       }
     }
     }
@@ -506,8 +511,10 @@ async function taskThroughA2A<Result>(messageId:string,data:{kind:string;input:u
   }
 }
 
+import {studyRequest} from "./discovery-materials-contract";
 function paperQuery(input:PaperQuery):PaperQuery{
   switch(input.operation){
+    case "study-index": if(studyRequest(input))return structuredClone(input);break;
     case "comparison-entry":{
       if(!validCurrentHead(input.expectedHead)||!validEntryQuery(input))throw new DiscoveryA2AError("对照入口查询无效。",false,400);
       return structuredClone(input);
@@ -548,8 +555,20 @@ function paperValue(input:PaperQuery,value:unknown):boolean{
   if(input.operation==="comparison-entry")return validEntryResult(input,value);
   if(input.operation==="records")return records(value)&&(value as {id:string}[]).every(r=>input.ids.includes(r.id));
   if(!object(value))return false;
+  if(input.operation==="study-index")return validCurrentHead(value.head)&&samePaperHead(value.head,input.expectedHead)&&
+    Array.isArray(value.groups)&&Number.isSafeInteger(value.total)&&Number.isFinite(Date.parse(value.expiresAt));
   if(input.operation==="current"){
-    if(!validCurrentPage(value,input.ids))return false;
+    if(!validCurrentPage(value,input.ids)){
+      // An otherwise valid public page for different IDs is not a usable
+      // result. Distinguish it from malformed, restricted or pinned replies.
+      if(!input.expectedHead&&Array.isArray(value.records)&&value.records.length===input.ids.length){
+        const actual=value.records.map(row=>row?.id);
+        if(new Set(actual).size===actual.length&&actual.some(id=>!input.ids.includes(id))&&
+           validCurrentPage(value,actual)&&value.records.every(row=>row.need.holding===undefined||row.need.holding?.access==="public"))
+          throw new DiscoveryA2AError("当前发布返回的资料编号不匹配。",false,undefined,"CURRENT_DETAIL_WRONG_ID");
+      }
+      return false;
+    }
     if(input.expectedHead&&!samePaperHead(input.expectedHead,value.head))
       throw new DiscoveryA2AError("当前发布头已变化。",false,409);
     return true;
@@ -566,10 +585,10 @@ function paperValue(input:PaperQuery,value:unknown):boolean{
 /** Deterministic catalogue reads are direct Messages, never a model or a delegated Task. */
 export async function queryPapers<Q extends PaperQuery>(input:Q,signal:AbortSignal,comparisonToken?:string):Promise<PaperQueryOutput[Q["operation"]]>{
   const clean=paperQuery(input),messageId=randomUUID();
-  const deadline=AbortSignal.any([signal,AbortSignal.timeout(clean.operation==="search"?35000:12000)]);
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(clean.operation==="search"||clean.operation==="study-index"?35000:12000)]);
   let body=JSON.stringify({message:{messageId,role:"ROLE_USER",parts:[{data:{kind:paperQueryKind,input:clean}}]}});
   const base=process.env.ONEEARTH_DISCOVERY_URL||"http://127.0.0.1:5275";
-  const indexCall=clean.operation==="list"&&clean.view==="question-index"?serviceCall("question-index",base):undefined;
+  const indexCall=(clean.operation==="list"||clean.operation==="study-index")&&clean.view==="question-index"?serviceCall("question-index",base):undefined;
   const entry=clean.operation==="comparison-entry";
   const current=clean.operation==="current"||!entry&&"expectedHead" in clean;
   if(entry&&(!loopback(base)||!serviceKey(comparisonToken)))throw new DiscoveryA2AError("对照入口服务身份不可用。",false,503);
@@ -584,7 +603,8 @@ export async function queryPapers<Q extends PaperQuery>(input:Q,signal:AbortSign
       // A rejection stays authoritative even if the gateway sent an empty body.
       if(current&&!response.ok){
         await response.body?.cancel().catch(()=>{});
-        throw new DiscoveryA2AError("当前资料请求未获准或暂时无法核验。",false,response.status);
+        const detailGap=clean.operation==="current"&&!clean.expectedHead&&(response.status===404||response.status===503);
+        throw new DiscoveryA2AError("当前资料请求未获准或暂时无法核验。",false,response.status,detailGap?"CURRENT_DETAIL_HTTP_GAP":undefined);
       }
       const data=directMessageData(await json(response,entry),response.status,paperResultKind);
       deadline.throwIfAborted();

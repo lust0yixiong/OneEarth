@@ -64,7 +64,7 @@ function match(grant:ServiceGrant,op:RestrictedOperation,origin:string,resources
   const [target,,purpose,roles]=operations[op];
   if(grant.revoked||grant.expiresAt<=Date.now()||grant.target!==target||grant.origin!==origin||grant.purpose!==purpose||
     !(roles as readonly string[]).includes(grant.caller))return refuse(403);
-  if(grant.verified!==true||grant.contract!==serviceContract||grant.callerVersion!=="0.4.2"||grant.providerVersion!=="0.4.2")return refuse(503);
+  if(grant.verified!==true||grant.contract!==serviceContract||grant.callerVersion!=="0.4.3-rc.3"||grant.providerVersion!=="0.4.3-rc.3")return refuse(503);
   const allowed=grant.resources;
   if(allowed!=="all-authorized"&&(!resources.length||resources.some(x=>!allowed.includes(x))))return refuse(403);
 }

@@ -13,7 +13,8 @@ const identity=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.lengt
 const hash=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{64}$/u.test(v);
 
 export function validHighlight(v:unknown):v is QueryHighlightInput{
- if(!exact(v,["grid","head","cells","coverageRevision","queryId","domain"])||!hash(v.coverageRevision)||
+ if(!exact(v,["grid","head","cells","coverageRevision","queryId","domain","allowPartial"])||!hash(v.coverageRevision)||
+   v.allowPartial!==undefined&&v.allowPartial!==true||
    v.domain!==undefined&&v.domain!=="section"&&v.domain!=="paper-haina"||
    v.queryId!==undefined&&!hash(v.queryId)||!exact(v.head,["generation","revision"])||
    !identity(v.head.generation)||!identity(v.head.revision)||!exact(v.grid,["system","n","key","label"]))return false;
@@ -50,6 +51,7 @@ export async function queryHighlight(q:AccessQuery,read:HighlightRead|undefined,
   normalized,q.type,q.source,q.capability??"",scope?.period??null,start.revision,
   first==="paper"?paper.revision:null,sources.includes("haina")?secondary.revision:null,
   h.head.generation,h.head.revision,h.coverageRevision,h.grid.key]));
+ if(h.allowPartial)binding.update("allowPartial");
  const deadline=AbortSignal.any([signal,AbortSignal.timeout(10000)]);
  const stillCurrent=(source:HighlightSource)=>{
   deadline.throwIfAborted();
@@ -79,18 +81,26 @@ export async function queryHighlight(q:AccessQuery,read:HighlightRead|undefined,
     if(h.queryId!==undefined&&h.queryId!==queryId)return {state:"expired"};
    }
    const hits=new Set<string>();
-   let matched=false;
+   let matched=false,partial=false;
    for(let i=0;i===0||i<rows.length;i+=accessSpatialMappabilityMaxItems){
     if(!stillCurrent(source))return {state:"expired"};
     const part=await read(source,h,rows.slice(i,i+accessSpatialMappabilityMaxItems),deadline);
     if(!stillCurrent(source))return {state:"expired"};
     if(source==="haina"&&part.hainaRevision!==secondary.revision)return {state:"expired"};
+    if(part.partial!==undefined){
+     if(!h.allowPartial||part.partial!==true||!rows.length)return {state:"unavailable"};
+     partial=true;
+    }
     matched||=part.matched;
     for(const cell of part.cells)hits.add(cell);
    }
+   // A gap in one batch is not a verified negative for the whole source.
+   // Wait for later batches, but never fall back to Haina on an unknown.
+   if(partial&&!matched)return {state:"unavailable"};
    // Even a hit outside this viewport ends the source decision.
    if(queryId&&(matched||source==="haina"||!both))return {state:"ready",queryId,head:h.head,
-    coverageRevision:h.coverageRevision,grid:h.grid,hits:h.cells.filter(cell=>hits.has(cell))};
+    coverageRevision:h.coverageRevision,grid:h.grid,hits:h.cells.filter(cell=>hits.has(cell)),
+    ...(partial?{partial:true as const}:{})};
   }
  }catch(error){
   signal.throwIfAborted();

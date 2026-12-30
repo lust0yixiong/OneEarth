@@ -32,6 +32,16 @@ const projected:RuntimeActionPublicInput={session:{originRunId:"current-run",ori
 const original={ref:"W1",use:"核对报告的比较口径。",level:"observed",witness:{quote,locator:check}};
 const field={ref:"O1",use:"核对字段单位。",level:"observed",witness:{field:"unit",value:"m"}};
 
+test("repair categories distinguish unknown sources, false quotes, mismatched document identity and handoff fields",()=>{
+ const {records}=projectResearchEvidence(projected);
+ assert.throws(()=>readResearchEvidence([{...original,ref:"invalid"}],records),{...invalid,repair:"source-ref"});
+ assert.throws(()=>readResearchEvidence([{...original,witness:{quote:"invented"}}],records),{...invalid,repair:"source-witness"});
+ assert.throws(()=>readResearchEvidenceSelections([{ref:"W1",use:"核实",document:{title:"other",revision:null},witness:{quote}}],records,"",true),
+  {...invalid,repair:"document-binding"});
+ assert.throws(()=>readCompactResearchHandoff({kind:"handoff",message:"工作",firstAction:{}},records,new Set(),undefined,true),
+  {...invalid,repair:"handoff-step"});
+});
+
 test("handoff evidence resolves only actual web excerpts and confirmed observation fields",()=>{
  const index=projectResearchEvidence(projected);
  assert.deepEqual(index.prompt.map(row=>[row.ref,row.kind]),[["C1","catalogue"],["O1","observation"],["W1","web-excerpt"],["W2","web-lead"]]);
@@ -167,4 +177,19 @@ test("compact handoff renders verified links, levels, field values and catalogue
  assert.throws(()=>compile(message,{...step,sources:[{ref:"C1",use:"记录 [[目录统计]]。"}]}),invalid);
  assert.throws(()=>compile(message,{...step,deliverable:undefined}),invalid);
  assert.throws(()=>compile(message,{...step,sources:[{ref:"C99",use:"伪造条目。"}]}),invalid);
+});
+
+test("deployed v12 can select a recorded platform sentence without copying the text or changing its source",()=>{
+ const url="https://example.org/profile";
+ const page:RuntimeActionReceipt={operationId:"read-1",stepId:"step",capability:"research_web",status:"complete",result:{mode:"read",receiptVersion:1,complete:true,searches:[
+  {kind:"source-read",engine:"原站读取",status:"done",query:url,hits:[{url,title:"Profile",readBy:"platform",snippet:"Summary",stage:"page-excerpt",pageExcerpt:quote}]}]}};
+ const input:RuntimeActionPublicInput={...projected,session:{...projected.session,adapter:{...projected.session.adapter,revision:"flash-structured.v12"}},receipts:[page],requestedReceipts:[]};
+ const {records,prompt}=projectResearchEvidence(input);
+ const sentence=prompt.find(r=>r.ref==="W1")?.sentences?.[0];
+ assert.ok(sentence);assert.equal(sentence.text,quote);
+ const ref={ref:"W1",level:"observed",witness:{sentenceId:sentence.sentenceId},use:"核对比较条件"};
+ assert.deepEqual(readResearchEvidence([ref],records)[0].use.witness,{quote});
+ assert.throws(()=>readResearchEvidence([{...ref,witness:{...ref.witness,quote}}],records),invalid);
+ assert.throws(()=>readResearchEvidence([ref],projectResearchEvidence({...input,session:{...input.session,sessionId:"different"}}).records),invalid);
+ assert.throws(()=>readResearchEvidence([ref],projectResearchEvidence({...input,receipts:[{...page,status:"cancelled"}]}).records),invalid);
 });

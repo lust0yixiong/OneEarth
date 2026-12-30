@@ -1,6 +1,6 @@
 {
   "name": "oneearth-next",
-  "version": "0.4.2",
+  "version": "0.4.3-rc.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -94,8 +94,11 @@
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "remark-rehype": "11.1.2",
     "s2-geometry": "1.2.10",
     "topojson-client": "3.1.0",
+    "unified": "11.0.5",
     "world-atlas": "2.0.2"
   },
   "devDependencies": {

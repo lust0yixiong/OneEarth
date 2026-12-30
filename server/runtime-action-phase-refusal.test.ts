@@ -11,6 +11,7 @@ import type {RuntimeActionAdapter,RuntimeActionAdapterInput} from "./runtime-act
 import type {RuntimeOperation} from "./runtime-operations";
 import type {RuntimeTurnInput} from "./runtime-turn-handoff";
 import {modelExecutionContext} from "./model-execution-context";
+import {taskLeaseNowSql} from "./runtime-lease-check";
 import {runtimeTaskLease} from "./runtime-task-lease";
 import {TaskConflict,TaskParked,type Payload} from "./task-store";
 
@@ -36,7 +37,15 @@ async function fixture(options:{decide?:(input:RuntimeActionAdapterInput)=>Promi
   if(sql.startsWith("SELECT to_regclass"))return rows([{relation:"runtime_action_sessions"}]);
   if(sql.startsWith("SELECT * FROM runtime_action_sessions"))return rows(owned&&session?[session]:[]);
   if(sql.startsWith("SELECT m.status,a.terminal"))return rows([{status:"planning",terminal}]);
-  if(sql.startsWith("SELECT id FROM runtime_tasks"))return sql.includes("lease_owner")?rows([{id}]):rows();
+  const statement=sql.replace(/\s+/g," ").trim();
+  if(statement===`SELECT 1 FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_until>${taskLeaseNowSql}`){
+   assert.deepEqual(args,[id]);
+   return rows(); // Foreground has not handed this task to a worker.
+  }
+  if(statement===`WITH held AS MATERIALIZED ( SELECT lease_until FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_fence=$3 FOR UPDATE ) SELECT 1 FROM held WHERE lease_until>${taskLeaseNowSql}`){
+   assert.deepEqual(args,[id,"synthetic-worker",1]);
+   return terminal?rows():rows([{id}]);
+  }
   if(sql.startsWith("INSERT INTO runtime_action_calls")){
    const phase=Number(args[1]);if(calls.has(phase))return rows();calls.set(phase,{input:structuredClone(args[2]),decision:null,ready:false,error:null,state:"started"});return {rows:[],rowCount:1};
   }

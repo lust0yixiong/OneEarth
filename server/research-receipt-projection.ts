@@ -34,6 +34,17 @@ export function researchFailure(stage:Stage,error:unknown):ResearchReceiptDiagno
  return {stage,reason,...(http!==undefined?{httpStatus:http}:{})};
 }
 
+// An older producer may have counted partial runs as completed searches.
+// Only downgrade a contradictory success; never grant a missing channel.
+export function reconcileWebChannel(channel:ResearchReceiptChannel,searches:readonly SearchRun[]):ResearchReceiptChannel{
+ if(channel.source!==discoverySourceNames.web||channel.status!=="done")return channel;
+ const incomplete=searches.filter(run=>run.status!=="done");
+ if(!incomplete.length)return channel;
+ const diagnostic=incomplete.map(run=>readResearchReceiptDiagnostic(run.diagnostic)).find(Boolean)
+  ??channel.diagnostic??researchFailure("search",incomplete[0].error);
+ return {...channel,status:channel.count>0?"partial":"failed",diagnostic};
+}
+
 export function projectResearchChannels(input:unknown,searches:readonly SearchRun[]=[]):ResearchReceiptChannel[]{
  if(!Array.isArray(input))return [];
  const rows=new Map<string,ResearchReceiptChannel>(),seen=new Set<string>();
@@ -52,13 +63,13 @@ export function projectResearchChannels(input:unknown,searches:readonly SearchRu
    if(reason)diagnostic={stage:"planning",reason};
   }
   if(!diagnostic&&["failed","partial"].includes(row.status)){
-   const failures=searches.flatMap(run=>run.diagnostic?[run.diagnostic]:[]);
+   const failures=searches.flatMap(run=>readResearchReceiptDiagnostic(run.diagnostic)??[]);
    const distinctive=failures.find(fact=>fact.reason==="egress-denied")??failures[0];
    diagnostic=stage==="search"&&distinctive?distinctive:researchFailure(stage,detail);
   }
   rows.set(source,{source,status:row.status,count:row.count,...(diagnostic?{diagnostic}:{}),...(row.truncated===true?{truncated:true}:{})});
  }
- return [...rows.values()];
+ return [...rows.values()].map(channel=>reconcileWebChannel(channel,searches));
 }
 
 function receiptText(value:unknown,limit:number){

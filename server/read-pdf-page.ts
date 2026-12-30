@@ -66,7 +66,7 @@ export async function readPdfPage(hit:WebHit,url:string,parent:AbortSignal,reque
       (fingerprint?' 单响应内容指纹 '+fingerprint:' 分段版本标记 '+validator);
     return {hits:[{...hit,...(locators?{locatorResults:evidence.results.map(withPage)}:{}),
       availableLocators:evidence.available.filter(({kind,value})=>parseSourceReadLocator({kind,value})).map(withPage),
-      ...(pageExcerpt?{pageExcerpt}:{})}],requestUrl:first.url,...(cached?{cacheStoredAt:cached.cacheStoredAt}:{}),
+      ...(pageExcerpt?{pageExcerpt,readBy:"platform" as const}:{})}],requestUrl:first.url,...(cached?{cacheStoredAt:cached.cacheStoredAt}:{}),
       warning:(!locators?'已读取原站 PDF 的部分页面，页码按文件顺序标注；字节快照完整不表示全部页面已读。':
         evidence.results.every(result=>result.status==="found")?"已读取指定 PDF 物理页文本。":
           "仅报告实际检查页中的可读文本、题注和可核实行列；未读位置或图像中的数值仍不可核实。")+

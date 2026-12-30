@@ -29,7 +29,9 @@ export type ComparisonEndpoint={
  side:"A"|"B";memberId:string;assetId:string;datasetId:string;sourceRef:string;version:string;
  cell:string;publicationYear?:number;
 };
+export type ComparisonStudy={memberId:string;title:string;usage:string;variables:string;doi?:string};
 export type ComparisonView=ComparisonScope&{
+ studies?:[ComparisonStudy,ComparisonStudy];
  state:"ready";mode:"entry"|"expanded";relationId:string;relationVersion:string;
  endpoints:[ComparisonEndpoint,ComparisonEndpoint];groups:{cell:string;members:string[]}[];
  actions:ComparisonAction[];receipt:{actionId:string;revision:number};

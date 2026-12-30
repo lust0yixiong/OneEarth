@@ -2,14 +2,17 @@ import type {ResultBatch} from "../src/domain/turn-context";
 import type {DataSearchResult} from "./data-search";
 import {modelSafeText,modelSafeValue,modelUrlLocator} from "./model-context-safety";
 import {discoverySourceNames} from "../src/domain/discovery-source-policy";
+import {projectWebSearches,reconcileWebChannel} from "./research-receipt-projection";
 
 type Owner={batchId:string;taskId:string;turnId:string;conversationId:string};
 /** Only a returned service result, never carried records or answer prose, creates this batch. */
 export function discoveryResultBatch(owner:Owner,query:string,material:DataSearchResult):ResultBatch{
-  const channels=material.sourceStatus.map(({source,status,count})=>({source,status,count}));
+  const channels=material.sourceStatus.map(row=>reconcileWebChannel(row,material.searches))
+    .map(({source,status,count})=>({source,status,count}));
   const requested=channels.filter(channel=>channel.status!=="not_requested"),itemIds=[...new Set([
     ...material.papers.map(paper=>paper.id),...material.haina.map(asset=>asset.id),
-    ...material.searches.filter(run=>run.status==="done").flatMap(run=>run.hits.map(hit=>"web:"+modelUrlLocator(hit.url))),
+    ...material.searches.flatMap(run=>run.status==="partial"?projectWebSearches([run]).searches:run.status==="done"?[run]:[])
+      .flatMap(run=>run.hits.map(hit=>"web:"+modelUrlLocator(hit.url))),
   ])].slice(0,512);
   const status=material.clarification||material.questionCheck||!requested.length?"partial":
     requested.every(channel=>channel.status==="failed")&&!itemIds.length?"failed":

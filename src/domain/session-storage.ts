@@ -1,5 +1,6 @@
+import type { AdvanceRecord } from "./advance-draft";
 import { randomId } from "./id";
-import { accountKey, accountLocal, accountSignal } from "./account-runtime";
+import { accountKey, accountLocal, accountPrefix, accountSignal } from "./account-runtime";
 import {observationRestrictedMessage,observationRestrictedQuestion} from "./observation-delivery";
 import {readOneEarthAgUiInterruptRecord} from "./native-ag-ui";
 import {loadResearchRecord,readArchivedChatTrace} from "./runtime-client";
@@ -361,10 +362,11 @@ export interface ChatDelivery {
 
 const operationArchiveKey=(runId:string)=>["discovery-archive-access",runId];
 const operationRunKey=(runId:string)=>["discovery-run",runId];
-const operationRunIndex=(session:string)=>["discovery-runs",session];
+const runIndexPrefix="discovery-runs";
+const operationRunIndex=(session:string)=>[runIndexPrefix,session];
 export const chatOperationRunsChanged="oneearth-chat-operation-runs-changed";
 export type ChatOperationRun={runId:string;conversationId:string;turnId:string;query:string;created:number;accessVerified?:true;resumeParent?:{runId:string;turnId:string}};
-export type ChatOperationRunHandle=ChatOperationRun&{accessKey:string};
+export type ChatOperationRunHandle=ChatOperationRun&{accessKey:string;pending?:true};
 
 function operationRun(value:unknown):ChatOperationRun|undefined{
   if(!value||typeof value!=="object")return;
@@ -387,143 +389,277 @@ export async function saveNativeResumeDelivery(session:string,
   resumeParent:{runId:parentRunId,turnId:parentTurnId}});
  if(!metadata||!validWorkspaceDiscoveryKey(accessKey))throw Error("原确认与本次续接身份无效。");
  const db=await database(),tx=db.transaction("workspaces","readwrite"),store=tx.objectStore("workspaces");
+ guardReservedWrite(tx,id);
  // The same run cannot replace a prior delivery, parent link or capability.
  store.add(metadata,operationRunKey(id));
  store.add(accessKey,operationArchiveKey(id));
- const index=store.get(operationRunIndex(session));
- index.onsuccess=()=>{
-  const ids=Array.isArray(index.result)?index.result.filter((item:unknown)=>typeof item==="string"&&workspaceIdPattern.test(item)):[];
-  if(!ids.includes(id))ids.push(id);
-  store.put(ids,operationRunIndex(session));
- };
+ appendRunIndex(tx,store,session,id);
  await completed(tx);
  if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(chatOperationRunsChanged,{detail:{conversationId:session}}));
 }
 
 export interface PreparedChatDelivery {
-  begin(): void;
+  begin(): void | Promise<void>;
   discard(): Promise<void>;
+  abandonBeforePost?(): Promise<void>;
 }
 
-// Keep the provisional envelope out of every historic [session, id] range.
-// Only an opaque, account-scoped dispatch bit crosses the synchronous boundary
-// between the caller's last check and invoking the transport.
-type PendingChat = { nonce: string; metadata: ChatOperationRun; attempt: ChatDelivery["attempt"]; accessKey: string };
-const pendingChatKey = (session: string, id: string) => [0, session, id];
-const dispatchBit = (nonce: string) => "oneearth.chat.dispatched." + nonce;
-
-async function settleChat(session: string, id: string, nonce: string, discard: boolean) {
-  const db = await database(), tx = db.transaction("workspaces", "readwrite");
-  const store = tx.objectStore("workspaces"), key = pendingChatKey(session, id);
-  const request = store.get(key);
-  let promoted = false;
-  request.onsuccess = () => {
-    const row: PendingChat | undefined = request.result;
-    if (!row || row.nonce !== nonce || row.metadata.runId !== id || row.metadata.conversationId !== session) return;
-    if (discard) {
-      // This nonce belongs to a single in-memory handle, closed before this transaction.
-      store.delete(key);
-      return;
-    }
-    if (accountLocal().getItem(dispatchBit(nonce)) !== "1" || !validWorkspaceDiscoveryKey(row.accessKey) || !operationRun(row.metadata) ||
-        row.metadata.turnId !== row.attempt.userMessageId) return;
-    // add, never put: another tab or an old writer may have claimed this run.
-    // Even a late collision rolls back the whole transfer, including the index.
-    store.add(row.metadata, operationRunKey(id));
-    store.add(row.accessKey, operationArchiveKey(id));
-    store.add({id, attempt: row.attempt}, [session, id]);
-    const index = store.get(operationRunIndex(session));
-    index.onsuccess = () => {
-      const ids: unknown = index.result ?? [];
-      if (!Array.isArray(ids) || ids.includes(id)) { tx.abort(); return; }
-      store.put([...ids, id], operationRunIndex(session));
-      store.delete(key);
-      promoted = true;
-    };
-  };
-  await completed(tx);
-  if (promoted) {
-    accountLocal().removeItem(dispatchBit(nonce));
-    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(chatOperationRunsChanged, {detail:{conversationId:session}}));
-  }
+// Keep uncertain submissions separate from both the accepted index and the
+// legacy [session,id] range. Only the original envelope contains a capability.
+type PendingChat={nonce:string;metadata:ChatOperationRun;attempt:ChatDelivery["attempt"];accessKey:string;
+  stage?:"prepared"|"dispatched";advance?:AdvanceRecord};
+const pendingChatKey=(session:string,id:string)=>[0,session,id];
+const pendingRange=(session?:string)=>IDBKeyRange.bound(session?[0,session]:[0],session?[0,session,[]]:[0,[]]);
+const dispatchBit=(nonce:string)=>"oneearth.chat.dispatched."+nonce;
+const reservationKey=(id:string)=>["chat-reservation",id];
+const draftBindingKey=(id:string)=>["chat-advance",id];
+const dispatchHead=(session:string)=>["chat-dispatch-head",session];
+// A rejection from another page, a lookup failure or an old callback cannot
+// retract a newer envelope. Recovery may only confirm original acceptance.
+const issued=new Map<string,string>();
+const issuedKey=(session:string,id:string)=>session+":"+id;
+// A legacy direct save must not replace a pending run's capability.
+function guardReservedWrite(tx:IDBTransaction,id:string){
+  const request=tx.objectStore("workspaces").get(reservationKey(id));
+  request.onsuccess=()=>{if(request.result!==undefined)tx.abort();};
+}
+const changedChat=(session:string)=>{
+  if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(chatOperationRunsChanged,{detail:{conversationId:session}}));
+};
+function chatConflict():never{throw Error("提交身份或研究记录已变化，请重新核对原任务。");}
+function currentDatabase(db:IDBDatabase){
+  accountSignal.throwIfAborted();
+  if(db.name!==accountKey(databaseName))chatConflict();
 }
 
-export async function prepareChatDelivery(session: string, delivery: ChatDelivery, accessKey: string): Promise<PreparedChatDelivery> {
-  const {id, attempt} = delivery;
-  const metadata = operationRun({runId:id, conversationId:session, turnId:attempt.userMessageId, created:Date.now(),
-    query:protectedScope(attempt.context.attachedScope) ? observationRestrictedQuestion : attempt.query.slice(0,800)});
-  if (!metadata || !validWorkspaceDiscoveryKey(accessKey) || attempt.workspaceKey !== session)
-    throw Error("本轮请求与会话不符。");
-  const nonce = randomId(), bit = dispatchBit(nonce);
-  const db = await database(), tx = db.transaction("workspaces", "readwrite"), store = tx.objectStore("workspaces");
-  const done = completed(tx);
-  try {
-    store.add({nonce, metadata, attempt, accessKey} satisfies PendingChat, pendingChatKey(session,id));
-    for (const key of [operationRunKey(id),operationArchiveKey(id),[session,id]]) {
-      const prior = store.get(key);
-      prior.onsuccess = () => { if (prior.result !== undefined) tx.abort(); };
-    }
-    const index = store.get(operationRunIndex(session));
-    index.onsuccess = () => {
-      if (index.result !== undefined && (!Array.isArray(index.result) || index.result.includes(id))) tx.abort();
-    };
-  } catch (error) {
-    tx.abort();
-    await done.catch(() => {});
+// No network, timers or other asynchronous work inside a write transaction.
+async function chatWrite<T>(work:(store:IDBObjectStore)=>Promise<T>):Promise<T>{
+  const db=await database();
+  currentDatabase(db);
+  const tx=db.transaction("workspaces","readwrite",{durability:"strict"}),done=completed(tx);
+  const abort=()=>{try{tx.abort();}catch{/* already closed */}};
+  accountSignal.addEventListener("abort",abort,{once:true});
+  try{
+    const [value]=await Promise.all([work(tx.objectStore("workspaces")),done]);
+    currentDatabase(db);
+    return value;
+  }catch(error){
+    abort();
+    await done.catch(()=>{});
     throw error;
-  }
-  await done;
-  let state: "ready" | "dispatched" | "discarded" = "ready";
-  return {
-    begin() {
-      if (state !== "ready") throw Error("本次提交已处理。");
-      accountSignal.throwIfAborted();
-      const local = accountLocal();
-      if (local.getItem(bit) !== null) throw Error("本次提交状态冲突。");
-      local.setItem(bit,"1");
-      state = "dispatched";
-      // A crash or quota failure here leaves the original durable envelope
-      // plus the bit for reconciliation. Never retry a POST from recovery.
-      void settleChat(session,id,nonce,false).catch(() => {});
-    },
-    async discard() {
-      if (state === "dispatched") return;
-      state = "discarded";
-      await settleChat(session,id,nonce,true);
-    }
+  }finally{accountSignal.removeEventListener("abort",abort);}
+}
+
+function boundRecord(record:AdvanceRecord,session:string,id:string,turnId:string):AdvanceRecord{
+  const {owner,stamp,version}=record;
+  if(!owner||!stamp||typeof owner.accountId!=="string"||!owner.accountId||typeof owner.workspaceId!=="string"||!owner.workspaceId||
+    accountPrefix(owner)!==accountKey("")||owner.conversationId!==session||record.runId!==id||record.turnId!==turnId||
+    typeof version!=="string"||!/^(?:0|[1-9][0-9]{0,18})$/u.test(version)||
+    typeof stamp.revision!=="string"||!stamp.revision||typeof stamp.attachments!=="string"||!stamp.attachments||
+    typeof stamp.pending!=="string"||!stamp.pending||!Number.isSafeInteger(stamp.scopeRevision)||stamp.scopeRevision<0||
+    stamp.effectiveParent!==null&&(typeof stamp.effectiveParent!=="string"||!workspaceIdPattern.test(stamp.effectiveParent)))chatConflict();
+  // Project explicitly. A caller's live head/token is never persisted.
+  return {owner:{accountId:owner.accountId,workspaceId:owner.workspaceId,conversationId:session},runId:id,turnId,version,
+    stamp:{revision:stamp.revision,attachments:stamp.attachments,pending:stamp.pending,
+      effectiveParent:stamp.effectiveParent,scopeRevision:stamp.scopeRevision}};
+}
+function marked(row:PendingChat){
+  if(row.stage==="dispatched")return true;
+  if(row.stage==="prepared")return false;
+  if(Object.hasOwn(row,"stage")||Object.hasOwn(row,"advance")||!workspaceIdPattern.test(row.nonce))chatConflict();
+  // Compatibility read only. An absent bit proves neither dispatch nor acceptance.
+  return accountLocal().getItem(dispatchBit(row.nonce))==="1";
+}
+function pendingMetadata(row:PendingChat,session:string,id:string):ChatOperationRun{
+  const meta=operationRun(row.metadata);
+  if(!meta||meta.conversationId!==session||meta.runId!==id||meta.resumeParent||!workspaceIdPattern.test(row.nonce)||
+    !validWorkspaceDiscoveryKey(row.accessKey)||row.attempt?.workspaceKey!==session||row.attempt.userMessageId!==meta.turnId||
+    typeof row.attempt.query!=="string"||!row.attempt.context)chatConflict();
+  if(row.advance!==undefined)boundRecord(row.advance,session,id,meta.turnId);
+  return {...meta,query:protectedScope(row.attempt.context.attachedScope)?observationRestrictedQuestion:row.attempt.query.slice(0,800)};
+}
+function assertReservation(row:PendingChat,ref:unknown,session:string){
+  if(row.stage===undefined){if(ref!==undefined)chatConflict();return;}
+  if(!ref||typeof ref!=="object"||!("session" in ref)||!("nonce" in ref)||ref.session!==session||ref.nonce!==row.nonce)chatConflict();
+}
+function indexIds(saved:unknown):string[]{
+  if(saved===undefined)return [];
+  if(!Array.isArray(saved)||saved.some(id=>typeof id!=="string"||!workspaceIdPattern.test(id))||new Set(saved).size!==saved.length)chatConflict();
+  return saved;
+}
+// A different version may own this index. Never replace an unrecognized
+// representation with an empty list or a filtered subset.
+function appendRunIndex(tx:IDBTransaction,store:IDBObjectStore,session:string,id:string){
+  const key=operationRunIndex(session),index=store.get(key);
+  index.onsuccess=()=>{
+    try{
+      const ids=indexIds(index.result);
+      if(!ids.includes(id))store.put([...ids,id],key);
+    }catch{tx.abort();}
   };
 }
 
-async function reconcilePendingChats(session: string) {
-  const db = await database(), store = db.transaction("workspaces").objectStore("workspaces");
-  const rows: PendingChat[] = await result(store.getAll(IDBKeyRange.bound([0,session],[0,session,[]])));
-  for (const row of rows) {
-    if (row?.metadata?.conversationId !== session || !workspaceIdPattern.test(row.nonce) ||
-        !workspaceIdPattern.test(row.metadata.runId)) continue;
-    try {
-      if (accountLocal().getItem(dispatchBit(row.nonce)) === "1")
-        await settleChat(session,row.metadata.runId,row.nonce,false);
-    } catch {
-      // A blocked promotion must not hide unrelated history. Keep the receipt for the next read.
-    }
+async function assertUnused(store:IDBObjectStore,session:string,id:string){
+  const keys=[operationRunKey(id),operationArchiveKey(id),[session,id],draftBindingKey(id)];
+  if((await Promise.all(keys.map(key=>result(store.get(key))))).some(value=>value!==undefined))chatConflict();
+}
+async function removePrepared(session:string,id:string,nonce:string,stage:"prepared"|"dispatched"){
+  await chatWrite(async store=>{
+    const key=pendingChatKey(session,id);
+    const [row,ref]=await Promise.all([result<PendingChat|undefined>(store.get(key)),result(store.get(reservationKey(id)))]);
+    if(!row||row.nonce!==nonce||row.stage!==stage)return;
+    assertReservation(row,ref,session);
+    if(row.metadata.conversationId!==session||row.metadata.runId!==id)chatConflict();
+    store.delete(key);
+    // A run that could have left this page may never be reassigned to a new
+    // handle. Keep only its spent id, without a capability or draft contents.
+    if(stage==="dispatched")store.put({session,closed:true},reservationKey(id));
+    else store.delete(reservationKey(id));
+  });
+  if(issued.get(issuedKey(session,id))===nonce)issued.delete(issuedKey(session,id));
+}
+
+export async function prepareChatDelivery(session:string,delivery:ChatDelivery,accessKey:string,advance?:AdvanceRecord,
+  deferred:readonly {runId:string;turnId:string}[]=[]):Promise<PreparedChatDelivery>{
+  const {id}=delivery,attempt=structuredClone(delivery.attempt);
+  const metadata=operationRun({runId:id,conversationId:session,turnId:attempt.userMessageId,created:Date.now(),query:""});
+  if(!metadata||!validWorkspaceDiscoveryKey(accessKey)||attempt.workspaceKey!==session||typeof attempt.query!=="string"||
+    !attempt.context||Object.hasOwn(attempt,"advanceProof")||Object.hasOwn(attempt,"identityVersion"))chatConflict();
+  const nonce=randomId(),key=pendingChatKey(session,id),head=dispatchHead(session);
+  const record=advance===undefined?undefined:boundRecord(advance,session,id,metadata.turnId);
+  const row:PendingChat={nonce,metadata,attempt,accessKey,stage:"prepared",...(record?{advance:record}:{})};
+  // Capture only identities. The UI may replace its turns while the
+  // browser commits the new attempt, so validate them again in begin().
+  const held=new Map(deferred.map(item=>[item.runId,item.turnId]));
+  if(held.size!==deferred.length||held.has(id)||held.size&&!record)chatConflict();
+  const initial=await chatWrite(async store=>{
+    const [index,prior]=await Promise.all([result(store.get(operationRunIndex(session))),result(store.get(head)),assertUnused(store,session,id)]);
+    const ids=indexIds(index);
+    if(ids.includes(id))chatConflict();
+    store.add({session,nonce},reservationKey(id));
+    store.add(row,key);
+    return {prior,ids};
+  });
+  let state:"ready"|"starting"|"dispatched"|"closed"="ready";
+  return {
+    async begin(){
+      if(state!=="ready")chatConflict();
+      state="starting";
+      try{
+        await chatWrite(async store=>{
+          const range=pendingRange(session);
+          const [current,ref,index,prior,pending,keys]=await Promise.all([
+            result<PendingChat|undefined>(store.get(key)),result(store.get(reservationKey(id))),result(store.get(operationRunIndex(session))),
+            result(store.get(head)),result<PendingChat[]>(store.getAll(range)),result(store.getAllKeys(range)),assertUnused(store,session,id)]);
+          if(!current||current.nonce!==nonce||current.stage!=="prepared"||current.accessKey!==accessKey||
+            pendingMetadata(current,session,id).turnId!==metadata.turnId||
+            JSON.stringify(current.advance)!==JSON.stringify(record))chatConflict();
+          assertReservation(current,ref,session);
+          const ids=indexIds(index);
+          if(prior!==initial.prior||ids.length!==initial.ids.length||ids.some((x,i)=>x!==initial.ids[i])||
+             pending.length!==keys.length)chatConflict();
+          // A missing deferred row is not proof of rejection. Require an
+          // exact one-to-one match with the original, still dispatched rows.
+          const remaining=new Map(held);
+          await Promise.all(pending.map(async(other,i)=>{
+            const k=keys[i];
+            if(!Array.isArray(k)||k.length!==3||k[0]!==0||k[1]!==session||
+               typeof k[2]!=="string"||!workspaceIdPattern.test(k[2])||!other)chatConflict();
+            const oldId=k[2];
+            if(oldId===id||!marked(other))return;
+            if(!record||!other.advance||other.stage!=="dispatched"||other.nonce===nonce||ids.includes(oldId))chatConflict();
+            const meta=pendingMetadata(other,session,oldId);
+            if(remaining.get(oldId)!==meta.turnId||!remaining.delete(oldId)||
+               other.advance.stamp.revision===record.stamp.revision||
+               other.attempt.query.trim()===attempt.query.trim())chatConflict();
+            const [reserved]=await Promise.all([result(store.get(reservationKey(oldId))),assertUnused(store,session,oldId)]);
+            assertReservation(other,reserved,session);
+          }));
+          if(remaining.size)chatConflict();
+          store.put({...current,stage:"dispatched"},key);
+          store.put(nonce,head);
+        });
+        state="dispatched";
+        issued.set(issuedKey(session,id),nonce);
+      }catch(error){state="ready";throw error;}
+    },
+    async discard(){
+      if(state!=="ready")return;
+      state="closed";
+      await removePrepared(session,id,nonce,"prepared");
+    },
+    async abandonBeforePost(){
+      if(state!=="dispatched")return;
+      state="closed";
+      await removePrepared(session,id,nonce,"dispatched");
+    },
+  };
+}
+
+/** Invoke only on a verified original admission or a matching authorized lookup. */
+export async function acceptPreparedChat(session:string,id:string,expectedTurn?:string):Promise<boolean>{
+  const promoted=await chatWrite(async store=>{
+    const key=pendingChatKey(session,id);
+    const [row,ref,index]=await Promise.all([result<PendingChat|undefined>(store.get(key)),
+      result(store.get(reservationKey(id))),result(store.get(operationRunIndex(session)))]);
+    if(!row||!marked(row))return;
+    const meta=pendingMetadata(row,session,id);
+    if(expectedTurn!==undefined && meta.turnId!==expectedTurn)chatConflict();
+    assertReservation(row,ref,session);
+    const ids=indexIds(index);
+    if(ids.includes(id))chatConflict();
+    await assertUnused(store,session,id);
+    store.add(meta,operationRunKey(id));
+    store.add(row.accessKey,operationArchiveKey(id));
+    store.add({id,attempt:row.attempt},[session,id]);
+    if(row.advance)store.add(boundRecord(row.advance,session,id,meta.turnId),draftBindingKey(id));
+    store.put([...ids,id],operationRunIndex(session));
+    store.delete(key);
+    store.delete(reservationKey(id));
+    return {nonce:row.nonce,legacy:row.stage===undefined};
+  });
+  if(!promoted)return false;
+  if(issued.get(issuedKey(session,id))===promoted.nonce)issued.delete(issuedKey(session,id));
+  if(promoted.legacy)try{accountLocal().removeItem(dispatchBit(promoted.nonce));}catch{/* committed; old bit alone cannot promote */}
+  changedChat(session);
+  return true;
+}
+
+/** Never use for a timeout, an ambiguous conflict, a missing GET or a duplicate. */
+export async function rejectPreparedChat(session:string,id:string):Promise<void>{
+  const nonce=issued.get(issuedKey(session,id));
+  if(nonce)await removePrepared(session,id,nonce,"dispatched");
+}
+
+export async function readPreparedAdvance(session:string,id:string):Promise<AdvanceRecord|undefined>{
+  const db=await database();
+  currentDatabase(db);
+  const store=db.transaction("workspaces").objectStore("workspaces");
+  const [accepted,binding,row,ref]=await Promise.all([result(store.get(operationRunKey(id))),
+    result<AdvanceRecord|undefined>(store.get(draftBindingKey(id))),
+    result<PendingChat|undefined>(store.get(pendingChatKey(session,id))),result(store.get(reservationKey(id)))]);
+  currentDatabase(db);
+  if(accepted!==undefined){
+    const meta=operationRun(accepted);
+    if(!meta||meta.runId!==id||meta.conversationId!==session||!binding)return;
+    return boundRecord(binding,session,id,meta.turnId);
   }
+  if(!row?.advance||!marked(row))return;
+  assertReservation(row,ref,session);
+  return boundRecord(row.advance,session,id,pendingMetadata(row,session,id).turnId);
 }
 
 export async function saveChatDelivery(session:string,delivery:ChatDelivery,accessKey=delivery.discoveryAccessKey) {
   if(accessKey!==undefined && !validWorkspaceDiscoveryKey(accessKey))throw Error("本轮访问凭据无效。");
   const db=await database(),tx=db.transaction("workspaces","readwrite"),store=tx.objectStore("workspaces");
+  guardReservedWrite(tx,delivery.id);
   // Keep archive access when the delivery is cleared, outside the saved transcript.
   if(accessKey)store.put(accessKey,operationArchiveKey(delivery.id));
   const metadata:ChatOperationRun={runId:delivery.id,conversationId:session,turnId:delivery.attempt.userMessageId,
     query:protectedScope(delivery.attempt.context.attachedScope)?observationRestrictedQuestion:delivery.attempt.query.slice(0,800),created:Date.now()};
   const old=store.get(operationRunKey(delivery.id));
   old.onsuccess=()=>store.put(operationRun(old.result)??metadata,operationRunKey(delivery.id));
-  const index=store.get(operationRunIndex(session));
-  index.onsuccess=()=>{
-    const ids=Array.isArray(index.result)?index.result.filter((id:unknown)=>typeof id==="string"&&workspaceIdPattern.test(id)):[];
-    if(!ids.includes(delivery.id))ids.push(delivery.id);
-    store.put(ids,operationRunIndex(session));
-  };
+  appendRunIndex(tx,store,session,delivery.id);
   store.put({id:delivery.id,attempt:delivery.attempt},[session,delivery.id]);
   await completed(tx);
   if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(chatOperationRunsChanged,{detail:{conversationId:session}}));
@@ -546,33 +682,174 @@ export async function confirmChatOperationRunAccess(runId:string){
   await completed(tx);
 }
 
-/** Navigation handles only: callers must still authorize each GET with the saved run key. */
-export async function savedChatOperationRuns(session:string,knownRuns:string[]=[]):Promise<ChatOperationRunHandle[]>{
-  await reconcilePendingChats(session);
-  const db=await database();
-  const tx=db.transaction(["workspaces","messages"]);
-  const [saved,history]=await Promise.all([result<unknown>(tx.objectStore("workspaces").get(operationRunIndex(session))),messagesIn(tx,session)]);
+// Read the index, ownership and local capabilities from a single account-scoped
+// snapshot. A malformed entry may not attach another conversation's run.
+async function readNavigation(tx:IDBTransaction,session:string,knownRuns:string[]=[],includePending=false) {
+  const store=tx.objectStore("workspaces");
+  const [saved,history]=await Promise.all([result<unknown>(store.get(operationRunIndex(session))),messagesIn(tx,session)]);
   const protectedTurns=new Set(history.filter(message=>message.role==="user"&&hasProtectedObservation(message)).map(message=>message.id));
   const protectedRuns=new Set(history.filter(message=>message.role==="assistant"&&hasProtectedObservation(message)).map(message=>message.id));
-  const ids=[...new Set([...(Array.isArray(saved)?saved:[]),...knownRuns])]
+  const indexed:unknown[]=Array.isArray(saved)?saved:[];
+  const ids=[...new Set([...indexed,...knownRuns])]
     .filter((id):id is string=>typeof id==="string"&&workspaceIdPattern.test(id));
-  const handles=await Promise.all(ids.map(async runId=>{
-    const [row,accessKey]=await Promise.all([readChatOperationRun(runId),readChatArchiveAccessKey(runId)]);
-    if(!row||row.conversationId!==session||!accessKey)return;
-    return {...row,accessKey,...(protectedRuns.has(runId)||protectedTurns.has(row.turnId)?{query:observationRestrictedQuestion}:{})};
+  const entries=await Promise.all(ids.map(async runId=>{
+    const [metadata,key]=await Promise.all([result(store.get(operationRunKey(runId))),result(store.get(operationArchiveKey(runId)))]);
+    const row=operationRun(metadata);
+    if(!row||row.runId!==runId||row.conversationId!==session)return;
+    const handle:ChatOperationRunHandle|undefined=validWorkspaceDiscoveryKey(key)
+      ? {...row,accessKey:key,...(protectedRuns.has(runId)||protectedTurns.has(row.turnId)?{query:observationRestrictedQuestion}:{})}
+      : undefined;
+    return {created:row.created,handle};
   }));
-  return handles.filter((row):row is ChatOperationRunHandle=>!!row).sort((a,b)=>b.created-a.created);
+  const handles=entries.flatMap(row=>row?.handle?[row.handle]:[]).sort((a,b)=>b.created-a.created);
+  // Do not let a missing last capability make an older answer the next parent.
+  const missingLatest=(saved!==undefined&&!Array.isArray(saved)) ||
+    indexed.some(id=>typeof id!=="string"||!workspaceIdPattern.test(id))||new Set(indexed).size!==indexed.length||
+    (indexed.length>0&&!handles.some(row=>row.runId===indexed.at(-1))) ||
+    entries.some(row=>row&&!row.handle&&(!handles.length||row.created>=handles[0].created));
+  if(!includePending)return {handles,missingLatest};
+  const keys=await result(store.getAllKeys(pendingRange(session)));
+  let uncertain=false;
+  const pending=await Promise.all(keys.map(async key=>{
+    if(!Array.isArray(key)||key.length!==3||key[0]!==0||key[1]!==session||typeof key[2]!=="string"||!workspaceIdPattern.test(key[2])){
+      uncertain=true;return;
+    }
+    const id=key[2];
+    const [row,ref,formal,archive]=await Promise.all([
+      result<PendingChat|undefined>(store.get(key)),result(store.get(reservationKey(id))),
+      result(store.get(operationRunKey(id))),result(store.get(operationArchiveKey(id)))]);
+    if(!row){uncertain=true;return;}
+    try{
+      if(!marked(row))return;
+      const meta=pendingMetadata(row,session,id);
+      assertReservation(row,ref,session);
+      if(indexed.includes(id)||formal!==undefined||archive!==undefined)chatConflict();
+      return {...meta,accessKey:row.accessKey,pending:true as const,
+        ...(protectedRuns.has(id)||protectedTurns.has(meta.turnId)?{query:observationRestrictedQuestion}:{})};
+    }catch{uncertain=true;return;}
+  }));
+  for(const handle of pending)if(handle)handles.push(handle);
+  handles.sort((a,b)=>b.created-a.created);
+  // A verified original card may still be answered when only a separate
+  // pending envelope is unreadable. Keep the conservative flag for old callers.
+  return {handles,missingLatest:missingLatest||uncertain,...(uncertain&&!missingLatest?{pendingOnly:true as const}:{})};
 }
 
-export async function readChatArchiveAccessKey(runId:string, requireKnownAbsence=false):Promise<string|undefined> {
-  try {
+export async function savedChatRecovery(session:string,knownRuns:string[]=[]) {
+  const db=await database();
+  currentDatabase(db);
+  const info=await readNavigation(db.transaction(["workspaces","messages"]),session,knownRuns,true);
+  currentDatabase(db);
+  return info;
+}
+
+/** Accepted navigation handles only. Pending attempts can only be looked up by original id. */
+export async function savedChatOperationRuns(session:string,knownRuns:string[]=[]):Promise<ChatOperationRunHandle[]>{
+  const db=await database();
+  currentDatabase(db);
+  const info=await readNavigation(db.transaction(["workspaces","messages"]),session,knownRuns);
+  currentDatabase(db);
+  return info.handles;
+}
+
+// Only the user's display preferences are durable. No transcript, query,
+// access key or inferred title is copied into a second persistent index.
+const historyPreferenceKey=(id:string)=>["research-history",id];
+type HistoryPreference={title?:string;archived:boolean};
+function preference(value:unknown):HistoryPreference {
+  const input=value as Partial<HistoryPreference>|null;
+  const title=typeof input?.title==="string"?input.title.trim():undefined;
+  return {archived:input?.archived===true,...(title&&title.length<=80?{title}:{})};
+}
+
+export async function researchDisplayName(id: string) {
+  if (!workspaceIdPattern.test(id)) return;
+  const db = await database();
+  const entry = await result(db.transaction("workspaces").objectStore("workspaces").get(historyPreferenceKey(id)));
+  accountSignal.throwIfAborted();
+  return preference(entry).title;
+}
+
+/** Pending navigation is separate from accepted history. Never list a draft question. */
+export async function pendingResearchEntries(){
+  const db=await database();
+  currentDatabase(db);
+  const tx=db.transaction(["workspaces","messages"]);
+  const keys=await result(tx.objectStore("workspaces").getAllKeys(pendingRange()));
+  const ids=new Set(keys.flatMap(k=>Array.isArray(k)&&k.length===3&&k[0]===0&&typeof k[1]==="string"&&
+    workspaceIdPattern.test(k[1])?[k[1]]:[]));
+  const rows=await Promise.all([...ids].map(async id=>{
+    const {handles}=await readNavigation(tx,id,[],true);
+    const latest=handles.find(h=>h.pending);
+    return latest?{id,updatedAt:latest.created}:undefined;
+  }));
+  currentDatabase(db);
+  return rows.filter(row=>row!==undefined);
+}
+
+export async function researchHistorySources() {
+  accountSignal.throwIfAborted();
+  const db=await database();
+  currentDatabase(db);
+  const tx=db.transaction(["workspaces","messages"]);
+  const store=tx.objectStore("workspaces");
+  const keys=await result(store.getAllKeys(IDBKeyRange.bound([runIndexPrefix],[runIndexPrefix,[]])));
+  const ids=keys.flatMap(key=>Array.isArray(key)&&key.length===2&&typeof key[1]==="string"&&
+    workspaceIdPattern.test(key[1])?[key[1]]:[]);
+  const rows=await Promise.all(ids.map(async id=>{
+    const [{handles},settings]=await Promise.all([readNavigation(tx,id),result(store.get(historyPreferenceKey(id)))]);
+    return {id,...preference(settings),runs:handles.map(({created,query})=>({created,query}))};
+  }));
+  accountSignal.throwIfAborted();
+  return rows;
+}
+
+export async function changeResearchPreference(id:string,change:{title:string}|{archived:boolean}) {
+  accountSignal.throwIfAborted();
+  if(!workspaceIdPattern.test(id))throw Error("研究编号无效。");
+  const db=await database();
+  const tx=db.transaction(["workspaces","messages"],"readwrite");
+  const store=tx.objectStore("workspaces"),key=historyPreferenceKey(id);
+  const [{handles},settings]=await Promise.all([readNavigation(tx,id),result(store.get(key))]);
+  accountSignal.throwIfAborted();
+  if(!handles.some(item=>item.query.trim()))throw Error("本浏览器无法恢复这项研究。");
+  store.put(preference({...preference(settings),...change}),key);
+  await completed(tx);
+}
+
+export async function readChatArchiveAccessKey(runId:string,requireKnownAbsence=false):Promise<string|undefined>{
+  try{
+    if(typeof runId!=="string"||!workspaceIdPattern.test(runId))chatConflict();
     const db=await database();
-    const accessKey=await result(db.transaction("workspaces").objectStore("workspaces").get(operationArchiveKey(runId)));
+    currentDatabase(db);
+    const store=db.transaction("workspaces").objectStore("workspaces");
+    const [accessKey,formal,ref]=await Promise.all([result(store.get(operationArchiveKey(runId))),
+      result(store.get(operationRunKey(runId))),result(store.get(reservationKey(runId)))]);
+    currentDatabase(db);
     if(validWorkspaceDiscoveryKey(accessKey))return accessKey;
-    if(requireKnownAbsence && accessKey!==undefined)throw Error("原轮凭据格式无效。");
+    if(accessKey!==undefined)chatConflict();
+    if(formal!==undefined)return;
+    // Older pending rows have no per-run reservation. Never guess if the id
+    // occurs under different conversations in this account.
+    let session:string;
+    if(ref!==undefined){
+      if(!ref||typeof ref.session!=="string"||!workspaceIdPattern.test(ref.session))chatConflict();
+      session=ref.session;
+    }else{
+      const legacy=(await result(store.getAllKeys(pendingRange()))).filter(key=>Array.isArray(key)&&key.length===3&&key[2]===runId);
+      if(!legacy.length)return;
+      const key=legacy[0];
+      if(legacy.length!==1||!Array.isArray(key)||typeof key[1]!=="string"||!workspaceIdPattern.test(key[1]))chatConflict();
+      session=key[1];
+    }
+    const row=await result<PendingChat|undefined>(store.get(pendingChatKey(session,runId)));
+    currentDatabase(db);
+    if(!row||!marked(row))return;
+    pendingMetadata(row,session,runId);
+    assertReservation(row,ref,session);
+    return row.accessKey;
   }catch{
     if(requireKnownAbsence)throw Error("无法核对原轮凭据。");
-    // Public and older records can still be read without a local key.
   }
 }
 

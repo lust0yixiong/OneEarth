@@ -27,9 +27,11 @@ export function describeRemoteStops(stops:readonly RemoteStop[]=[]){
 
 function readPhase(value:unknown):RuntimePhase|undefined {
   if(!value || typeof value!=="object")return;
-  const {phase,operation}=value as RuntimePhase;
+  const {phase,operation,acceptance}=value as RuntimePhase;
   if(!phases.has(phase))return;
-  return {phase,...(operation==="discover" || operation==="read"?{operation}:{})};
+  const known=operation==="discover" || operation==="read";
+  return {phase,...(known?{operation}:{}),
+    ...(known && phase==="waiting-discovery" && acceptance==="unconfirmed"?{acceptance}:{})};
 }
 
 function readStop(value:unknown):RemoteStop|undefined {
@@ -53,7 +55,7 @@ export function readTaskLifecycle(value:unknown):TaskLifecycle|undefined {
 export function mergeTaskLifecycle(current:TaskLifecycle|undefined,incoming:TaskLifecycle):TaskLifecycle {
   const priorPhase=current?.runtimePhase,nextPhase=incoming.runtimePhase;
   const runtimePhase=priorPhase && (terminal.has(priorPhase.phase) || !nextPhase
-    || priorPhase.phase===nextPhase.phase && priorPhase.operation===nextPhase.operation) ? priorPhase : nextPhase;
+    || priorPhase.phase===nextPhase.phase && priorPhase.operation===nextPhase.operation && priorPhase.acceptance===nextPhase.acceptance) ? priorPhase : nextPhase;
   const stops=new Map(current?.remoteStops?.map(receipt=>[receipt.discoveryTaskId,receipt]));
   let changed=false;
   for(const stop of incoming.remoteStops??[]){

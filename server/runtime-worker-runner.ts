@@ -2,7 +2,7 @@ import {runWorkspaceWebResearch} from "./workspace-web-research";
 import {runWorkspaceObservationOperation,workspaceObservationOperationKind} from "./workspace-observation-action";
 import {runtimeActionCheckpointKind} from "./runtime-action-session";
 import {runRuntimeResearchAction,runWorkspaceCatalogueQueryOperation,workspaceResearchOperationKind,type RuntimeActionLoop} from "./runtime-action-factory";
-import {createRuntimeStep,runtimeStepContext,reconcileRuntimeStops} from "./runtime-step";
+import {createRuntimeStep,runtimeStepContext,reconcileRuntimeStops,DiscoveryContinuityError} from "./runtime-step";
 import {modelExecutionContext} from "./model-execution-context";
 import {executeTurn,resumePlannedTurn,type RuntimeServices} from "./runtime-turn";
 import {runtimeObservation,type RuntimeObservationEngine} from "./runtime-observation";
@@ -95,10 +95,18 @@ export function runtimeWorkerRunner(services:RuntimeServices,engine?:RuntimeObse
       const handoff=await chatHandoff?.(task.id);
       const planned=handoff?readChatResearchHandoff(handoff):undefined;
       const body=planned?.body??task.body;
-      if(!services.tasks.saveStep||!services.tasks.park)return planned?resumePlannedTurn(services,task.id,body,planned.plan,signal,emit):executeTurn(services,task.id,body,signal,emit);
-      const step=await createRuntimeStep(services.tasks,task.id,body,task.checkpoint,signal,emit);
-      try{return await runtimeStepContext.run(step,()=>planned?resumePlannedTurn(services,task.id,body,planned.plan,signal,emit):executeTurn(services,task.id,body,signal,emit));}
-      catch(error){if(error instanceof TaskParked)return error;throw error;}
+      try{
+        if(!services.tasks.saveStep||!services.tasks.park){
+          if(task.checkpoint!==undefined||await services.tasks.step?.(task.id)!==undefined)throw new DiscoveryContinuityError();
+          return planned?resumePlannedTurn(services,task.id,body,planned.plan,signal,emit):executeTurn(services,task.id,body,signal,emit);
+        }
+        const step=await createRuntimeStep(services.tasks,task.id,body,task.checkpoint,signal,emit);
+        return await runtimeStepContext.run(step,()=>planned?resumePlannedTurn(services,task.id,body,planned.plan,signal,emit):executeTurn(services,task.id,body,signal,emit));
+      }catch(error){
+        if(error instanceof TaskParked)return error;
+        if(error instanceof DiscoveryContinuityError)return {error:error.message,code:error.code};
+        throw error;
+      }
 
     })};
 }

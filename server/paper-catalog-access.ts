@@ -121,21 +121,49 @@ function visibleRecord(record:PaperRecord):PaperRecord {
   return withoutQueryHighlight(plain);
 }
 
-function publishedQuestions(record:PaperRecord,revision:string,cursor:string,generation?:string) {
-  const rows=new Map<string,Question>();
+// Compare only values already bound to one published usage and question.
+// A clipped value cannot certify another clipped value, even if it is longer.
+function publishedField(values:string[]):string {
+  if (values.every(value=>value===values[0])) return values[0];
+  const ellipsis=/(?:…|\.{3})$/u;
+  const full=values.find(value=>!ellipsis.test(value));
+  if (full!==undefined && values.every(value=>{
+    if (value===full) return true;
+    const prefix=value.replace(ellipsis,"");
+    return prefix!==value && !!prefix.trim() && prefix.length<full.length && full.startsWith(prefix);
+  })) return full;
+  throw new PaperCatalogError(503,"当前发布的题目依据不一致。");
+}
+
+function publishedQuestions(record:PaperRecord,raw:PaperRecord,revision:string,cursor:string,generation?:string) {
+  if ((raw.researchQuestions!==undefined && !Array.isArray(raw.researchQuestions)) ||
+      (raw.researchPaths!==undefined && !Array.isArray(raw.researchPaths)))
+    throw new PaperCatalogError(503,"当前发布的题目依据格式无效。");
+  const rows=new Map<string,Question[]>();
   const add=({paperId,rqId,datasetId,paperTitle,question}:Question)=>{
     if (!question.trim() || !paperTitle.trim()) return;
     const key=JSON.stringify([paperId,rqId,datasetId]);
-    const old=rows.get(key);
-    if (old && (old.question!==question || old.paperTitle!==paperTitle))
-      throw new PaperCatalogError(503,"当前发布的题目依据不一致。");
-    rows.set(key,{paperId,rqId,datasetId,paperTitle,question});
+    const group=rows.get(key)??[];
+    group.push({paperId,rqId,datasetId,paperTitle,question});
+    rows.set(key,group);
   };
   for (const question of record.researchQuestions??[]) add(question);
   for (const path of record.researchPaths??[]) for (const member of path.members)
     add({...path,datasetId:member.datasetId});
-  if (!rows.size) throw new PaperCatalogError(503,"当前发布未提供可核验的研究问题。");
-  const items=[...rows.values()];
+  if (!rows.size) {
+    if ((raw.researchQuestions?.length??0)>0 || (raw.researchPaths?.length??0)>0)
+      throw new PaperCatalogError(503,"当前发布的题目依据与用法不一致。");
+    // Missing acquisition support and an omitted snapshot do not prove zero results.
+    if (raw.questionSource==="postgres-readonly" && raw.researchQuestions?.length===0) {
+      if (cursor) throw new PaperCatalogError(400,"研究问题分页已失效。");
+      return {items:[],nextCursor:null};
+    }
+    return null;
+  }
+  const items=[...rows.values()].map(group=>group.length===1 ? group[0] : {
+    ...group[0],question:publishedField(group.map(q=>q.question)),
+    paperTitle:publishedField(group.map(q=>q.paperTitle)),
+  });
   const token=(offset:number)=>Buffer.from(JSON.stringify(generation===undefined
     ?[record.id,revision,offset]:[record.id,revision,generation,offset])).toString("base64url");
   let offset=0;
@@ -205,24 +233,28 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
       throw new PaperCatalogError(503,"当前发布目录无法核验。");
     }
   }
-  async function current(ids:string[],expected?:{generation:string;revision:string}) {
+  async function loadCurrent(ids:string[],expected?:{generation:string;revision:string}) {
     if (!ids.length || ids.length>20 || new Set(ids).size!==ids.length ||
         !ids.every(id=>typeof id==="string" && paperId(id))) throw new PaperCatalogError(400);
-    const {records,revision,generation}=await fromStore(store.getPublished(ids));
+    const {records:rawRecords,revision,generation}=await fromStore(store.getPublished(ids));
     if (!generation || !revision) throw new PaperCatalogError(503,"当前发布头无法核验。");
     if (expected && (expected.generation!==generation || expected.revision!==revision))
       throw new PaperCatalogError(409,"发布版本已变化，请重新核验。");
-    if (records.length!==ids.length || records.some((row,index)=>row.id!==ids[index]))
+    if (rawRecords.length!==ids.length || rawRecords.some((row,index)=>row.id!==ids[index]))
       throw new PaperCatalogError(404,"指定版本的文献资料不存在或不可用。");
-    if (new Set(records.map(row=>row.dsKey)).size!==ids.length || records.some(row=>!identifier(row.dsKey) ||
+    if (new Set(rawRecords.map(row=>row.dsKey)).size!==ids.length || rawRecords.some(row=>!identifier(row.dsKey) ||
         row.catalogSummary!==undefined || (row.need.datasetId!==undefined && row.need.datasetId!==row.dsKey)))
       throw new PaperCatalogError(503,"资料身份与当前发布不一致。");
-    return {head:{generation,revision},records:records.map(visibleRecord)};
+    return {head:{generation,revision},rawRecords,records:rawRecords.map(visibleRecord)};
+  }
+  async function current(ids:string[],expected?:{generation:string;revision:string}) {
+    const {head,records}=await loadCurrent(ids,expected);
+    return {head,records};
   }
   async function get(id:unknown,expected?:{generation:string;revision:string}) {
     if (typeof id!=="string" || !paperId(id)) throw new PaperCatalogError(404);
-    const {records:[record],head}=await current([id],expected);
-    return {record,head};
+    const {records:[record],rawRecords:[raw],head}=await loadCurrent([id],expected);
+    return {record,raw,head};
   }
   // Pin even legacy requests for the duration of this read. Never take a
   // cached excerpt or an archived edition as authority for a new delivery.
@@ -232,13 +264,13 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
       try {return await get(id,expected);}
       finally {signal?.throwIfAborted();}
     }
-    const {record,head}=await verified(expectedHead);
+    const {record,raw,head}=await verified(expectedHead);
     async function deliver<T>(value:T):Promise<T> {
       const latest=await verified(head);
       if(latest.record.dsKey!==record.dsKey)throw new PaperCatalogError(503,"当前资料身份无法核验。");
       return value;
     }
-    return {record,head,deliver};
+    return {record,raw,head,deliver};
   }
   async function page({cursor = "", limit = 250, view}: {cursor?:unknown;limit?:unknown;view?:unknown}, internalIndex=false) {
     const size = Number(limit);
@@ -258,6 +290,7 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
   }
   return {
     page,current,
+    studyDirectory:store.studyDirectory,
     comparisonEntry:store.comparisonEntry,
     async publicationHead() {
       const {generation,revision}=await fromStore(store.getPublished([]));
@@ -311,10 +344,18 @@ export function paperCatalogAccess(source: PaperCatalogStorage | FixtureCache,
     },
     async questions(id: unknown, cursor: unknown = "", options:ChildRead = {}) {
       if (typeof cursor !== "string" || cursor.length > 3000) throw new PaperCatalogError(400);
-      const {record,head,deliver}=await childRead(id,options);
-      if(record.assertionCatalogKind==="metadata-only")return deliver({items:[],nextCursor:null});
+      const {record,raw,head,deliver}=await childRead(id,options);
+      if(record.assertionCatalogKind==="metadata-only"){
+        if(cursor)throw new PaperCatalogError(400,"研究问题分页已失效。");
+        return deliver({items:[],nextCursor:null});
+      }
       const reader = assertion?.();
-      if (!reader) return deliver(publishedQuestions(record,head.revision,cursor,options.expectedHead && head.generation));
+      if (!reader) {
+        const result=publishedQuestions(record,raw,head.revision,cursor,options.expectedHead && head.generation);
+        const confirmed=await deliver(result);
+        if (!confirmed) throw new PaperCatalogError(404,"当前发布未收录该资料的关联研究问题。");
+        return confirmed;
+      }
       try {
         const page=await reader.questions(record.dsKey,cursor);
         await deliver(page);

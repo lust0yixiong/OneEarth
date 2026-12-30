@@ -192,11 +192,19 @@ test("protected confirmation uses ephemeral authorized tasks with no local conte
   const beforeWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const beforeLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
   const beforeIndexedDb = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  const beforeRange = Object.getOwnPropertyDescriptor(globalThis, "IDBKeyRange");
+  let reopen: () => void = () => {};
+  Object.defineProperty(globalThis,"IDBKeyRange",{configurable:true,value:{bound:()=>({})}});
   Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
   Object.defineProperty(globalThis, "location", { configurable: true, value: new URL(origin) });
   Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: {
-    open() {
-      const opened = { result: { transaction: () => ({ objectStore: () => ({ get: () => {
+    open(name: string) {
+      const opened = { result: { name, close() {}, set onversionchange(reset: () => void) { reopen = reset; },
+        transaction: () => ({ objectStore: () => ({ getAllKeys: () => {
+          const read = { result: [], onsuccess: undefined as (() => void) | undefined };
+          queueMicrotask(() => read.onsuccess?.());
+          return read;
+        }, get: () => {
         const read = { onsuccess: undefined as (() => void) | undefined };
         queueMicrotask(() => read.onsuccess?.());
         return read;
@@ -228,6 +236,7 @@ test("protected confirmation uses ephemeral authorized tasks with no local conte
   try {
     await assert.rejects(confirmationAccess(parent, signal), /缺少阅读凭据/);
     assert.equal(calls.length, 0);
+    reopen(); // Account activation in production starts a new document.
     activateAccount({ accountId: "test-owner", workspaceId: "workspace-test" }, () => {}, () => undefined);
     grantAllowed = false;
     await assert.rejects(confirmationAccess(parent, signal));
@@ -247,6 +256,8 @@ test("protected confirmation uses ephemeral authorized tasks with no local conte
     else Reflect.deleteProperty(globalThis, "window");
     if (beforeLocation) Object.defineProperty(globalThis, "location", beforeLocation);
     else Reflect.deleteProperty(globalThis, "location");
+    if (beforeRange) Object.defineProperty(globalThis, "IDBKeyRange", beforeRange);
+    else Reflect.deleteProperty(globalThis, "IDBKeyRange");
     if (beforeIndexedDb) Object.defineProperty(globalThis, "indexedDB", beforeIndexedDb);
     else Reflect.deleteProperty(globalThis, "indexedDB");
   }

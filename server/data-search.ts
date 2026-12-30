@@ -1,3 +1,4 @@
+import {DiscoveryModelFailure} from "./discovery-model-failure";
 import {changesTopic,userTopic,restoredIntent,explicitResearchYears,closedIntentPeriod,publicTopic,englishPhrases,topicEnglish,equivalentQuestion,clarificationBlockReason,type PlanningContext,type PlanningHistory} from './plan-adaptation';
 import {explicitDatasetName} from "./paper-name-identity";
 import {researchIntentSchema,validResearchIntent,type ResearchIntent} from "../src/domain/research-intent";
@@ -254,6 +255,7 @@ export function parseDataSearch(raw:string,query:string,forcedPolicy?:DiscoveryS
     web:allowsDiscoverySource(policy,"web")?parseSearchPlan(JSON.stringify(value.web)):[]},policy);
 }
 type Dependencies={
+  commissionedTerms?:(topic:string)=>Pick<PaperPlan,"region"|"facets">|undefined;
   searchScope?:DiscoverySearchScope;
   catalogueFallbackAfterWeb?:string;
   /** undefined is a new delegation. null explicitly preserves a prior open delegation. */
@@ -265,6 +267,7 @@ type Dependencies={
   previousResearchIntent?:ResearchIntent;
   history?:PlanningHistory[];
   references?:AnswerReference[];
+  webKeywords?:()=>Promise<string>;
   plan:(correction?:{issue:string;previous:string})=>Promise<string>;
   paper:PaperLookup;
   paperTopicTiming?:LiteratureTopicTiming;
@@ -319,8 +322,29 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
     }catch(error){deps.report({...call,status:'failed',error:error instanceof Error?error.message:'规划失败',output:JSON.stringify({raw:raw?.slice(0,12000)})});throw error;}
   }
   try{
-    try{plan=await planningAttempt('data-question-initial');}
-    catch(error){signal.throwIfAborted();deps.stage('正在核对检索参数');
+    // A fresh, pre-authorized keyword operation has already been planned
+    // by the research executor. Discovery still chooses the public terms.
+    const keywords = deps.searchScope==="web" && !decision && !deps.lockQuestion &&
+      !deps.resumingClarification && !deps.initialPlan && fixedPolicy===null && !explicitPolicy &&
+      !deps.history?.length && !deps.references?.length && !deps.conversationContext &&
+      !deps.previousResearchIntent && deps.webKeywords;
+    try{
+      if(keywords){
+        const raw=await keywords();
+        signal.throwIfAborted();
+        const result=JSON.parse(raw);
+        if(!result || Object.keys(result).join()!=="web" || !Array.isArray(result.web) || result.web.length>2)
+          throw Error("网页关键词规划不符合委托。");
+        const web=parseSearchPlan(JSON.stringify(result.web));
+        if(web.length!==result.web.length || web.some(q=>[q.web,q.dataset].some(term=>
+          /https?:|@|[{};=<>]|(?:password|token|api[_-]?key)\b/iu.test(term)))) throw Error("请只提供公开主题词。");
+        plan={...plan,questionMode:"preserve",web,paper:emptyPaper(),hainaQueries:[],skippedSources:{}};
+      }else plan=await planningAttempt('data-question-initial');
+    }
+    catch(error){
+      signal.throwIfAborted();
+      if(error instanceof DiscoveryModelFailure)throw error;
+      deps.stage('正在核对检索参数');
       plan=await planningAttempt('data-question-repair',{issue:error instanceof Error?error.message:'参数格式无效',previous:(rawAttempts.at(-1)||'').slice(0,12000)});
     }
     if(allowsDiscoverySource(plan.sourcePolicy,"paper")){
@@ -338,6 +362,10 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
     deps.report({...preparation,status:"done",output:JSON.stringify(plan,null,2)});
   }catch(error){
     signal.throwIfAborted();
+    if(error instanceof DiscoveryModelFailure){
+      if(deps.lockQuestion||deps.resumingClarification)throw error;
+      issues.push(error.message);
+    }
     if(deps.lockQuestion)throw Error("补充发现未能形成具体且符合原问题的检索参数。");
     plan=recoverDataSearch(rawAttempts,target,deps,!!decision&&!deps.resumingClarification);
     const policy=fixedPolicy??undefined;
@@ -352,6 +380,19 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
   if(decision && !(deps.resumingClarification && plan.questionMode==="reframe"))
     plan={...plan,dataQuestion:target,questionMode:decision.choice==="original"?"preserve":"confirmed"};
   if(plan.conversationContext===undefined && deps.conversationContext)plan.conversationContext=deps.conversationContext;
+  // Preserve eligibility and prior failures per channel. Merge overlapping
+  // model facets only for a concrete, user-authorized regional instrument search.
+  const commissioned=!plan.clarification&&plan.questionMode!=="reframe"&&deps.searchScope!=="web"
+    ?deps.commissionedTerms?.(target):undefined;
+  if(commissioned){
+    const paper=plan.paper,terms=commissioned.facets.flatMap(f=>f.queries);
+    const exactName=paper.name.trim()&&target.toLowerCase().includes(paper.name.trim().toLowerCase())&&
+      !terms.some(term=>term.toLowerCase().split(" ").includes(paper.name.trim().toLowerCase()));
+    if(!exactName&&allowsDiscoverySource(plan.sourcePolicy,"paper")&&!plan.skippedSources?.paper&&
+       (paper.name.trim()||paper.facets.length))plan={...plan,paper:{name:"",...commissioned,scenario:[]}};
+    if(allowsDiscoverySource(plan.sourcePolicy,"haina")&&!plan.skippedSources?.haina&&plan.hainaQueries.length)
+      plan={...plan,hainaQueries:[...commissioned.region,...terms]};
+  }
   deps.planned?.(plan);
   if(plan.questionMode==="reframe"){
     deps.stage("等待确认问题理解");
@@ -479,6 +520,7 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
         signal.throwIfAborted();
         webChecks=complementPlan(undefined,input);
         const detail=error instanceof Error?error.message:"网页核查计划失败";
+        if(error instanceof DiscoveryModelFailure)issues.push(error.message);
         issues.push("网页补充核查规划未完成，保留首轮检索和明确资料标识。");
         deps.report({...call,status:"failed",error:detail,output:JSON.stringify({...webChecks,rejectedPlan:raw?.slice(0,4000)})});
       }
@@ -488,7 +530,7 @@ export async function requiredDataSearch(query:string,signal:AbortSignal,deps:De
     webFinding(result,false);
     return result;
   },r=>new Set(r.flatMap(s=>s.hits.map(h=>h.url))).size,
-    r=>[...new Set(r.filter(s=>s.status==="failed").map(s=>s.engine+" "+(s.error||"请求失败")))].join("；")));
+    r=>[...new Set(r.filter(s=>s.status!=="done").map(s=>s.engine+" "+(s.error||s.warning||(s.diagnostic?.reason==="timeout"?"请求超时":"检索未完成"))))].join("；")));
   let paperTask:ReturnType<typeof lookupPaper>|undefined,hainaTask:ReturnType<typeof lookupHaina>|undefined,webTask:ReturnType<typeof lookupWeb>|undefined;
   const tasks={
     paper:()=>paperTask??=lookupPaper(),

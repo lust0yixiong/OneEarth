@@ -10,6 +10,19 @@ import type {readOriginPage} from "./origin-page";
 import {zenodoRecordId,explicitArchiveTarget,priorArchiveTarget,type readArchiveIndex,type PriorArchiveTarget} from "./archive-index";
 import type {WebComplementPlan} from "./web-complement";
 
+// Some transports resolve after cancellation. Only the caller that wins the
+// deadline may mutate a run or publish its hits.
+async function bounded<T>(signal:AbortSignal,work:(signal:AbortSignal)=>Promise<T>):Promise<T>{
+  signal.throwIfAborted();
+  let stop:()=>void;
+  const ended=new Promise<never>((_,reject)=>{
+    stop=()=>reject(signal.reason);
+    signal.addEventListener("abort",stop,{once:true});
+  });
+  try{return await Promise.race([work(signal),ended]);}
+  finally{signal.removeEventListener("abort",stop!);}
+}
+
 export {parseBingResults, parseDuckDuckGoResults, relevantWebHits, searchDuckDuckGo} from "./web-search-leaves";
 
 function compact(value:string,max:number) {
@@ -63,11 +76,15 @@ export async function searchSources(queries:SearchQuery[],signal:AbortSignal,upd
   const activeQueries=[...new Map([...queries.slice(0,3),...(options.focus?.queries||[]).slice(0,2)]
     .map(q=>[q.web+"\n"+q.dataset,q])).values()];
   const pending=new Map<string,Promise<number>>();
+  const window=AbortSignal.timeout(Math.min(5500,options.timeoutMs??5500));
+  const enough=new AbortController();
+  const keywords=AbortSignal.any([signal,window,enough.signal]);
+  const keyFor=(engine:string,query:string)=>engine+":"+query.trim().replace(/\s+/gu," ");
   const publish=()=>update(runs.map(r=>({...r,hits:[...r.hits]})));
   for(const r of runs)if(r.status!=="running"&&r.engine in providers)
-    pending.set(r.engine+":"+r.query,Promise.resolve(r.hits.length));
+    pending.set(keyFor(r.engine,r.query),Promise.resolve(r.status==="done"?r.hits.length:0));
   function search(query:string,engine:KeywordSearchProvider) {
-    const key=engine+":"+query,existing=pending.get(key);
+    const key=keyFor(engine,query),existing=pending.get(key);
     if(existing)return existing;
     const promise=performSearch(query,engine,requestSignal=>keywordSearch(engine,query,requestSignal));
     pending.set(key,promise);
@@ -79,8 +96,11 @@ export async function searchSources(queries:SearchQuery[],signal:AbortSignal,upd
     runs.push(row);publish();
     try {
       const timeout=engine==="PDF 原文"?Math.min(options.timeoutMs??15000,15000):engine==="原站读取"?Math.min(options.timeoutMs??6500,6500):options.timeoutMs??(engine==="DeepSeek Fetch"?18000:10000);
-      const requestSignal=AbortSignal.any([signal,AbortSignal.timeout(timeout)]);
-      Object.assign(row,await work(requestSignal));
+      const keyword=Object.hasOwn(providers,engine);
+      const requestSignal=AbortSignal.any([keyword?keywords:signal,AbortSignal.timeout(timeout)]);
+      const value=keyword?await bounded(requestSignal,work):await work(requestSignal);
+      requestSignal.throwIfAborted();
+      Object.assign(row,value);
       row.status="done";
     }catch(error){
       signal.throwIfAborted();row.status="failed";row.error=failure(error);
@@ -88,27 +108,38 @@ export async function searchSources(queries:SearchQuery[],signal:AbortSignal,upd
     }
     row.elapsedMs=Date.now()-start;publish();return row.hits.length;
   }
-  // Independent keyword groups run together; each group's fallback remains sequential.
-  await Promise.all(activeQueries.map(async query=>{
-    await Promise.all([
-      (async()=>{
-        const [publicCount,toolCount]=await Promise.all([search(query.web,"Bing"),
-          options.deepseekTools?.search?search(query.web,"DeepSeek Search"):Promise.resolve(0)]);
-        if(!publicCount && !toolCount)await search(query.web,"DuckDuckGo");
-      })(),
-      search(query.dataset,"DataCite"),
-    ]);
-  }));
-  const missing=[...new Set(activeQueries.filter(query=>!runs.some(r=>
-    ((r.engine==="Bing" || r.engine==="DuckDuckGo" || r.engine==="DeepSeek Search") && r.query===query.web ||
-      r.engine==="Codex Web" && r.query.split("；").includes(query.web)) && r.hits.length)).map(q=>q.web))];
+  const webTerms=[...new Map(activeQueries.map(q=>[keyFor("",q.web),q.web])).values()];
+  const found=(term:string)=>runs.some(r=>r.status==="done"&&r.hits.length&&
+    (["Bing","DuckDuckGo","DeepSeek Search"].includes(r.engine)&&keyFor("",r.query)===keyFor("",term)||
+      r.engine==="Codex Web"&&r.query.split("；").includes(term)));
+  let grace:ReturnType<typeof setTimeout>|undefined;
+  function checkEnough(){
+    if(options.keywordOnly&&!grace&&webTerms.every(found))
+      grace=setTimeout(()=>enough.abort(new DOMException("Keyword collection deadline","TimeoutError")),650);
+  }
+  async function web(term:string){
+    const primary=[search(term,"Bing")];
+    if(options.deepseekTools?.search)primary.push(search(term,"DeepSeek Search"));
+    const completed=Promise.all(primary.map(p=>p.then(checkEnough)));
+    // Start the fallback if both preferred providers missed or are still slow.
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{await Promise.race([completed,new Promise<void>(resolve=>{timer=setTimeout(resolve,750);})]);}
+    finally{clearTimeout(timer);}
+    const fallback=!keywords.aborted&&!found(term)?search(term,"DuckDuckGo").then(checkEnough):undefined;
+    await Promise.all([completed,fallback]);
+  }
+  try{
+    await Promise.all([...webTerms.map(web),...activeQueries.map(q=>search(q.dataset,"DataCite"))]);
+  }finally{clearTimeout(grace);}
+  signal.throwIfAborted();
+  const missing=webTerms.filter(term=>!found(term));
   const nativeSearch=tools ? tools.nativeSearch : options.nativeSearch;
-  if((options.readPages!==false||options.keywordOnly) && nativeSearch && missing.length && !options.focus?.strict){
+  if(!keywords.aborted&&(options.readPages!==false||options.keywordOnly) && nativeSearch && missing.length && !options.focus?.strict){
     signal.throwIfAborted();
     const row:SearchRun={engine:"Codex Web",query:missing.join("；"),status:"running",hits:[],startedAt:new Date().toISOString()};
     runs.push(row);publish();const start=Date.now();
     try{
-      const result=await nativeSearch(missing,signal);
+      const result=await bounded(keywords,s=>nativeSearch(missing,s));
       signal.throwIfAborted();row.hits=result.hits;row.query=result.queries.join("；") || row.query;row.status="done";
     }catch(error){signal.throwIfAborted();row.status="failed";row.error=failure(error);row.diagnostic=researchFailure("search",error);}
     row.elapsedMs=Date.now()-start;publish();

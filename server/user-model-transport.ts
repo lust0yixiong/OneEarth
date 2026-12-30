@@ -107,10 +107,18 @@ export function configuredProviderRequest(target:URL,options:http.RequestOptions
 }
 
 /** Do not queue HTTP headers or the body until DNS, TCP and TLS policy succeeded. */
-export function sendProviderBody(request:http.ClientRequest,body:Buffer|string,onTransportEntered:()=>void){
- const send=()=>{
+export function sendProviderBody(request:http.ClientRequest,body:Buffer|string,onTransportEntered:()=>void,
+ authorizeDispatch?:()=>Promise<void>){
+ const send=async()=>{
   if(request.destroyed)return;
-  try{onTransportEntered();request.end(body);}
+  try{
+   // Resolving and connecting can outlive the original reservation. Nothing
+   // has been queued to this request until the final check has succeeded.
+   if(authorizeDispatch)await authorizeDispatch();
+   if(request.destroyed)return;
+   onTransportEntered();
+   request.end(body);
+  }
   catch(error){request.destroy(error instanceof Error?error:Error("Model dispatch failed."));}
  };
  request.once("socket",socket=>{

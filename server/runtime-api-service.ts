@@ -1,3 +1,6 @@
+import {AccountAccessError} from "./account-store";
+import {workspaceIdPattern} from "../src/domain/workspace-research-state";
+import {researchAdvanceRoutes,readableLinearHead} from "./research-advance";
 import {currentArchiveReader} from "./account-ownership";
 import {runtimeRequest} from "./runtime-request";
 import {createPublicQuestions} from "./chat-home-rq1-public";
@@ -27,7 +30,7 @@ import express from "express";
 import { mkdirSync } from "node:fs";
 import { resultSnapshots } from "./result-snapshots";
 import { taskStatusRoutes } from "./task-store";
-import { postgresTaskStore } from "./postgres-task-store";
+import { postgresTaskStore, type RuntimeAdvanceMode } from "./postgres-task-store";
 import { runtimePaperRoutes } from "./runtime-paper-routes";
 import { queryHainaCatalog, queryPapers } from "./discovery-a2a-client";
 import { runtimeWorkbenchQueries } from "./runtime-workbench-queries";
@@ -60,6 +63,9 @@ const badRequest: express.ErrorRequestHandler = (_error, _req, res, next) => {
 };
 
 export interface RuntimeApiOptions {
+  readonly advanceMode?: RuntimeAdvanceMode;
+  /** Internal, explicit and irreversible for this database. */
+  readonly persistAdvanceEnforcement?: boolean;
   mapToken?:string;
   comparisonToken?:string;
   executorLoopAdapters?: ExecutorLoopAdapters;
@@ -69,6 +75,9 @@ export interface RuntimeApiOptions {
 
 /** The workbench serves the business API and mounts the tool callback on loopback. */
 export async function createRuntimeApi(state: string, options:RuntimeApiOptions={}) {
+  const {advanceMode,persistAdvanceEnforcement}=options;
+  if(persistAdvanceEnforcement===true && advanceMode!=="enforce")
+    throw Error("持久收紧须明确指定 enforce。");
   mkdirSync(state, {recursive:true, mode:0o700});
   const dispose: (() => void | Promise<void>)[] = [];
   dispose.push(closeRuntimeModelCapacity);
@@ -91,7 +100,7 @@ export async function createRuntimeApi(state: string, options:RuntimeApiOptions=
   }
 
   try {
-    const tasks = await postgresTaskStore("runtime");
+    const tasks = await postgresTaskStore("runtime", advanceMode);
     dispose.push(() => tasks.close());
     if(!tasks.operations)throw Error("运行时业务操作存储不可用。");
     const adapters=options.executorLoopAdapters??await productExecutorAdapters(tasks.operations);
@@ -124,6 +133,14 @@ export async function createRuntimeApi(state: string, options:RuntimeApiOptions=
     const business = express.Router();
     business.use(runtimeRequest,account.router,account.privateApi);
     if(account.store)business.use(inviteAdmin(account.store));
+    const canReadTask=async(id:string,conversationId:string,req:express.Request)=>{
+      if(!await currentArchiveReader())return false;
+      const authority=await tasks.operations.transaction(db=>readExecutorAuthority(db,id));
+      if(authority&&(authority.conversation_id!==conversationId||!equalExecutorKey(authority.access_hash,req.get(workspaceDiscoveryAccessHeader))))return false;
+      const archive=await tasks.chat.workspaceDiscoveryArchive(id);
+      return !archive||workspaceDiscovery.authorizeArchive(archive,conversationId,req.get(workspaceDiscoveryAccessHeader));
+    };
+    if(account.store)researchAdvanceRoutes(business,account.store.pool,canReadTask);
     if(account.store)business.get(accountHistoryPath, accountHistory(account.store.pool));
     if(modelCatalog)business.use("/api/runtime/model-profiles",userModelProfileRoutes(modelProfiles,modelCatalog.models));
     if(runtimeActions)business.get("/api/runtime/executors",(_req,res)=>res.set("Cache-Control","no-store").json({executors:runtimeActions.executors(),models:runtimeActions.models(),profiles:runtimeActions.profiles()}));
@@ -135,6 +152,19 @@ export async function createRuntimeApi(state: string, options:RuntimeApiOptions=
     if(runtimeActions){
       catalogueActionRoutes(business,tasks.operations,runtimeActions.admission);
       workspaceCollectionSnapshotRoutes(business,tasks.operations);
+    }
+    if(account.store){
+      const pool=account.store.pool;
+      const guard:express.RequestHandler=async(req,res,next)=>{
+        const thread=String(req.params.conversationId);
+        if(!workspaceIdPattern.test(thread)){res.sendStatus(404);return;}
+        try{await readableLinearHead(pool,thread);next();}
+        catch(error){
+          if(error instanceof AgUiInputError){res.status(error.status).json({code:error.code});return;}
+          res.sendStatus(error instanceof AccountAccessError?404:503);
+        }
+      };
+      business.get("/api/workspaces/:conversationId/research-state",guard);
     }
     workspaceResearchStateRoutes(business,workspaceResearch,runtimeActions?workspaceResearchActionHandlers(tasks.operations,runtimeActions.admission):undefined);
     if(runtimeActions)runtimeActionInventoryRoutes(business,runtimeActionInventory(tasks.operations,runtimeActions.admission));
@@ -183,7 +213,7 @@ export async function createRuntimeApi(state: string, options:RuntimeApiOptions=
     stopWork.push(() => chat.close());
     cataloguePresentationRoutes(business,tasks.cataloguePresentation);
     agUiWorkspaceInventory(business, tasks, tasks.chat.agUiPendingWorkspaceCalls,
-      async id => typeof await tasks.chat.agUiFingerprint(id) === "string");
+      async id => typeof await tasks.chat.agUiFingerprint(id) === "string",account.store?canReadTask:undefined);
     business.delete("/api/tasks/:taskId",async(req,res,next)=>{
       const cancelled=await workspaceDiscovery.cancelForRun(req.params.taskId.toLowerCase(),req.get(workspaceDiscoveryAccessHeader));
       if(cancelled===undefined){next();return;}
@@ -206,13 +236,8 @@ export async function createRuntimeApi(state: string, options:RuntimeApiOptions=
       }},
       {researchRecords:true,chatIdentity:true,
         readCatalogueOperation:(conversationId,operationId,req)=>workspaceDiscovery.read(conversationId,operationId,req.get(workspaceDiscoveryAccessHeader)),
-        authorizeTask:async(task,req)=>{
-          if(!await currentArchiveReader())return false;
-          const authority=await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id));
-          if(authority&&!equalExecutorKey(authority.access_hash,req.get(workspaceDiscoveryAccessHeader)))return false;
-          const archive=await tasks.chat.workspaceDiscoveryArchive(task.id);
-          return !archive||workspaceDiscovery.authorizeArchive(archive,JSON.parse(task.body).conversationId,req.get(workspaceDiscoveryAccessHeader));
-        },
+        currentReader:currentArchiveReader,
+        authorizeTask:(task,req)=>canReadTask(task.id,JSON.parse(task.body).conversationId,req),
         observationView:(task,result)=>taskObservationDeliveryView(tasks,task,result,
           async()=>!!await tasks.operations.transaction(db=>readExecutorAuthority(db,task.id))),
         readInterrupt:id=>tasks.chat.agUiInterrupt(id),
@@ -238,6 +263,10 @@ export async function createRuntimeApi(state: string, options:RuntimeApiOptions=
     const internal = express.Router();
     internal.use(webChannel.router);
     internal.use(badRequest);
+    if(persistAdvanceEnforcement===true){
+      if(!account.store)throw Error("匿名实例不能持久收紧推进策略。");
+      await tasks.chat.persistAdvanceEnforcement();
+    }
     void chatHome.ensureTrustedCardPublished().catch(()=>{});
     return {business, internal, stopAccepting, close:closeResources, chatHomeProviders:chatHome.providers, revokeChatHome:chatHome.revoke};
   } catch (error) {

@@ -436,3 +436,66 @@ test("published study tables remain readable without inferring public question o
   await assert.rejects(readCurrentPaperView(id,"questions","",signal(),source), error => failure(error).status===503);
   assert.deepEqual(calls,Array.from({length:5},()=>current(head)));
 });
+
+test("a verified follow-up selection survives both live and recovered receipts for the previous question",async t=>{
+  const {observeAdvance,prepareAdvance,recoveredAdvanceGuard}=await import("./advance-binding");
+  const {snapshotDraft,consumeDraft}=await import("./composer");
+  const {randomUUID}=await import("node:crypto");
+  const calls=transport(t,Array.from({length:6},()=>()=>page()));
+  const {entries:[proof]}=await verifyPaperAttachments([locator],signal());
+  const threadId=randomUUID();
+  const submitted=addPaperDraftAttachment({conversation:threadId,revision:randomUUID(),text:"第一问",attachments:[]},proof,10);
+  const run={threadId,runId:randomUUID(),turnId:randomUUID()};
+  const receipt=snapshotDraft(submitted,run.runId,true,submitted.attachments);
+  let draft=submitted;
+  const read=()=>({view:{accountId:"synthetic",workspaceId:"workspace",conversationId:threadId,viewId:"current"},
+    draft,now:1,effectiveParent:null,scopeRevision:0,pendingWorkspaceToolCallIds:[]});
+  const seen=observeAdvance(read(),{identityVersion:2,advanceProof:{version:"0",token:"1".repeat(64)},
+    effectiveParent:null,scopeRevision:0,pendingWorkspaceToolCallIds:[]},200);
+  assert.ok(seen);
+  const attempt=prepareAdvance(seen,read,run);
+  attempt.dispatch([]);
+  const oldGuard=recoveredAdvanceGuard(attempt.record,run,read(),read);
+  let api!:ReturnType<typeof useCurrentPaperDraft>;
+  function Capture(){
+    api=useCurrentPaperDraft(draft,fn=>{draft=typeof fn==="function"?fn(draft):fn;},1,()=>{});
+    return null;
+  }
+  renderToStaticMarkup(createElement(Capture));
+  // Rechecking a publication is not an explicit user selection.
+  assert(await api.add(parent,()=>true));
+  assert.equal(draft.attachments[0].instance,submitted.attachments[0].instance);
+  assert.equal(oldGuard(draft),true);
+  renderToStaticMarkup(createElement(Capture));
+  assert(await api.add(parent,()=>true,"follow-up"));
+  assert.equal(calls.length,6);
+  assert.equal(draft.attachments.length,1);
+  const [selected]=draft.attachments;
+  assert.deepEqual(selected.locator,submitted.attachments[0].locator);
+  assert.notEqual(selected.instance,submitted.attachments[0].instance);
+  assert.equal(attempt.accepted("run-started")(draft),false);
+  assert.equal(oldGuard(draft),false);
+  assert.equal(recoveredAdvanceGuard(attempt.record,run,read(),read)(draft),false);
+  assert.equal(consumeDraft(draft,receipt,run.runId).attachments[0].instance,selected.instance);
+  const reopened=restoreDraft(threadId,JSON.parse(JSON.stringify(storeDraft(draft))));
+  assert.equal(reopened.attachments[0].instance,selected.instance);
+  const next=snapshotDraft(draft,randomUUID(),true,draft.attachments);
+  assert.deepEqual(consumeDraft(draft,next,next.operation).attachments,[]);
+});
+
+test("a dismissed follow-up selection leaves the submitted attachment unchanged",async t=>{
+  transport(t,Array.from({length:4},()=>()=>page()));
+  const {entries:[proof]}=await verifyPaperAttachments([locator],signal());
+  const draft=addPaperDraftAttachment({conversation:"unchanged",revision:"stable",text:"q",attachments:[]},proof,1);
+  let live=true,updates=0;
+  let api!:ReturnType<typeof useCurrentPaperDraft>;
+  function Capture(){
+    api=useCurrentPaperDraft(draft,()=>{updates++;},1,()=>{});
+    return null;
+  }
+  renderToStaticMarkup(createElement(Capture));
+  const pending=api.add(parent,()=>live,"follow-up");
+  live=false;
+  assert.equal(await pending,false);
+  assert.equal(updates,0);
+});

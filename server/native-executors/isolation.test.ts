@@ -127,8 +127,8 @@ test("reinstalled application roles retain data writes while protecting control 
  for(const file of p.dirty)denied(()=>fs.writeFileSync(file,"changed"));
  for(const file of p.dirty.slice(0,2))denied(()=>fs.readFileSync(file));
  for(const dir of p.parents)denied(()=>fs.renameSync(dir,dir+"-moved"));
- assert.equal(fs.readFileSync(p.config,"utf8"),"unchanged");
- assert.deepEqual(require(p.credentialsModule).readCredentials(p.credentials),{ONEEARTH_DEEPSEEK_FETCH:"false"});
+ denied(()=>fs.readFileSync(p.config,"utf8"));
+ denied(()=>require(p.credentialsModule).readCredentials(p.credentials));
  denied(()=>fs.writeFileSync(p.credentials,"bad"));denied(()=>fs.linkSync(p.config,p.state+"/config-alias"));
  for(const name of ["observations.sqlite","source-preview","admin-boundaries","tmp"])fs.writeFileSync(p.state+"/"+name,"ok");
  const profiles=require(p.profilesModule).userModelProfiles(p.state),profileDir=p.state+"/user-model-profiles";
@@ -144,10 +144,12 @@ test("reinstalled application roles retain data writes while protecting control 
   denied(()=>fs.renameSync(p.state,p.state+"-moved"));denied(()=>fs.renameSync(profileDir,profileDir+"-moved"));
  }
  const write=file=>fs.writeFileSync(file,"ok");
- if(p.runtime){write(p.nativeState+"/request");write(p.obs+"-wal");write(p.admin+"/cache");}else{
-  denied(()=>write(p.nativeState+"/request"));denied(()=>write(p.obs+"-wal"));denied(()=>write(p.admin+"/cache"));
+ if(p.runtime){write(p.nativeState+"/request");write(p.obs+"-wal");}else{
+  denied(()=>write(p.nativeState+"/request"));denied(()=>write(p.obs+"-wal"));
  }
- if(p.spatial)write(p.coverage+"-shm");else denied(()=>write(p.coverage+"-shm"));
+ if(p.spatial){write(p.coverage+"-shm");write(p.admin+"/cache");}else{
+  denied(()=>write(p.coverage+"-shm"));denied(()=>write(p.admin+"/cache"));
+ }
  denied(()=>write(p.obs+".unrelated"));
  const socket=net.connect(p.socketPath);
  socket.on("error",e=>assert.ok(["EPERM","EACCES"].includes(e.code)));

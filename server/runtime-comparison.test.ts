@@ -155,6 +155,18 @@ test("D4 comparison binds one released usage set to its conversation, receipts a
   }
   for(const change of [{scope:{period:[2000,2020]}},{source:"haina"},{ids:[assetId]},{capability:"map"},{query:""},{highlight:{}}])
     assert.deepEqual(await list(change),{state:"unsupported"});
+  // Only the two members in the signed discovery closure are co-located.
+  // A third member exists in another cell, but is outside the entry grant.
+  const home=(body:object,headers:Record<string,string>={})=>adapter("/api/workspaces/"+conversationId+"/comparisons/home",{
+    method:"POST",headers:{"Content-Type":"application/json","X-OneEarth-Operation-Key":owner,...headers},body:JSON.stringify(body)});
+  assert.equal((await home({query:"杭州 rain"})).status,400);
+  assert.equal((await home({memberIds:["member-1","member-3"]})).status,400);
+  assert.equal((await home({},{"X-OneEarth-Operation-Key":"not-a-key"})).status,404);
+  const empty=await home({});
+  assert.equal(empty.status,200);
+  const preview=await empty.json();
+  assert.deepEqual(preview.arcs,[]);
+  assert.deepEqual(preview.relations,[]);
   const initial=await list();assert.equal(initial.state,"ready");assert.equal(initial.relations.length,1);
   const relation=initial.relations[0];
   const request=(scope:{scopeId:string;version:string},kind:ComparisonRequest["kind"]):ComparisonRequest=>({

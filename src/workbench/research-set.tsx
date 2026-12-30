@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Bookmark, BookmarkCheck, ChevronRight, RotateCw, X } from "lucide-react";
-import { accountKey, accountSignal, accountTab } from "../domain/account-runtime";
+import { accountKey, accountSignal } from "../domain/account-runtime";
+import { readStudyValue, writeStudyValue } from "./study-storage";
 import { accessSections, type AccessPage, type AccessSection } from "../domain/data-access";
 import { readAccessPage } from "../domain/data-access-client";
 import { paperId } from "../domain/paper-record";
@@ -41,7 +42,7 @@ export function parseSetReferences(raw: string | null): SetReference[] {
 }
 
 function loadSet(key: string) {
-  try { return parseSetReferences(accountTab().getItem(key)); }
+  try { return parseSetReferences(readStudyValue(key)); }
   catch { return []; }
 }
 
@@ -134,7 +135,7 @@ function SessionSet({ conversation, query, page, section, onOpen, onReturn }: Re
     if (accountSignal.aborted) return;
     const next = selected.has(ref.id) ? saved.filter(row => row.id !== ref.id) : [ref, ...saved];
     setSaved(next);
-    try { accountTab().setItem(storageKey, JSON.stringify(next)); setAlert(""); }
+    try { if (!writeStudyValue(storageKey, JSON.stringify(next))) throw new Error(); setAlert(""); }
     catch { setAlert("本页修改未能保存，刷新后请重新核对。"); }
   }
   function close() {

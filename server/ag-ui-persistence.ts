@@ -26,9 +26,10 @@ import type {Payload} from "./task-store";
 import {readWorkspaceDiscoveryResult,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
 import type {WorkspaceActionEffect,WorkspaceEffectCommand} from "../src/domain/workspace-action-effect";
 import {runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
+import {checkedWebRecovery,webRecoveryMessage} from "./runtime-web-recovery";
 import {modelHttpRejectionCode,modelHttpRejectionMessage,modelResponsesTerminalCode,modelResponsesTerminalMessage,readModelDirectTerminal} from "./model-request-delivery";
 
-export type AgUiAdmission={threadId:string;turnId:string;fingerprint:string;resume?:AgUiResume;workspaceTool?:boolean;workspaceReplies?:AgUiWorkspaceReply[];pendingWorkspaceToolCallIds?:string[];previousTaskId?:string};
+export type AgUiAdmission={advanceProof?:import("./research-advance").AdvanceProof;threadId:string;turnId:string;fingerprint:string;resume?:AgUiResume;workspaceTool?:boolean;workspaceReplies?:AgUiWorkspaceReply[];pendingWorkspaceToolCallIds?:string[];previousTaskId?:string};
 export const agUiSchema=`
  CREATE TABLE IF NOT EXISTS runtime_agui_runs (
   id uuid PRIMARY KEY REFERENCES runtime_chat_messages(id),thread_id uuid NOT NULL,turn_id uuid NOT NULL,
@@ -45,17 +46,21 @@ export const agUiSchema=`
 ` + agUiInterruptSchema + agUiWorkspaceSchema;
 /** Only original persisted lifecycle facts select these public names. Free
  * stage text, tool receipts and model output never become progress events. */
-export function agUiProgressStep(payload:Payload):NativeAgUiStep|undefined{
+export function agUiProgressStep(payload:Payload):NativeAgUiStep|"discovery-unconfirmed"|"source-read-unconfirmed"|undefined{
  if(payload.remoteStop!==undefined)return;
  const phase=payload.runtimePhase;
  if(phase&&typeof phase==="object"&&!Array.isArray(phase)){
-  const {phase:name,operation}=phase as {phase?:unknown;operation?:unknown};
+  const {phase:name,operation,acceptance}=phase as {phase?:unknown;operation?:unknown;acceptance?:unknown};
   if(name==="queued")return "research-queued";
   if(name==="executing")return "research-executing";
   if(name==="resuming")return "research-resuming";
   if(name==="preparing-model"||name==="finalizing-answer")return name;
   if(name==="waiting-executor")return "executor-wait";
   if(name==="waiting-workspace")return "workspace-wait";
+  if(name==="waiting-discovery"&&acceptance==="unconfirmed"){
+   if(operation==="discover")return "discovery-unconfirmed";
+   if(operation==="read")return "source-read-unconfirmed";
+  }
   if(name==="waiting-discovery")return operation==="read"?"source-read-wait":operation===undefined||operation==="discover"?"discovery-wait":undefined;
   return;
  }
@@ -150,7 +155,7 @@ export async function projectAgUiSummary(db:PoolClient,id:string,payload:Payload
 export async function admitAgUi(db:PoolClient,id:string,input:AgUiAdmission,body:RuntimeTurnInput){
  await claimProductClarification(db,body,input.resume);
  await claimAgUiResume(db,id,input.threadId,input.resume,body);
- await bindAgUiWorkspaceReplies(db,input.threadId,input.previousTaskId,input.workspaceReplies??[],id,input.pendingWorkspaceToolCallIds);
+ await bindAgUiWorkspaceReplies(db,input.threadId,input.previousTaskId??input.resume?.interruptId,input.workspaceReplies??[],id,input.pendingWorkspaceToolCallIds);
  if(input.resume?.operation&&!body.serverRuntimeAction)await receiveDiscoveryOperationReply(db,id,body,input.resume);
  await db.query("INSERT INTO runtime_agui_runs(id,thread_id,turn_id,fingerprint,workspace_tool) VALUES($1,$2,$3,$4,$5)",[id,input.threadId,input.turnId,input.fingerprint,!!input.workspaceTool]);
  await writeAgUiEvent(db,id,{type:"RUN_STARTED",threadId:input.threadId,runId:id,protocolVersion:nativeAgUiProtocolVersion});
@@ -162,6 +167,19 @@ export async function appendAgUiText(db:PoolClient,id:string,delta:string){
  await db.query("UPDATE runtime_agui_runs SET message_open=true,public_text=public_text||$2 WHERE id=$1",[id,delta]);
  await writeAgUiEvent(db,id,{type:"TEXT_MESSAGE_CONTENT",messageId:id,delta});return true;
 }
+// Describe the individual model request, not the whole turn. Earlier
+// operations may already have completed. Do not project raw diagnostics.
+function requestFailureMessage({code,modelDelivery}:Payload){
+ if(!modelDelivery||typeof modelDelivery!=="object"||Array.isArray(modelDelivery))return;
+ const fact=modelDelivery as Payload;
+ if(!Object.hasOwn(fact,"state"))return;
+ if(code==="EXECUTOR_REQUEST_NOT_SENT"&&fact.state==="not-sent"&&
+    Object.keys(fact).every(k=>k==="state"||(k==="reason"||k==="stage")&&typeof fact[k]==="string"))
+  return "本次模型请求未发出。请查看本轮已保存的记录。";
+ if(code==="PRODUCT_EXECUTOR_OUTCOME_UNKNOWN"&&fact.state==="unconfirmed"&&Object.keys(fact).length===1)
+  return "本次模型请求的结果尚未确认。请按原编号查看记录，避免重复提交。";
+}
+
 /** Called from the original finish/cancel transaction. There is no second
  * task status: this row only records delivery of that same business ending. */
 export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"failed"|"cancelled",payload:Payload){
@@ -220,9 +238,11 @@ export async function finishAgUi(db:PoolClient,id:string,status:"complete"|"fail
   const supplierMessage=payload.code===modelHttpRejectionCode&&delivery?.outcome==="rejected"?modelHttpRejectionMessage(delivery.status):
    payload.code===modelResponsesTerminalCode&&(delivery?.outcome==="provider-failed"||delivery?.outcome==="provider-incomplete")
     ?modelResponsesTerminalMessage(delivery.outcome):undefined;
-  const message=supplierMessage||decisionMessage||"本轮未完成。请查看该运行的已保存记录。";
+  const recovery=decisionIssue&&payload.runtimeActionOperationHistory==="recorded"&&checkedWebRecovery(payload.runtimeActionRecovery);
+  const message=supplierMessage||webRecoveryMessage(recovery)||decisionMessage||requestFailureMessage(payload)||"本轮未完成。请查看该运行的已保存记录。";
   await writeAgUiEvent(db,id,status==="cancelled"?{type:"RUN_FINISHED",threadId:run.thread_id,runId:id,outcome:{type:"cancelled"}}:
-   {type:"RUN_ERROR",message,code:typeof payload.code==="string"&&/^[a-z\d_.:-]{1,100}$/iu.test(payload.code)?payload.code:"run_failed"});
+   {type:"RUN_ERROR",message,code:typeof payload.code==="string"&&/^[a-z\d_.:-]{1,100}$/iu.test(payload.code)?payload.code:"run_failed",
+    ...(recovery?{rawEvent:{oneearth:{recovery}}}:{})});
  }
  await db.query("UPDATE runtime_agui_runs SET terminal=true,message_open=false,public_step=NULL WHERE id=$1",[id]);
 }

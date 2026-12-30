@@ -136,7 +136,7 @@ export function TableBody({ payload, mode, view, change, actions, invoke }: Body
             {columnIds.map((id, index) => {
               const value = cellAt(row, id);
               const Cell = index === 0 ? "th" : "td";
-              return <Cell key={id} scope={index === 0 ? "row" : undefined}>
+              return <Cell key={id} data-column={id==="doi"?"doi":undefined} scope={index === 0 ? "row" : undefined}>
                 {isLocated && index === 0 && <span className="oe-ro-sr">答复定位：</span>}
                 {missing(value) ? <span aria-label="缺测">—</span> : value}
               </Cell>;
@@ -153,7 +153,7 @@ export function TableBody({ payload, mode, view, change, actions, invoke }: Body
     {!rows.length && mode === "expanded" && filterColumn && change && <button type="button" className="oe-ro-control"
       onClick={() => change({ ...state, minimum: undefined })}>重置筛选</button>}
     {!preview && <Actions actions={actions} invoke={invoke} kinds={canvas ? undefined : ["source", "related", "copy", "download"]}
-      blocked={effectiveRows.length && effectiveColumns.length ? undefined : ["plot", "copy", "download"]}
+      blocked={!effectiveRows.length || !effectiveColumns.length ? ["plot","copy","download","cite"] : state.rowIds?.length ? undefined : ["cite"]}
       selection={{ rowIds: effectiveRows, columnIds: effectiveColumns }} />}
   </>;
 }

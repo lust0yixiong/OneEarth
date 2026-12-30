@@ -1,3 +1,4 @@
+import {hasRunningLease,lockRunningLease,taskLeaseNowSql} from "./runtime-lease-check";
 import {allowsIndependentResearch,verifyRuntimeWebProposal,verifySavedRuntimeWebBinding} from "./workspace-web-research";
 import {accountsEnabled,accountTaskActive} from "./account-ownership";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
@@ -85,15 +86,17 @@ export async function lockActionRun(db:PoolClient,runId:string,conversationId:st
  const row=(await db.query<{status:string;terminal:boolean}>(`SELECT m.status,a.terminal FROM runtime_chat_messages m JOIN runtime_agui_runs a ON a.id=m.id WHERE m.id=$1 AND a.thread_id=$2 AND a.turn_id=$3 FOR UPDATE OF m`,[runId,conversationId,turnId])).rows[0];
  if(!row||row.terminal||!["planning","handed_off"].includes(row.status))throw new TaskConflict("原轮已停止受理操作。");
  if(execution.role==="background"){
-  if(lease?.id!==runId||!(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,[runId,lease.owner,lease.fence,Date.now()])).rowCount)throw new TaskConflict("原执行器租约已改变。");
- }else if(!recovering&&(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_until>$2`,[runId,Date.now()])).rowCount)throw new TaskConflict("原轮已由worker接手。");
+  if(!await lockRunningLease(db,runId,lease))throw new TaskConflict("原执行器租约已改变。");
+ }else if(!recovering&&await hasRunningLease(db,runId))throw new TaskConflict("原轮已由worker接手。");
 }
 export async function lockVerifiedActionInTransaction(db:PoolClient,operation:RuntimeOperation,options:{expectedStepId?:string;allowedStates?:string[]}={}):Promise<boolean>{
  if(!await accountTaskActive(db,operation.operationId))return false;
  const lease=runtimeTaskLease.getStore();
  if(lease?.id!==operation.operationId)return false;
- const live=(await db.query<{body:RuntimeOperation;current_step_id:string|null}>(`SELECT o.body,o.current_step_id FROM runtime_tasks t JOIN runtime_operations o ON o.operation_id=t.id
- WHERE t.id=$1 AND t.status='running' AND t.lease_owner=$2 AND t.lease_fence=$3 AND t.lease_until>$4 FOR UPDATE OF t,o`,[operation.operationId,lease.owner,lease.fence,Date.now()])).rows[0];
+ const live=(await db.query<{body:RuntimeOperation;current_step_id:string|null}>(`WITH held AS MATERIALIZED (
+ SELECT o.body,o.current_step_id,t.lease_until FROM runtime_tasks t JOIN runtime_operations o ON o.operation_id=t.id
+ WHERE t.id=$1 AND t.status='running' AND t.lease_owner=$2 AND t.lease_fence=$3 FOR UPDATE OF t,o
+ ) SELECT body,current_step_id FROM held WHERE lease_until>${taskLeaseNowSql}`,[operation.operationId,lease.owner,lease.fence])).rows[0];
  if(!live||(live.current_step_id??undefined)!==operation.currentStepId||live.current_step_id&&options.expectedStepId!==undefined&&options.expectedStepId!==live.current_step_id||!isDeepStrictEqual(live.body.input,operation.input)||live.body.conversationId!==operation.conversationId)return false;
  const stepId=options.expectedStepId??live.current_step_id;
  if(!stepId)return false;

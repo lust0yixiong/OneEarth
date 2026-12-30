@@ -108,7 +108,7 @@ test("literal location and calendar recognizers preserve geographic and temporal
 test("executor discovery preserves original channel scope through PostgreSQL and A2A recovery",{skip:!fixture,timeout:35000},async t=>{
  assert.ok(fixture);
  assertPgTestDsn(fixture);
- const previous=Object.fromEntries(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_DISCOVERY_RECOVERY_TOKEN","ONEEARTH_DISCOVERY_URL",
+ const previous=Object.fromEntries(["ONEEARTH_RUNTIME_DATABASE_URL","ONEEARTH_DISCOVERY_ROUTES","ONEEARTH_DISCOVERY_RECOVERY_TOKEN","ONEEARTH_DISCOVERY_URL",
   "ONEEARTH_DEEPSEEK_SEARCH","ONEEARTH_DEEPSEEK_FETCH","DEEPSEEK_API_KEY"].map(key=>[key,process.env[key]]));
  const recoveryToken="fixed-discovery-policy-recovery-fixture";
  process.env.ONEEARTH_RUNTIME_DATABASE_URL=fixture;
@@ -210,6 +210,10 @@ test("executor discovery preserves original channel scope through PostgreSQL and
  t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();}));
  const {port}=server.address() as {port:number};
  process.env.ONEEARTH_DISCOVERY_URL="http://127.0.0.1:"+port;
+ process.env.ONEEARTH_DISCOVERY_ROUTES=JSON.stringify({routes:[{providerId:"fixture",ledgerId:"fixture-policy",revision:"policy-test",
+  origin:process.env.ONEEARTH_DISCOVERY_URL,serviceVersion:"1.0.0",protocolBinding:"HTTP+JSON",protocolVersion:"1.0",
+  skills:{"oneearth.discovery":"v1","oneearth.source.read":"v1"},permissions:["submit","read","continue","lookup","cancel","subscribe"],
+  streaming:true,recoveryTokenEnv:"ONEEARTH_DISCOVERY_RECOVERY_TOKEN",expiresAt:Date.now()+60000}]});
  const adapter:RuntimeActionAdapter={
   capabilities:{identity:{id:"source-policy-fixture",revision:"test.v1"},executor:"codex",transport:"flash-structured",
    actions:["find_materials","research_web"],inputs:["query","authorized-history"],tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",

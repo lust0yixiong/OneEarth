@@ -2,7 +2,7 @@ import {delegationScope} from "./discovery-delegation-owner";
 import {finishSynthesis} from "./synthesis-projection";
 import {plainPublicAnswer} from "./public-answer-stream";
 import {coverageAllowsNewDirectoryAction,coverageForNewDirectoryAction} from "./coverage-freshness";
-import {runtimeStepContext} from "./runtime-step";
+import {DiscoveryContinuityError,runtimeStepContext} from "./runtime-step";
 import {TaskParked} from "./task-store";
 import {delegatedResearchProgress,isResearchTimeout,type ResearchProgressFact} from "./research-progress";
 import {literatureText,literatureDisplay} from "../src/domain/literature-label";
@@ -33,7 +33,7 @@ import {randomUUID} from "node:crypto";
 import {researchExecutor,discoveryProtocol} from "./research-executor";
 import {discoveryConfirmation} from "./discovery-bindings";
 import {AgUiInputError} from "./ag-ui-input";
-import {currentPaperRecords} from "./runtime-paper-publication";
+import {currentPaperRecords,PaperDetailGap} from "./runtime-paper-publication";
 import {assertServiceDatasets,readRuntimePaperTableCitation} from "./runtime-dataset-input";
 import {assertDiscoveryWaiting,type DiscoveryBinding,type DiscoveryA2AInput} from "./discovery-a2a-client";
 import {clarificationParent,guardClarification,clarificationGuardSchema,type ClarificationReply} from "./clarification-guard";
@@ -221,8 +221,9 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(clearRange)operations.push("clear-research-range");
       context={...context,workspaceView:{...context.workspaceView,operations}};
     }
+    const protocol=discoveryProtocol();
     const executor=activeExecutor=researchExecutor(body.config,clarification?clarification.original.deepseekTools:body.deepseekTools,signal,
-      services.webTools?{researchTaskId:taskId,authority:services.webTools}:undefined,{taskId,onSnapshot:snapshot=>{if(!signal.aborted)reasoning.accept(snapshot);}});
+      services.webTools?{researchTaskId:taskId,authority:services.webTools}:undefined,{taskId,onSnapshot:snapshot=>{if(!signal.aborted)reasoning.accept(snapshot);}},protocol);
     event({conversationId:body.conversationId,turnId:body.turnId, ...(decision ? {continuedFrom:decision.checkMessageId} : {})});
     stage("正在理解问题");
     const adoptedRange=context.attachedScope?.find(item=>item.kind==="grid"&&item.conditionRevision!==undefined);
@@ -326,10 +327,16 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       await retainMaterials({papers:result.papers,searches:result.searches,issues:result.issues,
         ...(material.hainaRecords?{hainaRecords:material.hainaRecords}:{}),...(material.hainaCatalog?{hainaCatalog:material.hainaCatalog}:{})});
     }
-    async function loadPapers(ids:string[]){
+    async function loadPapers(ids:string[],optionalDetails=false){
       const wanted=[...new Set(ids.filter(paperId))];
       if(!wanted.length)return [];
-      const papers=await currentRecords(wanted);
+      let papers;
+      try{papers=await currentRecords(wanted);}
+      catch(error){
+        signal.throwIfAborted();
+        if(!optionalDetails||!(error instanceof PaperDetailGap))throw error;
+        return [];
+      }
       await retainMaterials({papers,searches:[],issues:[]});
       report({id:"paper-details",kind:"tool",name:"核对当前发布的精确资料版本",status:"done",input:String(wanted.length),
         output:JSON.stringify({count:papers.length,level:"published-record"})});
@@ -410,15 +417,15 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(continuation)continuation={...continuation,focus:modelSafeText(continuation.focus)};
       if(evidenceGap!==undefined)evidenceGap=modelSafeText(evidenceGap);
       const messageId=continuation?nextId():taskId;
-      const a2a=discoveryProtocol()==="a2a";
-      let discoveryId=a2a?undefined:messageId;
+      const a2a=protocol==="a2a";
+      let discoveryId:string|undefined;
       const confirmation=clarification?{continuedFrom:clarification.binding.discoveryId,options:{target:{discoveryId:clarification.binding.discoveryId,
         contextId:clarification.binding.contextId,...(clarification.binding.owner?{owner:clarification.binding.owner}:{})},afterSeq:clarification.binding.lastSeq}}:
         decision?await discoveryConfirmation(tasks,body.conversationId,decision.checkMessageId):undefined;
       const newTarget=confirmation&&"newTask" in confirmation&&confirmation.newTask?decision!.dataQuestion:undefined;
       const prefix=continuation?messageId+":":"";
       const call={id:messageId+":discovery",kind:"tool" as const,name:"独立数据发现服务",
-        input:JSON.stringify({messageId,...(discoveryId?{discoveryId}:{}),...(continuation?{previousId:continuation.previousId,focus:continuation.focus}:{})})};
+        input:JSON.stringify({messageId,...(continuation?{previousId:continuation.previousId,focus:continuation.focus}:{})})};
       const saveBinding=async(binding:DiscoveryBinding)=>{
         discoveryId=binding.discoveryId;
         lastBinding=binding;
@@ -470,7 +477,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
           }
           if(update.result)await retainDiscoveryMaterials(update.result);
         },...(!continuation?confirmation?.options:{})});
-        if(!a2a)await retainDiscoveryMaterials(result);
+        if(!a2a){discoveryId=messageId;await retainDiscoveryMaterials(result);}
         if(!continuation)initialDiscoveryId=discoveryId;
         lastDiscoveryResult=result;
         report({...call,status:"done",output:JSON.stringify({messageId,discoveryId,channels:result.sourceStatus.map(({source,status,count})=>({source,status,count})),
@@ -582,7 +589,17 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
         message:gridCoverageSummary(gridCoverage),clarification:true,
         gridCoverage:coverageForNewDirectoryAction(gridCoverage),runTrace}};
       const archivedIds:string[]=[];
-      const papers=gridQuestion==="catalogue"?await loadPapers(gridCataloguePaperIds(gridCoverage)):[];
+      // Coverage already proves the count. Only display-only grid rows may
+      // omit an unavailable detail, never a selected source or revalidation.
+      const optionalDetails=gridCoverage.status==="ready"&&!!gridCoverage.summary&&!paperHead&&
+        !context.citation&&!context.workspaceCollectionReference&&!context.workspaceCollection&&
+        attached.every(item=>item.kind==="grid"||item.kind==="time")&&
+        turn.targets.every(target=>target.kind==="grid"||target.kind==="time")&&
+        !turn.workspaceOperation&&!internal.flightCatalogue&&!decision&&!clarification&&
+        !body.serverExecutorInput&&!body.serverRuntimeAction&&!internal.observationMaterials?.length;
+      const detailIds=gridQuestion==="catalogue"?gridCataloguePaperIds(gridCoverage):[];
+      const papers=await loadPapers(detailIds,optionalDetails);
+      const detailGap=detailIds.length>0&&!papers.length;
       const coveredHaina=gridQuestion==="catalogue"&&gridCoverage.status==="ready"
         ? [...new Set(gridCoverage.sourceIds.filter(id=>/^haina:[1-9][0-9]*$/.test(id)))].slice(0,20) : [];
       const archivedHaina=coveredHaina.filter(id=>haina.has(id));
@@ -619,7 +636,9 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
       if(hainaRecords.length&&!hainaCatalog&&reply.answerNotes)reply.answerNotes.limitation+="\n已保留原档海纳对象，但未取得对应目录状态；不能据此声称当前海纳目录已核实。";
       const result:DiscoveryResponse={...reply,runTrace,modelExecutor:executor.name,researchIntent:turn.researchIntent,
         resultBatch:gridCatalogueBatch(batchOwner,query,used,gridCoverage.revision,!incomplete&&!reply.clarification&&gridCoverage.status==="ready"),
-        conversationContext:turn.conversationContext,conversationEvidence,conversationAssertionEvidence,
+        conversationContext:turn.conversationContext,
+        // Keep the original archive intact without copying old excerpts into a gap reply.
+        ...(detailGap?{}:{conversationEvidence,conversationAssertionEvidence}),
         hainaRecords,...(hainaCatalog?{hainaCatalog}:{})};
       if(turn.workspaceOperation==="present-catalogue"||internal.flightCatalogue?.present){
         const target=!result.clarification&&cataloguePresentationTarget(result,{runId:taskId,conversationId:body.conversationId,turnId:body.turnId});
@@ -1050,7 +1069,7 @@ export async function executeTurn(services:RuntimeServices,taskId:string,body:Ru
     if(err instanceof TaskParked)throw err;
     if(signal.aborted)throw err;
     const error=modelSafeText(err instanceof SyntaxError?"模型回复格式异常，请重试。":err instanceof Error?err.message:"数据发现请求未能完成。");
-    const code=err instanceof AgUiInputError||err instanceof AnswerReferenceError||err instanceof ExecutorFailure||err instanceof TurnPlanningFailure?err.code:undefined;
+    const code=err instanceof DiscoveryContinuityError||err instanceof AgUiInputError||err instanceof AnswerReferenceError||err instanceof ExecutorFailure||err instanceof TurnPlanningFailure?err.code:undefined;
     const executorDiagnostic=err instanceof ExecutorFailure?err.diagnostic:undefined;
     if(err instanceof AnswerReferenceError)runTrace.calls.push({id:"synthesis-validation",kind:"tool",name:"回答引用校验",input:"核对本轮来源编号与正文引用",status:"failed",error,output:JSON.stringify(synthesisFailureDiagnostic(err))});
     for(const call of runTrace.calls) if(call.status==="running") {call.status="failed";call.error=error;}

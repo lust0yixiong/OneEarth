@@ -26,7 +26,12 @@ export async function withExecutorLoopInvocation<T>(context:ExecutorLoopContext,
   heartbeat?.unref();
   try{
     combined.throwIfAborted();
-    if(resource){reset();await resource.reserveRequest(serialized,"cli-visible-input");}
+    if(resource){
+      reset();
+      const reservation=await resource.reserveRequest(serialized,"cli-visible-input");
+      combined.throwIfAborted();
+      if(reservation?.authorizeDispatch)await reservation.authorizeDispatch();
+    }
     combined.throwIfAborted();
     return await dispatch(combined,async pid=>{combined.throwIfAborted();await resource?.attachProcess(pid);});
   }finally{

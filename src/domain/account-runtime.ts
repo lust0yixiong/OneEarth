@@ -6,6 +6,7 @@ const lifetime = new AbortController();
 export function accountPrefix(principal?: AccountPrincipal) {
   return principal ? "oneearth.account." + encodeURIComponent(JSON.stringify([principal.accountId, principal.workspaceId])) + ":" : "";
 }
+export function currentAccount(){ return owner?{...owner}:undefined; }
 export function hasAccount() { return owner !== undefined; }
 export function canShowSource(url: string) {
   if (!owner) return true;
@@ -39,6 +40,14 @@ export function scopedStorage(storage: Storage, prefix: string): Storage {
 export const accountLocal = () => scopedStorage(localStorage, accountPrefix(owner));
 export const accountTab = () => scopedStorage(sessionStorage, accountPrefix(owner));
 
+// Admit only at the actual API boundary, after any focus-triggered account check.
+const preflight = new WeakMap<RequestInit, () => void>();
+export function guardedChatFetch(url: RequestInfo | URL, init: RequestInit, commit: () => void) {
+  if (hasAccount()) preflight.set(init, commit);
+  else commit();
+  return fetch(url, init);
+}
+
 export function boundFetch(send: typeof fetch, origin: string, workspace: string, lifetime: AbortSignal,
   recheck: () => void, checking?: () => Promise<void> | undefined): typeof fetch {
   return async (input, init) => {
@@ -53,6 +62,11 @@ export function boundFetch(send: typeof fetch, origin: string, workspace: string
     headers.set(workspaceHeader, workspace);
     const original = init?.signal ?? request?.signal;
     const signal = original ? AbortSignal.any([original, lifetime]) : lifetime;
+    if (init) {
+      const commit = preflight.get(init);
+      preflight.delete(init);
+      commit?.();
+    }
     const response = await send(input, { ...init, headers, signal, mode: "same-origin", credentials: "same-origin",
       cache: "no-store", redirect: "error" });
     const validation = checking?.();

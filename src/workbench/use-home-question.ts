@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { geoDistance } from "d3-geo";
+import { questionInView, questionPriority } from "./home-question-visibility";
 import type { MapCamera } from "./GeoView";
 import type { PublishedHomeQuestion } from "../domain/chat-home";
 import { accountSignal, hasAccount } from "../domain/account-runtime";
@@ -23,7 +23,8 @@ function subscribeReducedMotion(update: () => void) {
   return () => media.removeEventListener("change", update);
 }
 
-export function useHomeQuestion(head: CoverageHead | undefined, visible: boolean, camera?: { current: MapCamera }) {
+export function useHomeQuestion(head: CoverageHead | undefined, visible: boolean, camera?: { current: MapCamera },
+  onPool?: (questions: readonly PublishedHomeQuestion[]) => void) {
   const reduce = useSyncExternalStore(subscribeReducedMotion, reducedMotion, () => false);
   const paused = useRef(reduce);
   useEffect(() => { paused.current = reduce; }, [reduce]);
@@ -37,18 +38,35 @@ export function useHomeQuestion(head: CoverageHead | undefined, visible: boolean
     if (!ticket) { setCurrent(undefined); return; }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, accountSignal]);
+    let shown: PublishedHomeQuestion | undefined;
+    const inView = (item: PublishedHomeQuestion) => questionInView(item, camera?.current);
+    const canAdvance = () => !document.hidden &&
+      !(paused.current && shown && inView(shown)) &&
+      !document.querySelector("[data-geo-callout]:is(:focus,:hover), .oe-go-relation[data-hot=true], .oe-go-card[data-role=topic][data-placed=true]");
     void rotatePublishedQuestions({
-      catalogue: ticket, signal, pause: wait,
-      inView: item => !camera || !!item.anchors?.some(anchor => {
-        const { center, zoom } = camera.current;
-        const angle = geoDistance(center, anchor.point);
-        return angle < Math.PI / 2 && Math.sin(angle) * zoom < 1;
-      }),
-      canAdvance: () => !paused.current && !document.hidden && !document.querySelector("[data-geo-callout]:is(:focus,:hover)"),
-      publish: question => { if (!signal.aborted) setCurrent({ ticket, question }); },
+      catalogue: ticket, signal, inView,
+      onPool: items => { if (!signal.aborted) onPool?.(items); },
+      priority: item => questionPriority(item, camera?.current),
+      canAdvance,
+      async pause(ms, signal) {
+        // Count only visible, unengaged reading time. When a location rolls
+        // behind the globe, look for a replacement before the next 7.5 s turn.
+        while (ms > 0) {
+          const step = Math.min(ms, 250);
+          await wait(step, signal);
+          if (!canAdvance()) continue;
+          if (shown && !inView(shown)) return;
+          if (!shown || document.querySelector('[data-geo-callout][data-placed="true"]')) ms -= step;
+        }
+      },
+      publish: question => {
+        if (signal.aborted) return;
+        shown = question;
+        setCurrent({ ticket, question });
+      },
     });
     return () => controller.abort();
-  }, [camera, ticket]);
+  }, [camera, ticket, onPool]);
   return !accountSignal.aborted && current?.ticket === ticket ? current?.question : undefined;
 }
 

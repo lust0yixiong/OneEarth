@@ -1,4 +1,7 @@
+import {paperDocument,regionalPapers,type SearchDocument} from "./regional-discovery";
+import type {PaperPlan} from "./earthnano";
 import {spatialGrantReader} from "./spatial-grant-publication";
+import {studyDirectory} from "./study-directory";
 import {comparisonEntryReader} from "./comparison-entry";
 import {randomUUID} from "node:crypto";
 import type {Pool,PoolClient} from "pg";
@@ -148,9 +151,11 @@ export class PaperCatalogGenerationChanged extends Error {
 
 type CatalogPage = {records:PaperRecord[];nextCursor:string|null;total:number;catalog:CatalogStatus&{total:number};cached:true;revision:string};
 export type PaperCatalogStorage = {
+  studyDirectory?:ReturnType<typeof studyDirectory>;
   comparisonEntry?:ReturnType<typeof comparisonEntryReader>;
   getMany(ids:string[]):Promise<PaperRecord[]>;
   getPublished(ids:string[]):Promise<{generation:string;revision:string;records:PaperRecord[]}>;
+  searchPublished?(plan:PaperPlan,limit:number,signal:AbortSignal):Promise<{records:PaperRecord[];truncated:boolean;notices:string[]}>;
   matchPublishedKeys?(keys:string[],signal?:AbortSignal):Promise<PaperRecord[]>;
   page(cursor:string,limit:number):Promise<CatalogPage>;
   beginLookup(name?:string):Promise<string>;
@@ -278,6 +283,9 @@ export async function inspectPaperCatalog(pool:Pick<Pool,"query">) {
 }
 
 export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{initializeSchema?:boolean}={}) {
+  // Keep no full documents or publisher-private fields in the query index.
+  // Snapshot tuple changes (including grants) invalidate even unchanged revision labels.
+  const keywordIndexes=new WeakMap<Head,SearchDocument[]>();
   async function transaction<T>(work:(db:PoolClient)=>Promise<T>, readOnly=false) {
     const db = await pool.connect();
     try {
@@ -596,6 +604,39 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
         JOIN paper_catalog_versions p ON p.id=x.id ORDER BY x.i`,[ids]);
       return rows.map(row=>row.record);
     },
+    async searchPublished(plan:PaperPlan,limit:number,signal:AbortSignal){
+      signal.throwIfAborted();
+      if(!Number.isSafeInteger(limit)||limit<1||limit>24)throw Error("候选数量无效。");
+      return transaction(async db=>{
+        const h=await snapshotHead(db,pool);
+        let docs=keywordIndexes.get(h);
+        if(!docs){
+          docs=[];
+          let cursor="";
+          for(;;){
+            signal.throwIfAborted();
+            const {rows}=await db.query<{ds_key:string;id:string;record:PaperRecord}>(`
+              SELECT c.ds_key,c.id,v.record FROM paper_catalog_current c
+              JOIN paper_catalog_versions v ON v.id=c.id AND v.ds_key=c.ds_key
+              WHERE c.ds_key>$1 ORDER BY c.ds_key LIMIT 500`,[cursor]);
+            for(const record of publishedRows(h,rows,true)){
+              const doc=paperDocument(record);
+              if(doc)docs.push(doc);
+            }
+            if(rows.length<500)break;
+            cursor=rows[rows.length-1].ds_key;
+          }
+          signal.throwIfAborted();
+          keywordIndexes.set(h,docs);
+        }
+        const {ids,truncated,notices}=regionalPapers(plan,docs,limit);
+        signal.throwIfAborted();
+        const {records}=ids.length?await readPublished(db,ids,pool):{records:[]};
+        signal.throwIfAborted();
+        if(records.length!==ids.length)throw Error("目录候选无法按原发布版本核实。");
+        return {records,truncated,notices};
+      },true);
+    },
     async matchPublishedKeys(keys:string[],signal?:AbortSignal) {
       signal?.throwIfAborted();
       if(!Array.isArray(keys)||keys.some(key=>!boundedText(key)))throw Error("资料身份无效。");
@@ -616,6 +657,8 @@ export async function postgresPaperCatalog(pool:Pool,{initializeSchema=true}:{in
       return transaction(db=>readPublished(db,ids,pool),true);
     },
     projectionGrant:spatialGrantReader(pool,async()=>visibleHead(await head(pool)),
+      async ids=>(await transaction(db=>readPublished(db,ids,pool),true)).records),
+    studyDirectory:studyDirectory(pool,async()=>visibleHead(await head(pool)),
       async ids=>(await transaction(db=>readPublished(db,ids,pool),true)).records),
     comparisonEntry:comparisonEntryReader(pool,async()=>visibleHead(await head(pool)),
       async ids=>(await transaction(db=>readPublished(db,ids,pool),true)).records),

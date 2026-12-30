@@ -1,16 +1,19 @@
 import {createHash,randomUUID} from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdirSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync, realpathSync, fstatSync, readSync, closeSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { readCredentials, readPrototypeAccess, selectAccess } from "./credentials.mjs";
+import { checkServiceTokens, readCatalog, buildRoleEnv, launchInputs, roleGrants, readCredentials, readPrototypeAccess, selectAccess } from "./credentials.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = path.resolve(root, "../oneearth-app");
-const local = existsSync(path.join(root, ".env")) ? parseEnv(readFileSync(path.join(root, ".env"), "utf8")) : {};
-const env = {...local,...process.env};
+const managed=process.argv[2]==="--managed";
+if (managed && (process.argv.length!==4 || process.env.ONEEARTH_LAUNCH_GRANTS_FD!=="3"))
+  throw Error("托管启动缺少独立授权通道。");
+const local = !managed && existsSync(path.join(root, ".env")) ? parseEnv(readFileSync(path.join(root, ".env"), "utf8")) : {};
+const env = launchInputs(local,process.env);
 const imerg = env.ONEEARTH_OBJECT_PREFIX !== undefined || env.ONEEARTH_IMERG_DISPLAY_SHA256 !== undefined ||
   env.ONEEARTH_IMERG_SEAL_SHA256 !== undefined ? await import("../server/imerg-restriction.mjs") : undefined;
 const restricted = imerg?.restrictedImerg(env);
@@ -32,20 +35,8 @@ if(env.ONEEARTH_CREDENTIALS_FILE){
 }
 env.HAINA_ACCESS_KEY_ID ||= env.HAINA_DATAHUB_AK;
 env.HAINA_SECRET_ACCESS_KEY ||= env.HAINA_DATAHUB_SK;
-for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];
 
-// These direct service hops have different callers and data boundaries.
-// Reject accidental role reuse before forking or logging any child.
-if (env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN &&
-    (!/^[-A-Za-z0-9._~+/]{32,512}={0,2}$/u.test(env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN) ||
-     [env.ONEEARTH_SPATIAL_MAP_TOKEN,env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN,env.ONEEARTH_SKILL_SERVICE_TOKEN].includes(env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN)))
-  throw Error("投影服务凭据无效或与其他用途重复。");
-
-if (env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN &&
-    (!/^[-A-Za-z0-9._~+/]{32,512}={0,2}$/u.test(env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN) ||
-     [env.ONEEARTH_DISCOVERY_PROJECTION_TOKEN,env.ONEEARTH_SPATIAL_MAP_TOKEN,env.ONEEARTH_DISCOVERY_RECOVERY_TOKEN,
-      env.ONEEARTH_SKILL_SERVICE_TOKEN].includes(env.ONEEARTH_DISCOVERY_COMPARISON_TOKEN)))
-  throw Error("用法查询服务凭据无效或与其他用途重复。");
+checkServiceTokens(env);
 
 const oldData = path.join(homedir(), "Applications/OneEarth");
 function scopedPath(value) {
@@ -79,7 +70,6 @@ for (const name of ["ONEEARTH_RESULT_DB","ONEEARTH_COVERAGE_DB","ONEEARTH_OBSERV
   if (env[name]) env[name] = scopedPath(env[name]);
 }
 env.TMPDIR = path.join(env.ONEEARTH_STATE_DIR,"tmp");
-mkdirSync(env.TMPDIR,{recursive:true,mode:0o700});
 
 const services = {
   discovery:["server/discovery-service.ts"],
@@ -90,46 +80,66 @@ const services = {
   baseline:[".local/baseline/server/index.ts"],
   haina:["scripts/probe-haina.py"],
 };
-const serviceDatabase = {discovery:"DISCOVERY",worker:"RUNTIME",workbench:"RUNTIME",spatial:"SPATIAL",seed:"SPATIAL"};
-const roles = process.argv.slice(2);
+const roles = process.argv.slice(managed?3:2);
 if (!roles.length) roles.push("discovery","spatial","worker","workbench");
 if (!roles.every(role => Object.hasOwn(services,role))) throw Error("未知 OneEarth 服务。");
 if (new Set(roles).size !== roles.length) throw Error("OneEarth 服务角色重复。");
+// Only a trusted parent can supply the optional one-shot pipe. Neither a
+// configuration path nor a catalog entry is an authorization source.
+function readGrants() {
+  if (process.env.ONEEARTH_LAUNCH_GRANTS_FD===undefined) return roleGrants([],roles);
+  try {
+    if (process.env.ONEEARTH_LAUNCH_GRANTS_FD!=="3") throw Error();
+    const source=fstatSync(3);
+    if (!source.isFIFO() && !source.isSocket()) throw Error();
+    const bytes=Buffer.alloc(32769);
+    let used=0;
+    try {
+      for (;;) {
+        const n=readSync(3,bytes,used,bytes.length-used);
+        if (!n) break;
+        used+=n;
+        if (used===bytes.length) throw Error();
+      }
+    } finally { closeSync(3); }
+    return roleGrants(JSON.parse(bytes.toString("utf8",0,used)),roles);
+  } catch { throw Error("OneEarth 启动角色动态授权输入无效。"); }
+}
+
+const grants=readGrants();
+const runtime=roles.find(role=>role==="workbench" || role==="worker");
+const catalog=runtime && env.ONEEARTH_MODEL_CATALOG_FILE ? readCatalog(env.ONEEARTH_MODEL_CATALOG_FILE,runtime) : undefined;
+function lookup(name) {
+  if (Object.hasOwn(process.env,name)) return process.env[name];
+  if (Object.hasOwn(local,name)) return local[name];
+}
+
 function launchSpec(role) {
   const executable=role==="haina" ? path.join(root,".local/haina-venv/bin/python") : process.execPath;
   const args=role==="haina" ? services[role] : ["--import","tsx",...services[role]];
-  const childEnv={...env,ONEEARTH_ROLE:role};
-  const grantFiles=env["ONEEARTH_"+role.toUpperCase()+"_SERVICE_ACCESS_FILE"];
-  for(const name of Object.keys(childEnv)) if(name.endsWith("_SERVICE_ACCESS_FILE"))delete childEnv[name];
-  if (grantFiles && Object.hasOwn(serviceDatabase,role)) childEnv.ONEEARTH_SERVICE_ACCESS_FILE=grantFiles;
-  if (role!=="workbench" && role!=="spatial") delete childEnv.ONEEARTH_SPATIAL_MAP_TOKEN;
-  if (role!=="discovery" && role!=="spatial") delete childEnv.ONEEARTH_DISCOVERY_PROJECTION_TOKEN;
-  if (restricted && role!=="spatial") imerg.removeImergAccess(childEnv);
-  if (role!=="discovery" && role!=="workbench") delete childEnv.ONEEARTH_DISCOVERY_COMPARISON_TOKEN;
-  if (role!=="discovery") delete childEnv.ONEEARTH_DISCOVERY_CHAT_MODEL;
-  if (role!=="discovery" && role!=="worker") delete childEnv.ONEEARTH_DISCOVERY_RECOVERY_TOKEN;
-  if (Object.hasOwn(serviceDatabase,role)){
-    for(const database of ["RUNTIME","DISCOVERY","SPATIAL"]){
-      if(database!==serviceDatabase[role]) delete childEnv["ONEEARTH_"+database+"_DATABASE_URL"];
-    }
-  }
-  if (role==="workbench") {
-    for (const name of ["ONEEARTH_OBJECT_ENDPOINT","ONEEARTH_OBJECT_BUCKET","ONEEARTH_OBJECT_PREFIX",
-      "ONEEARTH_OBJECT_PATH_STYLE","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SESSION_TOKEN"]) delete childEnv[name];
-  }
+  const childEnv=buildRoleEnv(role,env,{grants,catalog,lookup});
+  if ((restricted || managed && process.env.AWS_EC2_METADATA_DISABLED==="true") && role!=="spatial") childEnv.AWS_EC2_METADATA_DISABLED="true";
+  return {role,executable,args,childEnv};
+}
+
+// Validate every selected role before any directory creation, fork or launch receipt.
+const specs=roles.map(launchSpec);
+mkdirSync(env.TMPDIR,{recursive:true,mode:0o700});
+
+function audit(role) {
   if (env.ONEEARTH_RUNTIME_AUDIT==="1" && ["workbench","worker","discovery","spatial"].includes(role)) {
     const entry=services[role][0];
     console.info(JSON.stringify({event:"launch",role,instance:randomUUID(),node:process.version,
       entry,entrySha256:createHash("sha256").update(readFileSync(path.join(root,entry))).digest("hex")}));
   }
-  return {executable,args,childEnv};
 }
 
 // launchd tracks each service PID directly. The multi-role development command
 // still forwards signals to its children.
 if (process.platform === "darwin" && roles.length === 1 &&
     ["workbench","worker","discovery","spatial"].includes(roles[0])) {
-  const {executable,args,childEnv} = launchSpec(roles[0]);
+  const {role,executable,args,childEnv} = specs[0];
+  audit(role);
   process.chdir(root);
   process.execve(executable,[executable,...args],childEnv);
 }
@@ -141,8 +151,8 @@ function stop(signal = "SIGTERM") {
   stopping = true;
   for (const child of children) child.kill(signal);
 }
-for (const role of roles) {
-  const {executable,args,childEnv} = launchSpec(role);
+for (const {role,executable,args,childEnv} of specs) {
+  audit(role);
   const child = spawn(executable,args,{
     stdio:"inherit",cwd:root,env:childEnv,
   });

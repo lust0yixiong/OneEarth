@@ -1,3 +1,4 @@
+import {planningTurn,spatialPeer} from "./fixtures/spatial-turn";
 import {mountSpatialResearch} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
@@ -80,7 +81,7 @@ function longManifest(){
     const date=new Date(day).toISOString().slice(0,10);if(date>="2021-12-25"&&date<"2022-01-30")continue;result.push(date);
   }return manifest(result);
 }
-async function runtime(t:TestContext){
+async function runtime(t:TestContext,spatial=false){
   const value=longManifest(),originalBytes=bytes(value),revision=digest(originalBytes),dir=mkdtempSync(path.join(tmpdir(),"oe-forest-runtime-"));
   const reply=path.join(dir,"reply.json"),calls=path.join(dir,"calls.jsonl"),modelDone=path.join(dir,"model-done");
   const app=express(),requests:Array<{path:string;status:number;bytes:number}>=[];let changeAfterModel=false,unavailable=false;
@@ -93,11 +94,19 @@ async function runtime(t:TestContext){
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const addr=server.address();assert.ok(addr&&typeof addr!=="string");const origin="http://127.0.0.1:"+addr.port;
   writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let p='';for await(const c of process.stdin)p+=c;const at=process.argv.indexOf('--output-schema');fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({prompt:p,schema:at<0?null:JSON.parse(fs.readFileSync(process.argv[at+1],'utf8'))})+'\\n');fs.writeFileSync(${JSON.stringify(modelDone)},'done');process.stdout.write(fs.readFileSync(${JSON.stringify(reply)},'utf8'));\n`,{mode:0o700});
   const oldPath=process.env.PATH,oldSpatial=process.env.ONEEARTH_SPATIAL_URL,originalFetch=globalThis.fetch;
-  process.env.PATH=dir+path.delimiter+oldPath;process.env.ONEEARTH_SPATIAL_URL=origin;
-  globalThis.fetch=(url,init)=>{assert.equal(new URL(String(url)).origin,origin,"no imagery, model, search or source network");return originalFetch(url,init);};
   const tasks=openTaskStore(":memory:"),services={tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no attached scope"),researchRegionService:{locate:async()=>assert.fail("no navigation requested")},adminBoundaryDir:dir,canonicalCache:new Map()} as unknown as RuntimeServices;
-  t.after(async()=>{globalThis.fetch=originalFetch;process.env.PATH=oldPath;if(oldSpatial===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldSpatial;
+  t.after(async()=>{globalThis.fetch=originalFetch;if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;if(oldSpatial===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldSpatial;
     server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));tasks.close();rmSync(dir,{recursive:true,force:true});});
+  const peer=spatial?await spatialPeer(t,"workbench","coordinates"):undefined;
+  process.env.PATH=dir+path.delimiter+oldPath;process.env.ONEEARTH_SPATIAL_URL=peer?.origin??origin;
+  globalThis.fetch=(url,init)=>{
+    if(peer&&String(url)===peer.endpoint)return peer.request(url,init);
+    if(peer){
+      assert.equal(String(url),peer.origin+forestFrameManifestPath);
+      assert.equal(init?.method??"GET","GET");assert.ok(!new Headers(init?.headers).has("authorization"));
+      url=new URL(forestFrameManifestPath,origin);
+    }
+    assert.equal(new URL(String(url)).origin,origin,"no imagery, model, search or source network");return originalFetch(url,init);};
   const readCalls=()=>existsSync(calls)?readFileSync(calls,"utf8").trim().split("\n").filter(Boolean).map(v=>JSON.parse(v)):[];
   return {value,revision,requests,changeAfterModel(){changeAfterModel=true;},unavailable(){unavailable=true;},async run(query:string,workspaceAction:unknown,options:{current?:string;action?:string;clarification?:string;reply?:string;legacy?:boolean;workspacePending?:boolean;pending?:RuntimeTurnOptions["pending"];pendingApproval?:boolean}={}){
     const before=readCalls().length,snapshot=view(value,options.current);if(options.legacy)delete snapshot.activeLayer!.controls[0].publication;
@@ -106,8 +115,10 @@ async function runtime(t:TestContext){
       {kind,subject:"workspace",question,choices:null}:kind==="workspace"?{kind,action:workspaceAction}:{kind,targets:[],reply:options.reply??null};
     writeFileSync(reply,JSON.stringify({decide}));
     const body:RuntimeTurnInput={query,clarificationAnswer:options.pending?.answer,context:{caseId:null,filters:emptyFilters(),selection:null,citation:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"view"},workspaceView:snapshot},history:[],config:{executor:"codex",model:""},conversationId:randomUUID(),turnId:randomUUID(),previousTaskId:options.pending?.taskId};
-    const result=await runForegroundTurn(services,randomUUID(),body,signal(),()=>{},{pending:options.pending});assert.equal(result.kind,"reply");if(result.kind!=="reply")throw Error("unexpected background work");
-    return {payload:result.payload,result:result.payload.result as any,calls:readCalls().slice(before)};
+    const id=randomUUID();
+    const execute=()=>runForegroundTurn(services,id,body,signal(),()=>{},{pending:options.pending});
+    const result=peer?await planningTurn(tasks,id,body,execute):await execute();assert.equal(result.kind,"reply");if(result.kind!=="reply")throw Error("unexpected background work");
+    return {id,spatialCalls:peer?.calls,payload:result.payload,result:result.payload.result as any,calls:readCalls().slice(before)};
   }};
 }
 
@@ -153,8 +164,10 @@ test("a far-date proposal remains unexecuted and can only resume that same verif
 });
 
 test("a forest layer still permits explicit coordinate navigation without a date mutation",async t=>{
-  const f=await runtime(t),r=await f.run("定位到120.2E,30.3N，保持图层",{kind:"navigate-map",place:"120.2E,30.3N"});
+  const f=await runtime(t,true),r=await f.run("定位到120.2E,30.3N，保持图层",{kind:"navigate-map",place:"120.2E,30.3N"});
   assert.deepEqual(r.result.camera.center,[120.2,30.3]);assert.equal(r.result.workspaceAction,undefined);assert.equal(r.calls.length,1);
+  assert.deepEqual(r.spatialCalls,[{id:r.id,operation:"coordinates",label:"120.2E,30.3N"}]);
+  assert.equal(r.result.visualization,undefined);
 });
 
 test("an explicit confirmation applies only the stored far forest date at the verified revision",async t=>{

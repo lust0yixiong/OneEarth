@@ -1,3 +1,4 @@
+import {runtimeStepConcurrency} from "./runtime-task-lease";
 import {userModelProfiles} from "./user-model-profiles";
 import {loadRuntimeModelCatalog} from "./runtime-model-catalog";
 import {createRuntimeActions} from "./runtime-action-factory";
@@ -27,7 +28,7 @@ const runner=runtimeWorkerRunner(services,engine,{chatHandoff:id=>tasks.chat.han
 const stop=await workTasks(services.tasks, (task, signal, emit) => {
   const timings:ExecutorTiming[]=[];
   return requestPerformance.run(timings, () => runner.run(task,signal,emit));
-},{maintenance:runner.maintenance});
+},{maintenance:runner.maintenance, concurrency:Math.min(2,runtimeStepConcurrency())});
 let stopping=false;
 async function shutdown(){
   if(stopping)return;

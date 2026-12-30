@@ -15,7 +15,7 @@ export type HighlightScope = Omit<QueryHighlightInput, "queryId" | "domain"> & {
 
 type Ready = Extract<QueryHighlight, { state: "ready" }>;
 type HighlightState =
-  | Pick<Ready, "state" | "queryId" | "hits">
+  | Pick<Ready, "state" | "queryId" | "hits" | "partial">
   | { state: "unknown" | "pending" | "unavailable" | "unsupported" | "expired" | "denied" };
 export type HighlightReply = { status: number; catalogueRevision?: unknown; catalogueKey?: string; highlight?: unknown };
 export type HighlightTicket = Readonly<{ sequence: number; signal: AbortSignal; request: QueryHighlightInput; query: Omit<AccessQuery, "highlight"> }>;
@@ -49,7 +49,8 @@ export function highlightCatalogueKey(page: AccessPage) {
 function binding(scope: HighlightScope) {
   const { surface, subject, workspace, purpose, catalogueRevision, catalogueKey, head, coverageRevision, grid, cells, partition } = scope;
   const intent = highlightQueryIntent(scope.query, partition);
-  if (!intent || ![surface, subject, workspace, purpose, catalogueKey, head.generation, head.revision, coverageRevision].every(opaque) ||
+  if (!intent || (scope.allowPartial !== undefined && scope.allowPartial !== true) ||
+      ![surface, subject, workspace, purpose, catalogueKey, head.generation, head.revision, coverageRevision].every(opaque) ||
       !Number.isSafeInteger(catalogueRevision) || catalogueRevision < 0 || grid.system !== "h3" || grid.n !== 2 || grid.key !== "h2" ||
       cells.length < 1 || cells.length > maxCells || new Set(cells).size !== cells.length ||
       cells.some(cell => !/^[0-9a-f]{15}$/u.test(cell) || !isValidCell(cell) || getResolution(cell) !== grid.n)) return;
@@ -58,11 +59,12 @@ function binding(scope: HighlightScope) {
   const request: QueryHighlightInput = {
     grid: { system: grid.system, key: grid.key, n: grid.n },
     cells: [...cells],
+    ...(scope.allowPartial && { allowPartial: true as const }),
     coverageRevision,
     head: { generation: head.generation, revision: head.revision }, domain: intent.domain,
   };
   const authorizationKey = canonical([surface, subject, workspace, purpose, catalogueRevision, catalogueKey, partition, intent.domain, conditions,
-    request.grid, coverageRevision, request.head]);
+    request.grid, coverageRevision, request.head, request.allowPartial]);
   return { authorizationKey, requestKey: canonical([authorizationKey, page, limit, [...cells].sort()]), request, query: intent.query };
 }
 
@@ -70,15 +72,16 @@ function readReply(reply: HighlightReply, request: QueryHighlightInput, scope: H
   if (!Number.isInteger(reply.status)) return unknown;
   if (reply.status === 401 || reply.status === 403) return { state: "denied" };
   if (reply.status === 409 || reply.status === 410) return { state: "expired" };
-  if (reply.status < 200 || reply.status >= 300) return { state: "unavailable" };
+  if (reply.status !== 200) return { state: "unavailable" };
   if (reply.highlight === undefined) return { state: "unsupported" };
   if (!record(reply.highlight)) return unknown;
-  const { state, queryId, head, coverageRevision, grid, hits } = reply.highlight;
+  const { state, queryId, head, coverageRevision, grid, hits, partial } = reply.highlight;
   if (state === "unavailable" || state === "unsupported" || state === "expired")
     return only(reply.highlight, ["state"]) ? { state } : unknown;
   if (state !== "ready" || typeof queryId !== "string" || !queryIdPattern.test(queryId) ||
       !record(head) || !record(grid) || !Array.isArray(hits) ||
-      !only(reply.highlight, ["state", "queryId", "head", "coverageRevision", "grid", "hits"]) ||
+      !only(reply.highlight, ["state", "queryId", "head", "coverageRevision", "grid", "hits", "partial"]) ||
+      (partial !== undefined && (partial !== true || request.allowPartial !== true)) ||
       !only(head, ["generation", "revision"]) || !only(grid, ["system", "key", "n", "label"]) ||
       (grid.label !== undefined && grid.label !== "H3 R2")) return unknown;
   if (!Number.isSafeInteger(reply.catalogueRevision) ||
@@ -92,7 +95,7 @@ function readReply(reply: HighlightReply, request: QueryHighlightInput, scope: H
   const visible = new Set(request.cells);
   if (hits.length > visible.size || new Set(hits).size !== hits.length ||
       !hits.every((hit): hit is string => typeof hit === "string" && visible.has(hit))) return unknown;
-  return { state, queryId, hits: [...hits] };
+  return { state, queryId, hits: [...hits], ...(partial && { partial: true as const }) };
 }
 
 export function createSearchHighlight() {
@@ -149,9 +152,11 @@ export function createSearchHighlight() {
 export async function searchVisibleHits(scope: HighlightScope, signal: AbortSignal,
   load: (ticket: HighlightTicket) => Promise<HighlightReply>,
   model = createSearchHighlight(), headsRefreshed = false,
-): Promise<Exclude<HighlightState, { state: "ready" }> | { state: "ready"; hits: readonly string[] }> {
+): Promise<Exclude<HighlightState, { state: "ready" }> | { state: "ready"; hits: readonly string[]; partial?: true }> {
   if (!scope.cells.length || new Set(scope.cells).size !== scope.cells.length) { model.invalidate(); return unknown; }
   const hits: string[] = [];
+  // A partial match describes the source data, never a failed viewport batch.
+  let partial = false;
   let ticket: HighlightTicket | undefined;
   const cancel = () => { if (ticket) model.cancel(ticket); };
   signal.addEventListener("abort", cancel, { once: true });
@@ -167,9 +172,10 @@ export async function searchVisibleHits(scope: HighlightScope, signal: AbortSign
       model.receive(ticket, batch, response);
       const result = model.snapshot();
       if (result.state !== "ready") return result;
+      partial ||= result.partial === true;
       hits.push(...result.hits);
     }
-    return { state: "ready", hits };
+    return { state: "ready", hits, ...(partial && { partial: true as const }) };
   } finally {
     signal.removeEventListener("abort", cancel);
     cancel();

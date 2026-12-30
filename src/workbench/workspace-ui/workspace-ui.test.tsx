@@ -7,7 +7,7 @@ import { WorkbenchConfirm } from "./WorkbenchConfirm";
 import { WorkbenchLayout } from "./WorkbenchLayout";
 import { objectCanvasBack, objectCanvasMode } from "./object-canvas";
 import { WorkspaceToast } from "./WorkspaceToast";
-import { chooseSplitKind, resolveSplit, splitByKey, tailToKeepScrollTop, visiblePanes } from "./layout-rules";
+import { visibleReadingOffset, sameReadingPosition, chooseSplitKind, resolveSplit, splitByKey, tailToKeepScrollTop, visiblePanes } from "./layout-rules";
 
 const noop = () => {};
 
@@ -130,4 +130,22 @@ test("G08 outputs a status announcement with no focus or action affordance", () 
   assert.doesNotMatch(filled, /button|tabindex|autofocus|do not echo/);
   assert.match(kept, /已保留手动编辑的草稿/);
   assert.doesNotMatch(renderToStaticMarkup(<WorkspaceToast />), /已填入|已保留/);
+});
+
+test("returning from split view respects actual movement even without wheel or pointer events", () => {
+  assert.equal(sameReadingPosition(4835, 4835), true);
+  assert.equal(sameReadingPosition(4835, 4835.25), true);
+  assert.equal(sameReadingPosition(4835, 5429), false);
+  assert.equal(sameReadingPosition(6015, 5385), false);
+  assert.equal(sameReadingPosition(undefined, 0), false);
+  assert.equal(sameReadingPosition(0, Number.NaN), false);
+});
+
+test("reflow to fewer lines keeps the same paragraph visible when its old offset no longer fits", () => {
+  assert.equal(visibleReadingOffset(-80.6875, 72, 24), -48);
+  assert.equal(visibleReadingOffset(-64.6875, 72, 24), -64.6875);
+  assert.equal(visibleReadingOffset(-70, 72, 24), -48);
+  assert.equal(visibleReadingOffset(-94, 24, 24), 0);
+  assert.equal(visibleReadingOffset(-94, 72, NaN), 0);
+  assert.equal(visibleReadingOffset(15, 24, 24), 15);
 });

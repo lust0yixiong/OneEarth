@@ -39,12 +39,17 @@ export function compactNativeHistory(value:unknown,current?:NativePublicContinua
 /** Server-owned bridge. Native processes can contact only its loopback port,
  * never discover credentials or choose an upstream destination themselves. */
 export async function nativeProviderBridge(model:RuntimeModel,directory:string,signal:AbortSignal,reserve?:(body:Buffer)=>Promise<ModelRequestReservation|undefined>,grantedTools:string[]=[],privatePaths:string[]=[],continuation?:NativePublicContinuation,knownHistory:Array<{phase:number;input:unknown}>=[]){
- const endpoint=runtimeModelEndpoint(model),token=randomUUID(),observations:NativeProviderObservation[]=[],outgoing=new Set<ClientRequest>();let blockedBudgetRequests=0,reserving=false;
+ const endpoint=runtimeModelEndpoint(model),token=randomUUID(),observations:NativeProviderObservation[]=[],outgoing=new Set<ClientRequest>();let blockedBudgetRequests=0,reserving=false,closed=false;
  const responsesToChat=model.protocol==="chat-completions"?createResponsesAdapter({maxResponseBytes:maxNativeReplyBytes}):undefined;
  const messages=model.protocol==="messages";
  const journal=(value:unknown)=>appendFileSync(join(directory,"provider.ndjson"),JSON.stringify({at:Date.now(),...value as object})+"\n",{mode:0o600});
  const server=createServer(async(req,res)=>{
   let row:NativeProviderObservation|undefined,stage="input",ownsReservation=false;
+  let reservation:ModelRequestReservation|undefined;
+  const requireLive=()=>{
+   signal.throwIfAborted();
+   if(closed||res.destroyed||res.writableEnded||req.aborted)throw Error("Model request closed.");
+  };
   try{
    // Claude's custom-endpoint liveness probe is local-only, never forwarded and
    // never counted as a model request.
@@ -95,23 +100,26 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
    const body=Buffer.from(JSON.stringify(turn?.request??sanitized));assertModelContextSafe(body.toString("utf8"));
    if(privatePaths.some(path=>path&&body.includes(path)))throw Error("Native model body contains a private state path.");
    if(body.includes(token)||model.token&&body.includes(model.token))throw Error("Native model body contains transport credentials.");
-   signal.throwIfAborted();stage="budget";const reservation=await reserve?.(body);signal.throwIfAborted();stage="dispatch";
+   requireLive();stage="budget";reservation=await reserve?.(body);requireLive();stage="dispatch";
    const target=new URL(endpoint);target.search=new URL(path,"http://127.0.0.1").search;
    const headers=providerHeaders(model.protocol,model.token,model.messagesAuth);
    if(messages)for(const name of ["anthropic-version","anthropic-beta"])if(typeof req.headers[name]==="string")headers[name]=req.headers[name] as string;
    const response=await new Promise<IncomingMessage>((resolve,reject)=>{
     const upstream=configuredProviderRequest(target,{method:"POST",headers,signal},!!model.personal,!!model.allowedLocal,resolve);
     outgoing.add(upstream);
-    upstream.once("close",()=>outgoing.delete(upstream));
+    upstream.once("close",()=>{
+     outgoing.delete(upstream);
+     if(!row)reject(Error("Model request closed before dispatch."));
+    });
     upstream.once("error",reject);
     sendProviderBody(upstream,body,()=>{
-     signal.throwIfAborted();
+     requireLive();
      const observation:NativeProviderObservation={ordinal:observations.length+1,requestId:randomUUID(),nativeInputBytes:nativeBody.length,inputBytes:body.length,
       inputSha256:createHash("sha256").update(body).digest("hex"),outcome:"started"};
      journal(observation);
      row=observation;
      observations.push(observation);
-    });
+    },reservation?.authorizeDispatch?.bind(reservation));
    });
    if(!row)throw Error("Model response preceded dispatch.");
    const status=response.statusCode??502;
@@ -149,11 +157,24 @@ export async function nativeProviderBridge(model:RuntimeModel,directory:string,s
    if(!reply.body)throw Error("Provider did not complete the requested turn.");
    row.outcome="complete";journal(row);
    res.writeHead(200,{"content-type":contentType,"cache-control":"no-store"}).end(reply.body);
-  }catch(error){if(error instanceof NativeBudgetRejected)blockedBudgetRequests++;if(row){row.outcome="unknown";journal(row);}else journal({event:"request-not-forwarded",stage,budgetRefused:error instanceof NativeBudgetRejected,phaseHadForward:observations.length>0});if(!res.headersSent)res.writeHead(row||stage==="dispatch"?502:400);res.end();}finally{if(ownsReservation)reserving=false;}
+  }catch(error){
+   if(error instanceof NativeBudgetRejected)blockedBudgetRequests++;
+   if(row){row.outcome="unknown";journal(row);}
+   else{
+    // The journal precedes request.end. Do not turn a post-entry failure
+    // into permission to retry the same model phase.
+    await reservation?.recordHttpDelivery?.({state:"not-sent"}).catch(()=>{
+     console.error("OneEarth could not persist the unsent native model receipt");
+    });
+    journal({event:"request-not-forwarded",stage,budgetRefused:error instanceof NativeBudgetRejected,phaseHadForward:observations.length>0});
+   }
+   if(!res.headersSent)res.writeHead(row||stage==="dispatch"?502:400);
+   res.end();
+  }finally{if(ownsReservation)reserving=false;}
  });
  await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
  const address=server.address();if(!address||typeof address==="string")throw Error("Native provider bridge did not bind.");
- const abort=()=>{for(const request of outgoing)request.destroy();server.closeAllConnections();};signal.addEventListener("abort",abort,{once:true});
+ const abort=()=>{closed=true;for(const request of outgoing)request.destroy();server.closeAllConnections();};signal.addEventListener("abort",abort,{once:true});
  return {endpoint:`http://127.0.0.1:${address.port}${messages?"":"/v1"}`,token,observations,get blockedBudgetRequests(){return blockedBudgetRequests;},
   async close(){signal.removeEventListener("abort",abort);responsesToChat?.dispose();abort();await new Promise<void>(resolve=>server.close(()=>resolve()));}};
 }

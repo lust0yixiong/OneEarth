@@ -1,3 +1,4 @@
+import {workspaceDiscoveryOperations} from "./workspace-discovery-operations";
 import {assertPgTestDsn} from "../scripts/testing/pg-test-dsn.mjs";
 import assert from "node:assert/strict";
 import {randomBytes,randomUUID} from "node:crypto";
@@ -135,6 +136,9 @@ test("Flash v7 and v8 preserve the one confirmed format correction and its origi
   assert.ok(address&&typeof address!=="string");
   const origin="http://127.0.0.1:"+address.port;
   set("ONEEARTH_DISCOVERY_URL",origin);
+  set("ONEEARTH_DISCOVERY_ROUTES",JSON.stringify({routes:[{providerId:"fixture",revision:"repair-test",ledgerId:"test",
+    origin,serviceVersion:"1.0.0",protocolBinding:"HTTP+JSON",protocolVersion:"1.0",skills:{"oneearth.discovery":"v1"},
+    expiresAt:Date.now()+120000,permissions:["read","submit","continue","subscribe","lookup","cancel"],streaming:true}]}));
   const transport=((options:http.RequestOptions,reply:(r:http.IncomingMessage)=>void)=>
     http.request({...options,protocol:"http:",hostname:"127.0.0.1",port:address.port,path:"/responses"},reply)) as typeof https.request;
   const adapters=flashRuntimeActionAdapters(transport);
@@ -155,7 +159,7 @@ test("Flash v7 and v8 preserve the one confirmed format correction and its origi
     (context,operations,phase)=>deriveRuntimeActionPhaseContext(store.operations,context,operations,phase),transport,registry);
   const loop=await makeLoop(api),background=await makeLoop(worker);
   const chat=await agUiWorkbench(app,api,(id,input,_case,_layer,key,sources)=>loop.prepare(id,input as RuntimeTurnInput,key!,research,sources),
-    undefined,undefined,research,false,undefined,undefined,loop.enabled,api.operations,(id,body)=>loop.recoverPlanning(id,body));
+    undefined,undefined,research,false,undefined,workspaceDiscoveryOperations(api.operations,undefined,api.runtimeStatus,api.chat,loop.admission),loop.enabled,api.operations,(id,body)=>loop.recoverPlanning(id,body));
   taskStatusRoutes(app,"/api/tasks",api,{onCancelled:id=>chat.cancel(id)});
   const runner=runtimeWorkerRunner({tasks:worker,coverage:()=>assert.fail("unexpected coverage request")} as unknown as RuntimeServices,
     undefined,{operations:worker.operations,runtimeActions:background});

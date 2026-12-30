@@ -1,3 +1,5 @@
+import {doiResolverUrl} from "../domain/paper-record";
+import {usageText} from "./discovery-summary";
 import {readCurrentPapers} from "../domain/current-paper-client";
 import {geoInterpolate,geoDistance} from "d3-geo";
 import "./linked-map.css";
@@ -46,7 +48,8 @@ export function useComparisonExpiry(expires: number | undefined) {
   return expires !== undefined && Math.max(at, Date.now()) >= expires;
 }
 
-export function ComparisonReading({ entry, access, head, active, denied, onMap, onEndpoints, onFocus, onInvalid, canvas }: {
+export function ComparisonReading({ entry, access, head, active, denied, onMap, onEndpoints, onFocus, onInvalid, onResearch, canvas }: {
+  onResearch?: (question:string)=>void;
   entry: ComparisonEntry;
   access: ReturnType<typeof coverageAccess>;
   head?: CoverageHead;
@@ -193,7 +196,7 @@ export function ComparisonReading({ entry, access, head, active, denied, onMap, 
     onFocus(cameraFor(endpoint));
   }
   return <section className="oe-pair">
-    <p className="v21-muted">{ready.mode === "entry" ? "当前检索范围" : "已扩展至同组获准资料"} · {ready.groups.length===1?"两端位于同一网格":"跨网格对照"}</p>
+    <p className="v21-muted">{ready.mode === "entry" ? ready.studies ? "首页共用 DOI" : "当前检索范围" : "已扩展至同组获准资料"} · {ready.groups.length===1?"两端位于同一网格":"跨网格对照"}</p>
     <h3>{shownId && label?.assetId===shownId ? label.title : "同一数据集的不同研究用法"}</h3>
     <p className="oe-pair-note">地图定位到论文研究区所在的 H3 二级网格。坐标表示网格中心。</p>
     <div className="oe-pair-tabs" aria-label="双端对照" onKeyDown={event => {
@@ -205,11 +208,26 @@ export function ComparisonReading({ entry, access, head, active, denied, onMap, 
     }}>{ready.endpoints.map(endpoint => <button key={endpoint.side} type="button" data-side={endpoint.side}
       aria-pressed={endpoint.side === grids.state.focus} onClick={() => focus(endpoint)}><span>端点 {endpoint.side}</span>
       <small>{coordinates(endpoint)}</small><small>数据集发布年　{endpoint.publicationYear ?? "待核"}</small></button>)}</div>
+    {ready.studies && <div className="oe-pair-research">
+      {doiResolverUrl(ready.endpoints[0].datasetId) && <a href={doiResolverUrl(ready.endpoints[0].datasetId)} target="_blank" rel="noreferrer">数据集 DOI ↗</a>}
+      {ready.studies.map((study,i)=><article key={study.memberId} data-focused={ready.endpoints[i].side===grids.state.focus}>
+        <strong>{ready.endpoints[i].side} · {study.title}</strong>
+        {study.usage && <p>{usageText(study.usage)}</p>}
+        {study.variables && <p>变量 · {study.variables}</p>}
+        {study.doi && <a href={doiResolverUrl(study.doi)} target="_blank" rel="noreferrer">论文原页 ↗</a>}
+      </article>)}
+    </div>}
     {ready.endpoints.map(endpoint => <section key={endpoint.memberId} hidden={endpoint.side !== grids.state.focus}>
       <div className="oe-cell-summary"><strong>端点 {endpoint.side} · 格内资料</strong>
       <EndpointStatus endpoint={endpoint} state={gridRead(grids.state.slots[endpoint.side], head)} /></div>
     </section>)}
     <div className="oe-pair-actions"><button type="button" onClick={()=>onFocus(pairCamera(ready))}>同屏查看</button>
+    {ready.studies && onResearch && <button type="button" onClick={()=>{
+      if(!currentComparison(ready,latest.current.head)||latest.current.denied||accountSignal.aborted)return;
+      const places=ready.studies!.map((study,i)=>ready.endpoints[i].side+"（研究区网格中心 "+coordinates(ready.endpoints[i])+"）《"+study.title+"》");
+      onResearch(["请从已发布的资料中核对数据集 "+ready.endpoints[0].datasetId+" 在以下两地的研究用法。",...places,
+        "比较研究问题、变量、时间范围和适用限制，列出论文依据。网格中心仅用于定位，请核实实际研究区。"].join("\n"));
+    }}>起草对照问题</button>}
     {ready.nextCursor && ready.actions.includes("read") && <button type="button" onClick={() => {
       void apply(createComparisonAction(entry, "read", ready, initial.current, ready.nextCursor), false);
     }}>换一组对照</button>}

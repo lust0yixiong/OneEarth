@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, BookOpen, ChevronDown, ChevronLeft, ChevronRight, FileText, ListTree, MessageCircle, MessageSquarePlus, PanelsTopLeft } from "lucide-react";
 import { accessSections, type AccessPage, type AccessRow, type AccessSection } from "../domain/data-access";
 import { doiIdentifier, doiResolverUrl, paperId } from "../domain/paper-record";
+import { assessTimeFit, formatSpaceFit, formatTimeFit, validSpaceFit, type FitRequest } from "../domain/spatial-fit";
 import { sourceHref } from "./materials";
 import { catalogueYears, materialNumber, matchingField, questionForSearch, sectionReady, type QuestionGroup, type UsageSummary } from "./discovery-summary";
 
@@ -96,7 +97,8 @@ export function AskAboutTitle({ title, onAskAbout }: { title: string; onAskAbout
     onClick={() => onAskAbout(title.trim())}><MessageCircle size={15} aria-hidden="true" />按标题提问</button>;
 }
 
-function MaterialRow({ row, number, match, open, onAskAbout }: {
+function MaterialRow({ row, number, match, open, onAskAbout, fit }: {
+  fit?: FitRequest;
   row: AccessRow; number: number; match?: string; open: (id: string) => void; onAskAbout?: (title: string) => void;
 }) {
   const { asset } = row;
@@ -105,10 +107,13 @@ function MaterialRow({ row, number, match, open, onAskAbout }: {
   const date = catalogueYears(asset.profile);
   const origin = [...new Set([asset.holding?.channelName, asset.source].filter(Boolean))].join(" · ");
   const source = sourceHref(asset.url) ?? doiResolverUrl(doi);
+  const assessment = fit && row.fit?.coverageRevision === fit.coverageRevision &&
+    row.fit.cellId === fit.selection.id && validSpaceFit(row.fit.space) ? row.fit : undefined;
+  const canReadTime = assessment && assessment.space.status !== "expired" && assessment.space.status !== "unavailable";
   const meta = <>
     {match && <span className="oe-finding-matched">匹配{match}</span>}
     {origin && <span className="oe-finding-origin" title={origin}>{origin}</span>}
-    {date && <span>{date}</span>}
+    {date && <span>{fit && "目录年份 "}{date}</span>}
     {asset.holding && <span>{accessLabels[asset.holding.access]}</span>}
     {asset.card?.size && <span>{asset.card.size}</span>}
     {!!row.papers && <span>关联 {row.papers} 篇论文</span>}
@@ -117,6 +122,10 @@ function MaterialRow({ row, number, match, open, onAskAbout }: {
   const label = <span className="oe-finding-label">
     <strong><span className="oe-finding-row-number">资料 {number}</span>{asset.title}</strong>
     <small>{meta}</small>
+    {fit && <small>{assessment ? <>
+      <span>{formatSpaceFit(assessment.space)}</span>
+      <span>{formatTimeFit(assessTimeFit(canReadTime ? asset.profile : undefined, fit.utcWindow))}</span>
+    </> : "选区与观测时段暂未核实"}</small>}
   </span>;
   if (paperId(asset.id)) return <li className="oe-finding-row">
     <button className="oe-finding-open" type="button" onClick={() => open(asset.id)}>
@@ -143,14 +152,15 @@ function MaterialRow({ row, number, match, open, onAskAbout }: {
   </li>;
 }
 
-export function MaterialList({ section, query = "", result, onPage, open, onAskAbout }: {
+export function MaterialList({ section, query = "", result, onPage, open, onAskAbout, fit }: {
+  fit?: FitRequest;
   section: AccessSection; query?: string; result: AccessPage; onPage: (page: number) => void; open: (id: string) => void;
   onAskAbout?: (title: string) => void;
 }) {
   return <section data-discovery-sources="" tabIndex={-1} className="oe-finding-card oe-finding-materials" aria-label="检索资料">
     <header><FileText size={17} aria-hidden="true" /><h4>{accessSections[section]}</h4>
       {sectionReady(result, section) && <span>{result.total} 份</span>}</header>
-    <ul>{result.rows.map((row, i) => <MaterialRow row={row} key={row.key} open={open}
+    <ul>{result.rows.map((row, i) => <MaterialRow row={row} key={row.key} open={open} fit={fit}
       number={materialNumber(result, i)} match={matchingField(row, query, result.parallelCounts)} onAskAbout={onAskAbout} />)}</ul>
     {sectionReady(result, section) && result.pages > 1 && <nav aria-label="检索分页">
       <button type="button" aria-label="上一页" disabled={result.page === 0} onClick={() => onPage(result.page - 1)}><ChevronLeft size={16} /></button>

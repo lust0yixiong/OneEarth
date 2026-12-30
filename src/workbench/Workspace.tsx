@@ -1,3 +1,10 @@
+import { arrivedCamera, earthCommand, type EarthView } from "./earth-view";
+import { cellToLatLng } from "h3-js";
+import { ResearchExplorer,type StudyGroup } from "./ResearchExplorer";
+import { studyAnchors, useNetwork, useStudyPage } from "./study-directory";
+import "./research-explorer.css";
+import { useHomeComparisons } from "./use-home-comparisons";
+import { cellCamera, questionCamera } from "./exploration-camera";
 import { appendDictation, useDictation } from "./use-dictation";
 import { Mic } from "lucide-react";
 import { ResultContext } from "./ResultContext";
@@ -5,13 +12,19 @@ import { clarifyChoice, needsResult, resultChoices, type ResultHint } from "./re
 import { type UsageSummary } from "./discovery-summary";
 import { readCurrentPapers } from "../domain/current-paper-client";
 import "./research-context.css";
+import { ResearchHistory } from "./ResearchHistory";
+import { preferredResearchProfile, readResearchExecutor, rememberResearchExecutor, runtimeExecutorLabel } from "../domain/runtime-executor-client";
+import { useConversationSwitch, type NavigateStudy } from "./ConversationSwitch";
+import { researchDisplayName } from "../domain/session-storage";
+import { useStudyPosition } from "./use-study-position";
+import { resumeId } from "./conversation-route";
 import { ResearchSet } from "./research-set";
 import { ServiceReceipts } from "./service-receipts";
 import { productPage, useResultProductCoverage, type ProductPage } from "./geo-overlay/useResultProductCoverage";
 import { captureScene } from "./turn-frame";
 import type { CoverageBatch } from "../domain/coverage";
 import { version as applicationVersion } from "../../package.json";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { productCoverageRamp } from "./geo-surface";
 import { highlightCatalogueKey } from "./search-highlight";
 import { isCompoundQuery } from "./parallel-variables";
@@ -24,6 +37,9 @@ import { AccountButton } from "../components/AccountGate";
 import { OneEarthLogo } from "../components/OneEarthLogo";
 import { WorkbenchAbout } from "./WorkbenchAbout";
 import { sameHomeCatalogue } from "./home-rotation";
+import { useVisibleAdvance } from "./use-visible-advance";
+import { recoveredAdvanceGuard } from "./advance-binding";
+import type { AdvanceRecord } from "../domain/advance-draft";
 import { accountSignal, hasAccount } from "../domain/account-runtime";
 import type { CoverageSelection } from "../domain/coverage-attachment";
 import { randomId } from "../domain/id";
@@ -64,24 +80,32 @@ import { chooseSplitKind } from "./workspace-ui/layout-rules";
 import { WorkspaceToast } from "./workspace-ui/WorkspaceToast";
 import { discoveryText } from "./discovery-query";
 
-import { getSession, gridLink, readCamera, readDraft, receiptKey, setSession } from "./workspace-session";
+import { getSession, gridLink, readCamera, readDraft, receiptKey, setSession, writeStudyValue } from "./workspace-session";
 
-type Panel = { kind: "grid" | "layers" } | { kind: "comparison"; entry: ComparisonEntry; camera: MapCamera } | { kind: "evidence"; id: string } | { kind: "search"; id: string; filters: Filters; receipt: SubmissionDraft; initialSection?: AccessSection; initialPage?: number } |
-  { kind: "paper"; id: string; mapOnly?: boolean; gridRead?: { side: GridSide; sequence: number } } | { kind: "topic"; id: string; question: PublishedHomeQuestion } |
+type Panel = {kind:"study";id:string;camera:MapCamera;stamp:string;searchDraft?:string} | { kind: "grid" | "layers" } | { kind: "comparison"; entry: ComparisonEntry; camera: MapCamera } | { kind: "evidence"; id: string } | { kind: "search"; id: string; filters: Filters; receipt: SubmissionDraft; initialSection?: AccessSection; initialPage?: number } |
+  { kind: "paper"; id: string; mapOnly?: boolean; gridRead?: { side: GridSide; sequence: number } } | { kind: "topic"; id: string; question: PublishedHomeQuestion; camera: MapCamera } |
   { kind: "saved-reference"; id: string; citation: number; sourceKey: string };
 
-export function Workspace({ conversation, record }: { conversation: string; record?: ResearchRecord }) {
+export function Workspace({ conversation, record, onNavigate }: { conversation: string; record?: ResearchRecord; onNavigate: NavigateStudy }) {
   const storedDraft = useMemo(() => readDraft(conversation), [conversation]);
   const [time, setTime] = useState(storedDraft.time);
   const drafts = useWorkspaceDraft(storedDraft.state);
   const { draft } = drafts.editor;
   const setDraft = drafts.updateDraft;
-  const acceptRecovered = useCallback((runId: string) => {
+  const liveEditor = useRef<ReturnType<typeof useVisibleAdvance>["editor"] | undefined>(undefined);
+  const acceptRecovered = useCallback((runId: string, binding?: AdvanceRecord) => {
     const key = receiptKey(conversation, runId);
     let receipt: SubmissionDraft | undefined;
     try { receipt = restoreReceipt(conversation, runId, JSON.parse(getSession(key) ?? "null")); }
     catch { return; }
-    if (receipt) setDraft(previous => consumeDraft(previous, receipt, runId));
+    if (!receipt) return;
+    const readEditor = liveEditor.current;
+    const editor = readEditor?.();
+    if (binding && (!editor || binding.runId !== runId)) return;
+    const guard = binding && editor ? recoveredAdvanceGuard(binding,
+      {runId,threadId:conversation,turnId:binding.turnId},editor,readEditor) : undefined;
+    setDraft(previous => (guard && !guard(previous)) ||
+      (receipt.draftRevision && receipt.draftRevision !== previous.revision) ? previous : consumeDraft(previous, receipt, runId));
   }, [conversation]);
   const research = useResearch(conversation, record, acceptRecovered);
   const readableSources = useMemo(() => new Map(research.turns.flatMap(turn => {
@@ -90,10 +114,19 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   })), [conversation, research.turns]);
   const deepLink = useMemo(gridLink, []);
   const storedGrid = useMemo(() => {
+    // Ignore orphaned preview records left by earlier builds on the landing page.
+    if (getSession("v21/pick-view/" + conversation) !== "grid" &&
+        getSession("v21/view/" + conversation) !== "chat") return;
     try { return restoreGridLocation(JSON.parse(getSession("v21/pick/" + conversation) ?? "null")); }
     catch { return undefined; }
   }, [conversation]);
-  const initialCamera = useMemo(() => deepLink ? { center: deepLink.point, zoom: [1, 2.6, 6.9, 18.3, 48.5, 128.5][deepLink.grid.n - 2] } : readCamera(conversation), [conversation, deepLink]);
+  const initialCamera = useMemo(() => deepLink ? { center: deepLink.point, zoom: [1, 2.6, 6.9, 18.3, 48.5, 128.5][deepLink.grid.n - 2] } : (() => {
+    const saved=readCamera(conversation);
+    // The landing overview must not inherit a previous map's deep zoom.
+    if(record || storedGrid || getSession("v21/view/" + conversation)==="chat" ||
+       readDiscoveryLocation(getSession("v21/search/" + conversation)) || new URLSearchParams(location.search).has("q"))return saved;
+    return saved.zoom>1 ? homeCamera : saved;
+  })(), [conversation,deepLink,record,storedGrid]);
   const [view, setView] = useState<MapViewport>();
   const camera = useRef(initialCamera);
   const [focusCamera, setFocusCamera] = useState<MapCamera>();
@@ -157,6 +190,10 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const [comparisonMarkers, setComparisonMarkers] = useState<CoverageSelection[]>([]);
   const [comparisonEndpoints, setComparisonEndpoints] = useState<MapEndpoints>();
   const [mapMaximized, setMapMaximized] = useState(false);
+  const [earthChoice, setEarthChoice] = useState<"split" | "edge" | undefined>(() => {
+    const saved = getSession("v21/earth/" + conversation);
+    return saved === "split" || saved === "edge" ? saved : undefined;
+  });
   const [manualSplit, setManualSplit] = useState<number>();
   const [expandedTables, setExpandedTables] = useState<ReadonlySet<string>>(() => new Set());
   const onTableExpanded = useCallback((runId: string, expanded: boolean) => {
@@ -184,6 +221,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const cameraBeforeArchive = useRef<MapCamera | undefined>(undefined);
   const backButton = useRef<HTMLButtonElement>(null);
   const answerPanel = useRef<HTMLDivElement>(null);
+  const rememberEarthLine = useRef<(() => void) | null>(null);
   const [showChat, setShowChat] = useState(() => !!record || getSession("v21/view/" + conversation) === "chat");
   const [mobile, setMobile] = useState<"globe" | "chat" | "reading">(resume ? "reading" : showChat ? "chat" : "globe");
   const objectCanvas = useObjectCanvas(panel, mobile);
@@ -228,7 +266,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   },[embedding,layer,selectLayerPreview]);
   const rainfall = useRainPreview(layer, rainViewport, invalidateLayer);
   const [historical, setHistorical] = useState<CoverageSelection>();
-  const [executor, setExecutor] = useState("");
+  const [executor, setExecutor] = useState(() => readResearchExecutor(conversation));
   const [localNotice, setLocalNotice] = useState("");
   const voice=useDictation(conversation, words=>{
     const text=appendDictation(draft.text,words);
@@ -243,20 +281,74 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const [dismissedSuggestion, setDismissedSuggestion] = useState<string>();
   const [activeSuggestion, setActiveSuggestion] = useState<{ key: RequestTicket; index: number }>();
   const adopted = research.state?.range?.scope;
-  const selectedExecutor = research.profiles.find(item => item.id === executor) ?? research.profiles[0];
+  const adoptedFit = useMemo(()=>{
+    if(!adopted)return;
+    const {id,grid,point}=adopted.selection;
+    const utcWindow=adopted.coverageScope.summary.filters.utcWindow;
+    return {selection:{id,grid,point},coverageRevision:adopted.coverageScope.revision,...(utcWindow?{utcWindow}:{})};
+  },[adopted]);
+  const preferredExecutor = useMemo(() => preferredResearchProfile(research.profiles, executor), [research.profiles, executor]);
+  const selectedExecutor = preferredExecutor?.availability.state === "available" ? preferredExecutor : undefined;
+  const executorLabel = selectedExecutor && runtimeExecutorLabel(selectedExecutor);
+  const availableExecutors = research.profiles.filter(item => item.availability.state === "available");
+  function chooseExecutor(id: string) {
+    const choice = availableExecutors.find(profile => profile.id === id);
+    if (!choice) return;
+    setExecutor(choice.selection);
+    setLocalNotice(rememberResearchExecutor(conversation, choice.selection) ? "" : "当前选择仅在此页面生效。");
+  }
   const currentTurn = research.turns.at(-1);
+  const arrival = useMemo(() => arrivedCamera(currentTurn?.answer?.runtimeActionReceipts), [currentTurn?.answer]);
+  const seenArrival = useRef("");
+  useEffect(() => {
+    if (!arrival || !currentTurn || !showChat || panel || historical || layer || record || currentTurn.runId === seenArrival.current) return;
+    seenArrival.current = currentTurn.runId;
+    setFocusCamera(arrival);
+  }, [arrival, currentTurn, showChat, panel, historical, layer, record]);
   const lastAnswer = [...research.turns].reverse().find(turn => !!turn.answer && turn.threadId === conversation);
   const catalogue = currentTurn && originalTurnRecord(currentTurn.record, currentTurn, conversation)?.result.resultBatch;
   const availableBatch = catalogue?.kind === "catalogue" && catalogue.status === "complete" &&
     catalogue.taskId === currentTurn?.runId && catalogue.turnId === currentTurn.turnId && catalogue.conversationId === conversation &&
     Array.isArray(catalogue.itemIds) && catalogue.itemIds.length <= 10000 &&
     catalogue.itemIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 500) ? catalogue.itemIds : undefined;
-  const pendingConfirmation = currentTurn?.interrupt?.status === "pending";
+  const pendingConfirmation = !!research.pendingCard;
   const isHome = !showChat && !panel && !embedding;
-  const homeQuestion = useHomeQuestion(coverage.snapshot.head, !candidates && isHome && !about && !draft.text.trim(), camera);
+  const hasHistory = !!record || research.turns.length > 0;
+  const [customTitle,setCustomTitle] = useState<string>();
+  useEffect(()=>{
+    if (!hasHistory) return;
+    let active=true;
+    void researchDisplayName(conversation).then(value=>{if(active && value)setCustomTitle(value);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[conversation,hasHistory]);
+  const studyTitle = customTitle || research.turns[0]?.question.replace(/[a-f0-9]{64}/giu,"〔已隐藏〕").slice(0,80);
+  const resumeConversation = isHome && !hasHistory ? resumeId(conversation) : undefined;
+  const switchBusy = voice.busy || research.sending || research.rangeBusy || choiceBusy;
+  const switching = useConversationSwitch({
+    conversation, navigate:onNavigate, current:()=>changeView("chat"), busy:switchBusy, hasHistory,
+    unsent:!!draft.text.trim() || !!draft.attachments.length, pending:!!pendingConfirmation,
+    scoped:!!(adopted || picked || filters.period || filters.place || time.year || time.from || time.until),
+    notice:setLocalNotice
+  });
+  // An existing thread from an earlier build may have been parked on the landing page.
+  // Never let a blank-looking Composer append to it.
+  useLayoutEffect(()=>{
+    if (isHome && hasHistory) { setShowChat(true);setMobile("chat"); }
+  },[isHome,hasHistory]);
+  const [questionPool, setQuestionPool] = useState<readonly PublishedHomeQuestion[]>([]);
+  const homeIdle = isHome && !about && !draft.text.trim() && !candidates && !layer && !adopted && !picked &&
+    !tray && !menuOpen && !mapMaximized && !historical && !voice.busy && !draft.attachments.length;
+  const browseEligible=!candidates && !layer && !adopted && !historical && !time.from && !time.until && !time.year && !time.source &&
+    !slot.singleYear && slot.year===2026 && !filters.source && !filters.type && !filters.period && !filters.place;
+  const homeQuestion = useHomeQuestion(coverage.snapshot.head, homeIdle && !browseEligible, camera, setQuestionPool);
   const submitRoute = composerRoute({ text: draft.text, adopted: !!adopted, references: draft.attachments.length,
     mode:dispatchMode, pending: pendingConfirmation,
     resultActive: !!panel, researchActive: showChat && (research.turns.length > 0 || !!record) });
+  const ordinaryResearch = submitRoute === "research" && !pendingConfirmation;
+  const settled = [...research.turns].reverse().find(turn => !turn.reading && !turn.unverified)?.runId;
+  const advance = useVisibleAdvance(conversation, draft, lastAnswer?.runId ?? null, research.state?.revision,
+    ordinaryResearch && !research.restoring && !research.rangeBusy && !research.sending, ordinaryResearch, settled);
+  useLayoutEffect(()=>{liveEditor.current=advance.editor;return ()=>{liveEditor.current=undefined;};},[advance.editor]);
   const productCoverage = !intensity.reading.frame && !intensity.reading.pending && !layer &&
     slot.year === 2026 && !slot.singleYear && !!coverage.snapshot.head?.current &&
     coverage.snapshot.products.size > 0 && !coverage.snapshot.denied;
@@ -268,13 +360,24 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const homeHead = coverage.snapshot.head;
   const suggestionAuthority = JSON.stringify([conversation, coverage.snapshot.denied, homeHead?.current, homeHead?.revision, homeHead?.doiHead]);
   const homeSuggestions = useHomeSuggestions(draft.text, filters, searchPreview && !about && !coverage.snapshot.denied, draft.revision, suggestionAuthority);
-  const suggestionKey = homeSuggestions.ticket;
+  const materialTicket = homeSuggestions.ticket;
   const counts = homeSuggestions.counts;
-  const suggestions = inputFocused && !about && dismissedSuggestion !== draft.revision && counts ? [
-    { title:"查找“" + draft.text.trim() + "”", subtitle:homeSuggestions.catalogues?.paper.state === "ready" ? counts.clues + " 条线索" : "线索待核", section:undefined, icon:Search },
-    ...(counts.entities ? [{title:"海纳与实体数据",subtitle:homeSuggestions.catalogues?.haina.state === "ready" ? counts.entities + " 份" : "目录待核",section:"entities" as const,icon:Database}] : []),
-    ...(counts.timely ? [{title:"及时数据",subtitle:counts.timely + " 份",section:"timely" as const,icon:Globe2}] : []),
-    ...homeSuggestions.rows.slice(0,2).map(({asset},assetIndex)=>({title:asset.title,subtitle:asset.source,assetIndex,icon:FileText})),
+  const queryText=draft.text.trim();
+  const relatedQuestions=useStudyPage(browseEligible&&!coverage.snapshot.denied?homeHead:undefined,"match",
+    isHome&&inputFocused&&!about&&!draft.attachments.length&&dispatchMode!=="research"&&queryText.length>=2&&queryText.length<=250&&!/[\r\n]/.test(queryText)?queryText:undefined);
+  const questionOptions=relatedQuestions.groups.slice(0,2).map(study=>({title:study.title,subtitle:"科研问题",study,icon:MessageSquare}));
+  const suggestionKey=useMemo<RequestTicket|undefined>(()=>relatedQuestions.groups.length?
+    {key:JSON.stringify([materialTicket?.key,draft.revision,relatedQuestions.groups.map(g=>g.key)])}:materialTicket,
+    [materialTicket,draft.revision,relatedQuestions.groups,counts]);
+  const libraryOptions=counts ? [
+    {title:"查找“"+queryText+"”",subtitle:homeSuggestions.catalogues?.paper.state==="ready"?
+      counts.clues+" 条资料线索":"目录待核",section:undefined,icon:Search},
+    ...(counts.entities ? [{title:"海纳与实体数据",subtitle:homeSuggestions.catalogues?.haina.state==="ready" ? counts.entities+" 份":"目录待核",section:"entities" as const,icon:Database}] : []),
+    ...(counts.timely ? [{title:"及时数据",subtitle:counts.timely+" 份",section:"timely" as const,icon:Globe2}] : []),
+  ]:[];
+  const suggestions = inputFocused && !about && dismissedSuggestion !== draft.revision ? [
+    ...(!counts?.clues?[...questionOptions,...libraryOptions]:[...libraryOptions,...questionOptions]),
+    ...homeSuggestions.rows.slice(0,questionOptions.length?1:2).map(({asset},assetIndex)=>({title:asset.title,subtitle:asset.source,assetIndex,icon:FileText})),
   ] : [];
   const activeIndex = suggestionIndex(activeSuggestion, suggestionKey, suggestions.length);
   const highlightResult = activeQuery && resultHead?.operation === resultOperation && resultHead?.section === resultSection ? resultHead : undefined;
@@ -295,7 +398,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const {highlight:landingHighlight,unavailable:highlightUnavailable} = useLandingHighlight(!!(searchPreview || highlightResult) && !candidates && !isCompoundQuery(queryForMap),
     queryForMap, activeQuery && searchRoot ? searchRoot.filters : filters,
     highlightResult?.revision ?? homeSuggestions.revision, highlightResult?.catalogueKey ?? homeSuggestions.catalogueKey,
-    coverage.snapshot.head, view, resultTicket ?? suggestionKey,
+    coverage.snapshot.head, view, resultTicket ?? materialTicket,
     () => { coverage.refreshCoverage(); homeSuggestions.refresh(); }, highlightResult?.section);
   const verifiedHead = coverage.snapshot.denied ? undefined : coverage.snapshot.head;
   const resultProducts = useResultProductCoverage(!candidates && !layer && !landingHighlight && panel?.kind === "search" ?
@@ -303,13 +406,20 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const gridReading = gridRead(gridSlots[gridSide], verifiedHead);
   const markers = useMemo(() => gridMarkers(grids.state), [grids.state]);
   const details = gridReading.state === "ready" ? gridReading.data : undefined;
-  const canAdopt = !!(details?.products && !conflictingGrid(details) && research.state && !research.rangeBusy && !research.sending);
+  const canAdopt = !research.restoring && !!(details?.products && !conflictingGrid(details) && research.state && !research.rangeBusy && !research.sending);
   const alreadyAdopted = !!(adopted && details && adopted.coverageScope.revision === details.coverage.revision &&
     adopted.coverageScope.id === details.coverage.id);
   const viewportValues = useMemo(() => ({ products: coverage.snapshot.products, dois: coverage.snapshot.dois }),
     [coverage.snapshot.products, coverage.snapshot.dois]);
 
-  useLayoutEffect(() => { setSession("v21/draft/" + conversation, JSON.stringify({ ...storeDraft(draft), time })); }, [conversation, draft, time]);
+  const draftSaved = useRef(true);
+  useLayoutEffect(() => {
+    const value = JSON.stringify({ ...storeDraft(draft), time });
+    const saved = writeStudyValue("v21/draft/" + conversation, value, hasHistory && !record);
+    if (!saved && draftSaved.current && (draft.text || draft.attachments.length))
+      setLocalNotice("浏览器无法保存草稿，请在切换前复制需要保留的文字。");
+    draftSaved.current = saved;
+  }, [conversation, draft, time, hasHistory, record]);
   const draftPapers = useCurrentPaperDraft(draft, setDraft, adopted ? 9 : 10, setLocalNotice);
   useEffect(() => { setSession("v21/view/" + conversation, showChat ? "chat" : "globe"); }, [conversation, showChat]);
   useLayoutEffect(() => {
@@ -324,11 +434,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   useLayoutEffect(() => {
     if (activeIndex >= 0) document.getElementById(`v21-suggestion-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
-  useEffect(() => {
-    if (!showChat || !currentTurn) return;
-    const element = answerPanel.current;
-    if (element) element.scrollTo({ top: element.scrollHeight });
-  }, [showChat, currentTurn?.runId]);
+  const rememberReading=useStudyPosition(answerPanel,conversation,currentTurn?.runId,showChat && mobile==="chat",research.restoring,research.sending);
   useLayoutEffect(() => {
     if (gridOpened.current || accountSignal.aborted) return;
     gridOpened.current = true;
@@ -351,15 +457,15 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   }, [conversation, deepLink, filters, grids.open, initialCamera, record, showChat, storedGrid]);
 
   useEffect(() => {
-    if (picked) setSession("v21/pick/" + conversation, JSON.stringify(storeGridLocation(picked)));
+    setSession("v21/pick/" + conversation, picked ? JSON.stringify(storeGridLocation(picked)) : "");
     setSession("v21/pick-view/" + conversation, mobile === "reading" && panel?.kind === "grid" ? "grid" : "");
   }, [conversation, mobile, panel, picked]);
 
   useEffect(() => { setSession("v21/filters/" + conversation, JSON.stringify(filters)); }, [conversation, filters]);
 
-  const onCamera = useCallback((next: MapCamera) => {
+  const onCamera = useCallback((next: MapCamera, transient = false) => {
     camera.current = next;
-    if (!cameraBeforeArchive.current && !previewCamera.current) setSession("v21/camera/" + conversation, JSON.stringify(next));
+    if (!transient && !cameraBeforeArchive.current && !previewCamera.current) setSession("v21/camera/" + conversation, JSON.stringify(next));
   }, [conversation]);
 
   const discoveryLocation = useMemo<DiscoveryLocation | undefined>(() => searchRoot ? ({
@@ -387,6 +493,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   function open(next: Panel, stack = true) {
     if (panel?.kind === "search") searchScroll.current=readingRoot.current?.parentElement?.scrollTop ?? 0;
     if (next.kind === "search") {
+      if (!stack && (panel?.kind === "topic" || panel?.kind === "study") && picked) leaveExploration();
       setResultSection(next.initialSection ?? "clues"); setSearchPage(next.initialPage ?? 0);
       setResultHead(undefined); setIncludeQuery(true); setDispatchMode("auto");
       pendingScroll.current=0; searchScroll.current=0;
@@ -474,17 +581,44 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   function chooseSuggestion(index: number, expected = suggestionKey) {
     const suggestion = suggestions[index];
     if (!suggestion || expected !== suggestionKey || !expected) return;
+    if ("study" in suggestion) {
+      if(!relatedQuestions.groups.includes(suggestion.study))return;
+      setActiveSuggestion(undefined);
+      openStudy(suggestion.study,draft.revision);return;
+    }
     if ("section" in suggestion) {
       setActiveSuggestion(undefined);
       open({kind:"search", id:draft.text.trim(), filters, initialSection:suggestion.section,
         receipt:snapshotDraft(draft,randomId(),true,[])},false);
       return;
     }
-    const asset = homeSuggestions.pick(expected, suggestion.assetIndex);
+    if(!materialTicket)return;
+    const asset = homeSuggestions.pick(materialTicket, suggestion.assetIndex);
     if (!asset) return;
     setActiveSuggestion(undefined);
     if (paperId(asset.id)) open({ kind: "paper", id: asset.id }, false);
     else open({ kind: "search", id: asset.title, filters, receipt: snapshotDraft(draft, randomId(), false, []) }, false);
+  }
+  function openQuestion(question: PublishedHomeQuestion) {
+    if (hasAccount() || !verifiedHead?.current || !verifiedHead.doiHead || !sameHomeCatalogue(question,verifiedHead.doiHead)) return;
+    open({kind:"topic",id:question.questionKey,question,camera:camera.current});
+    const next = questionCamera(question,camera.current);
+    if (next) setFocusCamera(next);
+  }
+  function leaveExploration() {
+    if (picked) {
+      grids.clear();
+      setCandidates(null);
+      if (tray === "scope") setTray(undefined);
+      if (deepLink && new URLSearchParams(location.search).get("cell") === deepLink.id) {
+        const url = new URL(location.href);
+        url.searchParams.delete("cell");
+        history.replaceState(history.state, "", url);
+      }
+    }
+    const source = panels[0];
+    const previous = picked?.camera ?? ((source?.kind === "topic" || source?.kind === "study") ? source.camera : undefined);
+    if (previous) setFocusCamera({ ...previous, animate:true });
   }
   function back() {
     rememberReader();
@@ -492,7 +626,15 @@ export function Workspace({ conversation, record }: { conversation: string; reco
     if (intent === "restore-side") { objectCanvas.restore(); return; }
     if (panel?.kind === "comparison") setFocusCamera({ ...panel.camera });
     returnFocus.current = origins.current.pop() ?? null;
-    if (intent === "pop") { setPanels(previous => previous.slice(0, -1)); return; }
+    if (intent === "pop") {
+      if ((panel?.kind === "topic" || panel?.kind === "study")) setFocusCamera({ ...panel.camera, animate:true });
+      if (panel?.kind === "grid") leaveExploration();
+      setPanels(previous => previous.slice(0, -1)); return;
+    }
+    if (!showChat || (panel?.kind === "topic" || panel?.kind === "study")) {
+      if (showChat && (panel?.kind === "topic" || panel?.kind === "study")) setFocusCamera({ ...panel.camera, animate:true });
+      else leaveExploration();
+    }
     setPanels([]); setMobile(showChat ? "chat" : "globe");
   }
   function home() {
@@ -501,12 +643,18 @@ export function Workspace({ conversation, record }: { conversation: string; reco
     if (panel?.kind === "comparison") setFocusCamera({ ...panel.camera });
     if (cameraBeforeArchive.current) setFocusCamera({ ...cameraBeforeArchive.current });
     cameraBeforeArchive.current = undefined;
+    leaveExploration();
+    if (!adopted) setFocusCamera({ ...homeCamera, animate:true });
+    setTray(undefined); setMenuOpen(false);
     setDispatchMode("auto"); setShowChat(false); setPanels([]); setMobile("globe"); setHistorical(undefined);
   }
   const onSelect = (selection: CoverageSelection) => {
     cameraBeforeArchive.current = undefined;
     previewCamera.current=undefined;
-    const location = { selection, filters, camera: camera.current, batch: candidates };
+    const root = panels[0];
+    const entryCamera = picked?.camera ?? ((root?.kind === "topic" || root?.kind === "study") ? root.camera : camera.current);
+    const location = { selection, filters, camera: entryCamera, batch: candidates };
+    setFocusCamera(cellCamera(selection,camera.current));
     if (gridSlots.B) grids.replace(gridSide, location, coverage.snapshot.head);
     else grids.open(location, coverage.snapshot.head);
     setLayer(undefined); setHistorical(undefined); setLocalNotice("");
@@ -516,7 +664,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
     if (!picked) return;
     coverage.refreshCoverage();
     setCandidates(batch); setLayer(undefined); setShowIntensity(false); setLocalNotice("");
-    grids.open({ selection: picked.selection, filters, camera: camera.current, batch });
+    grids.open({ selection: picked.selection, filters, camera: picked.camera, batch });
     setHistorical(undefined);
     setTray(undefined);
     open({ kind: "grid" }, false);
@@ -533,7 +681,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
     return read.state === "ready" && gridSourceAllowed(read.data, id, mapOnly) && (!attaching || !conflictingGrid(read.data));
   }
   function add(parent: CurrentPaper, stillActive: () => boolean) {
-    void draftPapers.add(parent, stillActive).then(confirmed => {
+    void draftPapers.add(parent, stillActive, "follow-up").then(confirmed => {
       if (confirmed && stillActive()) { setTray("scope"); input.current?.focus(); }
     });
   }
@@ -554,6 +702,13 @@ export function Workspace({ conversation, record }: { conversation: string; reco
       open({kind:"search",id:panel.id,filters:next,initialSection:resultSection,receipt:snapshotDraft(draft,randomId(),false,[])},false);
     }
     if (panel?.kind === "grid") open({ kind: "grid" }, false);
+  }
+  function revealEarth(next: EarthView) {
+    const choice = next === "edge" ? "edge" : "split";
+    setEarthChoice(choice);
+    setSession("v21/earth/" + conversation, choice);
+    setMapMaximized(next === "wide");
+    setMobile(next === "wide" || (next === "split" && matchMedia("(max-width:780px)").matches) ? "globe" : "chat");
   }
   function changeView(tab: typeof mobile) {
     rememberReader();
@@ -576,12 +731,16 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   }
   function send(question: string, parent?: Turn, reply?: TurnReply, consumeText = true) {
     if (!question.trim() || research.sending || voice.busy) return;
+    if (research.restoring || (isHome && hasHistory)) {
+      setLocalNotice("原会话尚未核对完成，请稍后再试或新建研究。");return;
+    }
     if (question.length > 4000) { setLocalNotice("问题和检索主题合计超过 4000 个字符，请缩短后再发送。"); return; }
     if (!selectedExecutor && !reply) { setLocalNotice("当前没有可用的研究执行器。"); return; }
     const attachments = reply ? [] : draft.attachments;
     const receipt = snapshotDraft(draft, randomId(), consumeText, attachments);
     setLocalNotice("");
-    void research.send({ validateAttachments: signal => draftPapers.verifyForSend(draft, signal),
+    void research.send({ advance: reply ? undefined : advance.prepare, onAdvanceConflict: advance.invalidate,
+      validateAttachments: signal => draftPapers.verifyForSend(draft, signal),
       question, frame:reply ? undefined : captureScene(panel?.kind, parent), executor: selectedExecutor, readHead: coverage.access.head, parent, reply,
       onSubmitting: () => {
         setSession(receiptKey(conversation, receipt.operation), JSON.stringify(storeReceipt(receipt)));
@@ -590,16 +749,25 @@ export function Workspace({ conversation, record }: { conversation: string; reco
           setSession(priorKey,JSON.stringify(discoveryLocation));
         }
         if(embedding)selectLayerPreview(undefined);
-        setDispatchMode("auto"); setShowChat(true); setMobile("chat"); setPanels([]);
+        setDispatchMode("auto"); setShowChat(true); setMapMaximized(false); setMobile("chat"); setPanels([]);
       },
       onNotSubmitted: setLocalNotice, runId: receipt.operation,
-      onAccepted: operation => setDraft(previous => consumeDraft(previous, receipt, operation)),
+      onAccepted: (operation, guard) => setDraft(previous =>
+        guard && !guard(previous) ? previous : consumeDraft(previous, receipt, operation)),
     });
   }
   function submit(event: FormEvent) {
     event.preventDefault();
     const question = draft.text.trim();
     if (voice.busy || submitRoute === "empty" || choiceBusy || contextRequest.current) return;
+    const command = showChat && !panel && !pendingConfirmation && !draft.attachments.length && !embedding && earthCommand(question);
+    if (command) {
+      // Typed view commands bypass the layout's button and pointer handlers.
+      rememberEarthLine.current?.();
+      revealEarth(command);
+      setDraft(previous=>editDraft(previous,"")); setLocalNotice(""); setTray(undefined);
+      return;
+    }
     if (considerChoices) {
       if (showContext) {setTray("results");setLocalNotice("");}
       else setLocalNotice("当前页没有可核对的候选。请明确资料名称，或在主题中取消带入检索。");
@@ -612,7 +780,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
       setLocalNotice(""); open({ kind: "search", id: query.text, filters, receipt: snapshotDraft(draft, randomId(), true, []) }, false); return;
     }
     if(voice.notice) voice.cancel();
-    const parent = pendingConfirmation ? currentTurn : lastAnswer;
+    const parent = research.pendingCard ?? lastAnswer;
     if (parent?.interrupt?.status === "pending" && parent.interrupt.kind === "question-check")
       send(question, parent, { choice: "edited", dataQuestion: question });
     else if (parent?.interrupt?.status === "pending" && parent.interrupt.kind !== "question-check")
@@ -644,26 +812,83 @@ export function Workspace({ conversation, record }: { conversation: string; reco
 
   const conversationContent = !showChat ? <div className="v21-hero"><h1>让地球成为一个整体，<span>可被理解，可被计算。</span></h1></div> :
           <div className="v21-conversation">
-            {research.turns.map(turn => <TurnReading key={turn.runId} turn={turn} original={originalTurnRecord(turn.record, turn, conversation)} evidence={() => open({ kind: "evidence", id: turn.runId })}
-              followUp={followUp?.runId === turn.runId ? followUp : undefined}
-              onFollowUp={requested => drafts.apply(requested, followUp)}
-              sending={research.sending} confirmationError={research.chatError || turn.problem} onTableExpanded={onTableExpanded}
-              stop={() => { void research.stop(turn); }} lookup={() => { void research.lookup(turn); }}
-              reply={(reply, label) => send(label, turn, reply, false)} />)}
+            {research.turns.map(turn => <Fragment key={turn.runId}>
+              <TurnReading turn={turn} original={originalTurnRecord(turn.record, turn, conversation)} evidence={() => open({ kind: "evidence", id: turn.runId })}
+                followUp={followUp?.runId === turn.runId ? followUp : undefined}
+                onFollowUp={requested => drafts.apply(requested, followUp)}
+                sending={research.sending || research.savingHistory || !!turn.historySave} confirmationError={research.chatError || turn.problem} onTableExpanded={onTableExpanded}
+                onRestoreQuestion={prepareResearch}
+                canRestore={!draft.text.trim() && !pendingConfirmation && !draft.attachments.length && !voice.busy && !choiceBusy}
+                stop={() => { void research.stop(turn); }} lookup={() => { void research.lookup(turn); }}
+                reply={(reply, label) => send(label, turn, reply, false)} />
+              {turn.historySave && <p role="alert">
+                {turn.historySave==="unconfirmed" ? "本轮已受理，暂时无法重新核对原任务。请保留草稿，避免重复发送。" :
+                  "本轮已受理，本地历史尚未保存。请勿重复发送。"}
+                <button type="button" disabled={research.savingHistory || turn.reading || research.sending || research.rangeBusy}
+                  onClick={()=>{ void research.retryHistorySave(turn); }}>
+                  {turn.historySave==="saving" ? "正在核对…" : "核对并保存原任务"}
+                </button>
+              </p>}
+            </Fragment>)}
+            {research.turns.filter(turn=>!turn.historySave && turn.canDefer && turn.unverified && !turn.reading).map(turn=>
+              <p key={"pending-"+turn.runId}>尚无法确认原任务是否受理。暂放后仍保留原编号，核对进度后可另提新问题。
+                <button type="button" disabled={research.sending || research.rangeBusy}
+                  onClick={()=>{research.defer(turn); advance.refresh();}}>暂放待核，保留原问题</button>
+              </p>)}
             {research.chatError && <p role="alert">{research.chatError}</p>}
           </div>;
 
   const topicQuestion = panel?.kind === "topic" && !hasAccount() && verifiedHead?.current && verifiedHead.doiHead &&
     sameHomeCatalogue(panel.question,verifiedHead.doiHead) ? panel.question : undefined;
   const visibleQuestion = candidates ? undefined : topicQuestion ?? homeQuestion;
-  const map = <GeoView embedding={embedding} searchActive={!!activeQuery} productCoverage={productCoverage} initialCamera={initialCamera} focus={focusCamera} selections={historical ? [] : panel?.kind === "comparison" ? comparisonMarkers : markers} adopted={historical ?? adopted?.selection}
+  const studyHead=browseEligible && !hasAccount() && verifiedHead?.current ? verifiedHead : undefined;
+  const stamp=JSON.stringify([studyHead?.revision,studyHead?.doiHead?.generation,studyHead?.doiHead?.revision]);
+  const studyPanel=panels.find(p=>p.kind==="study");
+  const cell=panels.some(p=>p.kind==="grid") && picked?.selection.grid.n===2 ? picked.selection.id : undefined;
+  const overview=useStudyPage(studyHead,"home",isHome||cell||studyPanel?"":undefined);
+  const byCell=useStudyPage(studyHead,"grid",cell);
+  const byQuestion=useStudyPage(studyHead,"question",studyPanel?.stamp===stamp?studyPanel.id:undefined);
+  const network=useNetwork(overview.groups,homeIdle,camera);
+  const selectedStudy=panel?.kind==="study"?byQuestion.groups[0]:network;
+  const anchors=useMemo(()=>selectedStudy?studyAnchors(selectedStudy):[],[selectedStudy]);
+  function openStudy(g:StudyGroup,searchDraft?:string){
+    if(!studyHead||accountSignal.aborted)return;
+    open({kind:"study",id:g.key,camera:camera.current,stamp,searchDraft});
+    const target=questionCamera({anchors:studyAnchors(g)},camera.current);
+    if(target)setFocusCamera(target);
+  }
+  const explorerProps={
+    onSelect:openStudy,onPaper:(id:string)=>open({kind:"paper",id}),busy:research.sending||research.rangeBusy||choiceBusy||!!pendingConfirmation,
+    onFocus:(id:string)=>{const [lat,lon]=cellToLatLng(id);setFocusCamera({center:[lon,lat],zoom:2.35,animate:true});setMobile("globe");},
+    onAsk:(text:string)=>{
+      const study=byQuestion.groups[0];
+      if(!study||studyPanel?.stamp!==stamp||!studyHead)return;
+      if(studyPanel.searchDraft===draft.revision&&!pendingConfirmation&&!research.sending&&!choiceBusy){
+        setDraft(previous=>previous.revision===draft.revision?editDraft(previous,text):previous);
+        setDispatchMode("research");setTray(undefined);focusDraft();return;
+      }
+      prepareResearch(text);
+    },
+  };
+  const shared = useHomeComparisons(conversation,homeIdle && !time.from && !time.until && !time.year && !time.source &&
+    !slot.singleYear && slot.year === 2026,verifiedHead,filters);
+  const homeArcs = shared.map(({entry,cells})=>({
+    id:entry.relation.relationId,cells,
+    open:()=>{ if (!invalidComparisons.has(entry.offer) && Date.parse(entry.offer.expiresAt)>Date.now())
+      open({kind:"comparison",entry,camera:camera.current}); },
+  }));
+  const readingEarth = showChat && !panel && !embedding;
+  const earthEdge = readingEarth && !mapMaximized && mobile === "chat" &&
+    (earthChoice === "edge" || (!earthChoice && !adopted && !historical && !picked && !layer && !arrival));
+  const map = <GeoView landingDisc={(isHome && !mapMaximized && !layer) || earthEdge} researchCells={studyHead && (homeIdle||cell)?overview.locations:undefined} homeArcs={homeArcs} gridPreview={panel?.kind === "grid" || (panel?.kind === "paper" && panel.gridRead) ? picked?.selection.id : undefined} homeIdle={homeIdle} homeOverlay={isHome && (about || !!tray || menuOpen) && !draft.text.trim() && !candidates && !layer} embedding={embedding} searchActive={!!activeQuery} productCoverage={productCoverage} initialCamera={initialCamera} focus={focusCamera} selections={historical ? [] : panel?.kind === "comparison" ? comparisonMarkers : markers} adopted={historical ?? adopted?.selection}
           comparison={panel?.kind === "comparison" ? comparisonEndpoints : undefined}
-          maximized={mapMaximized} onMaximize={() => { if(embedding) {selectLayerPreview(undefined);return;} setMapMaximized(value => !value); setMobile("globe"); }}
+          maximized={mapMaximized} onMaximize={() => { if(embedding) {selectLayerPreview(undefined);return;} if(readingEarth){revealEarth(mapMaximized ? "split" : "wide");return;} setMapMaximized(value => !value); setMobile("globe"); }}
           rain={rainfall.frame} trackRain={!!layer?.layer.displayScope} onRainViewport={setRainViewport}
           coverage={viewportValues} outlines={layer?.features} onViewport={setView} onCamera={onCamera} onSelect={onSelect} onShowLayers={() => open({ kind: "layers" })}
           intensity={intensity.reading.frame} landingHighlight={about || candidates ? undefined : landingHighlight ?? resultProducts}
-          callout={visibleQuestion?.anchors?.[0] ? { id: visibleQuestion.questionKey, point: visibleQuestion.anchors[0].point, anchors: visibleQuestion.anchors, title: visibleQuestion.title,
-            open: () => topicQuestion ? setMobile("reading") : open({ kind: "topic", id: visibleQuestion.questionKey, question: visibleQuestion }) } : undefined} />;
+          callout={selectedStudy && anchors[0] ? {id:selectedStudy.key,point:anchors[0].point,anchors,title:selectedStudy.title,original:selectedStudy.original,
+            open:()=>panel?.kind==="study"?setMobile("reading"):openStudy(selectedStudy)} : visibleQuestion?.anchors?.[0] ? { id: visibleQuestion.questionKey, point: visibleQuestion.anchors[0].point, anchors: visibleQuestion.anchors, title: visibleQuestion.title,
+            open: () => topicQuestion ? setMobile("reading") : openQuestion(visibleQuestion) } : undefined} />;
 
   const reading = panel ? <div ref={readingRoot} data-discovery-view={panel.kind === "search" ? "true" : undefined} data-map-occluder>{panels.map((panel, index) => {
           const active = index === panels.length - 1;
@@ -673,14 +898,19 @@ export function Workspace({ conversation, record }: { conversation: string; reco
           const key = [index, panel.kind, "id" in panel ? panel.id : "", panel.kind === "saved-reference" ? panel.citation : ""].join("/");
           return <div key={key} hidden={!active}>
             {panel.kind === "grid" && picked && <GridPanel key={picked.sequence} selected={picked.selection} reading={gridReading}
+              explorer={cell&&browseEligible?<ResearchExplorer {...explorerProps} {...byCell} cell={cell}
+                onLead={name=>{const [lat,lon]=cellToLatLng(cell);prepareResearch("请在海纳目录核查《"+name+"》的版本和获取条件，确认它是否覆盖研究区网格中心附近（经度 "+lon.toFixed(2)+"°，纬度 "+lat.toFixed(2)+"°）。");}} />:undefined}
+              head={verifiedHead} questionPool={questionPool} onQuestion={openQuestion}
+              onResearch={adopted && !alreadyAdopted ? undefined : prepareResearch} researchBusy={research.sending || pendingConfirmation || research.rangeBusy || choiceBusy}
               canAdopt={canAdopt} adopted={alreadyAdopted} adopting={research.rangeBusy}
               onAdopt={() => { if (canAdopt && details) void research.changeRange(details); }}
               onTime={() => setTray("time")} onRetry={recheckCell}
               open={(id, mapOnly) => open({ kind: "paper", id, mapOnly, gridRead: { side: gridSide, sequence: picked.sequence } })} />}
-            {panel.kind === "comparison" && <ComparisonReading canvas={canvas} entry={panel.entry} head={verifiedHead} access={coverage.access}
+            {panel.kind === "comparison" && <ComparisonReading canvas={canvas}
+              onResearch={!adopted && !pendingConfirmation && !research.sending && !research.rangeBusy && !draft.text.trim() ? prepareResearch : undefined} entry={panel.entry} head={verifiedHead} access={coverage.access}
               active={index === panels.length - 1} denied={coverage.snapshot.denied} onMap={setComparisonMarkers} onEndpoints={setComparisonEndpoints} onFocus={setFocusCamera}
               onInvalid={invalidateComparison} />}
-            {panel.kind === "search" && <SearchReading onSummary={setSummary} onAskAbout={prepareTitle} canvas={canvas} key={panel.receipt.operation} query={panel.id} filters={panel.filters}
+            {panel.kind === "search" && <SearchReading fit={adoptedFit} onSummary={setSummary} onAskAbout={prepareTitle} canvas={canvas} key={panel.receipt.operation} query={panel.id} filters={panel.filters}
               initialSection={panel.initialSection} initialPage={panel.initialPage}
               onPartitionChange={setResultSection} onResult={acceptResult} onResultPending={clearResult}
               researchBusy={research.sending || pendingConfirmation || research.rangeBusy}
@@ -695,6 +925,8 @@ export function Workspace({ conversation, record }: { conversation: string; reco
               ? <PaperReading onAskAbout={prepareTitle} canvas={canvas} key={panel.id} id={panel.id} active={active} mapOnly={panel.mapOnly} canAttach={!panel.mapOnly && (!panel.gridRead || gridPaperAllowed(panel.gridRead, panel.id, false, true))}
                 add={add} beginReading={draftPapers.beginReading} onUnavailable={draftPapers.onUnavailable} withdrawal={draftPapers.withdrawals.get(panel.id)} />
               : <p className="v21-muted" role="status">原格覆盖暂不可用。返回网格概览重新核对。</p>)}
+            {panel.kind==="study" && (panel.stamp===stamp && studyHead ?
+              <ResearchExplorer {...explorerProps} {...byQuestion} onTranslate={byQuestion.groups[0]?.canTranslate?byQuestion.translate:undefined}/> : <p role="status">正在核对研究问题的发布版本，请返回后重新选择。</p>)}
             {panel.kind === "topic" && <TopicReading onSearch={openSearch} onResearch={prepareResearch} researchBusy={research.sending || pendingConfirmation || research.rangeBusy} canvas={canvas} head={verifiedHead} key={panel.id} question={panel.question} />}
             {panel.kind === "evidence" && focusedRecord && <ServiceReceipts record={focusedRecord} origins={readableSources}
               open={source=>open({kind:"saved-reference",id:focusedRecord.id,citation:source.citation,sourceKey:source.key})}
@@ -709,8 +941,8 @@ export function Workspace({ conversation, record }: { conversation: string; reco
   const mapStatus = <div className="v21-map-status" data-map-occluder aria-label="地图状态">
       {candidates && <span>仅本轮目录 · {new Set(candidates.ids).size} 项</span>}
       {resultProducts && <span>金色轮廓 · 视野内本页产品 {resultProducts.hits.size} 格</span>}
-      {landingHighlight && <span>当前视野 · 检索命中 {landingHighlight.hits.size} 格</span>}
-      {activeQuery && highlightUnavailable && !resultProducts && !!highlightResult?.page.total &&
+      {landingHighlight && <span>{landingHighlight.partial?"部分资料可定位 · 当前视野":"当前视野 · 检索命中"} {landingHighlight.hits.size} 格</span>}
+      {highlightUnavailable && !resultProducts && (activeQuery ? !!highlightResult?.page.total : searchPreview && !!counts?.clues) &&
         <span>研究位置未完整核实 · 仅显示背景</span>}
       {layerNotice && <span role="status">{layerNotice}</span>}
       {historical && <span>原轮范围 · 历史</span>}
@@ -750,10 +982,25 @@ export function Workspace({ conversation, record }: { conversation: string; reco
     </div>;
 
   const noSuggestions = inputFocused && homeSuggestions.error && searchPreview;
-  const composerNotice = (localNotice || research.rangeError || research.executorError && submitRoute === "research" || noSuggestions) &&
-        <div className="v21-composer-notice" role="status">{localNotice || research.rangeError || research.executorError || "暂时无法获取建议，仍可提交查找。"}
+  const executorChoice = <label>执行器<select aria-label="执行器" value={selectedExecutor?.id ?? ""}
+    disabled={research.sending || pendingConfirmation} onChange={event => chooseExecutor(event.target.value)}>
+    {!selectedExecutor && <option value="" disabled>选择执行器</option>}
+    {availableExecutors.map(item => <option key={item.id} value={item.id}>{runtimeExecutorLabel(item)}</option>)}
+  </select></label>;
+  const needExecutor = !pendingConfirmation && submitRoute === "research" && !selectedExecutor && availableExecutors.length > 0;
+  const executorNotice = !pendingConfirmation && submitRoute === "research" && (research.executorError ||
+    (needExecutor && (preferredExecutor ? runtimeExecutorLabel(preferredExecutor) + " 暂不可用。" : "已选执行器当前不可用。")));
+  const progressNote = ordinaryResearch && hasAccount() && !research.sending && !research.restoring &&
+    (advance.problem || (advance.ready ? "当前研究 · 版本 " + advance.version : "正在核对研究进度…"));
+  const composerNotice = (localNotice || research.rangeError || executorNotice || noSuggestions || progressNote) &&
+        <div className="v21-composer-notice" role="status">{localNotice || research.rangeError || executorNotice || (noSuggestions && "暂时无法获取建议，仍可提交查找。")}
+          {progressNote && progressNote !== localNotice && <span> {progressNote}</span>}
+          {progressNote && advance.problem && <button type="button" onClick={() => {
+            setLocalNotice(""); advance.refresh(); research.reloadHistory(rememberReading);
+          }}>重新核对</button>}
           {research.rangeError && <button type="button" onClick={() => { void research.reloadRange(); }}>重读范围</button>}
-          {research.executorError && <button type="button" onClick={research.retryExecutor}>重读执行器</button>}
+          {executorNotice && <button type="button" onClick={research.retryExecutor}>重读执行器</button>}
+          {needExecutor && tray !== "scope" && <div className="v21-scope">{executorChoice}</div>}
         </div>;
 
   const menuActions = [
@@ -786,7 +1033,10 @@ export function Workspace({ conversation, record }: { conversation: string; reco
     { id: "scope", label: scopeStatus + (draft.attachments.length ? " · 引用 " + draft.attachments.length : ""), icon: <MapPin />, panel: <div className="v21-scope">
           {activeQuery && <label><input type="checkbox" checked={includeQuery} onChange={e=>setIncludeQuery(e.target.checked)} />提问时带入检索主题「{activeQuery}」</label>}
           {adopted && <div className="v21-summary-row"><span>{adopted.selection.grid.label} · {adopted.coverageScope.summary.filters.period?.join("–") || "全部时段"}</span>
-            <button type="button" disabled={research.rangeBusy || research.sending} onClick={() => { void research.changeRange(); }}>清除已采用范围</button></div>}
+            <button type="button" disabled={research.rangeBusy || research.sending || research.restoring} onClick={() => { void research.changeRange(); }}>清除已采用范围</button></div>}
+          {adopted && draft.text.trim() && !pendingConfirmation && !draft.attachments.length &&
+            <button type="button" className="v21-link" disabled={research.sending || research.rangeBusy || voice.busy}
+              onClick={() => {setTray(undefined);openSearch(draft.text);}}>查找资料并核对已采用范围</button>}
           {picked && availableBatch && <button type="button" className="v21-link"
             onClick={() => limitGrid({ ids: availableBatch, caseId: null, layer: "all", selection: null })}>
             仅查看本轮目录（{new Set(availableBatch).size} 项）</button>}
@@ -804,13 +1054,13 @@ export function Workspace({ conversation, record }: { conversation: string; reco
             return <button key={instance} className="v21-scope-chip" type="button" aria-label={"移除 " + title}
               onClick={() => setDraft(previous => removeDraftAttachment(previous, instance))}>{title} <X size={14}/></button>;
           })}
-          {research.profiles.length > 1 && <label>执行器<select value={selectedExecutor?.id ?? ""} onChange={event => setExecutor(event.target.value)}>
-            {research.profiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
+          {!pendingConfirmation && (availableExecutors.length > 1 || needExecutor ? executorChoice :
+            executorLabel && <span className="v21-muted">执行器 · {executorLabel}</span>)}
         </div> },
   ] : [];
   const canChoose = !pendingConfirmation && !draft.attachments.length && !adopted;
   const modeControl = canChoose && draft.text.trim() ? <button type="button" data-workspace-input-control="mode"
-    title={submitRoute === "research" ? "当前发送给研究模型，点击改为查找资料" : "当前查找资料，点击改为向模型提问"}
+    title={submitRoute === "research" ? (executorLabel ?? "当前发送给研究模型") + "，点击改为查找资料" : "当前查找资料，点击改为向模型提问"}
     aria-label={submitRoute === "research" ? "研究，切换为查找" : "查找，切换为研究"}
     onClick={()=>{setDispatchMode(submitRoute === "research" ? "discover" : "research"); setLocalNotice("");input.current?.focus();}}>
     {submitRoute === "research" ? <><MessageSquare size={14}/>研究</> : <><Search size={14}/>查找</>}</button> : undefined;
@@ -833,7 +1083,7 @@ export function Workspace({ conversation, record }: { conversation: string; reco
         <textarea data-workspace-editor ref={input} aria-label="研究问题" aria-controls={suggestions.length > 0 ? "v21-suggestions" : undefined}
           aria-activedescendant={activeIndex >= 0 ? `v21-suggestion-${activeIndex}` : undefined}
           aria-autocomplete="list" aria-describedby="v21-search-keys" rows={1} value={draft.text} maxLength={4000}
-          placeholder={currentTurn && showChat ? "继续提问…" : activeQuery ? "查找资料，或继续提问…" : "你想研究什么？"}
+          placeholder={currentTurn && showChat ? "继续提问…" : activeQuery ? "查找资料，或继续提问…" : "在Nano上开展地学数据工作"}
           onFocus={() => setInputFocused(true)}
           onBlur={() => { setInputFocused(false); setActiveSuggestion(undefined); }}
           onChange={event => {
@@ -856,23 +1106,34 @@ export function Workspace({ conversation, record }: { conversation: string; reco
             }
           }} />
         <button type="submit" data-workspace-input-control="send" aria-label="发送或查找"
-          disabled={voice.busy || choiceBusy || submitRoute === "empty" || submitRoute === "research" && (research.sending || (!pendingConfirmation && (research.rangeBusy || !selectedExecutor)))}>
+          title={submitRoute === "research" && !pendingConfirmation ? executorLabel : undefined}
+          disabled={voice.busy || choiceBusy || submitRoute === "empty" || submitRoute === "research" && (research.restoring || research.sending || (!pendingConfirmation && (research.rangeBusy || !selectedExecutor || !advance.ready)))}>
           <ArrowUp />
         </button>
       </form>
     <span id="v21-search-keys" className="v21-sr-only">有建议时用上下方向键选择，回车采用。未选择时回车提交，Shift 加回车换行，Esc 收起建议。</span>
   </div>} />;
 
-  const titles = { grid: "网格概览", paper: "资料详情", comparison: "双端对照", evidence: "本轮来源与依据",
+  const titles = { study:"科研问题与资料", grid: "网格概览", paper: "资料详情", comparison: "双端对照", evidence: "本轮来源与依据",
     "saved-reference": "依据详情", topic: "论文关联", layers: "专业图层" };
   const readingTitle = panel && (panel.kind === "search" ? "研究与数据检索" : titles[panel.kind]);
-  const mode = isHome ? "home" : mapMaximized || (showChat && !panel && !adopted && !historical && !picked && !layer) ? "non-spatial" : "spatial";
-  return <WorkbenchLayout mapReading={panel?.kind==="comparison" || (!!panel && !showChat)} discovery={panel?.kind === "search"} layout={mode} view={mobile} onViewChange={changeView}
-    objectCanvas={objectCanvas.mode} onToggleCanvas={objectCanvas.toggle}
-    splitKind={panel?.kind==="comparison" || panel?.kind==="search" ? "canvas" : chooseSplitKind(mobile, objectCanvas.mode, showChat, expandedTables.size > 0)} splitPercent={manualSplit} onSplitChange={setManualSplit}
-    headerStart={<button className="v21-brand" type="button" onClick={home} aria-label="返回数据地球"><OneEarthLogo /></button>}
+  const mode = isHome && !mapMaximized ? "home" : mapMaximized || earthEdge ? "non-spatial" : "spatial";
+  // Keep the map width stable while the paper or question is being checked.
+  // Otherwise the first ready paint changes the viewport, discards the current
+  // coverage head, and unmounts the same reader that requested that check.
+  const mappedReader = (panel?.kind === "topic" || panel?.kind === "study") || (panel?.kind === "paper" && !!panel.gridRead);
+  const canvasLayout = objectCanvas.mode ?? (mappedReader && mobile === "reading" ? "side" : undefined);
+  return <>{switching.dialog}<WorkbenchLayout earthView={readingEarth ? mapMaximized ? "wide" : earthEdge ? "edge" : "split" : undefined}
+    rememberEarthLine={rememberEarthLine} onEarthView={revealEarth} earthLocated={!!arrival || !!adopted} mapReading={panel?.kind==="comparison" || (!!panel && !showChat)} discovery={panel?.kind === "search"} layout={mode} view={mobile} onViewChange={changeView}
+    objectCanvas={canvasLayout} onToggleCanvas={objectCanvas.toggle}
+    splitKind={panel?.kind==="comparison" || panel?.kind==="search" ? "canvas" : chooseSplitKind(mobile, canvasLayout, showChat, expandedTables.size > 0)} splitPercent={manualSplit} onSplitChange={setManualSplit}
+    headerStart={<><button className="v21-brand" type="button" onClick={()=>hasHistory || adopted || research.restoring ? switching.request({home:true}) : home()} aria-label="返回数据地球"><OneEarthLogo /></button>
+      {showChat && studyTitle && <span className="v21-study-title" title={studyTitle}>{studyTitle}</span>}</>}
     headerEnd={<div className="v21-header-end" data-map-occluder>
-      {research.turns.length > 0 && !showChat && <button type="button" onClick={() => changeView("chat")}>继续研究</button>}
+      {resumeConversation && <button type="button" disabled={switchBusy} onClick={()=>switching.request({id:resumeConversation})}>继续研究</button>}
+      {hasHistory && !showChat && !isHome && <button type="button" onClick={() => changeView("chat")}>继续研究</button>}
+      <ResearchHistory conversation={conversation} home={isHome && !hasHistory} busy={switchBusy}
+        onRename={setCustomTitle} onNew={()=>switching.request({})} onOpen={id=>switching.request({id})}/>
       {showChat && !panel && priorDiscovery && <button className="oe-return-results" type="button" onClick={()=>open({
         kind:"search", id:priorDiscovery.query, filters:priorDiscovery.filters, initialSection:priorDiscovery.section,
         initialPage:priorDiscovery.page, receipt:snapshotDraft(draft,randomId(),false,[])},false)}>
@@ -886,5 +1147,5 @@ export function Workspace({ conversation, record }: { conversation: string; reco
         section={resultSection} onOpen={id=>open({kind:"paper",id})} onReturn={openSearch}/>
       {showChat && currentTurn?.answer && <button className="v21-answer-status" type="button"
       onClick={() => open({ kind: "evidence", id: currentTurn.runId })}><BookOpen />本轮来源与依据</button>}</>}
-    rightStatus={mapStatus} composer={composer} announcement={<WorkspaceToast feedback={draftFeedback} />} />;
+    rightStatus={mapStatus} composer={composer} announcement={<WorkspaceToast feedback={draftFeedback} />} /></>;
 }

@@ -1,3 +1,4 @@
+import {adminBoundaryDirectory} from "./admin-boundary-directory";
 import path from "node:path";
 import {constellationService, parseSources} from "./constellations";
 import {spatialRegions} from "./spatial-research-client";
@@ -7,7 +8,7 @@ import type {RuntimeServices} from "./runtime-turn";
 import {registerObservations} from "../src/domain/datasets";
 
 export function runtimeServices(state: string, tasks: TaskStore, webTools?: RuntimeServices["webTools"]): RuntimeServices {
-  const adminBoundaryDir = process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(state, "admin-boundaries");
+  const adminBoundaryDir = adminBoundaryDirectory(state);
   const push = constellationService(process.env.ONEEARTH_OBSERVATION_DB || path.join(state, "observations.sqlite"),
     parseSources(process.env.ONEEARTH_PUSH_SOURCES));
   registerObservations(push.latest().records, true);

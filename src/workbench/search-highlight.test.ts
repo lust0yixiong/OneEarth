@@ -217,3 +217,64 @@ test("cancellation before a late batch prevents publishing any response or launc
   }), { name: "AbortError" });
   assert.equal(calls, 1);
 });
+
+test("partial mode is explicit, query-bound and rejected on unsuspecting or malformed responses", () => {
+  const model = createSearchHighlight();
+  const optIn = { ...input, allowPartial: true as const };
+  const enabled = model.begin(optIn);
+  assert.ok(enabled);
+  assert.equal(enabled.request.allowPartial, true);
+  model.receive(enabled, optIn, reply({ ...ready, partial: true }));
+  assert.deepEqual(model.snapshot(), { state: "ready", queryId: ready.queryId, hits: ready.hits, partial: true });
+  const strict = model.begin(input);
+  assert.ok(strict);
+  assert.equal(strict.request.queryId, undefined);
+  assert.equal("allowPartial" in strict.request, false);
+  model.receive(strict, input, reply({ ...ready, partial: true }));
+  assert.deepEqual(model.snapshot(), { state: "unknown" });
+  for (const partial of [false, 1, "true", null]) {
+    const current = model.begin(optIn);
+    assert.ok(current);
+    model.receive(current, optIn, reply({ ...ready, partial }));
+    assert.deepEqual(model.snapshot(), { state: "unknown" });
+  }
+});
+
+test("a signed partial remains partial across viewport batches, even when known matches are outside the viewport", async () => {
+  const area = getRes0Cells().flatMap(cell => cellToChildren(cell, 2)).slice(0, 513);
+  const scope = { ...input, allowPartial: true as const, cells: area };
+  const list = { revision: 9, page: 0, pages: 3, total: 72, rows: [], counts: { entities: 0, clues: 72, timely: 0 } };
+  for (const partialBatch of [0, 1]) {
+    for (const visible of [true, false]) {
+      let index = 0;
+      const output = await searchVisibleHits(scope, AbortSignal.timeout(1500), ticket => searchMaterialHighlight(ticket, async (_path, init) => {
+        const sent = JSON.parse(String(init?.body)).highlight;
+        const batch = index++;
+        assert.equal(sent.allowPartial, true);
+        assert.equal(sent.queryId, batch ? ready.queryId : undefined);
+        const hits = visible ? [sent.cells[0]] : [];
+        return Response.json({ ...list, highlight: { ...ready, hits, ...(batch === partialBatch && { partial: true }) } });
+      }));
+      assert.equal(index, 2);
+      assert.deepEqual(output, { state: "ready", hits: visible ? [area[0], area[512]] : [], partial: true });
+    }
+  }
+});
+
+test("a verified subset must never survive a failed, denied, stale or unrelated second batch", async () => {
+  const area = getRes0Cells().flatMap(cell => cellToChildren(cell, 2)).slice(0, 513);
+  const scope = { ...input, allowPartial: true as const, cells: area };
+  const failures = [
+    { status: 503 }, { status: 403 }, { status: 409 }, { status: 206 },
+    reply({ ...ready, partial: true, hits: [area[0]] }),
+    reply({ ...ready, partial: true, hits: [], queryId: "b".repeat(64) }),
+    reply({ ...ready, partial: true, hits: [], coverageRevision: "stale" }),
+    reply({ ...ready, partial: true, hits: [] }, 8),
+  ];
+  for (const failure of failures) {
+    const output = await searchVisibleHits(scope, AbortSignal.timeout(1500), async ticket =>
+      ticket.request.queryId ? failure : reply({ ...ready, partial: true, hits: [area[0]] }));
+    assert.ok(output.state !== "ready");
+    assert.ok(!("hits" in output) && !("partial" in output));
+  }
+});

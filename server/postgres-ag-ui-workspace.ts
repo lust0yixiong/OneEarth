@@ -1,3 +1,6 @@
+import {pendingConflict} from "./advance-pending";
+import {accountsEnabled} from "./account-ownership";
+import {researchAncestorCtes,researchAncestorViewer} from "./research-ancestor";
 import type {ToolCall,ToolMessage} from "@ag-ui/core";
 import type {Pool,PoolClient} from "pg";
 import {isDeepStrictEqual} from "node:util";
@@ -26,7 +29,24 @@ export async function readAgUiWorkspaceRecord(db:DB,id:string):Promise<AgUiWorks
   "SELECT workspace_call,workspace_result,workspace_consumed_by FROM runtime_agui_runs WHERE id=$1 AND terminal AND workspace_call IS NOT NULL",[id]);
  return row?{call:row.workspace_call,...(row.workspace_result?{result:row.workspace_result}:{}),...(row.workspace_consumed_by?{consumedBy:row.workspace_consumed_by}:{})}:undefined;
 }
-export async function pendingAgUiWorkspaceCalls(db:DB,threadId:string){
+// Only the private binding check may include an already consumed source.
+async function anchoredToolCalls(db:DB,threadId:string,anchor:string,supplied:readonly string[]){
+  const viewer=researchAncestorViewer(anchor);
+  if(!viewer)return [];
+  const {rows}=await db.query<{runId:string;toolCallId:string}>(
+   `WITH RECURSIVE ${researchAncestorCtes(1,2,3,4,5)}
+    SELECT r.id AS "runId",r.workspace_call->>'id' AS "toolCallId"
+    FROM research_lineage l JOIN runtime_agui_runs r ON r.id=l.id
+    JOIN runtime_chat_messages m ON m.id=r.id
+    LEFT JOIN runtime_tasks t ON t.id=r.id
+    WHERE r.thread_id=($1::text)::uuid AND coalesce(t.status,m.status)='complete' AND r.terminal AND r.workspace_call IS NOT NULL
+     AND (r.workspace_consumed_by IS NULL OR r.id::text=ANY($6::text[]))
+    ORDER BY l.admitted,r.id`,[threadId,anchor,...viewer,supplied]);
+  return rows;
+}
+
+export async function pendingAgUiWorkspaceCalls(db:DB,threadId:string,anchor?:string){
+ if(anchor!==undefined&&accountsEnabled())return anchoredToolCalls(db,threadId,anchor,[]);
  const {rows}=await db.query<{runId:string;toolCallId:string}>(`SELECT r.id AS "runId",r.workspace_call->>'id' AS "toolCallId" FROM runtime_agui_runs r
  JOIN runtime_chat_messages m ON m.id=r.id WHERE r.thread_id=$1 AND r.terminal AND r.workspace_call IS NOT NULL AND r.workspace_consumed_by IS NULL ORDER BY m.created,r.id`,[threadId]);
  return rows;
@@ -37,16 +57,25 @@ function matchesMessage(actual:ToolMessage,expected:ToolMessage){
 }
 /** Read-only preflight; the original admission transaction repeats the check
  * under its per-thread lock and freezes only server-generated result objects. */
-export async function bindAgUiWorkspaceReplies(db:DB,threadId:string,_previousTaskId:string|undefined,replies:AgUiWorkspaceReply[],claimRunId?:string,expectedPending?:string[]){
+export async function bindAgUiWorkspaceReplies(db:DB,threadId:string,previousTaskId:string|undefined,replies:AgUiWorkspaceReply[],claimRunId?:string,expectedPending?:string[]){
  const pending=await pendingAgUiWorkspaceCalls(db,threadId),pendingIds=pending.map(row=>row.toolCallId);
+ if(accountsEnabled()&&(pending.length||replies.length)){
+  const supplied=replies.map(r=>r.runId);
+  const anchored=previousTaskId?await anchoredToolCalls(db,threadId,previousTaskId,supplied):[];
+  // Previously consumed calls on this chain are not outside the branch. They
+  // are still absent from the required set, so a second answer is refused.
+  const error=pendingConflict(pending.map(r=>r.runId),supplied,new Set(anchored.map(r=>r.runId)));
+  if(error)throw new AgUiInputError("请核对原工作台待办。",409,error);
+ }
  if(pending.some(row=>!replies.some(reply=>reply.runId===row.runId)))throw new AgUiWorkspacePendingError(pendingIds);
  if(expectedPending&&!isDeepStrictEqual([...expectedPending].sort(),[...pendingIds].sort()))throw new AgUiWorkspacePendingError(pendingIds,"原待答调用已由另一轮接收或发生变化，请只读刷新。");
  const accepted:{runId:string;result:ToolMessage}[]=[];
  for(const reply of replies){
   const {rows:[row]}=await db.query<{thread_id:string;workspace_call:ToolCall;workspace_result:ToolMessage|null;workspace_consumed_by:string|null;terminal:{result?:DiscoveryResponse}}>(`SELECT r.thread_id,r.workspace_call,r.workspace_result,r.workspace_consumed_by,m.terminal
     FROM runtime_agui_runs r JOIN runtime_chat_messages m ON m.id=r.id
-    WHERE r.id=$1 AND r.terminal AND r.workspace_call IS NOT NULL${claimRunId?" FOR UPDATE OF r,m":""}`,[reply.runId]);
-  if(!row||row.thread_id!==threadId||!matchesWorkspaceToolCall(reply.call,row.workspace_call))throw new AgUiWorkspacePendingError(pendingIds,"工具调用与同会话持久原提案不一致。");
+    LEFT JOIN runtime_tasks t ON t.id=r.id
+    WHERE r.id=$1 AND r.terminal AND r.workspace_call IS NOT NULL${accountsEnabled()?" AND coalesce(t.status,m.status)='complete'":""}${claimRunId?" FOR UPDATE OF r,m":""}`,[reply.runId]);
+  if(!row||row.thread_id!==threadId||(accountsEnabled()&&row.workspace_consumed_by!==null)||!matchesWorkspaceToolCall(reply.call,row.workspace_call))throw new AgUiWorkspacePendingError(pendingIds,"工具调用与同会话持久原提案不一致。");
   // Read the receipt after locking the original message. Its writer uses
   // that same row lock; a join snapshot taken before a lock wait is too old.
   const receipt=(await db.query<{receipt:WorkspaceReceipt}>("SELECT receipt FROM runtime_workspace_receipts WHERE task_id=$1",[reply.runId])).rows[0]?.receipt;

@@ -1,5 +1,5 @@
 import {navigationFlightFromSteps,validNavigationViewReceipt} from "./navigation-arrival";
-import {accountAccessHash} from "./account-ownership";
+import {accountAccessHash,lockWorkspaceAdmissionAccount} from "./account-ownership";
 import {coverageResponseAllowsNewDirectoryAction} from "./coverage-freshness";
 import {normalizeResearchCoverage,sameResearchFilters} from "../src/domain/workspace-research-state";
 import {matchesFlightGround} from "../src/domain/flight-catalogue";
@@ -675,6 +675,7 @@ export function catalogueActionRoutes(router:Router,operations:RuntimeOperations
    const id=identity(conversationId,value.actionId);
    let op=await operations.transaction(db=>admission.lookup(db,id,context));
    if(!op)op=await operations.transaction(async db=>{
+    await lockWorkspaceAdmissionAccount(db,conversationId);
     // Serialize the conversation revision with normal range adoption/clear.
     const {lockWorkspaceResearchState}=await import("./workspace-research-state");
     const state=await lockWorkspaceResearchState(db,conversationId);

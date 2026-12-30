@@ -62,8 +62,8 @@ export function readRuntimeRunOperationInventory(value:unknown):RuntimeRunOperat
  return {...discovery,runtimeOperations};
 }
 /** The run inventory includes authorized historical items on a resumed turn.
- * The pending preview belongs only to the operation's original run and turn. */
-export function currentDiscoveryPreviews(inventory:RuntimeRunOperationInventory,turn:{runId:string;turnId:string;conversationId:string}):WorkspaceDiscoveryBatch[]{
+ * Check the original run, turn and service step even for a zero-hit search. */
+export function currentDiscoveryReceiptBatches(inventory:RuntimeRunOperationInventory,turn:{runId:string;turnId:string;conversationId:string}):WorkspaceDiscoveryBatch[]{
  if(inventory.runId!==turn.runId||inventory.conversationId!==turn.conversationId)return [];
  const discovery=new Map(inventory.operations.map(view=>[view.operationId,view]));
  return inventory.runtimeOperations.flatMap(operation=>{
@@ -74,13 +74,17 @@ export function currentDiscoveryPreviews(inventory:RuntimeRunOperationInventory,
   if(view?.status!=="complete"||receipt?.capability!=="find_materials"||
    receipt.operationId!==operation.operationId||receipt.status!=="complete")return [];
   const result=readWorkspaceDiscoveryResult(receipt.result);
-  if(!result?.items.length||result.batchId!==operation.operationId||view.result?.batchId!==result.batchId||
+  if(!result||result.batchId!==operation.operationId||view.result?.batchId!==result.batchId||
    view.query!==result.query||view.result.query!==result.query)return [];
   const step=operation.steps.find(value=>value.stepId===receipt.stepId);
   if(step?.kind!=="service"||step.state!=="received"||step.receipt?.late!==false||
    step.receipt.payload.batchId!==result.batchId)return [];
   return [{...result,operationId:operation.operationId}];
  });
+}
+// A matching empty receipt contributes no rows to a pending preview.
+export function currentDiscoveryPreviews(inventory:RuntimeRunOperationInventory,turn:{runId:string;turnId:string;conversationId:string}):WorkspaceDiscoveryBatch[]{
+ return currentDiscoveryReceiptBatches(inventory,turn).filter(batch=>batch.items.length>0);
 }
 async function fetchRun(runId:string,accessKey:string,suffix:string,method="GET",signal?:AbortSignal){
  if(!id(runId)||!validWorkspaceDiscoveryKey(accessKey))throw Error("原轮操作访问能力无效。");

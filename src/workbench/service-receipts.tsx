@@ -18,7 +18,7 @@ export function ServiceReceipts(props: EvidenceProps) {
 }
 
 function TurnEvidence({ record, origins, open, onCurrentPaper }: EvidenceProps) {
-  const {batches, itemCount, distinct, receipts, progress, parent, operations} = useMemo(() => serviceEvidence(record), [record]);
+  const {batches, itemCount, distinct, receipts, expectedBatches, progress, parent, operations} = useMemo(() => serviceEvidence(record), [record]);
   const rows = useMemo(() => evidenceRows(record, origins), [record,origins]);
   const confirmed = receipts.filter(r=>r.status==="complete").length;
   const [retry,setRetry] = useState(0);
@@ -40,20 +40,34 @@ function TurnEvidence({ record, origins, open, onCurrentPaper }: EvidenceProps) 
     return ()=>controller.abort();
   },[record,confirmed,retry]);
   const current = proof?.record === record ? proof : undefined;
-  const checked = confirmed > 0 && current?.matched === confirmed;
-  const incomplete = batches.some(batch=>!batch.complete||batch.truncated);
+  const checked = confirmed > 0 && current?.matched === expectedBatches;
+  // The receipt count covers this turn only. Keep older limitations with their saved batch.
+  const incomplete = batches.some(batch=>batch.current && (!batch.complete || batch.truncated));
+  const showBatchNotes = !accountSignal.aborted && record.result.observationView!=="restricted";
   const hasProcess = !!(batches.length || operations.length || progress?.actions.length || parent);
   const citations = rows.filter(row=>row.citation !== undefined).length;
   return <section className="oe-turn-evidence" aria-label="关联资料">
     <h3>{publicText(record.question) || "本轮研究"}</h3>
-    {confirmed>0 && <div className="oe-receipt-proof" role="status" data-checked={checked}>
+    {expectedBatches>0 && <div className="oe-receipt-proof" role="status" data-checked={checked}>
       {checked ? <CheckCircle2 size={15} aria-hidden="true" /> : <Clock3 size={15} aria-hidden="true" />}
-      <span>{!current ? "正在核对检索回执…" : checked ?
+      <span>{!current && confirmed ? "正在核对检索回执…" : checked && current ?
         `服务回执已核对 · ${current.matched} 批 · ${current.count} 条次`
-        : current.matched ? `已核对 ${current.matched} / ${confirmed} 批回执` : "仅显示归档记录，服务回执暂未核对"}
+        : current?.matched ? `已核对 ${current.matched} / ${expectedBatches} 批回执` : "仅显示归档记录，服务回执暂未核对"}
         {incomplete && " · 资料部分返回"}</span>
       {current && !checked && <button type="button" onClick={()=>setRetry(n=>n+1)}><RefreshCw size={14}/>重试</button>}
     </div>}
+    {/* A batch with no selectable items can still explain what the search did not cover. */}
+    {!showBatchNotes && expectedBatches>0 && !incomplete && batches.some(batch=>!batch.complete || batch.truncated) &&
+      <p className="oe-evidence-note">有资料批次未完整返回。</p>}
+    {showBatchNotes && batches.map((batch,index)=>{
+      const note=publicText(batch.limitation);
+      const savedPartial=!batch.current && (!batch.complete || batch.truncated);
+      if (!note && !savedPartial) return null;
+      return <p key={batch.operationId} className="oe-evidence-note">
+        <strong>{batch.current ? "本轮检索" : "已存批次"} {index+1}</strong>　{note}
+        {savedPartial && (note ? " · 本批次结果不完整" : "本批次结果不完整")}
+      </p>;
+    })}
     {rows.length>0 && <EvidenceList rows={rows} open={open} onCurrentPaper={onCurrentPaper} />}
     {!rows.length && !record.result.answerNotes?.basis && !record.researchRange &&
       <p className="oe-evidence-note">本轮未保存可逐条核对的来源。</p>}

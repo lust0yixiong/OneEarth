@@ -1,3 +1,4 @@
+import {isolatedHaina} from "./haina-unit.fixture";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
@@ -83,7 +84,9 @@ test("derived research evidence reaches the answer with its actual role while re
   assert.ok(emptyBatch.some(r=>r.id==="Q20-3"));
 });
 
-test("the same scientific request can draw on multiple sources while explicit scopes stay narrow",()=>{
+test("the same scientific request can draw on multiple sources while explicit scopes stay narrow",async t=>{
+  const {assets,discoverableAsset,load}=await isolatedHaina(t,8);
+  const {catalogueRows}=await load<typeof import("../../server/research-answer")>("../../server/research-answer.ts");
   assert.equal(paperIntent("结合海纳和论文分析冰川质量变化",scope),"mixed");
   assert.equal(paperIntent("结合论文证据，冰川为何加速消融？",scope),"mixed");
   assert.equal(paperIntent("如何估算冰川质量平衡？",scope),"mixed");

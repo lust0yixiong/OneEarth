@@ -1,3 +1,4 @@
+import {DiscoveryContinuityError} from "./runtime-step";
 import {TaskParked} from "./task-store";
 import type {QuestionDecision, SearchRun, ToolCall,DiscoveryResponse} from "../src/domain/types";
 import type {DataSearchResult} from "./data-search";
@@ -350,7 +351,7 @@ export async function continueResearch(question:string,plan:TurnPlan,material:Ma
         }
         retrieval=retrieval?joinedDiscovery(retrieval,next):next;
         if(next.sourceStatus.some(row=>row.status==="failed"||row.status==="partial")||next.issues.length)previousFailure={kind:"discover",category:"external-receipt",message:failureText(next.issues.join("；")||"补充发现的渠道未完整完成，请核对实际材料与渠道状态。"),toolAttempted:true};
-      }catch(error){if(error instanceof TaskParked)throw error;signal.throwIfAborted();if(error instanceof DiscoveryA2AError&&error.reason==="RUNTIME_PERSISTENCE_FAILED")throw error;previousFailure={kind:"discover",category:"external-receipt",message:failureText(error),toolAttempted:true};addIssue("补充发现未完成，保留前面取得的材料。"+failureText(error));}
+      }catch(error){if(error instanceof TaskParked||error instanceof DiscoveryContinuityError)throw error;signal.throwIfAborted();if(error instanceof DiscoveryA2AError&&error.reason==="RUNTIME_PERSISTENCE_FAILED")throw error;previousFailure={kind:"discover",category:"external-receipt",message:failureText(error),toolAttempted:true};addIssue("补充发现未完成，保留前面取得的材料。"+failureText(error));}
     }
     if(previousFailure)addIssue(previousFailure.message);
 

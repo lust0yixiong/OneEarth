@@ -10,7 +10,9 @@ import {isLoopbackProviderBaseUrl} from "../vendor/open-science-providers/transp
 
 export type ModelProtocol = ModelApiFormat;
 export type ModelCapability = "tool-calling" | "structured-text";
-export type ModelRequirements = {protocol:ModelProtocol; capability:ModelCapability};
+export type ModelRequirements = {protocol:ModelProtocol; capability:ModelCapability; claudeGlm?:true};
+export const claudeGlmAdapterId="claude-glm-structured";
+export const claudeGlmEndpoint="https://open.bigmodel.cn/api/anthropic";
 export type RuntimeModel = ChatModelSelection & {
   serviceLabel:string;
   protocol:ModelProtocol;
@@ -39,7 +41,15 @@ export function createRuntimeModelCatalog(models:RuntimeModel[],profiles?:Return
   }};
 }
 
+export function isClaudeGlmModel(model:RuntimeModel){
+  return model.modelServiceId==="zhipu"&&model.modelId==="glm-5.4"&&model.protocol==="messages"&&
+    model.endpoint===claudeGlmEndpoint&&model.credentialEnv==="ZHIPU_API_KEY"&&!model.personal&&!model.anonymous&&
+    model.capabilities.length===1&&model.capabilities[0]==="structured-text";
+}
+
 export function acceptsRuntimeModel(requirements:ModelRequirements,model:RuntimeModel){
+  // The CLI relay is a single deployment route, not a general Messages adapter.
+  if(requirements.claudeGlm&&!isClaudeGlmModel(model))return false;
   const route=requirements.protocol===model.protocol||
     requirements.protocol==="responses"&&requirements.capability==="tool-calling"&&model.protocol==="chat-completions";
   return route&&model.capabilities.includes(requirements.capability);
@@ -98,7 +108,17 @@ export function loadRuntimeModelCatalog(env:NodeJS.ProcessEnv=process.env,profil
   const fallback=materialize({modelServiceId:"deepseek",serviceLabel:"DeepSeek",modelId:"deepseek-flash",
     protocol:"responses",capabilities:["structured-text"],endpoint:"https://api.deepseek.com/",credentialEnv:"DEEPSEEK_API_KEY"},env);
   const file=env.ONEEARTH_MODEL_CATALOG_FILE;
-  if(!file)return createRuntimeModelCatalog([fallback,...legacyModelServices(env)],profiles);
+  const finish=(models:RuntimeModel[])=>{
+    if(env.ONEEARTH_CLAUDE_GLM_DEFAULT==="true"){
+      if(models.some(model=>model.modelServiceId==="zhipu"&&model.modelId==="glm-5.4"))
+        throw Error("GLM 5.4 已由 Claude Code 专用通道管理，不能重复登记。");
+      models.unshift(materialize({modelServiceId:"zhipu",serviceLabel:"智谱",modelId:"glm-5.4",protocol:"messages",
+        capabilities:["structured-text"],endpoint:claudeGlmEndpoint,credentialEnv:"ZHIPU_API_KEY"},env));
+    }
+    if(models.length>49)throw Error("运行时模型目录与内置模型合计不能超过 49 项。");
+    return createRuntimeModelCatalog(models,profiles);
+  };
+  if(!file)return finish([fallback,...legacyModelServices(env)]);
   if(!isAbsolute(file))throw Error("ONEEARTH_MODEL_CATALOG_FILE 必须是绝对路径。");
   let document:unknown;
   try{document=JSON.parse(readFileSync(file,"utf8"));}catch{throw Error("无法读取运行时模型目录。");}
@@ -124,5 +144,5 @@ export function loadRuntimeModelCatalog(env:NodeJS.ProcessEnv=process.env,profil
   }
   if(models.length>48)throw Error("运行时模型目录最多支持 48 个模型。");
   if(!services.has("deepseek"))models.unshift(fallback);
-  return createRuntimeModelCatalog(models,profiles);
+  return finish(models);
 }

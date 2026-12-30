@@ -48,6 +48,52 @@ async function readInstalledSource(versionHeader:string,redirected=false,documen
  return {searches,input,...projectResearchEvidence(input,documentSelection)};
 }
 
+test("server sentence IDs bind exact redirected text and section; stale, mixed or invented selectors fail",async()=>{
+ const {input,records,prompt}=await readInstalledSource(versionMeta,true,true,[{kind:"section",value:title},{kind:"table",value:"1"}]);
+ const [{ref,sentences,documentReading}]=prompt;
+ const sentence=sentences?.find(s=>s.text===clause);
+ assert.ok(sentence);
+ assert.ok(sentences?.every(s=>s.locator?.kind==="section"&&!s.text.includes('"cells"')));
+ assert.deepEqual(projectResearchEvidence(input,true).prompt[0].sentences,sentences);
+ const selection={ref,sentenceId:sentence.sentenceId,use:"核对声明"};
+ const select=(row:unknown,index=records)=>readResearchEvidenceSelections([row],index,"",true)[0].use;
+ assert.deepEqual(select(selection).witness,{quote:clause,locator:{kind:"section",value:title}});
+ assert.deepEqual(select(selection).document,documentReading);
+ const reject={code:"EXECUTOR_DECISION_INVALID"};
+ for(const change of [{sentenceId:"S000000000000"},{ref:"W2"},{witness:{quote:clause}},{claim:clause},{document:{title,revision:version}}])
+  assert.throws(()=>select({...selection,...change}),reject);
+ const moved=projectResearchEvidence({...input,session:{...input.session,sessionId:"other"}},true);
+ assert.throws(()=>select(selection,moved.records),reject);
+ const newer=await readInstalledSource('<meta name="citation_version" content="8">',true,true,[{kind:"section",value:title}]);
+ assert.throws(()=>select(selection,newer.records),reject);
+ const proof=records.get(ref)?.evidence;
+ assert.ok(proof?.kind==="text");
+ proof.located[0].excerpt="Changed after selection.";
+ assert.throws(()=>select(selection),reject);
+});
+
+test("native PDF sentences are page bound and cannot cite extraction notes or another source",async()=>{
+ const {input}=await readInstalledSource(versionMeta);
+ const pdf="https://example.org/report.pdf";
+ const make=(readBy:"platform"|"user",mode:"read"|"search"="read")=>projectResearchEvidence({...input,receipts:[
+  ...input.receipts,{capability:"research_web",operationId:"pdf-op",stepId:"pdf-step",status:"complete",
+   result:{mode,complete:true,receiptVersion:1,searches:[{kind:"source-read",engine:"PDF 原文",status:"done",query:pdf,requestUrl:pdf,
+    hits:[{title:"Report",url:pdf,snippet:"Not a witness.",stage:"pdf-excerpt",readBy,
+     pageExcerpt:"[PDF 第 4 页；文本字符 1–"+clause.length+"；局部片段 1] "+clause+"\n[检查范围] Not a quotation."}]}]}}]},true);
+ const {prompt,records}=make("platform");
+ const entry=prompt.find(r=>r.url===pdf)!;
+ assert.equal(entry.sentences?.length,1);
+ const sentenceId=entry.sentences![0].sentenceId;
+ const pick=(ref:string)=>readResearchEvidenceSelections([{ref,sentenceId,use:"核对"}],records,"",true)[0].use;
+ assert.deepEqual(pick(entry.ref).witness,{quote:clause,locator:{kind:"page",value:"4"}});
+ assert.equal(pick(entry.ref).document?.revision,null);
+ assert.throws(()=>pick(prompt[0].ref),{code:"EXECUTOR_DECISION_INVALID"});
+ assert.throws(()=>readResearchEvidenceSelections([{ref:entry.ref,use:"核对",document:{title:null,revision:null},
+  witness:{quote:clause,locator:{kind:"page",value:"4"}}}],records,"",true),{code:"EXECUTOR_DECISION_INVALID"});
+ for(const sample of [make("user"),make("platform","search")])
+  assert.equal(sample.prompt.find(r=>r.url===pdf)?.sentences,undefined);
+});
+
 test("the native read binds its own title and declared version to the exact source excerpt",async()=>{
  const {searches,prompt,records}=await readInstalledSource(versionMeta);
  const [{ref,sourceRevision}]=prompt;

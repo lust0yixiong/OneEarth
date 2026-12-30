@@ -76,6 +76,18 @@ export async function claimAccountConversation(pool:Pool,owner:AccountPrincipal,
  }catch(error){await db.query("ROLLBACK").catch(()=>{});throw error;}finally{db.release();}
 }
 
+/** Order workspace writes by account before taking the range lock. Do not claim
+ * resources or decide whether an action is a replay here. bindAccountTask still
+ * checks enabled state, session and ownership at the original write boundary. */
+export async function lockWorkspaceAdmissionAccount(db:PoolClient,conversationId:string){
+ if(!accountsEnabled())return;
+ const owner=accountRequest.getStore()?.principal??await resourceOwner(db,"conversation",conversationId);
+ if(!owner)throw new AccountAccessError(403,"原记录没有可核对的账号归属。");
+ // Include disabled accounts: an existing action must still reach its original
+ // replay/conflict checks. A new write must pass bindAccountTask below.
+ await db.query("SELECT a.id FROM account_accounts a WHERE a.id=$1 FOR UPDATE OF a",[owner.accountId]);
+}
+
 /** Must run in the same transaction as admission. Never assign pre-account records. */
 export async function bindAccountTask(db:PoolClient,id:string,body:unknown){
  if(!accountsEnabled())return;

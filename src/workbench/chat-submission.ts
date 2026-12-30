@@ -10,14 +10,22 @@ import { clarificationAnswerText } from "../domain/clarification";
 export type TurnReply = { optionId?: string; text?: string } | OneEarthQuestionCheckResumePayload;
 
 export async function submitPreparedTurn<T>(prepare: () => Promise<PreparedChatDelivery>, signal: AbortSignal,
-  recheck: () => void, submit: () => Promise<T>) {
+  recheck: () => void, submit: () => Promise<T>, onDurable?: () => void) {
   recheck();
   signal.throwIfAborted();
   const prepared = await prepare();
   try {
     recheck();
     signal.throwIfAborted();
-    prepared.begin();
+    const commit = prepared.begin();
+    if (commit) await commit;
+    try {
+      if (commit) { signal.throwIfAborted(); recheck(); }
+      onDurable?.();
+    } catch (error) {
+      await prepared.abandonBeforePost?.().catch(() => {});
+      throw error;
+    }
     return await submit();
   } finally {
     // Before begin, the prepared row is invisible to restore. A discard failure

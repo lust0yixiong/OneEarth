@@ -188,7 +188,7 @@ for (const mode of modes) test("ordinary production worker durable A2A: " + mode
   for (const cleanup of cleanups.reverse()) {
    try { await cleanup(); } catch (error) { errors.push(error); }
   }
-  for (const key of ["PATH", "ONEEARTH_DISCOVERY_URL", "ONEEARTH_DISCOVERY_RECOVERY_TOKEN", "ONEEARTH_RUNTIME_DATABASE_URL"]) {
+  for (const key of ["PATH", "ONEEARTH_DISCOVERY_ROUTES", "ONEEARTH_DISCOVERY_PROTOCOL", "ONEEARTH_DISCOVERY_URL", "ONEEARTH_DISCOVERY_RECOVERY_TOKEN", "ONEEARTH_RUNTIME_DATABASE_URL"]) {
    if (prior[key] === undefined) delete process.env[key];
    else process.env[key] = prior[key];
   }
@@ -226,6 +226,15 @@ for (const mode of modes) test("ordinary production worker durable A2A: " + mode
  const address = server.address();
  assert.ok(address && typeof address !== "string");
  process.env.ONEEARTH_DISCOVERY_URL = "http://127.0.0.1:" + address.port;
+ const needsLookup = ["lost-accepted", "missing-resend", "unknown-no-resend"].includes(mode);
+ const route = {origin: process.env.ONEEARTH_DISCOVERY_URL, providerId: "ordinary-fixture", revision: "ordinary-v1",
+  ledgerId: "ordinary-ledger", protocolBinding: "HTTP+JSON", protocolVersion: "1.0", serviceVersion: "1.0.0",
+  skills: {"oneearth.discovery": "v1"}, expiresAt: Date.now() + 60_000,
+  permissions: ["submit", "read", ...(needsLookup ? ["lookup"] : []), ...(mode === "cancel-after-accept" ? ["cancel"] : [])],
+  ...(needsLookup ? {recoveryTokenEnv: "ONEEARTH_DISCOVERY_RECOVERY_TOKEN"} : {})};
+ const routes = JSON.stringify({routes: [route]});
+ process.env.ONEEARTH_DISCOVERY_ROUTES = routes;
+ process.env.ONEEARTH_DISCOVERY_PROTOCOL = "a2a";
  observations.push({discoveryPort: address.port, stateDir: dir});
 
  const open = () => isolated ? postgresTaskStore("runtime") : openTaskStore(path.join(dir, "runtime.sqlite"));
@@ -237,6 +246,7 @@ for (const mode of modes) test("ordinary production worker durable A2A: " + mode
   launchCount++;
   if (isolated) {
    const env = {PATH: process.env.PATH, TMPDIR: dir, ONEEARTH_RUNTIME_DATABASE_URL: isolated.dsn,
+    ONEEARTH_DISCOVERY_ROUTES: routes, ONEEARTH_DISCOVERY_PROTOCOL: "a2a",
     ONEEARTH_DISCOVERY_URL: process.env.ONEEARTH_DISCOVERY_URL, ONEEARTH_DISCOVERY_RECOVERY_TOKEN: recoveryToken,
     ONEEARTH_STATE_DIR: path.join(dir, "worker-state")};
    const worker = await startWorker(cwd, env, path.join(output, "worker-" + launchCount + ".log"), t.signal, cleanups);
@@ -269,10 +279,81 @@ for (const mode of modes) test("ordinary production worker durable A2A: " + mode
   return isRuntimeStep(saved) ? saved : undefined;
  };
  let stop = await start();
- const expectedTerminal = mode === "unknown-no-resend" ? "failed" : mode === "cancel-after-accept" ? "cancelled" : "complete";
- let originalTerminal: Awaited<ReturnType<TaskStore["terminal"]>>;
-
- if (mode !== "unknown-no-resend") {
+ const methods = (method: Method) => discovery.attempts.filter(row => row.method === method);
+ if (mode === "missing-resend" || mode === "unknown-no-resend") {
+  // Both 404 variants stay on the original ledger. Observe two real worker wake-ups.
+  const history = async () => {
+   const events = await tasks.events(runId, 0);
+   while (events.length && events.length % 128 === 0) {
+    const page = await tasks.events(runId, events[events.length - 1].seq);
+    if (!page.length) break;
+    events.push(...page);
+   }
+   return events;
+  };
+  const waiting = (event: {workerReleased?: boolean; runtimePhase?: {phase?: string; operation?: string}}) =>
+   event.workerReleased === true && event.runtimePhase?.phase === "waiting-discovery" && event.runtimePhase.operation === "discover";
+  const round = (after: number) => until("Original lookup did not park unconfirmed", async () => {
+   const lookups = methods("lookup");
+   if (lookups.length <= after || !lookups.every(row => row.outcome === 404)) return;
+   const releases = (await history()).filter(waiting);
+   // One release for the lost POST, then a committed release after each lookup.
+   if (releases.length < 1 + lookups.length) return;
+   const entry = (await checkpoint())?.delegations[0];
+   if (entry?.issue !== "unconfirmed" || methods("lookup").length !== lookups.length) return;
+   return {entry, count: lookups.length, seq: releases[releases.length - 1].seq};
+  });
+  const first = await round(0);
+  const second = await round(first.count);
+  await stop();
+  assert.ok(second.seq > first.seq && second.count > first.count);
+  assert.deepEqual(second.entry, first.entry);
+  const saved = await checkpoint();
+  assert.ok(saved);
+  assert.deepEqual(saved.discoveryLog, {runId, messages: [runId]});
+  assert.deepEqual(saved.delegations, [first.entry]);
+  const entry = saved.delegations[0];
+  assert.ok(entry.owner && entry.request && entry.envelope);
+  assert.deepEqual([entry.operation, entry.protocol, entry.owner.recovery, entry.issue], ["discover", "a2a", "lookup-only", "unconfirmed"]);
+  assert.deepEqual([entry.messageId, entry.owner.messageId, entry.owner.scope.runId, entry.owner.scope.stepId], [runId, runId, runId, runId]);
+  assert.deepEqual([entry.owner.providerId, entry.owner.ledgerId, entry.owner.revision], [route.providerId, route.ledgerId, route.revision]);
+  assert.equal(entry.owner.inputHash, entry.inputHash);
+  assert.equal(entry.owner.fingerprint, discoveryRequestFingerprint(entry.request.kind, entry.request.input));
+  assert.equal(entry.submitted, true);
+  assert.equal(entry.submissionAttempts, 1);
+  assert.equal(entry.binding, undefined);
+  assert.equal(entry.receipt, undefined);
+  assert.equal(entry.result, undefined);
+  assert.deepEqual(discovery.routeErrors, []);
+  assert.deepEqual(discovery.sideEffects(), {acceptances: mode === "missing-resend" ? 0 : 1, stops: 0});
+  assert.equal(discovery.envelopes.length, 1);
+  assert.deepEqual(entry.request, discovery.envelopes[0].message.parts[0].data);
+  assert.deepEqual(methods("post").map(row => [row.id, row.outcome, row.envelopeSha256]),
+   [[runId, "response-lost", createHash("sha256").update(entry.envelope).digest("hex")]]);
+  const lookups = methods("lookup");
+  assert.ok(lookups.length >= 2 && lookups.every(row => row.id === runId && row.outcome === 404));
+  assert.equal(methods("get").length, 0);
+  assert.equal(methods("cancel").length, 0);
+  assert.equal((await tasks.get(runId))?.status, "running");
+  assert.equal(await tasks.terminal(runId), undefined);
+  const events = await history();
+  assert.equal(events.filter(event => event.queued).length, 1);
+  assert.ok(events.filter(waiting).length >= 1 + lookups.length);
+  assert.ok(events.every(event => event.result === undefined && event.error === undefined &&
+   !event.discoveryBinding && !event.remoteStop && !["complete", "failed", "cancelled"].includes(phase(event))));
+  if (tasks.runtimeStatus) {
+   const status = (await tasks.runtimeStatus(runId)).runtimePhase;
+   assert.equal(status?.phase, "waiting-discovery");
+   assert.equal(status?.operation, "discover");
+  }
+  const models = (await readFile(modelLog, "utf8")).trim().split("\n").map(row => JSON.parse(row).kind);
+  assert.deepEqual(models, ["plan"]);
+  observations.push({runId, status: "running", issue: entry.issue, terminalCount: 0, modelKinds: models,
+   waitingSeq: [first.seq, second.seq], sideEffects: discovery.sideEffects(),
+   rawCounts: {post: methods("post").length, lookup: lookups.length, get: methods("get").length, cancel: methods("cancel").length}});
+ } else {
+  const expectedTerminal = mode === "cancel-after-accept" ? "cancelled" : "complete";
+  let originalTerminal: Awaited<ReturnType<TaskStore["terminal"]>>;
   const parked = await until("Original delegation was not durably parked", async () => {
    const binding = (await checkpoint())?.delegations[0]?.binding;
    if (!binding) return;
@@ -284,6 +365,20 @@ for (const mode of modes) test("ordinary production worker durable A2A: " + mode
   });
   assert.deepEqual([parked.binding.discoveryId, parked.binding.contextId], [discovery.remoteId, discovery.contextId]);
   assert.equal(parked.binding.messageId, discovery.envelopes[0].message.messageId);
+  if (mode === "accepted-restart" || mode === "lost-accepted" || mode === "cancel-after-accept") {
+   const entry = (await checkpoint())?.delegations[0];
+   assert.ok(entry?.owner && entry.envelope && entry.request);
+   const owner = entry.owner;
+   assert.deepEqual(parked.binding.owner, owner);
+   assert.deepEqual([owner.providerId, owner.revision, owner.ledgerId, owner.skillId, owner.skillVersion],
+    [route.providerId, route.revision, route.ledgerId, "oneearth.discovery", "v1"]);
+   assert.deepEqual([owner.scope.runId, owner.scope.stepId, owner.messageId, entry.messageId], [runId, runId, runId, runId]);
+   assert.deepEqual([entry.receipt?.taskId, entry.receipt?.contextId], [discovery.remoteId, discovery.contextId]);
+   assert.deepEqual(entry.request, discovery.envelopes[0].message.parts[0].data);
+   assert.equal(owner.fingerprint, discoveryRequestFingerprint(entry.request.kind, entry.request.input));
+   assert.equal(createHash("sha256").update(entry.envelope).digest("hex"),
+    discovery.attempts.find(row => row.method === "post")?.envelopeSha256);
+  }
   observations.push({parked, runId});
   if (mode === "cancel-after-accept") {
    assert.ok(await tasks.finish(runId, "cancelled", {error: "任务已取消。", code: "cancelled"}));
@@ -303,66 +398,59 @@ for (const mode of modes) test("ordinary production worker durable A2A: " + mode
    observations.push({shortTaskId: short, status: "complete"});
    if (mode === "accepted-restart") {
     await stop();
+    const beforeClose = (await checkpoint())?.delegations[0];
+    assert.ok(beforeClose?.binding);
     await closeTasks();
     tasks = await open();
     closed = false;
+    assert.deepEqual((await checkpoint())?.delegations[0], beforeClose);
     stop = await start();
    }
    discovery.release();
   }
+  const terminal = await until("Original task did not reach a terminal state", async () => {
+   const current = await tasks.get(runId);
+   if (current && !["queued", "running"].includes(current.status)) return current;
+  });
+  assert.equal(terminal.status, expectedTerminal, JSON.stringify(await tasks.terminal(runId)));
+  await stop();
+  const record = await tasks.terminal(runId);
+  assert.ok(record);
+  const events = await tasks.events(runId, 0);
+  assert.equal(events.filter(event => event.queued).length, 1);
+  const terminalEvents = events.filter(event => !event.cancellationReceipt &&
+   (expectedTerminal === "complete" ? !!event.result : !!event.error) &&
+   (!isolated || phase(event) === expectedTerminal));
+  const remoteStops = events.filter(event => event.remoteStop).map(event => ({seq: event.seq, ...event.remoteStop}));
+  observations.push({runId, terminalSeq: terminalEvents.map(event => event.seq), remoteStops});
+  assert.equal(terminalEvents.length, 1);
+  if (isolated && mode === "cancel-after-accept") {
+   assert.equal(remoteStops.filter(event => event.state === "confirmed").length, 1);
+   assert.equal(remoteStops.at(-1)?.discoveryTaskId, discovery.remoteId);
+  }
+  const lookup = mode === "lost-accepted";
+  assert.deepEqual(discovery.routeErrors, []);
+  assert.deepEqual(discovery.sideEffects(), {acceptances: 1, stops: mode === "cancel-after-accept" ? 1 : 0});
+  assert.deepEqual(methods("post").map(row => row.outcome), [lookup ? "response-lost" : 200]);
+  assert.deepEqual(methods("lookup").map(row => row.outcome), lookup ? [200] : []);
+  assert.deepEqual(methods("cancel").map(({id, outcome, state}) => [id, outcome, state]),
+   mode === "cancel-after-accept" ? [[discovery.remoteId, 200, "TASK_STATE_CANCELED"]] : []);
+  const posts = methods("post");
+  assert.ok(posts.every(row => row.id === discovery.envelopes[0].message.messageId && row.envelopeSha256));
+  assert.ok(methods("get").every(row => row.id === discovery.remoteId && row.outcome === 200));
+  assert.ok(methods("lookup").every(row => row.id === discovery.envelopes[0].message.messageId));
+  if (mode === "cancel-after-accept") {
+   assert.deepEqual(record, originalTerminal);
+  } else {
+   assert.ok(methods("get").some(row => row.state === "TASK_STATE_COMPLETED"));
+   assert.ok((record.result as {paperRecords?: PaperRecord[]})?.paperRecords?.some(row => row.id === paper.id));
+   const fresh = (await checkpoint())?.delegations[0];
+   assert.equal(fresh?.binding?.discoveryId, discovery.remoteId);
+   assert.equal(fresh?.lastSeq, 1);
+  }
+  const models = (await readFile(modelLog, "utf8")).trim().split("\n").map(row => JSON.parse(row).kind);
+  assert.deepEqual(models, expectedTerminal === "complete" ? ["plan", "evidence", "answer"] : ["plan"]);
+  observations.push({runId, status: terminal.status, terminalCount: 1, modelKinds: models,
+   sideEffects: discovery.sideEffects(), rawCounts: {post: methods("post").length, lookup: methods("lookup").length, get: methods("get").length, cancel: methods("cancel").length}});
  }
- const terminal = await until("Original task did not reach a terminal state", async () => {
-  const current = await tasks.get(runId);
-  if (current && !["queued", "running"].includes(current.status)) return current;
- });
- assert.equal(terminal.status, expectedTerminal, JSON.stringify(await tasks.terminal(runId)));
- await stop();
- const record = await tasks.terminal(runId);
- assert.ok(record);
- const events = await tasks.events(runId, 0);
- assert.equal(events.filter(event => event.queued).length, 1);
- const terminalEvents = events.filter(event => !event.cancellationReceipt &&
-  (expectedTerminal === "complete" ? !!event.result : !!event.error) &&
-  (!isolated || phase(event) === expectedTerminal));
- const remoteStops = events.filter(event => event.remoteStop).map(event => ({seq: event.seq, ...event.remoteStop}));
- observations.push({runId, terminalSeq: terminalEvents.map(event => event.seq), remoteStops});
- assert.equal(terminalEvents.length, 1);
- if (isolated && mode === "cancel-after-accept") {
-  assert.equal(remoteStops.filter(event => event.state === "confirmed").length, 1);
-  assert.equal(remoteStops.at(-1)?.discoveryTaskId, discovery.remoteId);
- }
- const methods = (method: Method) => discovery.attempts.filter(row => row.method === method);
- const replay = mode === "missing-resend";
- const lookup = ["lost-accepted", "missing-resend", "unknown-no-resend"].includes(mode);
- assert.deepEqual(discovery.routeErrors, []);
- assert.deepEqual(discovery.sideEffects(), {acceptances: 1, stops: mode === "cancel-after-accept" ? 1 : 0});
- assert.deepEqual(methods("post").map(row => row.outcome), replay ? ["response-lost", 200] : [lookup ? "response-lost" : 200]);
- assert.deepEqual(methods("lookup").map(row => row.outcome), lookup ? [mode === "lost-accepted" ? 200 : 404] : []);
- assert.deepEqual(methods("cancel").map(({id, outcome, state}) => [id, outcome, state]),
-  mode === "cancel-after-accept" ? [[discovery.remoteId, 200, "TASK_STATE_CANCELED"]] : []);
- const posts = methods("post");
- assert.ok(posts.every(row => row.id === discovery.envelopes[0].message.messageId && row.envelopeSha256));
- if (replay) {
-  assert.deepEqual(discovery.envelopes[1], discovery.envelopes[0]);
-  assert.equal(posts[1].envelopeSha256, posts[0].envelopeSha256);
- }
- assert.ok(methods("get").every(row => row.id === discovery.remoteId && row.outcome === 200));
- assert.ok(methods("lookup").every(row => row.id === discovery.envelopes[0].message.messageId));
- if (mode === "unknown-no-resend") {
-  assert.equal(methods("get").length, 0);
-  assert.equal((await checkpoint())?.delegations[0]?.binding, undefined);
-  assert.match(String(record.error), /未自动重新提交|尚未确认/u);
- } else if (mode === "cancel-after-accept") {
-  assert.deepEqual(record, originalTerminal);
- } else {
-  assert.ok(methods("get").some(row => row.state === "TASK_STATE_COMPLETED"));
-  assert.ok((record.result as {paperRecords?: PaperRecord[]})?.paperRecords?.some(row => row.id === paper.id));
-  const fresh = (await checkpoint())?.delegations[0];
-  assert.equal(fresh?.binding?.discoveryId, discovery.remoteId);
-  assert.equal(fresh?.lastSeq, 1);
- }
- const models = (await readFile(modelLog, "utf8")).trim().split("\n").map(row => JSON.parse(row).kind);
- assert.deepEqual(models, expectedTerminal === "complete" ? ["plan", "evidence", "answer"] : ["plan"]);
- observations.push({runId, status: terminal.status, terminalCount: 1, modelKinds: models,
-  sideEffects: discovery.sideEffects(), rawCounts: {post: methods("post").length, lookup: methods("lookup").length, get: methods("get").length, cancel: methods("cancel").length}});
 });

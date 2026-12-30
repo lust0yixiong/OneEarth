@@ -61,10 +61,26 @@ export function readAgUiInput(raw:unknown){
  const latest=run.messages.at(-1),submission=readOneEarthAgUiSubmission(run.forwardedProps);
  if(latest?.role!=="user"||typeof latest.content!=="string"||!taskIdPattern.test(latest.id)||!latest.content.trim()||!submission)
   throw new AgUiInputError("请提交实际用户消息与 OneEarth 工作台输入。");
- const allowed=new Set(["context","paperHead","config","executorSelection","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
+ // AG-UI accepts extension keys on the outer envelope. Do not silently
+ // interpret a misplaced version or proof as an old submission.
+ if([run,run.forwardedProps,run.forwardedProps.oneearth].some(layer=>Object.hasOwn(layer,"identityVersion")||Object.hasOwn(layer,"advanceProof")))
+  throw new AgUiInputError("推进凭据只能放在工作台提交内。");
+ const allowed=new Set(["identityVersion","advanceProof","context","paperHead","config","executorSelection","deepseekTools","previousTaskId","clarificationReply","clarificationAnswer","observationCheck","workspaceResearch","workspaceResearchAction","workspacePage","operationReply","discoveryAction","discoveryReference","discoveryRunReference","clarificationReference","answerReferenceSources"]);
  if(Object.keys(submission).some(key=>!allowed.has(key)))throw new AgUiInputError("工作台输入含未登记的字段。");
- const {paperHead:rawPaperHead,executorSelection:rawExecutorSelection,workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
+ const {identityVersion,advanceProof:rawProof,paperHead:rawPaperHead,executorSelection:rawExecutorSelection,workspaceResearch:rawResearch,workspaceResearchAction:rawAction,workspacePage,operationReply:rawOperationReply,
   discoveryAction:rawDiscoveryAction,discoveryReference:rawDiscoveryReference,discoveryRunReference:rawRunReference,clarificationReference:rawClarificationReference,answerReferenceSources:rawAnswerSources,...turnSubmission}=submission;
+ let advanceProof:{version:string;token:string}|undefined;
+ if(Object.hasOwn(submission,"identityVersion")||Object.hasOwn(submission,"advanceProof")){
+  if(resume||!Object.hasOwn(submission,"identityVersion")||identityVersion!==2||!Object.hasOwn(submission,"advanceProof")||
+    !rawProof||typeof rawProof!=="object"||Array.isArray(rawProof)||Object.keys(rawProof).length!==2||
+    !Object.hasOwn(rawProof,"version")||!Object.hasOwn(rawProof,"token"))
+   throw new AgUiInputError("新轮推进凭据须与身份版本 2 成对提交，不能用于续接。");
+  const proof=rawProof as Record<string,unknown>;
+  if(typeof proof.version!=="string"||!/^(?:0|[1-9][0-9]{0,18})$/u.test(proof.version)||
+    typeof proof.token!=="string"||!/^[a-f0-9]{64}$/u.test(proof.token))
+   throw new AgUiInputError("新轮推进凭据格式无效。");
+  advanceProof={version:proof.version,token:proof.token};
+ }
  if(turnSubmission.config&&typeof turnSubmission.config==="object"&&Object.hasOwn(turnSubmission.config,"modelServiceId"))
   throw new AgUiInputError("模型服务由运行时从独立选择解析。",400,"EXECUTOR_SELECTION_INVALID");
  const executorSelection=readChatExecutorSelection(rawExecutorSelection);
@@ -129,6 +145,9 @@ export function readAgUiInput(raw:unknown){
      ...(research?{research}:{}),...(researchAction?{researchAction}:{}),...(pageHash?{pageHash}:{}),
      ...(discovery?{discovery}:{}),...(discoveryRunReference?{discoveryRunReference}:{}),...(clarificationReference?{clarificationReference}:{}),...(answerReferenceSources?{answerReferenceSources}:{})}:body;
  if(body.context?.workspaceCollectionReference&&body.context.workspaceCollection)throw new AgUiInputError("只能提交一份原工作台资料集合。");
- const fingerprint=createHash("sha256").update(JSON.stringify(canonical(identity))).digest("hex");
- return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,...(paperHead?{paperHead}:{}),executorSelection,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
+ // Keep both legacy identity shapes byte-for-byte stable. Proofs are
+ // request metadata only, never part of the persisted turn or model input.
+ const fingerprintInput=advanceProof?{identityVersion:2,advanceProof,identity}:identity;
+ const fingerprint=createHash("sha256").update(JSON.stringify(canonical(fingerprintInput))).digest("hex");
+ return {id:run.runId.toLowerCase(),body:canonical(body) as RuntimeTurnInput,fingerprint,...(advanceProof?{advanceProof}:{}),...(paperHead?{paperHead}:{}),executorSelection,protocolVersion:version,workspaceTool,workspaceReplies,research,researchAction,pageHash,discovery,discoveryRunReference,clarificationReference,answerReferenceSources,...(resume?{resume}:{})};
 }

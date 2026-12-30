@@ -58,7 +58,9 @@ function fit(input: GeoPlacementInput, preferred: readonly Candidate[], margin: 
 /** The eight frozen landing offsets, including the original upward and node-clearance weights.
  * Chrome is a hard obstacle so a fallback can never cover an input or a map tool.
  */
-export function placeGeoCallout(input: GeoPlacementInput & { nodes?: readonly GeoProjection[] }): GeoPlacement | undefined {
+export function placeGeoCallout(input: GeoPlacementInput & {
+  nodes?: readonly GeoProjection[]; paths?: readonly GeoPoint[]; previous?: GeoDirection;
+}): GeoPlacement | undefined {
   const { anchor, size, box: { width: w, height: h }, nodes = [] } = input;
   if (!anchor.visible || !pointVisible(size, anchor.point)) return;
   const { x, y } = anchor.point;
@@ -74,7 +76,9 @@ export function placeGeoCallout(input: GeoPlacementInput & { nodes?: readonly Ge
   let bestScore = Infinity;
   for (const candidate of candidates) {
     const bias = candidate.direction.startsWith("N") || candidate.direction === "W" || candidate.direction === "E" ? -40 : 0;
-    const score = obstacles.reduce((cost, rect) => cost + 12 * overlap(candidate, rect), bias);
+    const pathCost = input.paths?.reduce((sum,p) => sum + (contains(candidate,p) ? 85 : 0), 0) ?? 0;
+    const stability = input.previous === candidate.direction ? 60 : 0;
+    const score = obstacles.reduce((cost, rect) => cost + 12 * overlap(candidate, rect), bias + pathCost - stability);
     if (score < bestScore) {
       best = candidate;
       bestScore = score;
@@ -95,6 +99,8 @@ export function placeGeoFloatCard(input: GeoPlacementInput & {
     return fit({ ...input, occluders: [...occluders, calloutBox] }, [
       ["S", calloutBox.x, calloutBox.y + calloutBox.height + 8],
       ["N", calloutBox.x, calloutBox.y - h - 8],
+      ["E", calloutBox.x + calloutBox.width + 8, calloutBox.y],
+      ["W", calloutBox.x - w - 8, calloutBox.y],
     ], { x: 10, y: 10 }, 0)[0];
   }
   const offsetY = input.role === "topic" || input.role === "shared-doi" ? 24 : 20;
@@ -263,6 +269,8 @@ export function hitGeoOverlay(frame: GeoOverlayFrame, point: GeoPoint, pointer: 
   if (callout && topicNodes.some(node => node.visible && pointVisible(size, node.point, occluders) && nearPoint(node.point))) {
     return { kind: "callout", id: callout.id };
   }
+  if (callout && frame.leaders?.id === callout.id && frame.leaders.lines.some(([a,b]) =>
+      nearSegment(point,a,b,pointer === "touch" ? 16 : 7))) return {kind:"callout",id:callout.id};
   const relations = visibleGeoRelations(size, frame.relations, occluders);
   const hitRelation = (role: GeoRelation["role"]) => relations.find(({ relation, runs }) => relation.role === role && (
     relation.nodes?.some(node => node.visible && pointVisible(size, node.point, occluders) && nearPoint(node.point))

@@ -1,3 +1,6 @@
+import {browsePermit} from "./study-permit";
+import {publicMapStatus} from "./coverage-map-access";
+import type {spatialMapPublication} from "./coverage-publication";
 import {guardService} from "./service-access";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import type { PaperAnchorPublicationState } from "./coverage-publication";
@@ -15,7 +18,7 @@ export const normalizePaperPath = "/internal/paper/normalize";
 export const paperInternalBodyLimit = 2 * 1024 * 1024;
 export const paperInternalMaxNormalizeItems = 4096;
 
-export interface PaperInternalPublication {
+export interface PaperInternalPublication extends Partial<Pick<ReturnType<typeof spatialMapPublication>,"queryHighlight"|"watermark"|"revision">> {
   anchorPublication(head: QuestionAnchorHead): PaperAnchorPublicationState;
 }
 
@@ -219,6 +222,42 @@ export function paperInternalRouter(publication: PaperInternalPublication): Rout
     if (!body.ok) {
       sendError(res, body.status, body.status === 413 ? "payload_too_large" : "bad_request",
         body.status === 413 ? "请求体超过限制。" : "请求格式无效。");
+      return;
+    }
+    const requestBody=body.value as Record<string,unknown>|null;
+    if(requestBody?.operation==="study-map"){
+      const {generation,revision,coverageRevision,authorizationRevision,scopeId,sourceVersion,expiresAt,items,overview}=requestBody;
+      if(Object.keys(requestBody).length!==10||typeof overview!=="boolean"||
+         ![generation,revision,coverageRevision,authorizationRevision,scopeId,sourceVersion,expiresAt].every(x=>typeof x==="string"&&x.length&&x.length<400)||
+         !Array.isArray(items)||items.length>1200||!items.every(x=>Array.isArray(x)&&x.length===3&&x.every(v=>typeof v==="string"&&v.length>0&&v.length<=1000))){
+        sendError(res,400,"bad_request","研究位置请求无效。");return;
+      }
+      const permit=guardService(req,res,"question-anchors");
+      if(!permit)return;
+      const layer=publication.queryHighlight?.("paper");
+      if(!layer||typeof layer==="string"||!publication.watermark||!publication.revision){
+        if(layer==="denied")res.status(403).json({error:"未获位置许可。"});
+        else sendError(res,layer==="expired"?409:503,"publication_unavailable","空间授权暂不可用。");
+        return;
+      }
+      if(layer.head.revision!==revision||layer.head.generation!==generation||layer.scopeId!==scopeId||
+        layer.authorizationRevision!==authorizationRevision||layer.sourceVersion!==sourceVersion||layer.expiresAt!==expiresAt||
+        !(Date.parse(layer.expiresAt)>Date.now())||layer.coverageRevision!==coverageRevision||publication.revision()!==coverageRevision||
+        publicMapStatus(layer.head,layer.coverageRevision,publication.watermark())!=="current"){
+        sendError(res,409,"head_mismatch","空间发布版本已变化。");return;
+      }
+      try{browsePermit(layer);}catch{res.status(403).json({error:"当前网格浏览授权不可用。"});return;}
+      const cells=new Set<string>();
+      for(const [id,key,cell] of items){
+        const hit=layer.lookup(id,key);
+        if(!hit||hit==="denied"||hit.basis!=="study-center"||!hit.cells.includes(cell)){
+          sendError(res,409,"head_mismatch","研究网格未核验。");return;
+        }
+        cells.add(cell);
+      }
+      permit.check();
+      res.set("Cache-Control","no-store").json({head:layer.head,coverageRevision,scopeId,expiresAt,
+        locations:[...layer.studyCounts].filter(([cell])=>overview||cells.has(cell))});
       return;
     }
     const request = parseAnchorRequest(body.value);

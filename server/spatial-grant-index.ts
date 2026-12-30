@@ -29,12 +29,22 @@ function intensity(data:VerifiedRows):PublishedIntensity {
   return Object.freeze({...index,proof:Object.freeze(proof)});
 }
 
-function highlight(data:VerifiedRows,coverageRevision:string):HighlightProjection {
+function highlight(data:VerifiedRows,coverageRevision:string):HighlightProjection & {studyCounts:ReadonlyMap<string,number>} {
   if (data.kind!=="highlight") throw Error("Unexpected grant purpose");
   const {source,sourceVersion,authorizationRevision,scopeId,expiresAt,head,hainaRevision}=data.metadata;
   const records=new Map(data.rows.map(row=>[JSON.stringify([row.assetId,row.datasetId]),
     Object.freeze({...row,cells:Object.freeze([...row.cells])})]));
-  return {source,sourceVersion,authorizationRevision,coverageRevision,head,scopeId,expiresAt,hainaRevision,
+  // Distinct data DOIs by the authorized resolution, never file footprints.
+  const unique=new Map<string,Set<string>>();
+  if(source==="paper")for(const item of records.values()){
+    if(item.basis!=="study-center"||!/^doi:10[.]\d{4,9}\//i.test(item.datasetId))continue;
+    for(const cell of item.cells){
+      const names=unique.get(cell)??new Set<string>();
+      names.add(item.datasetId.toLowerCase());unique.set(cell,names);
+    }
+  }
+  const studyCounts=new Map([...unique].map(([cell,ids])=>[cell,ids.size]));
+  return {studyCounts,source,sourceVersion,authorizationRevision,coverageRevision,head,scopeId,expiresAt,hainaRevision,
     purpose:"query-highlight",precision:"h3-r2",complete:true,
     lookup:(id,key)=>records.get(JSON.stringify([id,key]))??null};
 }

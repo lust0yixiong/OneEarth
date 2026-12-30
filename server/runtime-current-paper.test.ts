@@ -208,3 +208,70 @@ test("cancelling an in-flight current read discards a late result before a secon
  await assert.rejects(readCurrentPapers([id(1)],controller.signal),{name:"AbortError"});
  assert.equal(operations.length,1);
 });
+
+test("MODIS-shaped current questions reconcile clipped title and text without changing the parent",async t=>{
+ const {cache}=setup(t);
+ const record=row(21);
+ const full={...record.researchQuestions![0],question:"How does MODIS capture snow cover?",paperTitle:"MODIS snow cover observations"};
+ const clipped={...full,question:"How does MODIS…",paperTitle:"MODIS snow..."};
+ const other={...full,paperId:"p22",datasetId:"d22",paperTitle:"Other study",question:"Another question?"};
+ record.need.tabs[0].rows!.push([other.paperTitle,"","","",other.paperId,other.datasetId]);
+ record.researchQuestions=[clipped,other];
+ record.researchPaths=[{paperId:full.paperId,rqId:full.rqId,question:full.question,paperTitle:full.paperTitle,
+  complete:true,steps:[],members:[{dsKey:record.dsKey,datasetId:full.datasetId,name:"MODIS",stepIds:[]}]}];
+ cache.save(record);
+ const current=await readCurrentPapers([record.id],signal);
+ const parent={id:record.id,dsKey:record.dsKey,head:current.head};
+ const result=await readCurrentQuestions(parent,"",signal);
+ assert.deepEqual(result.head,current.head);
+ assert.deepEqual(result.value,{items:[full,other],nextCursor:null});
+ assert.deepEqual(await readCurrentPapers([record.id],signal,current.head),current);
+ for(const [i,conflict] of [{question:"Different complete question?"},{paperTitle:"Different complete title"}].entries()){
+  const nextId=id(23+i);
+  cache.save({...record,id:nextId,researchQuestions:[{...full,...conflict},other]});
+  const next=await readCurrentPapers([nextId],signal);
+  await assert.rejects(readCurrentQuestions({...parent,id:nextId,head:next.head},"",signal),{status:503});
+ }
+});
+
+test("published usage record without published questions returns 404 while distinguishing verified empty, foreign integrity failure, stale head and revocation",async t=>{
+ const {cache,operations}=setup(t);
+ // Shape matching the 94.200E 30.067N grid sample: 4 usage rows, original excerpt, official metadata, no researchQuestions persisted.
+ const base=row(10);
+ const usageRows=Array.from({length:4},(_,k)=>["Mutual Hybridization Paper "+(k+1),"data","U-Pb","eastern Gangdese arc, Tibet","p10_"+k,"d10_"+k,"10.1010/paper-"+k]);
+ const gridSample:PaperRecord={
+  ...base,papers:4,paperTitle:usageRows[0][0],
+  need:{...base.need,product:"Whole-rock geochemistry, hornblende composition, and zircon U-Pb dating",tabs:[
+   {kind:"table",label:"论文用法（本页）",columns:["论文","角色与用途","变量","研究背景","论文 ID","文内数据集 ID","论文 DOI"],rows:usageRows},
+   {kind:"text",label:"原文 · "+usageRows[0][0],before:usageRows[0][0],after:"论文 p10_0 · d10_0 · "+base.dsKey,quote:"B1 · Methods\nExcerpt."},
+   {kind:"table",label:"官方元数据",columns:["字段","原始值","元数据来源"],rows:[["title","Gangdese","DataCite"]]},
+  ]},
+  evidenceLinks:[{paperId:"p10_0",datasetId:"d10_0",totalBlocks:1,hasMore:false,blocks:[{blockId:"B1",supports:[]}],claims:[]}],
+ };
+ delete gridSample.researchQuestions;
+ delete gridSample.researchPaths;
+ const verifiedEmpty:PaperRecord={...row(11),researchQuestions:[],researchPaths:undefined,questionSource:"postgres-readonly"};
+ const foreignCorrupt:PaperRecord={...row(12),researchQuestions:[{paperId:"foreign",rqId:"q",datasetId:"foreign",paperTitle:"Foreign",question:"Foreign"}],researchPaths:undefined};
+ cache.saveBatch([gridSample,verifiedEmpty,foreignCorrupt]);
+ const current=await readCurrentPapers([gridSample.id,verifiedEmpty.id,foreignCorrupt.id],signal);
+ const sampleParent={id:gridSample.id,dsKey:gridSample.dsKey,head:current.head};
+ const emptyParent={id:verifiedEmpty.id,dsKey:verifiedEmpty.dsKey,head:current.head};
+ const corruptParent={id:foreignCorrupt.id,dsKey:foreignCorrupt.dsKey,head:current.head};
+ // Unpublished questions on valid usage record -> 404 (not 503, not fabricated empty 200), parent stays valid on exact recheck.
+ operations.length=0;
+ await assert.rejects(readCurrentQuestions(sampleParent,"",signal),{status:404});
+ const rechecked=await readCurrentPapers([gridSample.id],signal,current.head);
+ assert.equal(rechecked.records[0].id,gridSample.id);
+ // Verified-empty readonly snapshot -> 200 empty list, non-empty cursor -> 400.
+ const empty=await readCurrentQuestions(emptyParent,"",signal);
+ assert.deepEqual(empty.value,{items:[],nextCursor:null});
+ await assert.rejects(readCurrentQuestions(emptyParent,"stale",signal),{status:400});
+ // Foreign-only stripped questions -> 503 integrity failure (never masked as 404 or empty).
+ await assert.rejects(readCurrentQuestions(corruptParent,"",signal),{status:503});
+ // Stale head -> 409, revoked parent -> 404.
+ cache.save(row(13));
+ await assert.rejects(readCurrentQuestions(sampleParent,"",signal),{status:409});
+ cache.save({...gridSample,id:id(14)});
+ const next=await readCurrentPapers([id(14)],signal);
+ await assert.rejects(readCurrentQuestions({...sampleParent,head:next.head},"",signal),{status:404});
+});

@@ -1,3 +1,4 @@
+import {doiIdentifier} from "../src/domain/paper-record";
 import {createHash,createHmac,randomBytes,timingSafeEqual} from "node:crypto";
 import {setImmediate} from "node:timers/promises";
 import type {RequestHandler} from "express";
@@ -18,9 +19,9 @@ type Base={
 };
 type Pair=Base & {
   action:"open"|"expand"|"return"|"read"; relationId:string; relationVersion:string;
-  mode:"entry"|"expanded";
+  mode:"entry"|"expanded"; withUses?:true;
 } & ({memberIds:[string,string];cursor?:never}|{cursor:string;memberIds?:never});
-type Query=(Base & {action:"list";cursor?:string})|Pair;
+type Query=(Base & {action:"list";cursor?:string})|(Base & {action:"home";cursor?:never})|Pair;
 const common=["operation","action","head","coverageRevision","entryScopeId","entryDigest","entryItems"];
 const hash=(s:unknown)=>typeof s==="string"&&/^[a-f0-9]{64}$/u.test(s);
 const headText=(s:unknown)=>typeof s==="string"&&!!s&&s.length<=1200&&!/[\s\x00-\x1f\x7f]/u.test(s);
@@ -31,8 +32,10 @@ function validQuery(value:unknown):value is Query {
       !headText(q.head.generation) || !headText(q.head.revision) || !hash(q.coverageRevision) ||
       !opaque(q.entryScopeId) || !hash(q.entryDigest) || !Array.isArray(q.entryItems) ||
       (q.cursor!==undefined && !opaque(q.cursor))) return false;
+  if (q.action==="home") return Object.keys(q).every(k=>common.includes(k));
   if (q.action==="list") return Object.keys(q).every(k=>common.includes(k)||k==="cursor");
-  if (!Object.keys(q).every(k=>common.includes(k)||["relationId","relationVersion","mode","memberIds","cursor"].includes(k)) ||
+  if (!Object.keys(q).every(k=>common.includes(k)||["relationId","relationVersion","mode","memberIds","cursor","withUses"].includes(k)) ||
+      (q.withUses!==undefined && (q.withUses!==true || q.mode!=="entry")) ||
       !opaque(q.relationId) || !opaque(q.relationVersion) || !["entry","expanded"].includes(q.mode) ||
       !["open","expand","return","read"].includes(q.action) ||
       (q.action!=="read" && q.mode!==(q.action==="expand"?"expanded":"entry"))) return false;
@@ -53,7 +56,7 @@ function compare(a:EntryItem,b:EntryItem) {
 // the current grant on every request, including cursor reads and returns.
 function cursorFor(key:Buffer,q:Query,index:ComparisonIndex) {
   const binding=JSON.stringify([q.operation,q.head.generation,q.head.revision,q.coverageRevision,
-    q.entryScopeId,q.entryDigest,index.proof,q.action==="list"?null:[q.relationId,q.relationVersion,q.mode]]);
+    q.entryScopeId,q.entryDigest,index.proof,q.action==="home"?"home":q.action==="list"?null:[q.relationId,q.relationVersion,q.mode]]);
   const sign=(position:string)=>createHmac("sha256",key).update(binding).update(position).digest("base64url");
   const encode=(i:number,j:number)=>{const pos=i+"."+j;return pos+"."+sign(pos);};
   function decode(cursor:string) {
@@ -97,7 +100,7 @@ export function comparisonHandler(pub:ComparisonPublication):RequestHandler {
     const index=state();
     if (typeof index==="number") return reject(index);
     const cancelled=()=>req.aborted||res.destroyed;
-    const digest=createHash("sha256"),entry=new Set<string>();
+    const digest=createHash("sha256"),entry=new Map<string,number>();
     for (const [i,item] of entryItems.entries()) {
       if (i%256===0) await setImmediate();
       if (cancelled()) return;
@@ -105,7 +108,7 @@ export function comparisonHandler(pub:ComparisonPublication):RequestHandler {
       if (!pub.isPublishedPaper(item.assetId,item.dsKey)) return reject(409);
       const usage=entryKey(item);
       digest.update(usage+"\n");
-      entry.add(usage);
+      entry.set(usage,i);
     }
     if (digest.digest("hex")!==entryDigest) return reject(409);
     const cursor=cursorFor(key,q,index);
@@ -119,6 +122,28 @@ export function comparisonHandler(pub:ComparisonPublication):RequestHandler {
       if (latest!==index) return reject(409);
       return res.json({head,coverageRevision,entryScopeId,entryDigest,proof:index.proof,...body});
     };
+    if (q.action==="home") {
+      // Group membership, usage identity, and two distinct authorised cells are
+      // all required. Do not infer a relationship by joining nearby locations.
+      const relations=[],arcs=[];
+      let visited=0;
+      for(const [relationId,group] of index.groups){
+        const first=new Map<string,typeof group.members[number]>();
+        for(const m of group.members){
+          if(++visited%256===0)await setImmediate();
+          if(cancelled())return;
+          if(!entry.has(m.usageKey)||!doiIdentifier(m.dsKey))continue;
+          const a=first.get(m.dsKey);
+          if(!a){first.set(m.dsKey,m);continue;}
+          if(a.cell===m.cell||a.assetId!==m.assetId)continue;
+          relations.push({relationId,relationVersion:group.version,memberIds:[a.memberId,m.memberId]});
+          arcs.push({relationId,cells:[a.cell,m.cell],uses:[entry.get(a.usageKey),entry.get(m.usageKey)]});
+          break;
+        }
+        if(relations.length===50)break;
+      }
+      return reply({relations,arcs});
+    }
     if (q.action==="list") {
       const relations=[];
       const offset=pos?.[0]??0;
@@ -160,6 +185,7 @@ export function comparisonHandler(pub:ComparisonPublication):RequestHandler {
     const nextCursor=hi+1<members.length?cursor.encode(lo,hi+1):
       lo+2<members.length?cursor.encode(lo+1,lo+2):undefined;
     const actions=mode==="expanded"?["read","return"]:canExpand?["read","expand"]:["read"];
-    return reply({mode,relationId,relationVersion,endpoints:[left,right],groups,actions,nextCursor});
+    const uses=q.withUses?[entry.get(members[i].usageKey),entry.get(members[j].usageKey)]:undefined;
+    return reply({mode,relationId,relationVersion,endpoints:[left,right],groups,actions,nextCursor,...(uses&&{uses})});
   };
 }

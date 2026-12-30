@@ -48,8 +48,21 @@ test("natural catalogue follow-up reads only the latest authorized and delivered
   if(previous===undefined)delete process.env.ONEEARTH_RUNTIME_DATABASE_URL;
   else process.env.ONEEARTH_RUNTIME_DATABASE_URL=previous;
  });
+ const previousSpatial=process.env.ONEEARTH_SPATIAL_URL;
+ process.env.ONEEARTH_SPATIAL_URL="https://spatial.fixture.invalid";
+ t.after(()=>{if(previousSpatial===undefined) delete process.env.ONEEARTH_SPATIAL_URL;
+  else process.env.ONEEARTH_SPATIAL_URL=previousSpatial;});
  let directoryReads=0;
  t.mock.method(globalThis,"fetch",async (url:URL,init:RequestInit)=>{
+  // The runtime rechecks the selected grid through the spatial service before consulting the catalogue.
+  if(url.pathname==="/api/coverage/cells"){
+   assert.equal(url.origin,"https://spatial.fixture.invalid");
+   assert.equal(init.method,"POST");
+   assert.deepEqual(JSON.parse(String(init.body)),{id:coverageScope.id,revision:coverageScope.revision,grid,
+    cells:[selection.id],includeProducts:true,includeReferences:true,requireSelection:true});
+   return Response.json({revision:coverageScope.revision,scope:summary,watermark:coverageWatermarkFixture(coverageScope.revision),
+    ready:[selection.id],cells:[[selection.id,itemIds.length]],members:[[selection.id,itemIds]],sourceIds:[[selection.id,itemIds]]});
+  }
   assert.equal(url.pathname,"/message:send");
   const body=JSON.parse(String(init.body));
   const requested=records.find(item=>item.id===body.message.parts[0].data.input.cursor+1);

@@ -91,9 +91,9 @@ export function InlineShell({ label, open, title, available, emit, children }: I
           if (event.target === end) { event.preventDefault(); dismiss(true); }
         }
       }}>
-      <div className="oe-ro-preview-title"><strong>{title}</strong><button type="button" className="oe-ro-icon" aria-label="关闭预览"
+      <div className="oe-ro-preview-title"><strong title={title}>{title}</strong><button type="button" className="oe-ro-icon" aria-label="关闭预览"
         onClick={() => dismiss(true)}><X aria-hidden="true" /></button></div>
-      {children}
+      <div className="oe-ro-preview-content" tabIndex={0} role="region" aria-label="预览内容">{children}</div>
       <button type="button" className="oe-ro-control" onClick={() => {
         if (trigger.current) emit({ type: "open", from: "inline", mode: "canvas", trigger: trigger.current });
       }}><ArrowUpRight aria-hidden="true" />打开画布</button>

@@ -104,7 +104,7 @@
 .oe-set-origin span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @media (max-width: 780px) {
   .oe-workspace-quick-actions { display: flex; align-items: center; }
-  .oe-workspace-quick-actions :is(.oe-set-toggle, .v21-answer-status) {
+  .oe-workspace .oe-workspace-quick-actions :is(.oe-set-toggle, .v21-answer-status) {
     display: grid;
     place-items: center;
     width: 44px; height: 44px;
@@ -114,7 +114,8 @@
     border: 0;
     border-radius: var(--oe-radius-button);
   }
-  .oe-workspace-quick-actions .v21-answer-status { display: inline-flex; justify-content: center; }
+  .oe-workspace .oe-workspace-quick-actions .v21-answer-status { display: inline-flex; justify-content: center; }
+  .oe-workspace-quick-actions .v21-answer-status svg { flex: none; }
   .oe-workspace-quick-actions .oe-set-toggle > :not(:first-child) { display: none; }
   .oe-workspace-quick-actions .oe-set-toggle[data-saved=true] svg:first-child { fill: currentColor; }
   .oe-set-dialog {

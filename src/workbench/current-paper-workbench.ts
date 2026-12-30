@@ -97,3 +97,19 @@ export async function verifyPaperAttachments(selected: readonly PaperLocator[], 
   }));
   return { entries, paperHead: final[0].parent.head };
 }
+
+// These are published catalogue facts. They confer no access to a file.
+export function productProfile(paper:PaperRecord){
+  const doi=doiIdentifier(paper.dsKey);
+  if(!doi || paper.need.datasetId!==paper.dsKey || doiIdentifier(paper.need.url)!==doi)return;
+  const tabs=paper.need.tabs.filter(t=>t.kind==="table" && t.label==="官方元数据");
+  const rows=tabs.length===1 && JSON.stringify(tabs[0].columns)===JSON.stringify(["字段","原始值","元数据来源"])?tabs[0].rows:undefined;
+  function value(key:string,limit=200){
+    const match=rows?.filter(row=>Array.isArray(row) && row.length===3 && row[0]===key);
+    if(match?.length!==1)return;
+    const raw=match[0][1];
+    return typeof raw==="string" && raw.trim().length<=limit && !/[\u0000-\u001f\u007f]/u.test(raw) ? raw.trim() : undefined;
+  }
+  if(rows?.some(row=>row[0]==="doi") && doiIdentifier(value("doi",500))!==doi)return;
+  return {doi,publisher:value("publisher"),version:value("version"),terms:value("constraints")};
+}

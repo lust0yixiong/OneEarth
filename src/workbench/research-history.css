@@ -1,0 +1,180 @@
+/* Conversation navigation stays outside the Composer and GeoView controls. */
+.oe-history-tools,
+.oe-history-tools button,
+.oe-history-options,
+.oe-history-options button,
+.oe-history-options form,
+.oe-history-search,
+.oe-history-row {
+  display: flex;
+  align-items: center;
+}
+.oe-history-tools button {
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 10px;
+  min-height: var(--oe-height-regular);
+  color: var(--oe-primary);
+  font: var(--oe-v20-module-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.oe-history-tools button:disabled { color: var(--oe-muted); }
+.oe-history-tools svg, .oe-history svg { flex: none; }
+
+.oe-set-dialog.oe-history {
+  pointer-events: auto;
+  inset: calc(60px + env(safe-area-inset-top, 0px)) var(--oe-workspace-edge) auto auto;
+  width: min(478px, calc(100vw - 2 * var(--oe-workspace-edge)));
+  max-height: min(690px, calc(100dvh - 80px - env(safe-area-inset-top, 0px)));
+}
+.oe-history header .oe-history-new {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px;
+  font: var(--oe-v20-module-meta);
+  font-weight: 500;
+  color: var(--oe-primary);
+}
+.oe-history header .oe-history-new:disabled { color: var(--oe-muted); }
+.oe-history header .oe-history-new + button { margin-inline-start: 0; }
+.oe-history-tools-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 10px 16px;
+  border-block-end: 1px solid var(--oe-rule);
+}
+.oe-history .oe-set-tools { padding: 0; border: 0; }
+.oe-history-search {
+  flex: 1 1 176px;
+  min-width: 0;
+  gap: 8px;
+  padding-inline: 10px;
+  color: var(--oe-muted);
+  background: var(--oe-canvas);
+  border-radius: var(--oe-radius-button);
+  border: 1px solid var(--oe-rule);
+}
+.oe-history-search:focus-within { border-color: var(--oe-focus); box-shadow: var(--oe-shadow-focus-ring); }
+.oe-history-search input {
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  outline: none;
+  color: var(--oe-ink);
+  background: transparent;
+  border: 0;
+}
+.oe-history-search input::placeholder { color: var(--oe-muted); }
+.oe-history-list {
+  margin: 0;
+  padding: 4px 8px;
+  list-style: none;
+  min-height: 80px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.oe-history-list li { padding-block: 4px; }
+.oe-history-list li + li { border-block-start: 1px solid var(--oe-rule); }
+.oe-history-row { gap: 4px; }
+.oe-history .oe-history-open {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.oe-history-open[aria-current=true] { background: var(--oe-selected); }
+.oe-history-open strong { font-size: var(--oe-read-text); line-height: var(--oe-read-text-line); font-weight: 500; }
+.oe-history-open span { font: var(--oe-v20-module-meta); color: var(--oe-muted); }
+.oe-history-open b { font-weight: 500; margin-inline-end: 10px; color: var(--oe-primary); }
+.oe-history-row .oe-workspace-icon-button { color: var(--oe-muted); }
+.oe-history-row button[aria-expanded=true] { background: var(--oe-selected); color: var(--oe-primary); }
+.oe-history-options {
+  padding: 4px 2px;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.oe-history-options button {
+  min-height: var(--oe-height-compact);
+  gap: 6px;
+  padding-inline: 10px;
+  font-size: 14px;
+}
+.oe-history-options form { width: 100%; gap: 4px; }
+.oe-history-options form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid var(--oe-rule);
+  border-radius: var(--oe-radius-small);
+  padding: 6px 8px;
+}
+.oe-history-options [role=alert] { width: 100%; color: var(--oe-error); }
+.oe-history footer { overflow-wrap: anywhere; }
+@media (pointer: coarse), (max-width: 780px) {
+  .oe-history-tools button, .oe-history :is(button,input) {
+    min-height: var(--oe-height-touch);
+    min-width: var(--oe-height-touch);
+  }
+  .oe-history input { font-size: 16px; }
+}
+@media (max-width: 780px) {
+  .oe-history-tools button { padding-inline: 0; }
+  .oe-history-tools span, .oe-history-tools .oe-history-create { display: none; }
+  .oe-set-dialog.oe-history {
+    inset: max(8px, env(safe-area-inset-top)) 8px auto;
+    width: auto;
+    max-height: calc(100dvh - 22px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .oe-history-tools-row { padding: 8px 12px; }
+}
+@media (max-height: 390px) {
+  .oe-set-dialog.oe-history {
+    inset-block-start: max(8px, env(safe-area-inset-top));
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+  .oe-history-tools-row { padding-block: 4px; }
+}
+/* With all three view controls and both detail shortcuts present, allow a
+   second row before reducing the size of the brand or a touch target. */
+@media (max-width: 485px) {
+  .oe-workspace-header:has(.oe-workspace-views):has(.oe-history-tools) {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block-end: 4px;
+  }
+  .oe-workspace-header:has(.oe-workspace-views):has(.oe-history-tools) .oe-workspace-header-start {
+    flex: 1 0 56px;
+    min-inline-size: 56px;
+  }
+  .oe-workspace-header:has(.oe-workspace-views):has(.oe-history-tools) .oe-workspace-header-end {
+    flex: none;
+    margin-inline-start: auto;
+  }
+}
+
+.v21-study-title {
+  margin-inline-start: 20px;
+  font: var(--oe-v20-module-meta);
+  font-weight: 500;
+  color: var(--oe-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40vw;
+}
+@media (max-width: 960px) {
+  .v21-study-title { display: none; }
+}

@@ -61,8 +61,8 @@ export function verifyPlatformSources(root = process.cwd()) {
   assert.equal(pkg.scripts["test:mac-native"],"node scripts/test-mac-native.mjs");
   const all=platformPlan("linux");
   const count=(suite,rows)=>rows.filter(row=>row.suite===suite).length;
-  assert.equal(count("default",all.cases)+count("default",all.outside),2177);
-  assert.equal(count("pg",all.cases),192);
+  assert.equal(count("default",all.cases)+count("default",all.outside),2709);
+  assert.equal(count("pg",all.cases),194);
   assert.equal(expected("pg").length,71);
   assert.equal(all.scenarios.length,16);
   assert.equal(all.extensions.length,174);

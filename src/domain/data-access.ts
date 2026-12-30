@@ -18,17 +18,19 @@ export function accessDatasetKey(a:Pick<Asset,"canonicalId"|"datasetId"|"product
 }
 export type AccessAsset=Omit<Asset,"tabs">;
 export interface AccessRow {
+  fit?:import("./spatial-fit").AccessFit;
   mappable:boolean|null;
   key:string; asset:AccessAsset; ids:string[]; relatedIds:string[];
   evidenceKinds:string[];papers:number;entityId?:string;observation?:Observation;
 }
 export type QueryHighlightHead={generation:string;revision:string};
 export type QueryHighlightGrid={system:"h3";n:number;key:string;label?:string};
-export type QueryHighlightInput={domain?:"paper-haina"|"section";head:QueryHighlightHead;coverageRevision:string;grid:QueryHighlightGrid;cells:string[];queryId?:string};
+export type QueryHighlightInput={domain?:"paper-haina"|"section";head:QueryHighlightHead;coverageRevision:string;grid:QueryHighlightGrid;cells:string[];queryId?:string;allowPartial?:true};
 export type QueryHighlight=
-  | {state:"ready";queryId:string;head:QueryHighlightHead;coverageRevision:string;grid:QueryHighlightGrid;hits:string[]}
+  | {state:"ready";queryId:string;head:QueryHighlightHead;coverageRevision:string;grid:QueryHighlightGrid;hits:string[];partial?:true}
   | {state:"unsupported"|"unavailable"|"expired"};
 export interface AccessQuery {
+  fit?:import("./spatial-fit").FitRequest;
   comparison?:ComparisonSearch;
   highlight?:QueryHighlightInput;
   section:AccessSection;query:string;type:string;source:string;page:number;limit:number;

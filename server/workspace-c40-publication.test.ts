@@ -1,3 +1,4 @@
+import {leasedTurns,spatialPeer} from "./fixtures/spatial-turn";
 import {mountSpatialResearch} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
@@ -108,21 +109,28 @@ test("ordinary Earth, forest and legacy C40 contexts never contact the city endp
   assert.equal(p.requests.length,0);
 });
 
-async function runtime(t:TestContext,{realDeadline=false}={}){
+async function runtime(t:TestContext,{realDeadline=false,spatial=false}={}){
   const p=await provider(t),dir=mkdtempSync(path.join(tmpdir(),"oe-c40-runtime-")),log=path.join(dir,"calls.jsonl"),reply=path.join(dir,"reply.json"),marker=path.join(dir,"model-returned");
   const fetches:Array<{path:string;state:string;error?:string}>=[],control={beforeTransport:false};
   writeFileSync(log,"");
   const oldPath=process.env.PATH,oldOrigin=process.env.ONEEARTH_SPATIAL_URL,originalFetch=globalThis.fetch;
   writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let prompt='';for await(const b of process.stdin)prompt+=b;fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({prompt,pid:process.pid})+'\\n');fs.writeFileSync(${JSON.stringify(marker)},'done');process.stdout.write(fs.readFileSync(${JSON.stringify(reply)},'utf8'));\n`,{mode:0o700});
-  process.env.PATH=dir+path.delimiter+oldPath;process.env.ONEEARTH_SPATIAL_URL=p.origin;
+  const tasks=openTaskStore(":memory:");
+  t.after(()=>{globalThis.fetch=originalFetch;tasks.close();if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;if(oldOrigin===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldOrigin;rmSync(dir,{recursive:true,force:true});assert.equal(existsSync(dir),false);t.diagnostic("runtime fixture files removed and process globals restored");});
+  const peer=spatial?await spatialPeer(t,"worker","coordinates"):undefined,origin=peer?.origin??p.origin;
+  process.env.PATH=dir+path.delimiter+oldPath;process.env.ONEEARTH_SPATIAL_URL=origin;
   globalThis.fetch=async(url,init)=>{
-    if (String(url)===p.origin+"/internal/spatial/research") {
+    if (String(url)===origin+"/internal/spatial/research") {
       assert.equal(init?.method,"POST");
       assert.equal(init.redirect,"error");
       assert.equal(JSON.parse(String(init.body)).operation,"coordinates");
-      return originalFetch(url,init);
+      return peer?peer.request(url,init):originalFetch(url,init);
     }
-    assert.equal(new URL(String(url)).href,p.origin+c40CityManifestPath,"no imagery, geocoder or research source requests");
+    assert.equal(new URL(String(url)).href,origin+c40CityManifestPath,"no imagery, geocoder or research source requests");
+    if(peer){
+      assert.equal(init?.method??"GET","GET");assert.ok(!new Headers(init?.headers).has("authorization"));
+      url=new URL(c40CityManifestPath,p.origin);
+    }
     const attempt={path:new URL(String(url)).pathname,state:"entered",error:undefined as string|undefined};fetches.push(attempt);
     try{
       if(control.beforeTransport)await new Promise<never>((_resolve,reject)=>{
@@ -132,10 +140,9 @@ async function runtime(t:TestContext,{realDeadline=false}={}){
       const response=await originalFetch(url,init);attempt.state=String(response.status);return response;
     }catch(error){attempt.state=init?.signal?.aborted?"aborted":"failed";attempt.error=error instanceof Error?error.name:String(error);throw error;}
   };
-  const tasks=openTaskStore(":memory:"),services={tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no grid handle"),researchRegionService:{locate:async()=>assert.fail("not a research region")},adminBoundaryDir:dir,canonicalCache:new Map()} as unknown as RuntimeServices;
-  t.after(()=>{globalThis.fetch=originalFetch;tasks.close();if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;if(oldOrigin===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldOrigin;rmSync(dir,{recursive:true,force:true});assert.equal(existsSync(dir),false);t.diagnostic("runtime fixture files removed and process globals restored");});
+  const worker=peer?leasedTurns(tasks):undefined,services={tasks:worker?.tasks??tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no grid handle"),researchRegionService:{locate:async()=>assert.fail("not a research region")},adminBoundaryDir:dir,canonicalCache:new Map()} as unknown as RuntimeServices;
   return {...p,marker,tasks,fetches,control,async run(query:string,output:unknown,contextOverrides:Partial<DiscoveryContext>={}){
-    const callOffset=readFileSync(log,"utf8").trim().split("\n").filter(Boolean).length,fetchOffset=fetches.length,requestOffset=p.requests.length;
+    const spatialOffset=peer?.calls.length??0,callOffset=readFileSync(log,"utf8").trim().split("\n").filter(Boolean).length,fetchOffset=fetches.length,requestOffset=p.requests.length;
     rmSync(marker,{force:true});writeFileSync(reply,JSON.stringify(output));const id=randomUUID(),body={query,conversationId:randomUUID(),turnId:randomUUID(),history:[],config:{executor:"codex" as const,model:""},
       // A forged internal-looking browser field must never become a proof.
       workspacePublication:{revision:"0".repeat(64),ids:["invented-city"]},
@@ -153,8 +160,10 @@ async function runtime(t:TestContext,{realDeadline=false}={}){
     });
     let result:Awaited<ReturnType<typeof executeTurn>>;
     try{
-      tasks.submit(id,body);tasks.claim();
-      result=await executeTurn(services,id,body,t.signal,event=>tasks.append(id,event));
+      tasks.submit(id,body);
+      const execute=()=>executeTurn(services,id,body,t.signal,event=>tasks.append(id,event));
+      if(worker)result=await worker.run(id,body,execute);
+      else {tasks.claim();result=await execute();}
       tasks.finish(id,result.error?"failed":"complete",result);
     }finally{
       clock.mock.restore();
@@ -165,7 +174,7 @@ async function runtime(t:TestContext,{realDeadline=false}={}){
     const record=tasks.terminal(id),reads=fetches.slice(fetchOffset),requests=p.requests.slice(requestOffset);
     assert.deepEqual(budgets,reads.map(()=>2500),"each actual C40 read still requests its production 2500ms budget");
     t.diagnostic(JSON.stringify({taskId:id,query,models:calls.map(call=>({pid:call.pid,promptSha256:createHash("sha256").update(call.prompt).digest("hex")})),reads,requests,budgets,clock:realDeadline?"real":"controlled"}));
-    return {outcome:result,result:result.result as any,prompts:calls.map(call=>call.prompt as string),calls,reads,requests,record};
+    return {id,spatialCalls:peer?.calls.slice(spatialOffset),outcome:result,result:result.result as any,prompts:calls.map(call=>call.prompt as string),calls,reads,requests,record};
   }};
 }
 
@@ -195,13 +204,14 @@ test("an unknown C40 city with a neutral action does not become a normal geograp
 });
 
 test("C40 retains explicit camera navigation and local zoom without changing city control",{timeout:15000},async t=>{
-  const f=await runtime(t);
+  const f=await runtime(t,{spatial:true});
   for(const query of ["定位到 120.2E, 30.3N","把地图定位到 120.2E, 30.3N，保持图层"]){
     const r=await f.run(query,planned(query,null));assert.equal(r.outcome.error,undefined);
+    assert.deepEqual(r.spatialCalls,[{id:r.id,operation:"coordinates",label:"120.2E, 30.3N"}]);
     assert.deepEqual(r.result.camera.center,[120.2,30.3]);assert.equal(r.result.workspaceAction,undefined);assert.equal(r.result.visualization,undefined);
   }
   const query="放大一点",zoomed=await f.run(query,planned(query,null));assert.equal(zoomed.outcome.error,undefined);
-  assert.ok(zoomed.result.camera.zoom>1);assert.equal(zoomed.result.workspaceAction,undefined);
+  assert.deepEqual(zoomed.spatialCalls,[]);assert.ok(zoomed.result.camera.zoom>1);assert.equal(zoomed.result.workspaceAction,undefined);
   assert.equal(navigationTarget("把地图定位到杭州，保持图层",true)?.place,"杭州");
   assert.equal(navigationTarget("定位到杭州",true)?.verb,"定位");
   assert.equal(navigationTarget("切换到 Atlantis 看看",true)?.verb,"切换到");
@@ -222,15 +232,17 @@ test("an unresolved C40 menu cannot reuse a previous research case's geographic 
 });
 
 test("C40 without publication prevents unresolved menu fallback but keeps legacy typed choices and explicit camera moves",{timeout:15000},async t=>{
-  const f=await runtime(t),legacy=view(f.state.value);delete legacy.activeLayer!.controls[0].publication;
+  const f=await runtime(t,{spatial:true}),legacy=view(f.state.value);delete legacy.activeLayer!.controls[0].publication;
   const query="切换到阿尔卑斯看看",r=await f.run(query,planned(query,null),{caseId:"Q02",workspaceView:legacy});
   assert.equal(r.outcome.error,undefined);assert.equal(r.result.camera,undefined);assert.equal(r.result.filters,undefined);assert.match(r.result.message,/未切换城市/);
   const known="切换到 City 2",selected=await f.run(known,planned(known,action("city-002")),{workspaceView:legacy});
   assert.deepEqual(selected.result.workspaceAction,action("city-002"));
   const move="把地图定位到 120.2E, 30.3N，保持图层",moved=await f.run(move,planned(move,null),{workspaceView:legacy});
+  assert.deepEqual(moved.spatialCalls,[{id:moved.id,operation:"coordinates",label:"120.2E, 30.3N"}]);
   assert.deepEqual(moved.result.camera.center,[120.2,30.3]);assert.equal(moved.result.workspaceAction,undefined);
   const loading={...legacy,activeLayer:{...legacy.activeLayer!,status:"loading" as const,controls:[]}};
   const unavailable=await f.run(query,planned(query,null),{workspaceView:loading});assert.equal(unavailable.result.camera,undefined);assert.match(unavailable.result.message,/未切换城市/);
+  assert.deepEqual([r.spatialCalls,selected.spatialCalls,unavailable.spatialCalls],[[],[],[]]);
   assert.equal(f.requests.length,0,"no publication means no server city-directory authority query");
 });
 
@@ -259,10 +271,11 @@ for(const phase of ["before transport","after request"] as const)test("C40 direc
 });
 
 test("explicit coordinate navigation without a workspace view legitimately skips model and directory",{timeout:15000},async t=>{
-  const f=await runtime(t),query="定位到 120.2E, 30.3N";
+  const f=await runtime(t,{spatial:true}),query="定位到 120.2E, 30.3N";
   const r=await f.run(query,planned(query,null),{workspaceView:undefined});
   assert.equal(r.outcome.error,undefined);assert.equal(r.prompts.length,0);
   assert.equal(r.reads.length,0);assert.equal(r.requests.length,0);
+  assert.deepEqual(r.spatialCalls,[{id:r.id,operation:"coordinates",label:"120.2E, 30.3N"}]);
   assert.deepEqual(r.result.camera.center,[120.2,30.3]);assert.equal(r.result.workspaceAction,undefined);
   assert.deepEqual((r.record as any).result,JSON.parse(JSON.stringify(r.result)));
 });

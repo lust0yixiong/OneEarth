@@ -1,4 +1,5 @@
 import "./workspace.css";
+import "./earth-view.css";
 
 export { WorkbenchLayout, type WorkbenchLayoutProps } from "./WorkbenchLayout";
 export { WorkbenchComposer, type WorkbenchComposerAction, type WorkbenchComposerProps } from "./WorkbenchComposer";

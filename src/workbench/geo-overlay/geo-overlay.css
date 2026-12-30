@@ -71,7 +71,7 @@
 .oe-go-callout > span:last-child {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   text-wrap: pretty;
 }
@@ -211,11 +211,11 @@
 }
 
 .oe-go-relation {
-  --oe-go-line-color: var(--oe-primary, #087376);
-  --oe-go-line-width: 1.3px;
-  --oe-go-line-opacity: .36;
-  --oe-go-line-glow: rgb(255 255 255 / 62%);
-  --oe-go-dot-opacity: .55;
+  --oe-go-line-color: #0c638e;
+  --oe-go-line-width: 1.55px;
+  --oe-go-line-opacity: .62;
+  --oe-go-line-glow: rgb(255 255 255 / 75%);
+  --oe-go-dot-opacity: .88;
 }
 
 .oe-go-relation[data-role="shared-doi"][data-hot="true"] {
@@ -229,7 +229,7 @@
   --oe-go-line-color: var(--oe-arc, #c48236);
   --oe-go-line-width: 2.3px;
   --oe-go-line-opacity: .98;
-  --oe-go-line-glow: rgb(214 138 47 / 28%);
+  --oe-go-line-glow: rgb(255 250 236 / 82%);
 }
 
 .oe-go-relation[data-role="topic"][data-hot="true"] {
@@ -378,10 +378,21 @@
   }
 }
 
+.oe-go-leader-edge {
+  stroke: rgb(255 250 236 / 80%);
+  stroke-width: 4;
+}
+
 .oe-go-leader {
   stroke: var(--oe-arc, #c48236);
-  stroke-width: 1.4;
-  opacity: .88;
+  stroke-width: 2;
+  opacity: .98;
+}
+
+.oe-go-card[data-role="topic"] .oe-go-card-note {
+  color: var(--oe-muted, #506779);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .oe-go-topic-halo {
@@ -396,6 +407,8 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .oe-go-question-marker,
+  .oe-go-leader-edge,
+  .oe-go-leader,
   .oe-go-relation[data-role="topic"] {
     animation: oe-geo-reveal 220ms ease-out both;
   }

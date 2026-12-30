@@ -15,6 +15,7 @@ import {isBoundCoverageSummary} from "../src/domain/coverage-attachment";
 import {readResearchRangeScope} from "../src/domain/research-range";
 import {readWorkspaceResearchReference,type WorkspaceResearchReference} from "../src/domain/workspace-research-state";
 import {sameWorkspaceCoverageSummary} from "./workspace-research-state";
+import {readTaskLifecycle} from "../src/domain/task-lifecycle-client";
 import {workspacePageHeader,type WorkspaceActionEffect} from "../src/domain/workspace-action-effect";
 
 export const taskIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -161,10 +162,19 @@ export function openTaskStore(file: string) {
       const kinds=query ? JSON.stringify(query.kinds) : null;
       const checkAt=query?.checkAt ?? null;
       const rows=db.prepare(`SELECT t.id,t.body,s.checkpoint FROM task_steps s JOIN tasks t ON t.id=s.id
-        WHERE t.status='cancelled' AND json_extract(s.checkpoint,'$.cancellation.reconciled') IS NOT 1
+        WHERE t.status='cancelled' AND (? IS NULL OR json_extract(s.checkpoint,'$.cancellation.manualOnly') IS NOT 1)
+          AND (json_extract(s.checkpoint,'$.cancellation.reconciled') IS NOT 1
+            OR (json_extract(s.checkpoint,'$.kind')='runtime-turn-step.v1' AND EXISTS(
+              SELECT 1 FROM json_each(s.checkpoint,'$.delegations') d WHERE d.type='object' AND (
+                (json_type(d.value,'$.v1Attempted')='true' AND json_type(d.value,'$.v1Completed') IS NOT 'true')
+                OR (json_extract(d.value,'$.operation')='discover' AND json_type(d.value,'$.protocol') IS NULL
+                  AND json_type(d.value,'$.reserved')='true' AND json_type(d.value,'$.v1Attempted') IS NOT 'true'
+                  AND json_type(d.value,'$.submitted') IS NOT 'true' AND COALESCE(json_extract(d.value,'$.submissionAttempts'),0)=0
+                  AND json_extract(d.value,'$.binding') IS NULL AND json_extract(d.value,'$.receipt') IS NULL
+                  AND json_extract(d.value,'$.owner') IS NULL AND json_extract(d.value,'$.request') IS NULL AND json_extract(d.value,'$.envelope') IS NULL)))))
           AND (? IS NULL OR json_extract(s.checkpoint,'$.kind') IN (SELECT value FROM json_each(?)))
           AND (? IS NULL OR COALESCE(json_extract(s.checkpoint,'$.cancellation.nextCheckAt'),0)<=?)
-        ORDER BY t.updated,t.id LIMIT 20`).all(kinds,kinds,checkAt,checkAt) as {id:string;body:string;checkpoint:string}[];
+        ORDER BY t.updated,t.id LIMIT 20`).all(checkAt,kinds,kinds,checkAt,checkAt) as {id:string;body:string;checkpoint:string}[];
       return rows.map(row=>({id:row.id,body:JSON.parse(row.body),checkpoint:JSON.parse(row.checkpoint)}));
     },
     recoverInterrupted() {
@@ -198,7 +208,9 @@ export type TaskStore = {
   recordRemoteStop?:(id:string,receipt:import("../src/domain/runtime-status").RemoteStop)=>Promise<boolean>;
   dueRemoteStops?:(retryBefore:number,id?:string)=>Promise<{id:string;discoveryTaskId:string}[]>;
   spatialExecution?:(id:string,lease:RuntimeTaskLease|undefined,selection?:import("./research-authority").SampleScope)=>Promise<string|undefined>;
-  renewLease?:(lease:RuntimeTaskLease)=>Promise<boolean>;releaseLease?:(lease:RuntimeTaskLease)=>Promise<void>;materialEvents?:(id:string)=>Payload[]|Promise<Payload[]>;researchHandoff?:(id:string)=>Promise<Payload|undefined>;
+  // A lost lease is not a cancellation. This optional notification only
+  // represents a committed cancellation of the same task generation.
+  renewLease?:(lease:RuntimeTaskLease,onCancelled?:()=>void)=>Promise<boolean>;releaseLease?:(lease:RuntimeTaskLease)=>Promise<void>;materialEvents?:(id:string)=>Payload[]|Promise<Payload[]>;researchHandoff?:(id:string)=>Promise<Payload|undefined>;
   workspaceDiscoveryArchive?:(id:string)=>Promise<WorkspaceDiscoveryArchiveBinding|undefined>;
   workspaceReceipt?:(id:string)=>Promise<import("../src/domain/turn-context").WorkspaceReceipt|undefined>;
   researchExecution?:(id:string)=>Promise<ResearchExecutionReceipt|undefined>;
@@ -212,6 +224,7 @@ type TaskStatusRouteOptions = {
   readCatalogueOperation?:(conversationId:string,operationId:string,req:Request)=>Promise<import("../src/domain/workspace-discovery").WorkspaceDiscoveryView|undefined>;
   chatIdentity?: boolean;
   authorizeTask?:(task:Task,req:Request)=>Promise<boolean>;
+  currentReader?:()=>Promise<boolean>;
   recoverRecord?:(task:Task)=>Promise<unknown>;
   observationView?:(task:Task,result?:unknown)=>Promise<ObservationDeliveryView|undefined>;
   readResumeParent?:(id:string)=>Promise<string|undefined>;
@@ -273,9 +286,20 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
       task.status==="complete"?options.readResearchDelivery?.(task.id):undefined,
       options.readResumeParent?.(task.id),
     ]);
-    const view=(workspaceEffect||researchProgress||researchDelivery)?await options.observationView?.(task):undefined;
+    // Aggregation may outlive the requester's authority. Keep this separate
+    // from task progress: an updated timestamp alone is not a denial.
+    if(options.authorizeTask&&!await options.authorizeTask(task,req)){
+      if(!req.aborted&&!res.destroyed&&!res.writableEnded)res.status(404).json({error:"任务不存在。"});
+      return;
+    }
+    const extended=workspaceEffect||researchProgress||researchDelivery||resumeParentRunId||
+      runtimeStatus?.remoteStop||runtimeStatus?.remoteStops?.length;
+    const view=extended?await options.observationView?.(task):undefined;
+    const readable=!options.currentReader||await options.currentReader();
+    if(req.aborted||res.destroyed||res.writableEnded)return;
+    if(!readable){res.status(404).json({error:"任务不存在。"});return;}
     res.json({id:task.id,status:task.status,created:task.created,updated:task.updated,...identity,
-      ...(view==="restricted"?{runtimePhase:runtimeStatus?.runtimePhase}:{...runtimeStatus,researchProgress,workspaceEffect,researchDelivery,resumeParentRunId})});
+      ...(view==="restricted"||!extended?{runtimePhase:readTaskLifecycle(runtimeStatus)?.runtimePhase}:{...runtimeStatus,researchProgress,workspaceEffect,researchDelivery,resumeParentRunId})});
   });
   if(options.researchRecords)router.get(base+"/:taskId/record",async(req,res)=>{
     const id=String(req.params.taskId);
@@ -283,6 +307,7 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
     const notFound=()=>res.status(404).json({error:"没有找到已完成的研究记录。"});
     const task=await readableTask(req);
     if(!task){notFound();return;}
+    const initial={...task};
     const result=(await store.terminal(id))?.result??await options.recoverRecord?.(task);
     if(!result){notFound();return;}
     const {query,turnId,conversationId,context,serverWorkspaceResearch}=JSON.parse(task.body);
@@ -295,10 +320,16 @@ export function taskStatusRoutes(router: Router, base: string, store: TaskStore,
     const original={id,turnId,conversationId,question:query,result:result as DiscoveryResponse,researchDelivery};
     const read=options.readCatalogueOperation;
     const catalogueRead=read&&task.status==="complete"?await legacyCatalogueRead(original,op=>read(conversationId,op,req)):undefined;
-    const view=await options.observationView?.(task,result);
+    let view=await options.observationView?.(task,result);
     const current=await readableTask(req);
-    if(!current||current.fingerprint!==task.fingerprint||current.body!==task.body||current.updated!==task.updated||current.status!==task.status){notFound();return;}
-    if(req.aborted||res.destroyed)return;
+    if(req.aborted||res.destroyed||res.writableEnded)return;
+    if(!current||current.id!==initial.id||current.fingerprint!==initial.fingerprint||current.body!==initial.body||
+       current.updated!==initial.updated||current.status!==initial.status){notFound();return;}
+    // A later read of the task cannot renew an earlier material grant.
+    if(view==="authorized"&&await options.observationView?.(current,result)!=="authorized")view="restricted";
+    const readable=!options.currentReader||await options.currentReader();
+    if(req.aborted||res.destroyed||res.writableEnded)return;
+    if(!readable){notFound();return;}
     if(view==="restricted"){
       res.json({id,question:observationRestrictedQuestion,turnId,conversationId,created:task.created,updated:task.updated,
         result:restrictedObservationResponse()});
@@ -379,9 +410,13 @@ export function taskRoutes(router: Router, base: string, store: TaskStore, valid
   });
 }
 
-export async function workTasks(store: TaskStore, run: (task: {id:string; body:any;checkpoint?:Payload}, signal: AbortSignal, emit: (payload:Payload) => void) => Promise<Payload|TaskParked>,options:{maintenance?:()=>Promise<void>}={}) {
+export async function workTasks(store: TaskStore, run: (task: {id:string; body:any;checkpoint?:Payload}, signal: AbortSignal, emit: (payload:Payload) => void) => Promise<Payload|TaskParked>,options:{maintenance?:()=>Promise<void>;concurrency?:number}={}) {
+  const limit=options.concurrency??1;
+  if(!Number.isInteger(limit)||limit<1||limit>32)throw Error("Invalid worker concurrency");
   await store.recoverInterrupted();
-  let active:AbortController|undefined;
+  // Claims and maintenance stay serialized. Long I/O in one leased step
+  // must not prevent an unrelated session from using the other slot.
+  const active=new Map<AbortController,Promise<void>>();
   let stopped=false;
   let timer:ReturnType<typeof setTimeout>|undefined;
   let polling:Promise<void>;
@@ -389,52 +424,119 @@ export async function workTasks(store: TaskStore, run: (task: {id:string; body:a
   async function poll(){
     if(stopped)return;
     try{
+      if(active.size>=limit)return;
       if(store.renewLease&&Date.now()-lastSweep>=5000){lastSweep=Date.now();await store.recoverInterrupted();}
       await options.maintenance?.();
       if(stopped)return;
+      const claimStart=performance.now();
       const task=await store.claim();
       if(!task)return;
-      await runtimeTaskLease.run(task.lease,async()=>{
       const controller=new AbortController();
-      active=controller;
+      const job=runtimeTaskLease.run(task.lease,async()=>{
       if(stopped)controller.abort();
-      let leaseLost:ReturnType<typeof setTimeout>|undefined;
-      const resetLease=()=>{clearTimeout(leaseLost);leaseLost=setTimeout(()=>controller.abort(Error("后台步骤租约已失效。")),runtimeTaskLeaseMs-1000);leaseLost.unref();};
-      if(task.lease)resetLease();
+      // The database still fences every write. Once renewal fails (or its
+      // outcome is unknown), this worker must not attempt a new business write.
+      let closed=false,lost=false;
+      let timeout:ReturnType<typeof setTimeout>|undefined;
+      let deadline=claimStart+runtimeTaskLeaseMs-1000;
+      let endOwnership!:()=>void;
+      const ended=new Promise<void>(resolve=>{endOwnership=resolve;});
+      const invalidate=(reason:Error)=>{
+        if(closed||lost)return;
+        lost=true;
+        clearTimeout(timeout);
+        endOwnership();
+        controller.abort(reason);
+      };
+      const expire=()=>invalidate(Error("后台步骤租约已失效。"));
+      const current=()=>{
+        if(task.lease&&!lost&&!closed&&performance.now()>=deadline)expire();
+        return !closed&&!lost;
+      };
+      const arm=(start:number)=>{
+        // A delayed response is not a fresh lease starting at response time.
+        deadline=start+runtimeTaskLeaseMs-1000;
+        if(!current())return;
+        clearTimeout(timeout);
+        timeout=setTimeout(expire,deadline-performance.now());
+        timeout.unref?.();
+      };
+      if(task.lease)arm(claimStart);
+      let renewal:Promise<void>|undefined;
+      const writable=async()=>{
+        if(renewal)await Promise.race([renewal,ended]);
+        return current();
+      };
       let lastRenew=0;
       let checking=false;
       const watch=setInterval(async()=>{
-        if(checking)return;
+        if(checking||!current())return;
         checking=true;
         try{
-          if(task.lease&&store.renewLease&&Date.now()-lastRenew>=5000){lastRenew=Date.now();if(await store.renewLease(task.lease))resetLease();else controller.abort(Error("后台步骤失去所有权。"));}
-          if((await store.get(task.id))?.status==="cancelled")controller.abort(new TaskCancelled());
-        }catch{controller.abort();}
-        finally{checking=false;}
+          if(task.lease&&store.renewLease&&Date.now()-lastRenew>=5000){
+            lastRenew=Date.now();
+            const start=performance.now();
+            let cancelled=false;
+            renewal=store.renewLease(task.lease,()=>{cancelled=true;}).then(ok=>{
+              if(!current())return;
+              if(cancelled)invalidate(new TaskCancelled());
+              else if(ok)arm(start);
+              else invalidate(Error("后台步骤失去所有权。"));
+            },()=>invalidate(Error("后台步骤租约无法核实。")));
+            await renewal;
+            renewal=undefined;
+          }
+          if(current()&&(await store.get(task.id))?.status==="cancelled"&&!closed){
+            if(task.lease)invalidate(new TaskCancelled());
+            else controller.abort(new TaskCancelled());
+          }
+        }catch{
+          if(task.lease)invalidate(Error("后台步骤归属无法核实。"));
+          else controller.abort();
+        }finally{checking=false;}
       },200);
       let pending=Promise.resolve();
-      let appendFailed=false;
+      let appendFailed=false,finishing=false;
       try{
         controller.signal.throwIfAborted();
         const payload=await run(task,controller.signal,event=>{
           pending=pending.then(async()=>{
-            if(!appendFailed)await store.append(task.id,event);
+            if(!appendFailed&&(!task.lease||await writable()))await store.append(task.id,event);
           }).catch(()=>{appendFailed=true;controller.abort();});
         });
         await pending;
         if(appendFailed)throw Error("Could not persist task events");
-        if(!(payload instanceof TaskParked))await store.finish(task.id,payload.error?"failed":"complete",payload);
-      }catch{
+        if(!(payload instanceof TaskParked)&&(!task.lease||await writable())){
+          finishing=true;
+          await store.finish(task.id,payload.error?"failed":"complete",payload);
+        }
+      }catch(error){
         await pending;
+        // An ambiguous terminal commit must not be followed by a fabricated failure.
+        if(task.lease&&finishing)throw error;
+        if(task.lease&&!await writable())return;
         const checkpoint=controller.signal.aborted&&!appendFailed?await store.step?.(task.id):undefined;
         if(checkpoint){
-          if(!stopped&&(await store.get(task.id))?.status==="running")await store.park?.(task.id,checkpoint,Date.now()+500,{stepInterrupted:true,workerReleased:true});
-        }else await store.finish(task.id,"failed",{error:"后台执行未完成，请查看已取得的结果。",code:"worker_error"});
-      }finally{clearInterval(watch);clearTimeout(leaseLost);if(task.lease)await store.releaseLease?.(task.lease);active=undefined;}
-      });
+          if(!stopped&&(await store.get(task.id))?.status==="running"&&(!task.lease||await writable()))
+            await store.park?.(task.id,checkpoint,Date.now()+500,{stepInterrupted:true,workerReleased:true});
+        }else if(!task.lease||await writable()){
+          await store.finish(task.id,"failed",{error:"后台执行未完成，请查看已取得的结果。",code:"worker_error"});
+        }
+      }finally{
+        closed=true;clearInterval(watch);clearTimeout(timeout);endOwnership();
+        if(task.lease)await store.releaseLease?.(task.lease);
+      }
+      }).catch(()=>{console.error("OneEarth task worker could not settle a step");})
+        .finally(()=>{active.delete(controller);});
+      active.set(controller,job);
     }catch{console.error("OneEarth task worker could not use its task store");}
     finally{if(!stopped)timer=setTimeout(()=>{polling=poll();},100);}
   }
   polling=poll();
-  return ()=>{stopped=true;clearTimeout(timer);active?.abort();return polling;};
+  return async()=>{
+    stopped=true;clearTimeout(timer);
+    for(const controller of active.keys())controller.abort();
+    await polling;
+    await Promise.all(active.values());
+  };
 }

@@ -1,3 +1,4 @@
+import {regionalHaina} from "./regional-discovery";
 import {assetById,assets,registerHaina,type Asset} from "../src/domain/datasets";
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from "node:fs";
 import path from "node:path";
@@ -10,6 +11,8 @@ import {withoutQueryHighlight} from "./discovery-catalogue-visibility";
 const generic=new Set(["数据","数据集","资料","查找","获取","研究","分析","data","dataset","datasets","find","the","and","for","of","如何","怎么","哪些","问题","需要","相关","什么","是否","支持","回答","验证","数据需求","提供","have","with","what","why","how"]);
 const segmenter=new Intl.Segmenter("zh",{granularity:"word"});
 export function searchHaina(queries:string[],source:readonly Asset[]=assets):Asset[] {
+  const ranked=regionalHaina(queries,source);
+  if(ranked)return ranked;
   const terms=[...new Set(queries.flatMap(q=>[...segmenter.segment(q.toLowerCase().normalize("NFKC"))]
     .filter(s=>s.isWordLike && s.segment.length>1 && !generic.has(s.segment)).map(s=>s.segment)))];
   return source.filter(a=>a.origins.includes("haina")).map(asset=>{

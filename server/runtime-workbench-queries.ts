@@ -1,3 +1,4 @@
+import {studyDirectoryRoutes} from "./runtime-study-directory";
 import {runtimeImergDisplay} from "./runtime-imerg-display";
 import {runtimeComparisons} from "./runtime-comparison";
 import {comparisonSource} from "./runtime-comparison-source";
@@ -214,6 +215,7 @@ export function runtimeWorkbenchQueries(state: string, readPapers: ReadPaperPage
   const resolveMappability=createAccessSpatialMappabilityClient({origin});
   const comparisons=runtimeComparisons(index,status,refresh,comparisonSource(origin,mapToken,comparisonToken));
   comparisons.routes(router);
+  studyDirectoryRoutes(router,origin,status);
   router.use("/api/data-access",express.json({limit:"8mb"}),dataAccessRouter(index,refresh,observations.status,status,resolveMappability,queryHighlightReader(origin,mapToken),comparisons));
   const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) { next(error); return; }

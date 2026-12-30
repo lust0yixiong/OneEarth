@@ -5,6 +5,8 @@ import {compareEntryItems,comparisonEntryDigest,comparisonEntryMaxBytes,comparis
  type ComparisonEntryItem,type ComparisonEntryQuery,type ComparisonEntryResult} from "./discovery-materials-contract";
 
 export function validEntryQuery(input:ComparisonEntryQuery){
+ if(input.entryPoint==="home")return onlyFields(input,["operation","expectedHead","query","type","source","section","entryPoint"])&&
+  input.section==="clues"&&input.source==="paper"&&input.query===""&&input.type==="";
  return onlyFields(input,["operation","expectedHead","query","type","source","section"])&&input.section==="clues"&&
   (input.source===""||input.source==="paper")&&typeof input.query==="string"&&!!input.query&&input.query===input.query.trim()&&
   input.query.length<=1000&&typeof input.type==="string"&&input.type.length<=1000;

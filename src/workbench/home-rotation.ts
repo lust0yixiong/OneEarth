@@ -19,13 +19,16 @@ export function sameHomeCatalogue(item: PublishedHomeQuestion, catalogue: HomeCa
   return item.catalogue?.generation === catalogue.generation && item.catalogue.revision === catalogue.revision;
 }
 
-export async function rotatePublishedQuestions({ catalogue, signal, pause, canAdvance, publish, inView = () => true, fetcher = fetch }: {
+export async function rotatePublishedQuestions({ catalogue, signal, pause, canAdvance, publish, inView = () => true, priority, onPool, fetcher = fetch }: {
   catalogue: HomeCatalogue;
   signal: AbortSignal;
   pause: (ms: number, signal: AbortSignal) => Promise<void>;
   canAdvance: () => boolean;
   /** Restrict rotation to already-published material on the visible hemisphere. */
   inView?: (question: PublishedHomeQuestion) => boolean;
+  priority?: (question: PublishedHomeQuestion) => number;
+  /** A partial, immutable list of already validated spatial entries, never a cell inventory. */
+  onPool?: (questions: readonly PublishedHomeQuestion[]) => void;
   publish: (question?: PublishedHomeQuestion) => void;
   fetcher?: typeof fetch;
 }) {
@@ -33,13 +36,24 @@ export async function rotatePublishedQuestions({ catalogue, signal, pause, canAd
     const seenCursors = new Set<string>();
     const seenQuestions = new Set<string>();
     const anchored: PublishedHomeQuestion[] = [];
-    let index = 0;
+    let index = -1;
+    const presented = new Set<number>();
+    function nextVisible() {
+      let best = -1, score = -Infinity;
+      for (let i = 0; i < anchored.length; i++) {
+        if (i === index || presented.has(i) || !inView(anchored[i])) continue;
+        const rank = priority?.(anchored[i]) ?? 0;
+        if (rank > score) { score = rank; best = i; }
+      }
+      return best;
+    }
     try {
       const initial = parseChatHomeConfig(await read("/api/settings/chat-home", signal, fetcher)).rotation;
-      if (!initial?.items.length) { publish(); return; }
+      if (!initial?.items.length) { onPool?.([]); publish(); return; }
       const first = initial;
       function collect(page: QuestionRotationPage, initial: QuestionRotationPage) {
         if (page.revision !== initial.revision || page.total !== initial.total) throw new RotationChanged();
+        const previous = anchored.length;
         for (const item of page.items) {
           if (!sameHomeCatalogue(item, catalogue) || seenQuestions.has(item.questionKey)) throw Error("首页问题不属于同一发布版。");
           seenQuestions.add(item.questionKey);
@@ -47,6 +61,7 @@ export async function rotatePublishedQuestions({ catalogue, signal, pause, canAd
         }
         if (seenQuestions.size > page.total || (seenQuestions.size === page.total) !== (page.nextCursor === null) ||
             (page.nextCursor && seenCursors.has(page.nextCursor))) throw Error("首页问题分页不完整。");
+        if (page === initial || previous !== anchored.length) onPool?.(anchored.slice());
       }
       let page = first;
       collect(page, first);
@@ -57,34 +72,51 @@ export async function rotatePublishedQuestions({ catalogue, signal, pause, canAd
         collect(next, first);
         page = next;
       }
-      // Avoid a blank opening (including reduced-motion mode) when the first
-      // authorised question is behind the globe. Limit extra startup reads.
-      index = anchored.findIndex(inView);
-      for (let reads = 0; index < 0 && page.nextCursor && reads < 3; reads++) {
+      // Read a small, bounded window while the globe opens. A signed page
+      // can contain no spatial entries at all. Never select a rear-facing fallback.
+      for (let reads = 0; page.nextCursor && reads < 7; reads++) {
+        if (nextVisible() >= 0 && (!priority || reads >= 3)) break;
         await advancePage(page.nextCursor);
-        index = anchored.findIndex(inView);
       }
       signal.throwIfAborted();
-      if (index < 0 && anchored.length) index = 0;
+      index = nextVisible();
+      if (index >= 0) presented.add(index);
       publish(anchored[index]);
 
-      while (!signal.aborted && (anchored.length > 1 || page.nextCursor)) {
-        await pause(7500, signal);
+      while (!signal.aborted && (anchored.length > 1 || page.nextCursor || (index < 0 && anchored.length))) {
+        await pause(index < 0 ? 1500 : 7500, signal);
         signal.throwIfAborted();
         if (!canAdvance()) continue;
-        const nextInView = () => anchored.findIndex((item, i) => i > index && inView(item));
-        if (nextInView() < 0 && page.nextCursor) await advancePage(page.nextCursor);
-        signal.throwIfAborted();
+        // Collect a modest reserve before the next turn. Scrolling or
+        // spinning the camera never creates a request per animation frame.
+        for (let reads = 0; reads < 3 && page.nextCursor && nextVisible() < 0; reads++) {
+          await advancePage(page.nextCursor);
+          signal.throwIfAborted();
+          if (!canAdvance()) break;
+        }
         if (!canAdvance()) continue;
-        let next = nextInView();
-        if (next < 0) next = anchored.findIndex(inView);
-        if (next < 0 || next === index) continue;
+        let next = nextVisible();
+        if (next < 0) {
+          presented.clear();
+          next = nextVisible();
+        }
+        if (next < 0) {
+          // A sparse area may have no matching locations. Return to the
+          // slower empty-state retry, even when an old label rolled out.
+          if (index >= 0 && !inView(anchored[index])) {
+            index = -1;
+            publish();
+          }
+          continue;
+        }
         index = next;
+        presented.add(index);
         publish(anchored[index]);
       }
       return;
     } catch (error) {
       if (signal.aborted) return;
+      onPool?.([]);
       publish();
       if (!(error instanceof RotationChanged) || attempt > 0) return;
     }

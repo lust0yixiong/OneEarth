@@ -158,7 +158,7 @@ export function Start({
               maxLength={1000}
               required
               aria-label="研究问题"
-              placeholder="你想研究什么？"
+              placeholder="在Nano上开展地学数据工作"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !isImeKey(e.nativeEvent)) {
                   if (e.nativeEvent.defaultPrevented) return;

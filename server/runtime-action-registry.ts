@@ -1,15 +1,23 @@
+import {layoutGuide,separateLayout,rememberLayout} from "./answer-layout";
 import {isDeepStrictEqual} from "node:util";
 import {candidatePlanAcquisitionCapabilities,candidatePlanCanAcquire,candidatePlanCatalogueFacts,candidatePlanRequestInstructions,isReadinessPreparation,permittedCandidatePlanAcquisition,readinessPlanCatalogueFacts,validateCandidatePlanRequest} from "./research-candidate-route";
 import {candidateMaterialPrompt,readCandidateMaterialPlan,readReadinessPreparationPlan} from "./research-candidate-materials";
 import {canCheckLinearTarget,blindResearchReviewPrompt,boundFactorCheck,boundMethodAudit,canAcquireAfterFactorCheck,documentEvidenceInstructions,draftReviewInstructions,finalReviewInstructions,independentMechanismReviewPrompt,isResearchAuditRead,ordinaryResearchAuditReadsRemaining,parseResearchReviewOutput,readLabelledResearchAudit,readResearchAnswerReview,readResearchAudit,readUnanchoredMethodAudit,researchReviewStage} from "./research-answer-review";
 import {researchCheckInstructions} from "./runtime-research-check";
 import {executorAnswer,readProductExecutorDecision} from "./product-executor";
-import {acceptsRuntimeModel,configuredModelFor,loadRuntimeModelCatalog,type ModelRequirements,type RuntimeModel,type RuntimeModelCatalog} from "./runtime-model-catalog";
+import {verifyClaudeBinary} from "./claude-glm";
+import {acceptsRuntimeModel,claudeGlmAdapterId,isClaudeGlmModel,configuredModelFor,loadRuntimeModelCatalog,type ModelRequirements,type RuntimeModel,type RuntimeModelCatalog} from "./runtime-model-catalog";
 import {modelCredentialIssue,userModelServiceId} from "../src/domain/user-model-profile";
 import {chatExecutorLabels,type ChatExecutorSelection} from "../src/domain/chat-executor-selection";
 import {type ChatModel} from "../src/domain/chat-model";
 import type {RuntimeExecutorCapabilities,RuntimeExecutorProfile,RuntimeExecutorChoice,RuntimeModelChoice} from "../src/domain/runtime-executor-capabilities";
 import type {RuntimeActionAdapter,RuntimeActionAdapterInput} from "./runtime-action-adapter-contract";
+import {decisionRepairHint} from "./runtime-action-adapter-contract";
+import {buildResearchTurn,researchTurnInstructions,type V12Turn} from "./runtime-action-research-turn";
+import {checkResearchDecision} from "./runtime-action-research-checks";
+import {firstMaterialDecision,catalogueOnly,catalogueAssessment} from "./runtime-action-materials";
+import {checkV12Lookup,checkV12Wording,v12CatalogueGuide,v12FinalOnly,v12FinalGuide,v12FocusGuide} from "./runtime-action-v12";
+import {compactOrdinaryAnswerEvidenceInstructions} from "./research-handoff-skill";
 import type {ExecutorBinding} from "./runtime-action-domain";
 import {flashActionCapabilities,runtimeActionFlashExecutor,runtimeActionAdapterRevision,runtimeActionInstructions,runtimeDecisionAuthority,runtimeDecisionCapabilities,RuntimeActionDecisionInvalid,readRuntimeActionDecision} from "./runtime-action-executor";
 import {originalResearchEvidenceInstructions,runtimeResearchEvidenceInstructions} from "./runtime-research-evidence-instructions";
@@ -111,19 +119,34 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
  const old=runtimeActionFlashExecutor(transport),model=createModelExecutor(undefined,transport);
  const capabilities=(revision:string):RuntimeExecutorCapabilities=>({identity:{id:"flash-structured",revision},executor:"codex",transport:"flash-structured",actions:flashActionCapabilities(["flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,...branchResearchRevisions].includes(revision)),inputs,tools:"structured-decision",continuation:"full-current-receipts",recovery:"application-checkpoint-only",stop:"abort-http",usage:"provider-response",maxOperationsPerPhase:8,maxPresentCataloguePerPhase:1});
  const available=()=>({available:true});
- const requires:ModelRequirements={protocol:"responses",capability:"structured-text"};
- const lookup=(choice:ChatModel)=>configuredModelFor(catalog,"oneearth",choice);
- const bindingMetadata=(choice:ChatModel):Record<string,string>=>{
-  if(!choice.modelServiceId)return {model:"deepseek-flash",providerMode:"structured-responses"};
-  const target=lookup(choice);
-  if(!target||!acceptsRuntimeModel(requires,target))throw new AgUiInputError("原模型配置不可用。",409,"EXECUTOR_MODEL_BINDING_CHANGED");
-  return {model:target.modelId,providerMode:"structured-responses",modelServiceId:target.modelServiceId,modelRevision:target.revision};
- };
- return [{capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
-  ...(["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,...branchResearchRevisions].map(revision=>({capabilities:capabilities(revision),
-   ...(revision===currentFlashRevision?{selection:{executorId:"oneearth" as const,requires}}:{}),
-   accepts:(choice:ChatModel)=>revision===currentFlashRevision&&(choice.modelServiceId?choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
-   available,bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
+ // Both transports render and validate the same frozen research protocol.
+ // Adapter identity and transport remain separate from its decision revision.
+ const structured=(revision:string,glm=false):RuntimeActionAdapter=>{
+  const requires:ModelRequirements=glm?{protocol:"messages",capability:"structured-text",claudeGlm:true}:
+    {protocol:"responses",capability:"structured-text"};
+  const acceptsGlm=(choice:ChatModel)=>choice.adapterId===claudeGlmAdapterId&&choice.modelServiceId==="zhipu"&&
+    choice.model==="glm-5.4"&&choice.executor==="claude"&&choice.provider==="native"&&choice.endpoint===undefined;
+  const executorId=glm?"claude":"oneearth";
+  const lookup=(choice:ChatModel)=>configuredModelFor(catalog,executorId,choice);
+  const bindingMetadata=(choice:ChatModel):Record<string,string>=>{
+   if(!glm&&!choice.modelServiceId)return {model:"deepseek-flash",providerMode:"structured-responses"};
+   const target=lookup(choice);
+   if((glm&&!acceptsGlm(choice))||!target||!acceptsRuntimeModel(requires,target))
+    throw new AgUiInputError("原模型配置不可用。",409,"EXECUTOR_MODEL_BINDING_CHANGED");
+   return {model:target.modelId,modelServiceId:target.modelServiceId,modelRevision:target.revision,
+    ...(glm?{providerMode:"claude-code-messages",executorVersion:"2.1.232",effort:"xhigh"}:{providerMode:"structured-responses"})};
+  };
+  const identity={id:glm?claudeGlmAdapterId:"flash-structured",revision};
+  return {capabilities:glm?{...capabilities(revision),identity,executor:"claude",transport:"claude-stream-json",
+     stop:"local-process-group",usage:"cli-observed"}:capabilities(revision),
+   ...(glm||revision===currentFlashRevision?{selection:{executorId,requires}}:{}),
+   accepts:glm?acceptsGlm:(choice:ChatModel)=>revision===currentFlashRevision&&(choice.modelServiceId?
+      choice.executor==="codex"&&choice.adapterId==="flash-structured"&&choice.endpoint===undefined:authorizedFlashApi(choice)),
+   available:glm?()=>verifyClaudeBinary()?{available:true}:{available:false,reason:"Claude Code 运行环境未就绪。"}:available,
+   bindingMetadata,async decide(input:RuntimeActionAdapterInput,signal){
+   if(glm&&(input.binding.adapter.kind!=="claude"||input.binding.adapter.id!==identity.id||
+     input.binding.adapter.revision!==identity.revision||!isDeepStrictEqual(input.binding.adapter.metadata,bindingMetadata(input.binding.config))))
+    throw new TaskConflict("Claude Code 的模型、执行器或版本与原任务不符。");
    const research=supportsBranchResearch(revision),continuity=supportsEvidenceContinuity(revision);
    const compactHandoff=supportsCompactResearchHandoff(revision),auditedMethod=supportsAuditedResearchMethod(revision);
    const documents=supportsDocumentEvidence(revision);
@@ -141,6 +164,8 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const receiptRequest=modern ? "如需原文，从 prior 中对应 receiptSummaries.originalReference 复制保存阶段和操作编号，输出 read_receipts。" : originalReceiptExample;
    const handoffSkill=compactHandoff?compactResearchHandoffSkill:continuity?researchHandoffV12Skill:workPlan?researchHandoffV11Skill:research?researchHandoffV10Skill:handoff?researchHandoffSkill:"";
    let prompt:string,publicInput:RuntimeActionPublicInput,evidence:ReturnType<typeof projectResearchEvidence>|undefined;
+   let researchTurn:V12Turn|undefined;
+   let finalOnly=false;
    const reviewStage=researchReviewStage(input);
    const sealed=auditedMethod?boundMethodAudit(input):undefined;
    const independentMethod=reviewStage==="review"&&supportsIndependentMechanism(revision)&&sealed?.brief.method.kind==="mechanism_applicability";
@@ -163,17 +188,44 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
    const reviewInstructions=reviewStage==="review"?finalReviewInstructions:reviewStage==="draft"?draftReviewInstructions:"";
    try{
     publicInput=buildRuntimeActionPublicInput(input,reviewStage==="audit",independentMethod);
+    if(revision===evidenceContinuityRevision){
+     researchTurn=buildResearchTurn(publicInput,input.context);
+     if(catalogueOnly(publicInput.query??"")){
+      publicInput.capabilities=publicInput.capabilities.filter(c=>c!=="research_web");
+      delete publicInput.targets.webResearch;
+     }
+     if(!Object.keys(publicInput.targets.catalogueQueries).length)
+      publicInput.capabilities=publicInput.capabilities.filter(c=>c!=="query_catalogue");
+    }
     if(candidateDelivery){
      publicInput.capabilities=candidateCanAcquire?publicInput.capabilities.filter(capability=>
       candidatePlanAcquisitionCapabilities.some(allowed=>capability===allowed)):[];
     }else if(blindStage&&!methodPlanning&&!canAcquireFactorEvidence)publicInput.capabilities=[];
     else if(routedFactor)publicInput.capabilities=publicInput.capabilities.filter(capability=>factorRouteCapabilities.includes(capability));
     if(research)evidence=projectResearchEvidence(publicInput,documents);
+    finalOnly=!!researchTurn&&v12FinalOnly(input,publicInput,researchTurn);
     const correctionInstructions=compactHandoff?"\n上一阶段的回复格式未通过校验。请依据当前回执和下文对应格式重新提交一个 JSON 对象。\n":
      research?researchHandoffV10Correction:handoff?handoffCorrectionInstructions:decisionCorrectionInstructions;
     const currentRules=correctable?decisionFormatRules+(input.decisionCorrection?correctionInstructions:""):"";
-    const serialized=independentMethod?stringifyIndependentMechanismInput(publicInput,evidence?.prompt):
-     JSON.stringify(evidence?{...publicInput,researchEvidence:evidence.prompt}:publicInput,documents?undefined:omitNewDocumentMetadata);
+    // When evaluating a bound set, do not mix the archive of every other
+    // batch into the writer's source choices. Keep the full, original public
+    // input for validation. No rows, receipts or grants are created here.
+    const boundedAssessment=finalOnly && researchTurn?.mode==="existing" && !publicInput.humanAnswer;
+    const assessCatalogue=finalOnly && researchTurn?.mode==="open" && catalogueAssessment(publicInput.query??"") &&
+      !publicInput.humanAnswer && publicInput.receipts.some(r=>r.capability==="find_materials" && r.status==="complete" &&
+        r.result?.receiptVersion===1 && r.result.items.length>0);
+    const currentRefs=new Set(researchTurn?.candidates.map(row=>row.ref));
+    const selectedEntries=(boundedAssessment||assessCatalogue) ? publicInput.catalogueFacts?.entries.filter(row=>currentRefs.has(row.ref)) : undefined;
+    const serialized=(boundedAssessment||assessCatalogue)?JSON.stringify({
+      query:publicInput.query,session:publicInput.session,phase:publicInput.phase,
+      capabilities:[],targets:{},prior:[],receipts:[],
+      researchTurn,
+      materials:selectedEntries?.map(({ref,title,source,catalogueVersion,resourceType,reportedYears})=>
+        ({ref,title,source,catalogueVersion,resourceType,reportedYears}))
+    },omitNewDocumentMetadata):finalOnly?JSON.stringify({...publicInput,capabilities:[],targets:{},prior:[],
+     researchEvidence:evidence?.prompt,researchTurn},omitNewDocumentMetadata):
+     independentMethod?stringifyIndependentMechanismInput(publicInput,evidence?.prompt):
+     JSON.stringify(evidence?{...publicInput,researchEvidence:evidence.prompt,...(researchTurn?{researchTurn}:{})}:publicInput,documents?undefined:omitNewDocumentMetadata);
     if(evidence)assertModelContextSafe(serialized);
     const phaseInstructions=candidateDelivery?runtimeDecisionAuthority+
      "\n请直接输出一个完整的 candidate_material_plan JSON 对象。若本轮明确问交接优先项且要复跑旧分析，优先申请原输入或原设置。"+candidateMaterialPrompt(readiness,candidateOptions)+
@@ -184,15 +236,57 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
      instructions+(extended?decisionContract+researchInstructions+extendedActionGuidance:"")+currentRules+(grounded&&!compactHandoff?researchHandoffInstructions:"")+handoffSkill+(continuity?researchCheckInstructions:"")+
      (documents?documentEvidenceInstructions:"")+"\nauthorized.selectedContext是原输入；authorized.researchState是按已核业务回执得到的当前阶段研究状态。较早阶段仅提供服务端核对摘要与原引用。"+receiptRequest+
      "这是同会话内部只读读取，不创建业务操作；读取后下一阶段的requestedReceipts提供原回执。不得编造原引用。"+reviewInstructions;
-    prompt=phaseInstructions+"\nONEEARTH_EXECUTOR_INPUT\n"+serialized;
+    const fix=decisionRepairHint(input.decisionCorrection?.repair);
+    // The current document protocol does not accept observed web evidence on
+    // plain answers. Older adapters still use their original witness grammar.
+    const rules=documents?phaseInstructions.replace(compactOrdinaryAnswerEvidenceInstructions.trim(),
+     '普通 answer 只需 kind、message。可选 evidence 最多六项。网页仅用 {ref,use,level:"locator"}，不得附原句或 claim。观测实读用 {ref,use,level:"observed",witness:{field,value}}。引用网页原句须按下文的交接规则。'):phaseInstructions;
+    const concise=documents&&!blindStage&&!candidateDelivery?rules.split("\n").filter(line=>
+     !["navigate_map","workspace_collection","set_map_control","read_observation"].some(name=>
+      line.startsWith(name+" ")&&!publicInput.capabilities.some(capability=>capability===name))).join("\n"):rules;
+    const classicWeb=revision==="flash-structured.v12"&&!!publicInput.targets.webResearch;
+    const webGuide=(classicWeb||documents)&&publicInput.targets.webResearch&&!blindStage&&!candidateDelivery?
+     "\n同一检索已有回执时，优先复用。已有原文就回答能核实的部分，指出缺件；只为具体缺口检索新词。无须抄写整段回执。":"";
+    const sentenceGuide=documents&&evidence?.prompt.some(entry=>entry.sentences?.length)&&reviewStage==="review"?
+     "\n本轮有可核原句。引用网页或 PDF 时优先选 sources 中的 {ref,sentenceId}，两个值取自同一 researchEvidence 条目，不得改写或跨来源拼接。":"";
+    const classicGuide=classicWeb?
+     "\n已授权的普通网页事实核对优先用一组精准检索词，再合并读取一至两个权威来源。证据已够时立即提交简明 answer，不为补齐超时来源重复调用。仅缺少部分依据时说明具体缺口，不强行生成研究交接计划。"+
+     (evidence?.prompt.some(entry=>entry.sentences?.length)?
+      '\n本轮网页实读可选原句。answer.evidence 或步骤 evidence 每条格式 {"ref":"同条编号","use":"用途","level":"observed","witness":{"sentenceId":"复制本条 sentences 中的 sentenceId"}}。不填 quote 或 locator，系统按本轮原文还原。不要把不支持结论的原句列为依据。':
+      "\n无匹配原句时可仅列入口，限于可核对的事实，说明没有读到的内容。"):"";
+    const instructionsForTurn=assessCatalogue?runtimeDecisionAuthority+
+     "\n回答研究者的当前问题。只输出一个 JSON 对象，格式为 {\"kind\":\"answer\",\"message\":\"直接回答，说明用途、限制与缺口\"}。不要再发操作、交接步骤或自行绘制表格。有本轮候选时按下方编排约定附加展示建议。"+
+     "研究者需要什么数据、能解决什么问题？结合用户原话、区域和纠正，直接判断当前资料可支持的研究与关键缺口。具体产品仅使用 materials 中的登记名称及 literature 中的 reportedProduct。根据需要提到少量具体名称和数据 DOI，指出哪个观测类型匹配当前需求。其他仪器和全球原始观测不得冒充局地速率产品。"+
+     "界面会按真实回执另列获取路径、许可、文件状态。你的正文只评价科学适用性，不重复提问、不使用下载状态词、不揣测账户或文件权限。只看目录与论文用法不能声称读取原件或核定有效覆盖。用户问公开获取时，明确指出哪些条目有发布入口，区分仅有论文线索的项目。"+
+     "优先五句话内答复，不输出内部编号。不得把未命中推为全球不存在。"+
+     (input.decisionCorrection?"上次对资料的表述未通过核验。仅用简短研究建议，不附其他字段，勿再陈述权限结论。":""):
+     boundedAssessment?runtimeDecisionAuthority+
+     "\n只评价用户当前选定或沿用的这批材料。只输出一个 JSON 对象，格式为 {\"kind\":\"answer\",\"message\":\"简短答复\"}。不可执行操作。"+
+     "先直接判断证据是否足够。结合原问题、已确认的区域、用户纠正和当前批次，按可回答的部分、不能判断的部分和缺少的关键条件组织，不超过五句话。"+
+     "只讨论 materials 中的登记对象和 literature 中的论文使用线索，不重列产品清单。请用观测类型说明约束和缺口，不输出链接、编号、表格或目录统计。"+
+     "不得增加表外产品。不得声称原文件已下载或样本已核实，不给未经验证的科研结论。材料分栏中某类为空，不说明原研究没有候选。若只有论文使用线索，仍要基于线索说明可检验的问题，并说明还缺哪些文件和研究范围证据。不要显示任何字段名、内部编号或断言原研究无资料。"+
+     (input.decisionCorrection?"上次答复未通过核验。请去掉所有越界条目和未经证实的断言，保留事实范围。":""):
+     finalOnly?runtimeDecisionAuthority+"\n"+
+     (input.decisionCorrection?"上一阶段的回复格式未通过校验。":"")+v12FinalGuide(input.decisionCorrection?.repair,
+     !!evidence?.prompt.some(entry=>entry.sentences?.length),researchTurn):
+     concise+webGuide+sentenceGuide+classicGuide+(researchTurn?researchTurnInstructions+"\n"+v12FocusGuide+"\n"+v12CatalogueGuide(publicInput):"")+
+     (fix?"\n本次仅有一次修正。"+fix+" 保持当前阶段要求，删除无依据的结论和无关可选字段，不得自行补写来源或定位。":"");
+    prompt=instructionsForTurn+(researchTurn&&(!input.decisionCorrection||input.decisionCorrection.reason==="invalid-json")?layoutGuide:"")+
+     "\nONEEARTH_EXECUTOR_INPUT\n"+serialized;
    }
    catch{throw new ModelRequestNotSent("input","runtime-action-public-input");}
    const config=input.binding.config,target=config.modelServiceId?lookup(config):undefined;
    if(config.modelServiceId&&(!target||target.revision!==input.binding.adapter.metadata?.modelRevision||!acceptsRuntimeModel(requires,target)))
     throw new TaskConflict("原模型配置已变更。");
    const {sessionId,budgetOwnerId}=input.binding;
-   const raw=await model(config,prompt,signal,{...(target?{directModel:target}:{}),outputSchema:{type:"object",description:blindStage?"OneEarth 本阶段科研复核 JSON 决定":"OneEarth动作或原回执读取JSON决策"},directFlash:true,singleRequest:true,
+   if(researchTurn){
+    signal.throwIfAborted();
+    const first=firstMaterialDecision(input,researchTurn);
+    if(first)return {decision:first};
+   }
+   const deliveredText=await model(config,prompt,signal,{...(target?{directModel:target}:{}),outputSchema:{type:"object",description:blindStage?"OneEarth 本阶段科研复核 JSON 决定":"OneEarth动作或原回执读取JSON决策"},...(!glm?{directFlash:true}:{}),singleRequest:true,
     directActionPhase:{sessionId,phase:input.phase,budgetOwnerId}});
+   const {raw,layout}=researchTurn?separateLayout(deliveredText):{raw:deliveredText,layout:undefined};
    if(candidateDelivery){
     const candidateMaterialPlan=parseResearchReviewOutput(raw);
     if(candidateMaterialPlan===undefined)throw new RuntimeActionDecisionInvalid("资料清单必须是一个结构化决定。","invalid-json");
@@ -282,16 +376,27 @@ export function flashRuntimeActionAdapters(transport?:typeof import("node:https"
     return {decision:factorClarification(),...(supportsGroundedFactor(revision)?{factorClarification:"unbound-factor" as const}:{})};
    if(routedFactor&&decision.kind==="operations"&&!permittedFactorRouteOperations(decision))
     throw new RuntimeActionDecisionInvalid("单因素核查仅能等待已获准的资料回执。","invalid-shape","operation-entry");
+   if(researchTurn){
+    checkV12Lookup(decision,publicInput,researchTurn,finalOnly);
+    checkResearchDecision(decision,researchTurn,publicInput,raw);
+   }
    if(dialogue&&decision.kind==="answer"){
     decision.message=stripAnswerHeader(decision.message);
     if(grounded){
      const rendered=render(decision,publicInput.catalogueFacts);
+     if(researchTurn)checkV12Wording(rendered.message,catalogueOnly(publicInput.query??""));
      if(reviewed?.review)rendered.researchReview=reviewed.review;
+     rememberLayout(rendered,layout);
      return {decision:rendered};
     }
    }
+   if(decision.kind==="answer")rememberLayout(decision,layout);
    return {decision};
-  }} satisfies RuntimeActionAdapter)))];
+  }};
+ };
+ return [...(catalog.models.some(isClaudeGlmModel)?[structured(evidenceContinuityRevision,true)]:[]),
+  {capabilities:capabilities(runtimeActionAdapterRevision),accepts:()=>false,available,async decide(input,signal){return {decision:await old.decide(input.binding,input.context,input.phase,input.receipts,input.prior,signal,input.humanAnswer)};}},
+  ...["flash-structured.v3","flash-structured.v4","flash-structured.v5",dialogueRevision,correctionRevision,evidenceRevision,handoffRevision,...branchResearchRevisions].map(revision=>structured(revision))];
 }
 export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],catalog:RuntimeModelCatalog=loadRuntimeModelCatalog()){
  const keys=new Set<string>();for(const adapter of adapters){const key=adapter.capabilities.identity.id+":"+adapter.capabilities.identity.revision;if(keys.has(key))throw Error("Duplicate runtime adapter revision.");keys.add(key);}
@@ -315,7 +420,8 @@ export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],cata
  function requireResume(binding:ExecutorBinding){
   const adapter=resolve(binding),config=binding.config;
   const unavailable=()=>new AgUiInputError("原执行器或模型授权已失效。",409,"EXECUTOR_MODEL_BINDING_CHANGED");
-  if(!adapter||adapter.capabilities.executor!==config.executor)throw unavailable();
+  if(!adapter||adapter.capabilities.executor!==config.executor||
+     adapter.capabilities.identity.id===claudeGlmAdapterId&&(!adapter.accepts(config)||binding.adapter.kind!=="claude"))throw unavailable();
   const target=config.modelServiceId?catalog.get(config.modelServiceId,config.model):undefined;
   if(config.modelServiceId&&(!target||target.revision!==binding.adapter.metadata?.modelRevision||
     adapter.selection&&!acceptsRuntimeModel(adapter.selection.requires,target)))throw unavailable();
@@ -361,15 +467,21 @@ export function createRuntimeActionRegistry(adapters:RuntimeActionAdapter[],cata
   return catalog.models.filter(model=>acceptsRuntimeModel(requires,model)).map((model,index)=>{
    const {modelId,modelServiceId,serviceLabel}=model,state=availability(adapter,model);
    return {id:index===0?c.identity.id:c.identity.id+":"+modelServiceId+":"+modelId,label:chatExecutorLabels[executorId],serviceLabel,
+    ...(c.identity.id===claudeGlmAdapterId?{isDefault:true,effort:"xhigh" as const,label:"Claude Code"}:{}),
     config:applicationConfig(adapter,model),selection:{executorId,modelServiceId,modelId},adapter:c.identity,
     availability:{state:state.available?"available":"unavailable",...(state.reason?{reason:state.reason}:{})},capabilities:c.actions,inputKinds:c.inputs,
     recoveryMode:c.recovery,stopMode:c.stop,usageSource:c.usage};
   });
  });}
- function executors():RuntimeExecutorChoice[]{return selectable.map(adapter=>{
-  const id=adapter.selection!.executorId,{available,reason}=adapter.available();
-  return {id,label:chatExecutorLabels[id],availability:{state:available?"available":"unavailable",...(reason?{reason}:{})}};
- });}
+ function executors():RuntimeExecutorChoice[]{
+  const choices=new Map<string,RuntimeExecutorChoice>();
+  for(const adapter of selectable){
+   const id=adapter.selection!.executorId,{available,reason}=adapter.available();
+   if(!choices.has(id)||available)choices.set(id,{id,label:chatExecutorLabels[id],
+     availability:{state:available?"available":"unavailable",...(reason?{reason}:{})}});
+  }
+  return [...choices.values()];
+ }
  function models():RuntimeModelChoice[]{return catalog.models.map(({modelId,modelServiceId,serviceLabel})=>({modelId,modelServiceId,serviceLabel}));}
  return {resolve,select,profiles,executors,models,configForSelection,requireResume};
 }

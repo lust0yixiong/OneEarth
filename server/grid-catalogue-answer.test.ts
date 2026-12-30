@@ -13,6 +13,7 @@ const {turnPlanSchema,gridTurnPlanSchema}=planning;
 import {executeTurn,type RuntimeServices} from "./runtime-turn";
 import {openTaskStore,taskRoutes} from "./task-store";
 import {emptyFilters,gridSpec} from "../src/domain/spatial";
+import type {CurrentPaperPage} from "../src/domain/current-paper";
 import type {PaperRecord} from "../src/domain/paper-record";
 import type {GridCoverageEvidence} from "../src/domain/grid-coverage";
 import type {HainaRecord} from "../src/domain/haina-record";
@@ -28,11 +29,16 @@ const paper=(version:string,key="doi:10.9999/grid-catalogue"):PaperRecord=>({id:
     tabs:[{kind:"table",label:"论文用法（本页）",rows:[["Paper","input","field","","paper-id",key]]},
       {kind:"text",label:"原文 · archived excerpt",quote:"Existing excerpt must not be described as newly read."}]}});
 const a=paper("A"),b=paper("B"),selection={id:"871f8aa03ffffff",grid:gridSpec("h3",7),point:[10.7,46.8] as [number,number]};
+// A new use requires a current publication. This synthetically issued page
+// contains the exact A only. It grants no archived, missing or substitute B case.
+const publishedA:CurrentPaperPage={head:{generation:"fixture-catalogue",revision:"1"},records:[a]};
+const exactARequest={kind:"oneearth.paper.query.v1",input:{operation:"current",ids:[a.id]}};
+const pinnedARequest={...exactARequest,input:{...exactARequest.input,expectedHead:publishedA.head}};
 const ready=():GridCoverageEvidence=>({status:"ready",scopeId:randomUUID(),revision:"a".repeat(64),cellId:selection.id,gridKey:selection.grid.key,count:1,members:[a.dsKey],sourceIds:[a.id],
   watermark:coverageWatermarkFixture("a".repeat(64)),
   summary:{selection,filters:{...emptyFilters(),source:"paper",period:[2003,2003]},caseId:null,layer:"all",metric:"products",candidateCount:1,candidateIdentity:"a".repeat(64)}});
 
-async function fixture(t:TestContext,action:"read"|"respond"|"search"|"clarify"="read",options:{coverage?:GridCoverageEvidence;archived?:boolean;foreign?:boolean;missing?:boolean;wrongId?:boolean;unavailable?:boolean;explicitPaper?:boolean;intent?:string;noGrid?:boolean;conditionRevision?:number;haina?:{record:HainaRecord;catalog?:HainaCatalogStatus}}={}){
+async function fixture(t:TestContext,action:"read"|"respond"|"search"|"clarify"="read",options:{currentPage?:CurrentPaperPage;coverage?:GridCoverageEvidence;archived?:boolean;foreign?:boolean;priorQuote?:string;missing?:boolean;wrongId?:boolean;unavailable?:boolean;rejected?:403|409|410;explicitPaper?:boolean;intent?:string;noGrid?:boolean;conditionRevision?:number;haina?:{record:HainaRecord;catalog?:HainaCatalogStatus}}={}){
   const directory=mkdtempSync(path.join(tmpdir(),"oe-grid-catalogue-")),prompts=path.join(directory,"prompts.jsonl"),tasks=openTaskStore(":memory:");
   writeFileSync(prompts,"");
   const old={path:process.env.PATH,url:process.env.ONEEARTH_DISCOVERY_URL,protocol:process.env.ONEEARTH_DISCOVERY_PROTOCOL};
@@ -46,10 +52,16 @@ async function fixture(t:TestContext,action:"read"|"respond"|"search"|"clarify"=
   app.post("/message:send",(req,res)=>{
     const data=req.body.message.parts[0].data;requests.push(structuredClone(data));
     if(data.kind==="oneearth.paper.query.v1"){
-      assert.equal(data.input.operation,"records");assert.ok(data.input.ids.length<=20);
-      if(options.unavailable){res.status(503).json({error:{code:503,message:"controlled unavailable"}});return;}
-      const value=options.missing?[]:options.wrongId?[b]:data.input.ids.flatMap((id:string)=>id===a.id?[a]:[]);
-      res.type("application/a2a+json").json({message:{role:"ROLE_AGENT",messageId:randomUUID(),contextId:randomUUID(),parts:[{data:{kind:"oneearth.paper.result.v1",operation:"records",value}}]}});return;
+      // A publication check can only address the exact paper in this scope.
+      // Rechecks in the same turn must carry the first publication head.
+      assert.deepEqual(data,requests.length===1?exactARequest:pinnedARequest);
+      const status=options.rejected??(options.unavailable?503:options.missing?404:undefined);
+      if(status){res.status(status).json({error:{code:status,message:"controlled refusal"}});return;}
+      const value=options.wrongId?{head:publishedA.head,records:[b]}:options.currentPage;
+      assert.ok(value,"a test must explicitly supply the current publication");
+      res.type("application/a2a+json").json({message:{role:"ROLE_AGENT",messageId:randomUUID(),contextId:randomUUID(),
+        parts:[{data:{kind:"oneearth.paper.result.v1",operation:"current",value}}]}});
+      return;
     }
     const event=data.kind==="oneearth.source.read.v1"?{sourceReadResult:{papers:[a],searches:[],issues:["No new full text acquired"]}}:
       {result:{plan:{questionMode:"preserve",dataQuestion:"new research",paper:{name:"",facets:[],region:[]},web:[],hainaQueries:[],dataNeed:null},
@@ -64,6 +76,8 @@ async function fixture(t:TestContext,action:"read"|"respond"|"search"|"clarify"=
     for(const [key,value] of [["PATH",old.path],["ONEEARTH_DISCOVERY_URL",old.url],["ONEEARTH_DISCOVERY_PROTOCOL",old.protocol]])if(value===undefined)delete process.env[key!];else process.env[key!]=value;});
   const conversationId=randomUUID(),parentId=randomUUID(),coverage=options.coverage??ready();
   tasks.submit(parentId,{conversationId:options.foreign?randomUUID():conversationId});tasks.claim();tasks.finish(parentId,"complete",{result:{message:"Old exact A",paperRecords:options.archived?[a]:[],gridCoverage:coverage,
+    ...(options.priorQuote?{conversationAssertionEvidence:[{stage:"assertion-excerpt",assetId:a.id,dsKey:a.dsKey,label:"Methods",quote:options.priorQuote,
+      start:0,end:options.priorQuote.length,sourceLength:options.priorQuote.length,partial:false,recordedAt:"2026-11-22T00:00:00Z"}]}:{}),
     ...(options.haina?{hainaRecords:[options.haina.record],...(options.haina.catalog?{hainaCatalog:options.haina.catalog}:{})}:{})}});
   const parentBefore=JSON.stringify(tasks.terminal(parentId));
   const context:DiscoveryContext={filters:{...emptyFilters(),source:"public",period:[2020,2020]},selection,gridSystem:"h3",caseId:null,citation:null,layer:"all",camera:{center:[0,0],zoom:1,reason:"client mirror"},
@@ -80,18 +94,18 @@ async function fixture(t:TestContext,action:"read"|"respond"|"search"|"clarify"=
     const modelCalls=readFileSync(prompts,"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line));
     return {id,outcome,reply:outcome.result as any,promptCount:modelCalls.length,modelCalls};
   }
-  return {run,requests,tasks,origin,coverageReads:()=>coverageReads};
+  return {run,requests,tasks,origin,parentId,coverageReads:()=>coverageReads};
 }
 
 for(const action of ["read","respond","search"] as const)test("original scoped catalogue question retains clickable exact A when planner chooses "+action,async t=>{
-  const f=await fixture(t,action),{id,outcome,reply,promptCount,modelCalls}=await f.run();assert.equal(outcome.error,undefined);
+  const f=await fixture(t,action,{currentPage:publishedA}),{id,outcome,reply,promptCount,modelCalls}=await f.run();assert.equal(outcome.error,undefined);
   if(process.env.ONEEARTH_GRID_REPLAY_DIR)writeFileSync(path.join(process.env.ONEEARTH_GRID_REPLAY_DIR,action+".json"),JSON.stringify({question:original,plannedAction:action,
     promptCount,requests:f.requests.map(r=>({kind:r.kind,input:r.input})),message:reply.message,references:reply.answerNotes.references,
     paperIds:reply.paperRecords?.map((p:PaperRecord)=>p.id)||[],gridCoverage:reply.gridCoverage,limitation:reply.answerNotes.limitation},null,2));
   assert.deepEqual(reply.answerNotes.references.map((r:any)=>r.id),[a.id]);
   assert.deepEqual(modelCalls[0].schema,gridTurnPlanSchema);assert.match(modelCalls[0].prompt,/gridIntent/);
   assert.equal(promptCount,1,"only existing action planner; no extra synthesis/review/classification model call");
-  assert.deepEqual(f.requests.map(r=>[r.kind,r.input.operation,r.input.ids]),[["oneearth.paper.query.v1","records",[a.id]]]);
+  assert.deepEqual(f.requests,[exactARequest]);
   assert.deepEqual(reply.paperRecords,[a]);assert.equal(reply.answerNotes.references[0].id,a.id);assert.equal(reply.answerNotes.references[0].title,a.paperTitle);
   assert.equal(reply.answerNotes.references[0].evidenceLevel,"catalogue-record");assert.match(reply.message,/〔1〕/);assert.deepEqual(reply.modelIds,[a.id]);
   assert.match(reply.answerNotes.limitation,/未读取论文原文/);assert.equal(reply.gridCoverage.sourceIds[0],a.id);
@@ -101,7 +115,8 @@ for(const action of ["read","respond","search"] as const)test("original scoped c
 });
 
 test("only verified conditions are archived with their original scope and authoritative filters",async t=>{
-  const f=await fixture(t,"read",{conditionRevision:2}),{id,reply}=await f.run();
+  const f=await fixture(t,"read",{conditionRevision:2,currentPage:publishedA}),{id,reply}=await f.run();
+  assert.deepEqual(f.requests,[exactARequest]);
   const record=await (await fetch(f.origin+"/api/tasks/"+id+"/record")).json();
   assert.equal(record.researchRange.conditionRevision,2);
   assert.deepEqual(record.researchRange.selection,selection);
@@ -121,18 +136,42 @@ test("an expired adopted condition does not fall back to the visible map or spen
 });
 
 test("same-conversation full archived A is retained while current B is not queried or substituted",async t=>{
-  const f=await fixture(t,"respond",{archived:true,unavailable:true}),{reply}=await f.run("请列出这个格子里匹配的论文目录条目。");
-  assert.deepEqual(reply.paperRecords,[a]);assert.equal(reply.answerNotes.references[0].id,a.id);assert.equal(f.requests.length,0);
-  assert.match(reply.answerNotes.limitation,/同会话已归档材料/);
+  const priorQuote="Original A excerpt retained only in the earlier answer.";
+  const f=await fixture(t,"respond",{archived:true,unavailable:true,priorQuote});
+  const reopen=async(id:string)=>(await (await fetch(f.origin+"/api/tasks/"+id+"/record")).json()).result;
+  const earlier=await reopen(f.parentId);
+  assert.deepEqual(earlier.paperRecords,[a]);assert.equal(earlier.conversationAssertionEvidence[0].quote,priorQuote);
+  assert.deepEqual(f.requests,[],"reading the original answer never requires a new catalogue use");
+  const {id,reply}=await f.run("请列出这个格子里匹配的论文目录条目。");
+  assert.deepEqual(await reopen(f.parentId),earlier);
+  assert.equal(reply.conversationAssertionEvidence,undefined);
+  assert.ok(!JSON.stringify(await reopen(id)).includes(priorQuote));
+  assert.equal(reply.runTrace.calls.find((call:any)=>call.id==="grid-catalogue-answer")?.status,"partial");
+  assert.deepEqual(f.requests,[exactARequest]);
+  assert.equal(reply.paperRecords,undefined);assert.deepEqual(reply.answerNotes.references,[]);
+  assert.match(reply.message,/匹配 1/);assert.match(reply.answerNotes.limitation,/暂未取得/);
+  assert.ok(!JSON.stringify(reply).includes(b.id));assert.ok(!reply.message.includes(a.paperTitle));
 });
 test("foreign archive does not authorize reuse of a withdrawn A",async t=>{
-  const f=await fixture(t,"read",{archived:true,foreign:true,missing:true}),{reply}=await f.run();assert.equal(f.requests.length,1);assert.deepEqual(reply.answerNotes.references,[]);
+  const f=await fixture(t,"read",{archived:true,foreign:true,missing:true}),{reply}=await f.run();assert.deepEqual(f.requests,[exactARequest]);assert.deepEqual(reply.answerNotes.references,[]);
   assert.match(reply.answerNotes.limitation,/暂未取得/);assert.match(reply.message,/匹配 1/);assert.equal(reply.paperRecords,undefined);
 });
 for(const failure of ["missing","wrongId","unavailable"] as const)test("exact catalogue lookup failure remains a gap, not current B or zero: "+failure,async t=>{
   const f=await fixture(t,"read",{[failure]:true}),{outcome,reply}=await f.run();assert.equal(outcome.error,undefined);assert.deepEqual(reply.answerNotes.references,[]);
   assert.equal(reply.paperRecords,undefined);assert.match(reply.message,/匹配 1/);assert.match(reply.answerNotes.limitation,/未按同名或当前版本替换/);
-  assert.ok(f.requests.every(r=>r.kind==="oneearth.paper.query.v1"&&r.input.operation==="records"&&r.input.ids[0]===a.id));
+  assert.deepEqual(f.requests,[exactARequest]);assert.ok(!JSON.stringify(reply).includes(b.id));
+  assert.ok(!reply.message.includes(b.paperTitle));assert.ok(!reply.message.includes(a.paperTitle));
+});
+test("optional grid details never bypass a refusal, changed version or mandatory attachment check",async t=>{
+  for(const [options,code] of [
+    [{rejected:403},"EXECUTOR_DATASET_FORBIDDEN"],[{rejected:410},"EXECUTOR_DATASET_FORBIDDEN"],
+    [{rejected:409},"EXECUTOR_DATASET_CHANGED"],[{explicitPaper:true,missing:true},"EXECUTOR_DATASET_NOT_FOUND"],
+    [{explicitPaper:true,unavailable:true,intent:"deeper"},"EXECUTOR_DATASET_UNAVAILABLE"],
+  ] as const){
+    const f=await fixture(t,"read",{archived:true,...options});
+    const {outcome,reply}=await f.run("列出所附范围的目录条目。");
+    assert.equal(outcome.code,code);assert.equal(reply,undefined);assert.deepEqual(f.requests,[exactARequest]);
+  }
 });
 for(const reason of ["expired","pending","unavailable"] as const)test("unverified scope blocks mistaken search/read without inventing catalogue references: "+reason,async t=>{
   const f=await fixture(t,"search",{coverage:{status:"unknown",reason,cellId:selection.id,gridKey:selection.grid.key}}),{reply}=await f.run();
@@ -151,14 +190,17 @@ test("bounded catalogue list never treats a partial list or identity-only record
 });
 for(const query of ["把附图命中的论文名称和出处给我。","把刚选的那一格里命中的那篇给我看看。","对比一下两条目录记录。"])
 test("the same planner semantic intent handles natural catalogue wording: "+query,async t=>{
-  const f=await fixture(t,"search",{intent:"catalogue"}),{reply,promptCount}=await f.run(query);
+  const f=await fixture(t,"search",{intent:"catalogue",currentPage:publishedA}),{reply,promptCount}=await f.run(query);
+  assert.deepEqual(f.requests,[exactARequest]);
   assert.equal(promptCount,1);assert.match(reply.message,new RegExp(a.paperTitle));assert.match(reply.message,new RegExp(a.need.product));
   assert.equal(f.requests[0].kind,"oneearth.paper.query.v1");
 });
 test("explicit paper text request retains exact source-read Task rather than a catalogue answer",async t=>{
-  const f=await fixture(t,"read",{archived:true,explicitPaper:true,intent:"deeper"}),{outcome,reply,promptCount}=await f.run("读取所附网格中这篇论文的原文，只核对原文内容。");
-  assert.equal(outcome.error,undefined);assert.equal(f.requests[0].kind,"oneearth.source.read.v1");assert.deepEqual(f.requests[0].input.targets,[{kind:"paper",id:a.id}]);
-  assert.equal(promptCount,3);assert.equal(f.requests.length,1,"no independent source request for a source-only question");
+  const f=await fixture(t,"read",{archived:true,explicitPaper:true,intent:"deeper",currentPage:publishedA}),{outcome,reply,promptCount}=await f.run("读取所附网格中这篇论文的原文，只核对原文内容。");
+  assert.equal(outcome.error,undefined);const [initial,read,...rechecks]=f.requests;
+  assert.deepEqual(initial,exactARequest);assert.equal(read.kind,"oneearth.source.read.v1");
+  assert.deepEqual(read.input.targets,[{kind:"paper",id:a.id}]);assert.deepEqual(rechecks,[pinnedARequest,pinnedARequest]);
+  assert.equal(promptCount,3);assert.equal(f.requests.filter(r=>r.kind!=="oneearth.paper.query.v1").length,1,"no independent discovery or second read");
   const decisions=reply.runTrace.calls.filter((call:any)=>call.id.startsWith("research-decision-"));assert.equal(decisions.length,1);
   const review=decisions[0];assert.equal(review.status,"done");assert.equal(JSON.parse(review.output).action,"answer");
   assert.equal(reply.message,"模型故意遗漏所有引用。");assert.deepEqual(reply.answerNotes.searches,[],"no acquired full text is invented");
@@ -183,8 +225,8 @@ test("a scientific rebuttal question remains deeper, even with a paper in the gr
   assert.equal(promptCount,2);assert.equal(reply.message,"模型故意遗漏所有引用。");assert.equal(f.requests.length,0);
 });
 for(const action of ["read","search","clarify"] as const)test("explicit current-coverage-only permission survives a mistaken deeper intent and "+action,async t=>{
-  const f=await fixture(t,action,{intent:"deeper",explicitPaper:true}),{reply}=await f.run();
-  assert.equal(f.requests[0].kind,"oneearth.paper.query.v1");assert.equal(f.requests.length,1);assert.equal(reply.answerNotes.references[0].id,a.id);
+  const f=await fixture(t,action,{intent:"deeper",explicitPaper:true,currentPage:publishedA}),{reply}=await f.run();
+  assert.deepEqual(f.requests,[exactARequest,pinnedARequest]);assert.equal(reply.answerNotes.references[0].id,a.id);
   assert.equal(reply.clarification,true);assert.match(reply.message,/不足以判断论文原文、方法或科学结论/);
 });
 test("no-search permission stops a mistaken semantic search without making up a scientific answer",async t=>{
@@ -206,8 +248,8 @@ for(const withStatus of [true,false])test("mixed catalogue membership retains ac
   const record:HainaRecord={id:987654321,name:"Actual archived Haina data",description:"original",provider:"fixture",source:"Haina",version:"A",license:"fixture",access:"Public",labels:[],card:{tags:[]}};
   const catalog={total:1,synced:"2026-11-22T00:00:00Z",endpoint:"https://example.org/archived-haina",warning:""};
   const coverage=ready();assert.equal(coverage.status,"ready");coverage.count=2;coverage.members.push("haina:"+record.id);coverage.sourceIds.push("haina:"+record.id);coverage.summary!.filters.source="";
-  const f=await fixture(t,"respond",{coverage,archived:true,haina:{record,...(withStatus?{catalog}:{})}}),{reply}=await f.run("列出所附范围的目录条目。");
-  assert.equal(f.requests.length,0);assert.equal(reply.answerNotes.references[1].id,"haina:"+record.id);assert.equal(reply.answerNotes.references[1].sourceChannel,"local");
+  const f=await fixture(t,"respond",{coverage,currentPage:publishedA,archived:true,haina:{record,...(withStatus?{catalog}:{})}}),{reply}=await f.run("列出所附范围的目录条目。");
+  assert.deepEqual(f.requests,[exactARequest]);assert.equal(reply.answerNotes.references[0].id,a.id);assert.equal(reply.answerNotes.references[1].id,"haina:"+record.id);assert.equal(reply.answerNotes.references[1].sourceChannel,"local");
   assert.match(reply.message,/目录对象：Actual archived Haina data/);assert.ok(!reply.message.includes("论文：Actual archived Haina data"));
   assert.deepEqual(reply.hainaRecords,[record]);assert.deepEqual(reply.hainaCatalog,withStatus?catalog:undefined);
   if(!withStatus)assert.match(reply.answerNotes.limitation,/未取得对应目录状态/);

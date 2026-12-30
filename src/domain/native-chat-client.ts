@@ -1,5 +1,6 @@
 import type {RunAccess} from "./account-history";
-import {hasAccount} from "./account-runtime";
+import {accountSignal,hasAccount,guardedChatFetch} from "./account-runtime";
+import {advanceConflictError,validAdvanceProof} from "./advance-client";
 import type {HistoryReply} from "./history-reply";
 import {readResearchFocus,researchFocusEventName,type ResearchFocus} from "./research-region";
 import {modelProfileAccessHeader} from "./user-model-profile";
@@ -52,6 +53,8 @@ const publicStepProgress:Record<NativeAgUiStep,PublicStepProgress> = {
   "research-executing":{phase:"research",runtimePhase:{phase:"executing"}},
   "discovery-wait":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"discover"}},
   "source-read-wait":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"read"}},
+  "discovery-unconfirmed":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"discover",acceptance:"unconfirmed"}},
+  "source-read-unconfirmed":{phase:"research",runtimePhase:{phase:"waiting-discovery",operation:"read",acceptance:"unconfirmed"}},
   "research-resuming":{phase:"research",runtimePhase:{phase:"resuming"}},
   "executor-wait":{phase:"foreground",runtimePhase:{phase:"waiting-executor"}},
   "workspace-wait":{phase:"research",runtimePhase:{phase:"waiting-workspace"}},
@@ -91,10 +94,67 @@ const sourceRefusals:Readonly<Record<string,string>>={
   RUN_ID_CONFLICT:"本轮编号已对应另一份请求，请重新提交。",
 };
 
+// Only errors created at these two boundaries carry these meanings. A GET
+// or an accepted SSE run can report exactly the same public error code.
+const rejectedPosts=new WeakSet<ChatResponseError>();
+export function isRejectedChatPost(error:unknown):boolean{
+  return error instanceof ChatResponseError && rejectedPosts.has(error);
+}
+const advanceRefusals=new WeakSet<ChatResponseError>();
+const preDispatchFailures=new WeakSet<ChatResponseError>();
+export function isDefiniteAdvanceRefusal(error:unknown):boolean{
+  return error instanceof ChatResponseError&&advanceRefusals.has(error);
+}
+export function isBeforeChatPostFailure(error:unknown):boolean{
+  return error instanceof ChatResponseError&&preDispatchFailures.has(error);
+}
+
 export async function submitNativeChat<T extends object>(
-  {threadId, runId, turnId}: ChatRun, question: string, submission: T,
+  run: ChatRun, question: string, submission: T,
   abortController: AbortController, progress: ChatProgress, accessKey:string, resume?: ResumeEntry,
-  toolMessages:AgUiMessage[]=[], workspacePageToken?:string,
+  toolMessages:AgUiMessage[]=[], workspacePageToken?:string, beforeChatPost?:()=>void,
+): Promise<CompletedChat | ResumeConflict | WorkspaceConflict | undefined> {
+  const supplied=submission as {identityVersion?:unknown;advanceProof?:unknown};
+  const v2=Object.hasOwn(submission,"identityVersion")||Object.hasOwn(submission,"advanceProof");
+  let sent=false;
+  let cutoffError:unknown;
+  try{
+    if(v2){
+      if(resume||supplied.identityVersion!==2||!validAdvanceProof(supplied.advanceProof)||!hasAccount())
+        throw new ChatResponseError("请核对账号与本轮会话凭据。","ADVANCE_INPUT_INVALID");
+      accountSignal.throwIfAborted();
+      abortController.signal.throwIfAborted();
+    }
+    const output=await submitNativeChatOnce(run,question,submission,abortController,progress,accessKey,
+      resume,toolMessages,workspacePageToken,v2,()=>{
+        try{
+          if(v2||beforeChatPost){
+            if(v2)accountSignal.throwIfAborted();
+            abortController.signal.throwIfAborted();
+            beforeChatPost?.();
+            abortController.signal.throwIfAborted();
+            if(v2)accountSignal.throwIfAborted();
+          }
+          // From this point a missing receipt MUST go to original-ID lookup.
+          sent=true;
+        }catch(error){cutoffError=error;throw error;}
+      });
+    if((v2||beforeChatPost)&&!sent)throw new ChatResponseError("聊天请求尚未发送。","CHAT_NOT_SENT");
+    return output;
+  }catch(error){
+    if(sent||(!v2&&!beforeChatPost))throw error;
+    const cause=cutoffError??error;
+    const local=cause instanceof ChatResponseError?new ChatResponseError(cause.message,cause.code):
+      new ChatResponseError("聊天请求尚未发送，请核对当前输入。","CHAT_NOT_SENT");
+    preDispatchFailures.add(local);
+    throw local;
+  }
+}
+
+async function submitNativeChatOnce<T extends object>(
+  {threadId, runId, turnId}: ChatRun, question: string, submission: T,
+  abortController: AbortController, progress: ChatProgress, accessKey:string, resume:ResumeEntry|undefined,
+  toolMessages:AgUiMessage[], workspacePageToken:string|undefined, v2:boolean, markDispatch:()=>void,
 ): Promise<CompletedChat | ResumeConflict | WorkspaceConflict | undefined> {
   const selected=(submission as {executorSelection?:{modelServiceId?:string}}).executorSelection;
   const profileOwner=chatModelProfileOwner(selected?.modelServiceId);
@@ -102,6 +162,9 @@ export async function submitNativeChat<T extends object>(
     submission:workspacePageToken ? {...submission,workspacePage:{token:workspacePageToken}} : submission}};
   const url = new URL(nativeAgUiPath, location.origin).href;
   let posted = false;
+  const legacyAccountWrite=!v2&&!resume&&hasAccount();
+  let advanceRefusal: ChatResponseError | undefined;
+  let originalOnly=false;
   let httpStatus: number | undefined;
   let conflictLocation: string | undefined;
   let workspaceConflict: WorkspaceConflict | undefined;
@@ -131,16 +194,29 @@ export async function submitNativeChat<T extends object>(
       headers.set(workspaceDiscoveryAccessHeader,accessKey);
       if(profileOwner)headers.set(modelProfileAccessHeader,profileOwner);
       let body=options.body;
+      if(v2&&typeof body!=="string")throw new ChatResponseError("无法确认本轮提交正文。","ADVANCE_INPUT_INVALID");
       if(typeof body==="string"){
         try{
           const {largeCollection,body:prepared}=fitNativeChatWorkspaceContext(body);
           body=prepared;
+          if(v2){
+            const wire=JSON.parse(prepared);
+            const data=wire?.forwardedProps?.oneearth?.submission;
+            const proof=(submission as {advanceProof?:unknown}).advanceProof;
+            if(wire.runId!==runId||wire.threadId!==threadId||data?.identityVersion!==2||
+               !validAdvanceProof(data.advanceProof)||!validAdvanceProof(proof)||
+               data.advanceProof.version!==proof.version||data.advanceProof.token!==proof.token)
+              throw new ChatResponseError("提交凭据与本轮输入不一致。","ADVANCE_INPUT_INVALID");
+          }
           if(largeCollection){
             if(!workspacePageToken)throw new ChatResponseError("原资料集合缺少原页面身份，尚未执行。","workspace_collection_page_missing");
             const response=await fetch(workspaceCollectionSnapshotPath(threadId,runId),{
               method:"POST",headers:{"Content-Type":"application/json",[workspaceDiscoveryAccessHeader]:accessKey,[workspacePageHeader]:workspacePageToken},
               body:JSON.stringify({turnId,snapshot:largeCollection}),mode:"same-origin",referrerPolicy:"same-origin",redirect:"error",cache:"no-store",
               signal:AbortSignal.any([abortController.signal,AbortSignal.timeout(10000)]),
+            }).catch(error=>{
+              if(!v2)throw error;
+              throw new ChatResponseError("无法登记本轮原资料集合，尚未执行。","workspace_collection_snapshot_unconfirmed");
             });
             const bound=response.ok&&await response.json().catch(()=>undefined);
             if(!bound||bound.runId!==runId||bound.conversationId!==threadId||bound.turnId!==turnId||bound.revision!==largeCollection.revision)
@@ -150,10 +226,36 @@ export async function submitNativeChat<T extends object>(
         catch(error){if(error instanceof ChatResponseError)sourceRefusal=error;throw error;}
       }
       // WebKit uses the referrer policy to determine Origin for same-origin POSTs.
-      const response = await fetch(target, {...options,body, headers, mode: "same-origin", referrerPolicy:"same-origin", redirect: "error", cache: "no-store"});
+      const init: RequestInit = {...options,body,headers,mode:"same-origin",referrerPolicy:"same-origin",redirect:"error",cache:"no-store"};
+      const response = await guardedChatFetch(target, init, markDispatch);
       httpStatus = response.status;
       if([401,403,404,409,410,422,503].includes(httpStatus)){
         const detail=await response.clone().json().catch(()=>undefined);
+        if(v2&&httpStatus===409){
+          // A duplicate is never a grant to follow an arbitrary Location.
+          // The caller recovers only the originally persisted run.
+          if(detail?.code==="RUN_ALREADY_ACCEPTED"){originalOnly=true;return response;}
+          if(detail?.code==="RUN_ID_CONFLICT"){
+            sourceRefusal=new ChatResponseError("本轮编号已对应另一份输入，请按原编号核对。","RUN_ID_CONFLICT");
+            rejectedPosts.add(sourceRefusal);
+            return response;
+          }
+        }
+        if(httpStatus===409&&!response.redirected&&!response.headers.has("Location")&&
+           detail&&typeof detail==="object"&&!Array.isArray(detail)&&Object.hasOwn(detail,"code")&&
+           Object.keys(detail).every(key=>key==="code"||key==="error")&&
+           (!Object.hasOwn(detail,"error")||typeof detail.error==="string")){
+          // The missing-proof refusal belongs only to a legacy account POST.
+          // A v2 request did carry proof. Keep its original-ID recovery path.
+          if(legacyAccountWrite&&detail.code==="ADVANCE_REFRESH_REQUIRED"){
+            sourceRefusal=new ChatResponseError("本次未提交。请保留输入，刷新页面并核对原研究后再提交。",detail.code);
+            return response;
+          }
+          if(v2){
+            advanceRefusal=advanceConflictError(detail.code);
+            if(advanceRefusal){advanceRefusals.add(advanceRefusal);return response;}
+          }
+        }
         // A resumed run uses its saved dataset binding, without resending the attachment.
         const datasetRefusal=resume&&typeof detail?.code==="string"&&detail.code.startsWith("EXECUTOR_DATASET_");
         if((sourceRequested||datasetRefusal||detail?.code==="RUN_ID_CONFLICT"||detail?.code==="EXECUTOR_OBSERVATION_REATTACH_REQUIRED"||detail?.code==="WORKSPACE_COLLECTION_SNAPSHOT_NOT_FOUND") && typeof detail?.code==="string" && Object.hasOwn(sourceRefusals,detail.code)){
@@ -196,6 +298,7 @@ export async function submitNativeChat<T extends object>(
     },
     onRunStartedEvent: ({event}) => {
       // OneEarth binds this HTTP response to a single run.
+      if(v2&&httpStatus!==200)return;
       if(startSeen){
         started=false;
         result=undefined;
@@ -324,9 +427,21 @@ export async function submitNativeChat<T extends object>(
     result = undefined;
   }
   abortController.signal.throwIfAborted();
+  if (advanceRefusal) throw advanceRefusal;
+  if (originalOnly) return;
   if (failure) throw failure;
   if (result) return result;
-  if (workspaceConflict) return workspaceConflict;
+  if (workspaceConflict && (!v2 || resume)) return workspaceConflict;
+  // A typed admission refusal is distinct from an unavailable original run.
+  // Never infer rejection from a 404, a server outage or an SSE failure.
+  if (!resume && httpStatus !== undefined && (refusedStatuses.has(httpStatus) && httpStatus !== 404 ||
+      httpStatus === 409 && (workspaceConflict || researchConflict?.code === "WORKSPACE_REVISION_CONFLICT" ||
+        sourceRefusal && sourceRefusal.code !== "RUN_ID_CONFLICT"))) {
+    const refusal = sourceRefusal ?? researchConflict ?? new ChatResponseError(
+      "聊天未受理，请核对原记录后再提交（HTTP " + httpStatus + "）。", "submission_rejected");
+    rejectedPosts.add(refusal);
+    throw refusal;
+  }
   if (researchConflict) throw researchConflict;
   if (sourceRefusal) throw sourceRefusal;
   if (resume && httpStatus===409) return {conflict:true,locationId:conflictLocation};
@@ -367,6 +482,17 @@ async function readNativeTask(runId:string,signal:AbortSignal,workspacePageToken
   return response.json().catch(()=>undefined);
 }
 
+/** A single status read for a previously accepted turn. Do not reissue
+ * the request, acquire a new grant, or replace the visible answer. */
+export async function confirmOriginalAdmission(run:ChatRun,signal:AbortSignal){
+  const key=await readChatArchiveAccessKey(run.runId,true);
+  signal.throwIfAborted();
+  if(!key)return false;
+  const task=await readNativeTask(run.runId,signal,undefined,key);
+  signal.throwIfAborted();
+  return matchesTaskIdentity(task,identityOf(run))&&taskStates.has(task.status);
+}
+
 function accessFor(runId:string,access?:RunAccess){
   if(!access)return;
   if(!hasAccount()||access.runId!==runId||!validWorkspaceDiscoveryKey(access.accessKey)||
@@ -393,7 +519,10 @@ async function readNativeArchive(run:ChatRun,signal:AbortSignal,history?:History
 export async function loadNativeWorkspaceMessages(threadId:string,anchors:(string|undefined)[],signal:AbortSignal) {
   for(const candidate of new Set(anchors)){
     if(!candidate || !researchRecordId.test(candidate))continue;
+    const key=hasAccount()?await readChatArchiveAccessKey(candidate,true):undefined;
+    signal.throwIfAborted();
     const response=await fetch(workspaceToolCallsPath(threadId,candidate),{
+      ...(key?{headers:{[workspaceDiscoveryAccessHeader]:key}}:{}),
       cache:"no-store",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
     });
     // A history entry from before AG-UI is not an inventory anchor.

@@ -1,3 +1,7 @@
 {
-  "writeKey": ["run_id", "operation_id"]
+  "writeKey": ["run_id", "operation_id"],
+  "advancePolicy": "runtime_advance_policy.v1",
+  "ordinaryDiscovery": "runtime_ordinary_discovery.v1",
+  "cancelReconciliation": "runtime_cancel_reconciliation.v1",
+  "cancelDispatchCheck": "runtime_cancel_dispatch_check.v1"
 }

@@ -9,8 +9,9 @@ const isNativeId = (value: unknown): value is string =>
 export function agUiWorkspaceInventory(
   router: Router,
   tasks: Pick<TaskStore, "get">,
-  pending: (threadId: string) => Promise<PendingWorkspaceToolCall[]>,
+  pending: (threadId: string,anchor?:string) => Promise<PendingWorkspaceToolCall[]>,
   hasNativeRun: (id: string) => Promise<boolean>,
+  canRead?: (id:string,thread:string,request:import("express").Request)=>Promise<boolean>,
 ) {
   router.get("/api/ag-ui/threads/:threadId/tool-calls", async (req, res) => {
     const { threadId } = req.params;
@@ -20,10 +21,14 @@ export function agUiWorkspaceInventory(
       return;
     }
     const anchor = await tasks.get(anchorRunId);
-    if (!anchor || JSON.parse(anchor.body).conversationId !== threadId || !await hasNativeRun(anchorRunId)) {
+    if (!anchor || JSON.parse(anchor.body).conversationId !== threadId || !await hasNativeRun(anchorRunId) || (canRead && !await canRead(anchorRunId,threadId,req))) {
       res.status(404).json({ error: "没有找到该会话的原运行。" });
       return;
     }
-    res.set("Cache-Control", "no-store").json({ threadId, anchorRunId, pending: await pending(threadId) });
+    const visible:PendingWorkspaceToolCall[]=[];
+    for(const item of await pending(threadId,anchorRunId)){
+      if(!canRead||await canRead(item.runId,threadId,req))visible.push(item);
+    }
+    res.set("Cache-Control", "no-store").json({threadId,anchorRunId,pending:visible});
   });
 }

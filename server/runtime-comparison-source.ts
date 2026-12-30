@@ -1,6 +1,8 @@
+import {getResolution,isValidCell} from "h3-js";
+import {doiIdentifier} from "../src/domain/paper-record";
 import {isDeepStrictEqual} from "node:util";
 import {comparisonDetail,comparisonHash,comparisonId,comparisonRelations,comparisonTime,onlyFields,type ComparisonDetail} from "../src/domain/comparison-wire";
-import type {ComparisonPair,ComparisonRelation} from "../src/domain/research-object";
+import type {ComparisonStudy,ComparisonPair,ComparisonRelation} from "../src/domain/research-object";
 import {comparisonEntryMaxBytes,type ComparisonEntryQuery,type ComparisonEntryResult} from "./discovery-materials-contract";
 import {DiscoveryA2AError,queryPapers} from "./discovery-a2a-client";
 import {currentPaperRecords} from "./runtime-paper-publication";
@@ -14,9 +16,11 @@ export class ComparisonFailure extends Error{
 export type EntryQuery=Omit<ComparisonEntryQuery,"operation"|"expectedHead">;
 export type ComparisonStamp=Omit<ComparisonEntryResult,"entryItems">&{coverageRevision:string};
 export type ComparisonProof=Pick<ComparisonStamp,"purpose"|"sourceVersion"|"authorizationRevision"|"scopeId"|"complete"|"expiresAt">&{total:number;digest:string};
-export type ComparisonBatch={relations:ComparisonRelation[];nextCursor?:string};
-type Action={action:"list";cursor?:string}|{action:"open"|"expand"|"return"|"read";mode:"entry"|"expanded";relationId:string;relationVersion:string;memberIds?:ComparisonPair;cursor?:string};
-type Snapshot={entry:ComparisonEntryResult;stamp:ComparisonStamp;entryScopeId:string};
+export type HomeArc={relationId:string;cells:[string,string];uses:[number,number];asset:string};
+export type ComparisonBatch={relations:ComparisonRelation[];nextCursor?:string;arcs?:HomeArc[]};
+type Action={action:"list"|"home";cursor?:string}|{action:"open"|"expand"|"return"|"read";mode:"entry"|"expanded";relationId:string;relationVersion:string;memberIds?:ComparisonPair;cursor?:string};
+type Study=Omit<ComparisonStudy,"memberId">;
+type Snapshot={home:boolean;entry:ComparisonEntryResult;stamp:ComparisonStamp;entryScopeId:string};
 
 function requireValid(ok:unknown):asserts ok{if(!ok)throw new ComparisonFailure(503);}
 async function spatial(origin:string,signal:AbortSignal,body?:string,token?:string){
@@ -48,7 +52,7 @@ export function comparisonSource(origin:string,mapToken?:string,entryToken?:stri
   const {generation,revision}=mark.local;
   return {coverageRevision:value.revision,head:{generation,revision}};
  }
- async function resolve(query:EntryQuery,entryScopeId:string,assetDomain:ReadonlyMap<string,string>,paperRevision:string,signal:AbortSignal,expected?:ComparisonStamp):Promise<Snapshot>{
+ async function resolve(query:EntryQuery,entryScopeId:string,assetDomain:ReadonlyMap<string,string>|((ids:string[])=>ReadonlyMap<string,string>),paperRevision:string,signal:AbortSignal,expected?:ComparisonStamp):Promise<Snapshot>{
   const {coverageRevision,head}=await revision(signal);
   if(head.revision!==paperRevision||expected&&(coverageRevision!==expected.coverageRevision||!isDeepStrictEqual(head,expected.head)))throw new ComparisonFailure(409);
   const entry=await queryPapers({...query,operation:"comparison-entry",expectedHead:head},signal,entryToken).catch(error=>{
@@ -57,13 +61,18 @@ export function comparisonSource(origin:string,mapToken?:string,entryToken?:stri
   });
   const {entryItems,...meta}=entry,stamp={...meta,coverageRevision};
   if(expected&&!isDeepStrictEqual(stamp,expected))throw new ComparisonFailure(409);
-  // A current record corroborates only the exact usage selected by discovery.
-  // Never expand the database product to every paper in its preview.
-  const ids=new Set<string>();
-  for(const item of entryItems){
-   requireValid(assetDomain.get(item.assetId)===item.dsKey);
-   ids.add(item.assetId);
-  }
+  const ids=[...new Set(entryItems.map(i=>i.assetId))];
+  const assets=typeof assetDomain==="function"?assetDomain(ids):assetDomain;
+  for(const item of entryItems)requireValid(assets.get(item.assetId)===item.dsKey);
+  const home=query.entryPoint==="home";
+  // Discovery has validated every usage in the sealed publication. The
+  // home list contains no text. Hydrate only the selected pair on open.
+  if(!home)await checkPapers(entryItems,head,signal);
+  return {entry,stamp,entryScopeId,home};
+ }
+ async function checkPapers(entryItems:ComparisonEntryResult["entryItems"],head:ComparisonEntryResult["head"],signal:AbortSignal,
+   studies?:Map<string,Study>){
+  const ids=new Set(entryItems.map(i=>i.assetId));
   if(ids.size){
    const {records}=await currentPaperRecords([...ids],signal,head);
    const usages=new Map<string,number>();
@@ -74,20 +83,29 @@ export function comparisonSource(origin:string,mapToken?:string,entryToken?:stri
      for(const row of tab.rows??[]){
       const key=JSON.stringify([record.id,record.dsKey,row[4],row[5]]);
       usages.set(key,(usages.get(key)??0)+1);
+      if(studies && row.length===7 && row.every(v=>typeof v==="string") &&
+        JSON.stringify(tab.columns)===JSON.stringify(["论文","角色与用途","变量","研究背景","论文 ID","文内数据集 ID","论文 DOI"])){
+       const [title,usage,variables]=row as string[];
+       const doi=doiIdentifier(row[6]);
+       if(title.trim() && title.length<=4000 && usage.length<=16000 && variables.length<=8000)
+        studies.set(key,{title,usage,variables,...(doi?{doi}:{})});
+      }
      }
     }
    }
    for(const item of entryItems)requireValid(usages.get(JSON.stringify([item.assetId,item.dsKey,item.paperId,item.usageId]))===1);
   }
-  return {entry,stamp,entryScopeId};
+
  }
  async function read(snapshot:Snapshot,request:Action,signal:AbortSignal,prior?:ComparisonProof){
   const {entry,stamp,entryScopeId}=snapshot;
   const {head,entryDigest,entryItems}=entry,{coverageRevision}=stamp;
-  const value=await spatial(origin,signal,JSON.stringify({operation:"comparison-geo",...request,entryScopeId,entryDigest,entryItems,head,coverageRevision}),mapToken);
-  const base=["entryScopeId","entryDigest","head","coverageRevision","proof","nextCursor"];
-  const list=request.action==="list";
-  requireValid(onlyFields(value,[...base,...(list?["relations"]:["mode","relationId","relationVersion","endpoints","groups","actions"])])&&
+  const withUses=snapshot.home && "mode" in request && request.mode==="entry";
+  const value=await spatial(origin,signal,JSON.stringify({operation:"comparison-geo",...request,...(withUses&&{withUses:true}),entryScopeId,entryDigest,entryItems,head,coverageRevision}),mapToken);
+  const base=[...(withUses?["uses"]:[]),"entryScopeId","entryDigest","head","coverageRevision","proof","nextCursor"];
+  const home=request.action==="home";
+  const list=home||request.action==="list";
+  requireValid(onlyFields(value,[...base,...(list?home?["relations","arcs"]:["relations"]:["mode","relationId","relationVersion","endpoints","groups","actions"])])&&
     value.entryScopeId===entryScopeId&&value.entryDigest===entryDigest&&isDeepStrictEqual(value.head,head)&&value.coverageRevision===coverageRevision);
   const {proof,nextCursor}=value;
   requireValid(onlyFields(proof,["purpose","complete","sourceVersion","authorizationRevision","scopeId","expiresAt","total","digest"])&&
@@ -98,10 +116,27 @@ export function comparisonSource(origin:string,mapToken?:string,entryToken?:stri
   if(prior&&!isDeepStrictEqual(prior,proof))throw new ComparisonFailure(409);
   const checked=proof as ComparisonProof;
   let result:ComparisonBatch|ComparisonDetail;
+  let studies:[ComparisonStudy,ComparisonStudy]|undefined;
+  let positions:number[]|undefined;
   if(list){
    requireValid(comparisonRelations(value.relations)&&(!nextCursor||value.relations.length===50)&&value.relations.length*2<=proof.total);
    result={relations:value.relations,...(nextCursor?{nextCursor}:{})};
+   if(home){
+    const arcs=value.arcs,relations=value.relations;
+    requireValid(nextCursor===undefined && Array.isArray(arcs) && arcs.length===relations.length);
+    const approved=entryItems.map(i=>i.dsKey);
+    result.arcs=arcs.map((arc,i)=>{
+     requireValid(onlyFields(arc,["relationId","cells","uses"]) && arc.relationId===relations[i].relationId);
+     const {cells,uses}=arc;
+     requireValid(Array.isArray(cells)&&cells.length===2&&cells[0]!==cells[1]&&
+       cells.every(c=>typeof c==="string"&&/^[a-f0-9]{15}$/.test(c)&&isValidCell(c)&&getResolution(c)===2)&&
+       Array.isArray(uses)&&uses.length===2&&uses[0]!==uses[1]&&uses.every(u=>Number.isSafeInteger(u)&&u>=0&&u<approved.length)&&
+       entryItems[uses[0]].assetId===entryItems[uses[1]].assetId&&doiIdentifier(approved[uses[0]])&&approved[uses[0]]===approved[uses[1]]);
+     return {relationId:relations[i].relationId,cells:[cells[0],cells[1]] as [string,string],uses:[uses[0],uses[1]] as [number,number],asset:entryItems[uses[0]].assetId};
+    });
+   }
   }else{
+   requireValid("mode" in request);
    const {mode,relationId,relationVersion,endpoints,groups,actions}=value;
    const detail={mode,relationId,relationVersion,endpoints,groups,actions,...(nextCursor?{nextCursor}:{})};
    requireValid(comparisonDetail(detail)&&mode===request.mode&&relationId===request.relationId&&relationVersion===request.relationVersion&&proof.total>=2);
@@ -109,13 +144,31 @@ export function comparisonSource(origin:string,mapToken?:string,entryToken?:stri
    if(mode==="entry"||request.action==="expand"){
     for(const ep of detail.endpoints)requireValid(entryItems.some(i=>i.assetId===ep.assetId&&i.dsKey===ep.datasetId));
    }
+   if(withUses){
+    const uses=value.uses;
+    requireValid(Array.isArray(uses)&&uses.length===2&&uses[0]!==uses[1]);
+    const table=new Map<string,Study>();
+    const selected=detail.endpoints.map((ep,i)=>{
+     const item=entryItems[uses[i]];
+     requireValid(Number.isSafeInteger(uses[i]) && item && item.assetId===ep.assetId && item.dsKey===ep.datasetId);
+     return item;
+    });
+    positions=uses;
+    await checkPapers(selected,head,signal,table);
+    const summaries=selected.map((item,i)=>{
+     const ep=detail.endpoints[i];
+     const record=table.get(JSON.stringify([item.assetId,item.dsKey,item.paperId,item.usageId]));
+     return record && {memberId:ep.memberId,...record};
+    });
+    if(summaries[0] && summaries[1])studies=[summaries[0],summaries[1]];
+   }
    result=detail;
   }
   const latest=await revision(signal);
   if(latest.coverageRevision!==coverageRevision||!isDeepStrictEqual(latest.head,head))throw new ComparisonFailure(409);
   signal.throwIfAborted();
   requireValid(comparisonTime(entry.expiresAt));
-  return {proof:checked,result};
+  return {proof:checked,result,studies,positions};
  }
  return {resolve,read};
 }

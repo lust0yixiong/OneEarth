@@ -18,7 +18,8 @@ type WebToolOptions={nativeModel?:ChatModel;fetchImpl?:typeof fetch;sourceReques
 
 function deadline(operation:WebToolOperation){
   if(operation.kind==="native-search")return 30_000;
-  if(operation.kind==="search")return 10_000;
+  if(operation.kind==="search")return operation.provider==="DeepSeek Search"?4_000:
+    operation.provider==="DataCite"?2_800:2_500;
   if(operation.provider==="DeepSeek Fetch")return operation.fresh?8_000:18_000;
   if(operation.provider==="PDF 原文")return 15_000;
   return operation.provider==="原站读取"?6_500:10_000;

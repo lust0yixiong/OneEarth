@@ -1,4 +1,4 @@
-import {startSpatialFixture} from "./fixtures/spatial";
+import {workerSpatial} from "./fixtures/spatial-turn";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
 import express from "express";
@@ -23,7 +23,7 @@ const result:ObservationCheckResult={status:"verified",matches:true,evidence:{ar
 const body=()=>({query:"核对明确指定的已授权观测资料",observationCheck:check,conversationId:randomUUID(),turnId:randomUUID(),history:[],config:{executor:"codex",model:""},
   context:{filters:emptyFilters(),caseId:null,citation:null,selection:null,gridSystem:"h3",layer:"all",camera:{center:[0,0],zoom:1,reason:"controlled"}}});
 async function until(read:()=>boolean|Promise<boolean>,timeout=5000){const start=Date.now();while(!await read()){if(Date.now()-start>timeout)assert.fail("condition did not become true");await delay(20);}}
-async function fixture(t:TestContext,options:{lostInitial?:boolean;lostResult?:boolean;wrongDemand?:boolean;wrongContext?:boolean;pendingFinal?:boolean;recoveryUnavailable?:boolean;authorize?:(check:ObservationCheck)=>Promise<string|undefined>}={}){
+async function fixture(t:TestContext,options:{spatial?:boolean;lostInitial?:boolean;lostResult?:boolean;wrongDemand?:boolean;wrongContext?:boolean;pendingFinal?:boolean;recoveryUnavailable?:boolean;authorize?:(check:ObservationCheck)=>Promise<string|undefined>}={}){
   const store=openTaskStore(":memory:"),app=express(),requests:any[]=[],submitted=new Map<string,{input:any;task:any}>(),deliveries=new Map<string,any>();
   const jobs=new Map<string,SkillExecutionRequest>(),results=new Map<string,ObservationCheckResult>();let executions=0,cancels=0,acceptances=0,finalRelease=!options.pendingFinal;
   let digest:string|undefined="a".repeat(64),grantReads=0;
@@ -76,25 +76,29 @@ async function fixture(t:TestContext,options:{lostInitial?:boolean;lostResult?:b
   taskRoutes(app,"/api/tasks",store,value=>validateTurn(store,value),
     {researchRecords:true,prepareWhen:hasObservationCheck,prepare:(id,input)=>prepareObservationInput(store,id,input,async check=>{grantReads++;return options.authorize?options.authorize(check):digest;}),recoverRecord:task=>recoverObservationRecord(store,task)});
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const origin="http://127.0.0.1:"+address.port;
-  const client=observationDiscoveryClient({base:origin,token,recoveryToken,timeoutMs:300});
-  const services={tasks:store,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no grid attached"),researchRegionService:{locate:async()=>null},adminBoundaryDir:"/tmp",canonicalCache:new Map()} as unknown as RuntimeServices;
-  const coordinator=runtimeWorkerRunner(services,engine,{client,pollMs:10});
   let stop:(()=>Promise<void>)|undefined;
-  async function start(){stop=await workTasks(store,coordinator.run,{maintenance:coordinator.maintenance});}
   t.after(async()=>{await stop?.();server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));store.close();});
+  const spatial=options.spatial?await workerSpatial(t,store,origin):undefined;
+  const client=observationDiscoveryClient({base:origin,token,recoveryToken,timeoutMs:300});
+  const services={tasks:spatial?.tasks??store,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no grid attached"),researchRegionService:{locate:async()=>null},adminBoundaryDir:"/tmp",canonicalCache:new Map()} as unknown as RuntimeServices;
+  const coordinator=runtimeWorkerRunner(services,engine,{client,pollMs:10});
+  async function start(){stop=await workTasks(spatial?.tasks??store,coordinator.run,{maintenance:coordinator.maintenance});}
   const submit=async(input=body(),id=randomUUID())=>{const response=await fetch(origin+"/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,input})});return{id,response};};
-  return {store,origin,start,submit,requests,jobs,results,engine,client,coordinator,stop:async()=>{await stop?.();stop=undefined;},executions:()=>executions,cancels:()=>cancels,acceptances:()=>acceptances,
+  return {store,spatial,origin,start,submit,requests,jobs,results,engine,client,coordinator,stop:async()=>{await stop?.();stop=undefined;},executions:()=>executions,cancels:()=>cancels,acceptances:()=>acceptances,
     deliveries:()=>deliveries.size,releaseFinal:()=>{finalRelease=true;},setDigest:(value:string|undefined)=>{digest=value;},grantReads:()=>grantReads};
 }
 
 test("real task route/worker parks the parent, runs an ordinary queued task, and archives one exact result",async t=>{
-  await startSpatialFixture(t);
-  const f=await fixture(t);const {id,response}=await f.submit();assert.equal(response.status,202);await f.start();
+  const f=await fixture(t,{spatial:true});const {id,response}=await f.submit();assert.equal(response.status,202);await f.start();
   await until(()=>f.jobs.size===1);assert.equal(f.store.get(id)?.status,"running");assert.ok(f.store.step(id));
-  const ordinary={...body(),query:"把地图移动到 120.2E, 30.3N"};delete (ordinary as any).observationCheck;const other=await f.submit(ordinary);assert.equal(other.response.status,202);
+  const ordinary={...body(),query:"把地图移动到 120.2E, 30.3N"};delete (ordinary as any).observationCheck;const otherId=randomUUID();
+  assert.ok(f.spatial);f.spatial.bind(otherId,ordinary);
+  const other=await f.submit(ordinary,otherId);assert.equal(other.response.status,202);
   await until(()=>f.store.get(other.id)?.status==="complete");assert.equal(f.store.get(id)?.status,"running","the waiting parent does not occupy the task worker");
+  assert.deepEqual(f.spatial.calls,[{id:other.id,operation:"coordinates",label:"120.2E, 30.3N"}]);
   const moved=f.store.terminal(other.id)?.result as any;assert.deepEqual(moved.camera.center,[120.2,30.3]);assert.ok(moved.runTrace.calls.some((call:any)=>call.id==="workspace-action"));
   const requestId=[...f.jobs.keys()][0];f.results.set(requestId,result);await until(()=>f.store.get(id)?.status==="complete");
+  assert.equal(f.spatial.calls.length,1);assert.equal(moved.observationCheckResult,undefined);
   assert.equal(f.executions(),1);assert.equal(f.acceptances(),1);assert.equal(f.deliveries(),1);
   const record=await (await fetch(f.origin+"/api/tasks/"+id+"/record")).json();assert.deepEqual(record.result.observationCheckResult,result);
   const ref=record.result.answerNotes.references[0];assert.equal(record.result.answerNotes.references.length,1);assert.match(ref.id,/^observation:[a-f0-9]{64}$/);

@@ -25,7 +25,9 @@ export type RuntimeExecutorProfile={id:string;label:string;serviceLabel?:string;
  availability:{state:"available"|"unavailable"|"unsupported";reason?:string};
  capabilities:RuntimeActionCapability[];inputKinds:RuntimeExecutorInputKind[];
  recoveryMode:RuntimeExecutorCapabilities["recovery"];stopMode:RuntimeExecutorCapabilities["stop"];
- usageSource:RuntimeExecutorCapabilities["usage"];testScope?:string};
+ usageSource:RuntimeExecutorCapabilities["usage"];testScope?:string;
+ /** The deployed runtime owns its default and reasoning policy. They are not client request options. */
+ isDefault?:boolean;effort?:"xhigh"};
 
 export type RuntimeExecutorChoice={id:ChatExecutorSelection["executorId"];label:string;availability?:{state:"available"|"unavailable";reason?:string}};
 export type RuntimeModelChoice={modelServiceId:string;modelId:string;serviceLabel:string};

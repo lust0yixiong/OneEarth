@@ -43,10 +43,22 @@ export async function providerReasoningRelay(apiKey:string,sink:ProviderReasonin
    bytes=projectProviderRequest(bytes,req.headers["content-encoding"] as string|undefined,expectedPrompt);
    validProviderRequest(bytes,undefined);
   }catch{res.writeHead(400).end('Provider request refused.');return;}
+  const unavailable=()=>closed||signal.aborted||req.aborted||req.socket.destroyed||res.destroyed||res.writableEnded;
+  if(unavailable()){res.destroy();return;}
   let reservation:ModelRequestReservation|undefined;
   try{reservation=await options.reserveRequest?.(bytes,"responses-relay");}
-  catch{res.writeHead(429).end("Model request budget unavailable.");return;}
-  if(closed||signal.aborted||res.destroyed){res.destroy();return;}
+  catch{if(unavailable())res.destroy();else res.writeHead(429).end("Model request budget unavailable.");return;}
+  let denied=false;
+  if(!unavailable()&&reservation?.authorizeDispatch){
+   try{await reservation.authorizeDispatch();}catch{denied=true;}
+  }
+  if(denied||unavailable()){
+   try{await reservation?.recordHttpDelivery?.({state:"not-sent"});}
+   catch{console.error("OneEarth could not persist the relay delivery receipt");}
+   if(unavailable())res.destroy();
+   else res.writeHead(403).end("Model dispatch not authorized.");
+   return;
+  }
   let usageSeen=false;
   const observer=new ProviderReasoningObserver(sink.taskId+":"+attempt+":"+requestNumber,sink.onSnapshot,usage=>{
     if(usageSeen)return;usageSeen=true;void reservation?.recordUsage(usage).catch(()=>{});

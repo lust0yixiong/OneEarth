@@ -1,5 +1,6 @@
+import {lockRunningLease} from "./runtime-lease-check";
 import {assertRuntimeFreshAdmissionOpen} from "./runtime-fresh-admission";
-import {accountAccessHash} from "./account-ownership";
+import {accountAccessHash,lockWorkspaceAdmissionAccount} from "./account-ownership";
 import {createHash,randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {PoolClient} from "pg";
@@ -122,8 +123,7 @@ export async function runWorkspaceResearchOperation(operations:RuntimeOperations
   const original=await operations.readInTransaction(db,op.operationId,true);
   const lease=runtimeTaskLease.getStore();
   if(!original||!isDeepStrictEqual(inputFor(original),input)||lease?.id!==op.operationId)return;
-  if(!(await db.query(`SELECT 1 FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,
-   [op.operationId,lease.owner,lease.fence,Date.now()])).rowCount)return;
+  if(!await lockRunningLease(db,op.operationId,lease))return;
   if(!await verify(db,original))return;
   const currentStep=await operations.readStepInTransaction(db,op.operationId,stepId);
   if(currentStep?.state!=="waiting"||currentStep.requestId!==dispatch.requestId)return;
@@ -192,6 +192,7 @@ export function workspaceResearchActionHandlers(operations:RuntimeOperationsStor
     assertRuntimeFreshAdmissionOpen();
     await preflightWorkspaceRangeAction(resolved,coverage);
     op=await operations.transaction(async db=>{
+     await lockWorkspaceAdmissionAccount(db,conversationId);
      const state=await lockWorkspaceResearchState(db,conversationId);
      context.frozen={researchRevision:state.revision,...(state.range?{scope:state.range.scope}:{})};
      return admission.admit(db,identity(conversationId,action.actionId),context,resolved,{},"explicit-ui");

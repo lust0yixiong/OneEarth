@@ -61,6 +61,8 @@ export type GeoOverlayFrame = Readonly<{
   /** A translucent pane can reveal a pin but intercept clicks on its label. */
   labelExclusions?: readonly GeoRect[];
   callout?: GeoCallout;
+  /** Visual links to the question label. They never represent additional materials. */
+  leaders?: { id: string; lines: readonly (readonly [GeoPoint,GeoPoint])[] };
   endpoints?: readonly GeoEndpoint[];
   relations?: readonly GeoRelation[];
 }>;
@@ -73,6 +75,7 @@ export type GeoOverlayProps = GeoOverlayFrame & Readonly<{
   /** Optional already-authorized text for the combined A/B capsule. */
   sameCellLabel?: string;
   onActivate: (event: GeoOverlayActivation) => void;
+  onLeadersChange?: (value: GeoOverlayFrame["leaders"]) => void;
   onCalloutEngagedChange?: (engaged: boolean) => void;
 }>;
 

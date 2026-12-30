@@ -1,3 +1,5 @@
+import {adminBoundaryDirectory} from "./admin-boundary-directory";
+import {spatialModelProfile} from "./spatial-model";
 import { createHash } from "node:crypto";
 import express from "express";
 import path from "node:path";
@@ -37,9 +39,10 @@ app.use(paperInternalRouter(publication));
 app.use("/internal/spatial",loopbackGuard);
 app.use(spatialAccessMappabilityRouter(publication, process.env.ONEEARTH_SPATIAL_MAP_TOKEN));
 app.use(observationMatchesRouter());
-app.use(spatialResearchRouter(process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.join(state,"admin-boundaries")));
+const adminBoundaryDir = adminBoundaryDirectory(state);
+app.use(spatialResearchRouter(adminBoundaryDir));
 app.use("/api/orientation", administrativeOrientation(
-  process.env.ONEEARTH_ADMIN_BOUNDARY_DIR || path.resolve(".local/admin-boundaries"),
+  adminBoundaryDir,
   {baseUrl: process.env.ONEEARTH_ADMIN_BOUNDARIES_URL},
 ));
 app.use("/api/simulation-grid", simulationGrid(path.join(
@@ -54,7 +57,7 @@ app.use("/api/coverage", express.json({ limit: "2mb" }), coverageRouter(coverage
   paperCandidates: paperCoverageCandidates(papers),
 }, process.env.ONEEARTH_SPATIAL_MAP_TOKEN));
 app.get("/api/health", (_req,res) => res.json({
-  status:"ok",service:"spatial",engine:index.engine,postgis,objects:objects.backend,
+  status:"ok",service:"spatial",semanticModel:spatialModelProfile(),engine:index.engine,postgis,objects:objects.backend,
   paperProjection: publication.head(),
   watermark: publication.watermark(),
 }));

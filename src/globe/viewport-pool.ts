@@ -19,6 +19,11 @@ function angularRadius(cell:ViewportCell) {
   if(value===undefined){value=Math.max(...cell.geometry.coordinates[0].map(p=>geoDistance(cell.center,p as Coordinate)));radii.set(cell.geometry,value);}
   return value;
 }
+/** Conservative spherical cap used by the round landing viewport, including rim cells. */
+export function inGlobeDisc(cell:ViewportCell,normal:Vector,zoom:number) {
+  const limit=Math.asin(Math.min(1,1/zoom))+angularRadius(cell);
+  return centerDot(cell,normal)>=Math.cos(limit)-1e-9;
+}
 export function inViewport(cell:ViewportCell,projection:GeoProjection,view:Vector,w:number,h:number) {
   const radius=angularRadius(cell);if(centerDot(cell,view)<-Math.sin(radius)-1e-12)return false;
   const point=projection(cell.center);if(!point)return false;

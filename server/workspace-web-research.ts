@@ -25,7 +25,7 @@ import {workspaceDiscoveryStepKind,type WorkspaceDiscoveryStepState} from "./run
 import {lockVerifiedActionInTransaction} from "./runtime-action-admission";
 import {researchEvidenceAuthority} from "./research-evidence";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
-import {projectResearchChannels,projectWebSearches,researchFailure} from "./research-receipt-projection";
+import {projectResearchChannels,projectWebSearches,reconcileWebChannel,researchFailure} from "./research-receipt-projection";
 import {discoveryRecoveryPolicy,unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
 
@@ -216,8 +216,9 @@ export function readManagedDiscoveryWeb(op:RuntimeOperation):RuntimeWebResearchR
  const saved=op.result?.webResearch as RuntimeWebResearchResult|undefined;
  if(saved?.receiptVersion!==1||saved.mode!=="search")return;
  const {searches,truncated}=projectWebSearches(saved.searches);
- const channels=readResearchReceiptChannels(saved.channels),diagnostic=readResearchReceiptDiagnostic(saved.diagnostic);
- return {mode:"search",searches,receiptVersion:1,complete:op.status==="complete"&&saved.complete===true,
+ const channels=readResearchReceiptChannels(saved.channels)?.map(row=>reconcileWebChannel(row,searches));
+ const diagnostic=readResearchReceiptDiagnostic(saved.diagnostic);
+ return {mode:"search",searches,receiptVersion:1,complete:op.status==="complete"&&saved.complete===true&&searches.every(r=>r.status==="done"),
   ...(channels?{channels}:{}),...(diagnostic?{diagnostic}:{}),...(truncated||saved.truncated?{truncated:true}:{})};
 }
 
@@ -238,7 +239,7 @@ function projectWebResult(proposal:RuntimeWebResearchProposal,material:WebMateri
  }else if(proposal.mode==="read"&&material?.issues){
   const count=searches.filter(run=>run.kind==="source-read"&&run.hits.some(hit=>hit.pageExcerpt&&(hit.stage==="page-excerpt"||hit.stage==="pdf-excerpt"))).length;
   const requested=proposal.sources.length;
-  const success=complete&&count===requested&&!diagnostics.length;
+  const success=complete&&count===requested&&!diagnostics.length&&searches.every(run=>run.status==="done");
   diagnostic??=success?undefined:diagnostics[0]??{stage:"source-read",reason:"not-read"};
   channels=[{source:"原站读取",status:success?"done":count?"partial":"failed",count,...(diagnostic?{diagnostic}:{}),...(truncated?{truncated:true}:{})}];
   complete=success;
@@ -252,7 +253,7 @@ function projectWebResult(proposal:RuntimeWebResearchProposal,material:WebMateri
   diagnostic=diagnostics.find(fact=>fact.reason==="egress-denied")??diagnostics[0]??
    channels.find(channel=>channel.status==="failed"||channel.status==="partial")?.diagnostic??{stage:"planning",reason:"planning-incomplete"};
  }
- return {mode:proposal.mode,searches,complete,receiptVersion:1,...(channels.length?{channels}:{}),
+ return {mode:proposal.mode,searches,complete:complete&&searches.every(run=>run.status==="done"),receiptVersion:1,...(channels.length?{channels}:{}),
   ...(diagnostic?{diagnostic}:{}),...(truncated?{truncated:true}:{})};
 }
 // Unversioned phase inputs are equality-checked against their original stored projection.
@@ -281,8 +282,10 @@ function readSavedWebResearch(op:RuntimeOperation):RuntimeWebResearchResult|unde
  if(!input||!saved||saved.mode!==input.proposal.mode)return;
  if(saved.receiptVersion!==1)return {mode:saved.mode,searches:legacyWebSearches(saved.searches),complete:op.status==="complete"&&saved.complete===true};
  const {searches,truncated}=projectWebSearches(saved.searches);
- const channels=readResearchReceiptChannels(saved.channels),diagnostic=readResearchReceiptDiagnostic(saved.diagnostic);
- return {mode:saved.mode,searches,complete:op.status==="complete"&&saved.complete===true,receiptVersion:1,
+ const channels=readResearchReceiptChannels(saved.channels)?.map(row=>reconcileWebChannel(row,searches));
+ const diagnostic=readResearchReceiptDiagnostic(saved.diagnostic);
+ return {mode:saved.mode,searches,complete:op.status==="complete"&&saved.complete===true&&
+   searches.every(r=>r.status==="done"),receiptVersion:1,
   ...(channels?{channels}:{}),...(diagnostic?{diagnostic}:{}),...(truncated||saved.truncated===true?{truncated:true}:{})};
 }
 const searchProgressAreas:ReadonlySet<ResearchProgressFact["area"]>=new Set(["web"]);

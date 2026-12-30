@@ -25,7 +25,7 @@ export function frameForScene(scene:Scene, capturedAt = Date.now()):BrowserTurnF
 
 export function captureScene(panel: string | undefined, prior?: Scene["prior"]) {
   const visible=(part:string)=>!!document.querySelector(".oe-workspace-"+part+'[aria-hidden="false"]');
-  const reading = panel && visible("reading") ? panel==="search" || panel==="topic" ? "ResourceList" :
+  const reading = panel && visible("reading") ? panel==="search" || panel==="topic" || panel==="study" || panel==="grid" ? "ResourceList" :
     panel==="paper" ? "DatasetView" : panel==="evidence" || panel==="saved-reference" ? "EvidenceView" :
     panel==="comparison" ? "DataTable" : undefined : undefined;
   return frameForScene({globe:visible("map"),chat:visible("conversation") && !!prior,reading,prior});

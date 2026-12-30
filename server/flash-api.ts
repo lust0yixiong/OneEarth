@@ -40,11 +40,17 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
  let usage:ModelUsage|undefined;
  let delivery:ModelHttpDelivery={state:"not-sent"};
  const enterTransport=()=>{delivery={state:"unconfirmed"};options.onTransportEntered?.();};
+ const authorize=reservation?.authorizeDispatch?.bind(reservation);
  const started=Date.now(),deadline=AbortSignal.any([signal,AbortSignal.timeout(110000)]);
  const fail=(kind:ExecutorFailureKind)=>new ExecutorFailure({kind,exitCode:null,signal:null,elapsedMs:Date.now()-started,outputChars:0,diagnosticTailChars:0});
  const endpoint=options.model?runtimeModelEndpoint(options.model):new URL("https://api.deepseek.com/responses");
  const observer=new ProviderReasoningObserver((options.reasoning?.taskId??"foreground")+":"+randomUUID(),value=>{if(!deadline.aborted)options.reasoning?.onSnapshot(value);});
- try{return await new Promise<string>((resolve,reject)=>{
+ try{
+  if(!options.model?.personal&&authorize){
+   try{await authorize();deadline.throwIfAborted();}
+   catch{throw new ModelRequestNotSent("preparation","flash-api-dispatch");}
+  }
+  return await new Promise<string>((resolve,reject)=>{
   let terminal:"completed"|ModelResponsesTerminalOutcome|undefined,responseId:string|undefined,terminalUsage:ModelUsage|undefined;
   let confirmedEmpty=false,pending="",sequence=-1,size=0;
   const outputs=new Map<string,string>(),finishedOutputs=new Set<string>(),decoder=new StringDecoder("utf8");
@@ -152,7 +158,10 @@ export async function runFlashApi(prompt:string,key:string,signal:AbortSignal,op
    ?configuredProviderRequest(endpoint,requestOptions,true,!!options.model?.allowedLocal,receive)
    :transport(requestOptions,receive);
   request.on("error",()=>reject(fail(deadline.aborted?(signal.aborted?"aborted":"timeout"):"network")));
-  if(personal)sendProviderBody(request,wire,enterTransport);
+  if(personal){
+   request.once("close",()=>{if(delivery.state==="not-sent")reject(new ModelRequestNotSent("preparation","configured-provider-before-send"));});
+   sendProviderBody(request,wire,()=>{deadline.throwIfAborted();enterTransport();},authorize);
+  }
   else request.end(wire);
  });}catch(error){
   if(options.model?.personal&&delivery.state==="not-sent")throw new ModelRequestNotSent("preparation","configured-provider-before-send");

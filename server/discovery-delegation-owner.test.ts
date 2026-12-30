@@ -169,3 +169,17 @@ test("lookup fingerprint conflicts remain frozen and never issue a task read or 
  await resume();await resume();await resume();
  assert.equal(entry.issue,"conflict");assert.equal(entry.receipt,undefined);assert.equal(calls.length,2);
 });
+
+test("a terminal status is persisted before returning to a caller without a stop ledger",async t=>{
+ const {entry,scope,saved,persist,calls,responses}=fixture(t);
+ entry.request={kind,input:{...input}};
+ verifyOwner(entry,scope);
+ for(const checks of [undefined,{beforeFollowUp:async()=>assert.fail("terminal receipt needs no follow-up")}]){
+  entry.receipt={taskId,contextId};
+  responses.push(Response.json({...working,status:{state:"TASK_STATE_COMPLETED"}}));
+  assert.equal(await stopAcceptedDiscovery(entry,persist,checks),"TASK_STATE_COMPLETED");
+  assert.equal(saved.length,calls.length);
+  assert.deepEqual(saved.at(-1)?.receipt,{taskId,contextId,state:"TASK_STATE_COMPLETED"});
+ }
+ assert.deepEqual(calls.map(c=>c.init.method??"GET"),["GET","GET"]);
+});

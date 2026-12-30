@@ -1,3 +1,4 @@
+import {doiIdentifier} from "./paper-record";
 import {getResolution,isValidCell} from "h3-js";
 import type {ComparisonEndpoint,ComparisonList,ComparisonPair,ComparisonRelation,ComparisonRequest,ComparisonView} from "./research-object";
 import {workspaceIdPattern} from "./workspace-research-state";
@@ -67,11 +68,17 @@ export function publicComparisonList(v:unknown):ComparisonList{
  return {state:"unavailable"};
 }
 export function validComparisonView(v:unknown,request:ComparisonRequest):v is ComparisonView{
- if(!onlyFields(v,[...common,"receipt","mode","relationId","relationVersion","endpoints","groups","actions"])||
+ if(!onlyFields(v,[...common,"studies","receipt","mode","relationId","relationVersion","endpoints","groups","actions"])||
   !scope(v)||!onlyFields(v.receipt,["actionId","revision"])||v.receipt.actionId!==request.actionId||
   typeof v.receipt.revision!=="number"||!Number.isSafeInteger(v.receipt.revision)||v.receipt.revision<1)return false;
  const {mode,relationId,relationVersion,endpoints,groups,actions,nextCursor}=v;
  if(relationId!==request.relationId||!comparisonDetail({mode,relationId,relationVersion,endpoints,groups,actions,nextCursor}))return false;
+ if(v.studies!==undefined){
+  if(mode!=="entry"||!Array.isArray(v.studies)||v.studies.length!==2||!Array.isArray(endpoints)||
+    !v.studies.every((s,i)=>onlyFields(s,["memberId","title","usage","variables","doi"])&&s.memberId===endpoints[i].memberId&&
+      typeof s.title==="string"&&!!s.title.trim()&&s.title.length<=4000&&typeof s.usage==="string"&&s.usage.length<=16000&&
+      typeof s.variables==="string"&&s.variables.length<=8000&&(s.doi===undefined||doiIdentifier(s.doi)===s.doi)))return false;
+ }
  if(request.kind!=="read"&&mode!==(request.kind==="expand"?"expanded":"entry"))return false;
  return !request.memberIds||Array.isArray(endpoints)&&request.memberIds.every((id,i)=>endpoints[i].memberId===id);
 }

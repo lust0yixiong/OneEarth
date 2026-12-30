@@ -1,3 +1,4 @@
+import {isolatedHaina} from "./haina-unit.fixture";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createElement} from "react";
@@ -23,7 +24,9 @@ test("document metadata identifies publications without turning network papers i
   assert.deepEqual(citationTypeLabels,{data:'专区数据',paper:'文献依据',web:'网页来源'});
 });
 
-test("assertion datasets are literature evidence, managed Haina entities are local data, and public catalogues are web sources",()=>{
+test("assertion datasets are literature evidence, managed Haina entities are local data, and public catalogues are web sources",async t=>{
+  const {assets,load}=await isolatedHaina(t);
+  const {citationDetails}=await load<typeof import("./answer-sources")>("./answer-sources.ts");
   const ref:AnswerReference={kind:'asset',id:'earthnano:'+'a'.repeat(64),title:'Dataset used in papers',source:'EarthNano'};
   assert.deepEqual(citationDetails({...ref,referenceType:'data'}),{type:'paper',channel:'文献依据',evidence:'文献与数据关联记录'});
   const local=assets.find(a=>a.origins.includes('haina'))!;
@@ -46,7 +49,9 @@ test("network dataset metadata retains its document kind but groups as web, incl
   assert.equal(citationDetails(ref).type,'web','a DOI alone cannot identify a dataset');
 });
 
-test("inline citations display the three type icons without permanently rendering reference details",()=>{
+test("inline citations display the three type icons without permanently rendering reference details",async t=>{
+  const {assets,load}=await isolatedHaina(t);
+  const {AnswerContent}=await load<typeof import("../components/AnswerContent")>("../components/AnswerContent.tsx");
   const local=assets.find(a=>a.holding)!;
   const refs:AnswerReference[]=[{kind:'asset',id:local.id,title:local.title,source:local.source},
     {kind:'asset',id:'earthnano:'+'b'.repeat(64),title:'Assertion record',source:'EarthNano'},

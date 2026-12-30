@@ -2,7 +2,7 @@ import {randomBytes} from "node:crypto";
 import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 import {createServer} from "node:net";
-import {lstatSync,mkdtempSync,realpathSync,rmSync} from "node:fs";
+import {closeSync,lstatSync,mkdtempSync,realpathSync,rmSync} from "node:fs";
 import {isAbsolute,join,relative,sep} from "node:path";
 import {nativeRunnerIdentity,spawnNativeRunner,stopVerifiedNativeRunner} from "../server/native-executors/spawn-runner.mjs";
 
@@ -77,9 +77,12 @@ const server=createServer(socket=>{
  });
 });
 server.listen(path,()=>{
+ // Pass the one-shot grant descriptor only to the managed launcher.
+ const managed=app[2]==="--managed";
  const role=spawn("/usr/bin/sandbox-exec",["-p",sandbox+"\n(deny file-write* (subpath "+JSON.stringify(socketDir)+"))",...app],{
-  stdio:"inherit",env:{...process.env,ONEEARTH_NATIVE_BROKER_REQUIRED:"true",ONEEARTH_NATIVE_BROKER_SOCKET:path,ONEEARTH_NATIVE_BROKER_KEY:key},
+  stdio:managed?["inherit","inherit","inherit",3]:"inherit",env:{...process.env,ONEEARTH_NATIVE_BROKER_REQUIRED:"true",ONEEARTH_NATIVE_BROKER_SOCKET:path,ONEEARTH_NATIVE_BROKER_KEY:key},
  });
+ if(managed)closeSync(3);
  let closing=false;
  const close=(code)=>{
   if(closing)return;closing=true;

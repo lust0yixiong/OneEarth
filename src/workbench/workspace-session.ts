@@ -1,5 +1,6 @@
 import { cellToLatLng, getResolution, isValidCell } from "h3-js";
-import { accountSignal, accountTab } from "../domain/account-runtime";
+import { getSession, readStudyValue } from "./study-storage";
+export { getSession, setSession, writeStudyValue } from "./study-storage";
 import { gridSpec } from "../domain/grid-input";
 import type { CoverageSelection } from "../domain/coverage-attachment";
 import { homeCamera, type MapCamera } from "./GeoView";
@@ -7,18 +8,12 @@ import { restoreDraft } from "./composer";
 
 type TimeDraft = { from: string; until: string; year: string; source: string };
 const emptyTime = (): TimeDraft => ({ from: "", until: "", year: "", source: "" });
-export function getSession(key: string) {
-  try { return accountTab().getItem(key); } catch { return null; }
-}
-export function setSession(key: string, value: string) {
-  if (accountSignal.aborted) return;
-  try { accountTab().setItem(key, value); } catch { /* Browsing is available when optional local persistence fails. */ }
-}
 export function readDraft(id: string) {
   let time = emptyTime();
   let saved: unknown;
   try {
-    const value: { time?: TimeDraft } | null = JSON.parse(getSession("v21/draft/" + id) ?? "null");
+    const value: { time?: TimeDraft } | null = JSON.parse(readStudyValue("v21/draft/" + id) ?? "null");
+    if ((value as {conversation?:string} | null)?.conversation !== id) throw Error("Wrong conversation");
     saved = value;
     if (value?.time && [value.time.from, value.time.until, value.time.year, value.time.source].every(field => typeof field === "string")) time = value.time;
   } catch { /* Invalid local drafts have no effect on the research state. */ }

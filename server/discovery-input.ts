@@ -34,7 +34,8 @@ export function sameModel(left:ChatModel, right:ChatModel|undefined) {
   if (!right) return false;
   const a = resolvedChatModel(left), b = resolvedChatModel(right);
   return a.executor === b.executor && a.model === b.model &&
-    (a.provider ?? "native") === (b.provider ?? "native") && a.endpoint === b.endpoint;
+    (a.provider ?? "native") === (b.provider ?? "native") && a.endpoint === b.endpoint &&
+    a.modelServiceId === b.modelServiceId && a.adapterId === b.adapterId;
 }
 
 export function discoveryInput(store: Pick<TaskStore,"get"|"terminal">, configuration: DiscoveryConfiguration, delegations: Pick<DiscoveryA2aStore,"progress"|"hasJob">) {

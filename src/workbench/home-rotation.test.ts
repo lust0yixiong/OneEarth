@@ -108,3 +108,39 @@ test("back-facing questions do not leave the opening blank or replace a visible 
   assert.deepEqual(shown, ["question 2", "question 4", "question 2"]);
   assert.equal(ticks, 3);
 });
+
+test("spatial pool snapshots are validated, ranked on screen and withdrawn on conflict", async () => {
+  const controller = new AbortController();
+  const pools: (readonly { title: string }[])[] = [];
+  const shown: (string | undefined)[] = [];
+  const first = { ...reference(1), title: "An unfinished question …" };
+  let reads = 0;
+  await rotatePublishedQuestions({
+    catalogue, signal: controller.signal, pause: async () => {}, canAdvance: () => true,
+    priority: item => item.title.endsWith("…") ? 0 : 1,
+    onPool: list => pools.push(list), publish: item => shown.push(item?.title),
+    fetcher: async () => {
+      reads++;
+      if (reads === 1) return Response.json(settings(page([first], 6, "page-2")));
+      if (reads === 2) return Response.json(page([reference(2), reference(3, false)], 6, "page-3"));
+      if (reads === 3) return Response.json(page([reference(4, false)], 6, "page-4"));
+      if (reads === 4) return Response.json(page([reference(5, false)], 6, "page-5"));
+      return Response.json(page([{ ...reference(6), catalogue: { ...catalogue, revision: "later" } }], 6, null));
+    },
+  });
+  assert.deepEqual(pools.map(list => list.map(item => item.title)), [[first.title], [first.title, "question 2"], []]);
+  assert.deepEqual(shown, ["question 2", first.title, undefined]);
+});
+
+test("the empty hemisphere waits for a visible location and does not publish rear-facing questions", async () => {
+  const controller = new AbortController();
+  const shown: (string | undefined)[] = [];
+  let facing = false;
+  await rotatePublishedQuestions({
+    catalogue, signal: controller.signal, canAdvance: () => true,
+    inView: () => facing, pause: async ms => { assert.equal(ms, 1500); facing = true; },
+    publish: item => { shown.push(item?.title); if (item) controller.abort(); },
+    fetcher: async () => Response.json(settings(page([reference(1)], 1, null))),
+  });
+  assert.deepEqual(shown, [undefined, "question 1"]);
+});

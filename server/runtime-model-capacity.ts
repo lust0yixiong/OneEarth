@@ -1,6 +1,7 @@
 import {hostname} from "node:os";
 import {randomUUID} from "node:crypto";
 import type {Pool} from "pg";
+import {accountsEnabled} from "./account-ownership";
 import {productDatabase} from "./product-database";
 import {reserveRuntimeModelRequest,runtimeModelBudgetSchema,type DirectActionPhase,type ModelRequestKind} from "./runtime-model-budget";
 
@@ -30,7 +31,11 @@ export async function createRuntimeModelCapacity(pool:Pick<Pool,"query"|"connect
    await client.query("UPDATE runtime_model_slots SET owner=$2,role=$3,task_id=$4,lease_until=(extract(epoch FROM clock_timestamp())*1000)::bigint+$5,owner_host=$6,owner_pid=$7,child_pid=NULL WHERE slot=$1",[slot.slot,owner,role,taskId??null,runtimeLeaseMs,hostname(),process.pid]);
    await client.query("COMMIT");
    return {async reserveRequest(body:Buffer,kind:ModelRequestKind,action?:DirectActionPhase){
-     if(taskId)return reserveRuntimeModelRequest(pool,taskId,body,kind,{slot:slot.slot,owner},action);
+     if(!taskId)return;
+     const scoped=accountsEnabled();
+     const reservation=await reserveRuntimeModelRequest(pool,taskId,body,kind,{slot:slot.slot,owner},action);
+     if(scoped&&!reservation.authorizeDispatch)throw new ModelCapacityUnavailable();
+     return reservation;
     },async attachProcess(pid:number){
      if(!Number.isSafeInteger(pid)||pid<=0||!(await pool.query("UPDATE runtime_model_slots SET child_pid=$3 WHERE slot=$1 AND owner=$2 AND lease_until>(extract(epoch FROM clock_timestamp())*1000)::bigint",[slot.slot,owner,pid])).rowCount)throw new ModelCapacityUnavailable();
     },async renew(){return !!(await pool.query(`UPDATE runtime_model_slots SET lease_until=(extract(epoch FROM clock_timestamp())*1000)::bigint+$3

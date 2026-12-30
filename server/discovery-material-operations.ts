@@ -2,7 +2,7 @@ import {validPaperHead} from "../src/domain/current-paper";
 import {parseSourceReadLocators} from "../src/domain/source-read-locator";
 import type {PaperRecord} from "../src/domain/paper-record";
 import {paperId} from "../src/domain/paper-record";
-import {paperResultKind, sourceReadKind, type PaperCurrentHead, type PaperQueryOutput, type SourceReadInput,
+import {studyRequest,paperResultKind, sourceReadKind, type PaperCurrentHead, type PaperQueryOutput, type SourceReadInput,
   type SourceReadResult, type SourceReadTarget} from "./discovery-materials-contract";
 import {publicPage} from "./fetch-pages";
 import {PaperCatalogError, type PaperCatalogAccess} from "./paper-catalog-access";
@@ -20,7 +20,7 @@ const headToken = (value:unknown):value is string=>text(value,1200) && value===v
 const object = (value: unknown): value is Record<string,unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-export async function queryPaperCatalog(catalog: PaperCatalogAccess, input: Record<string,unknown>, signal: AbortSignal) {
+export async function queryPaperCatalog(catalog: PaperCatalogAccess, input: Record<string,unknown>, signal: AbortSignal, haina?:import("./spatial-grant-publication").HainaSnapshot) {
   signal.throwIfAborted();
   const {operation} = input;
   const invalid = () => new PaperCatalogError(400,"论文目录操作或参数无效。");
@@ -35,16 +35,29 @@ export async function queryPaperCatalog(catalog: PaperCatalogAccess, input: Reco
     return {kind:paperResultKind,operation,value};
   }
   switch (operation) {
+    case "study-index": {
+      if(!studyRequest(input))throw invalid();
+      try{
+        if(!catalog.studyDirectory)throw new PaperCatalogError(503);
+        return result(operation,await catalog.studyDirectory(input,signal,haina));
+      }catch(error){
+        signal.throwIfAborted();
+        if(error instanceof GrantHeadMismatch)throw new PaperCatalogError(409);
+        throw new PaperCatalogError(503,"研究目录当前不可核验。");
+      }
+    }
     case "comparison-entry": {
       const {expectedHead,query,type,source,section}=input;
-      if (!only(input,["operation","expectedHead","query","type","source","section"]) ||
+      const home=input.entryPoint==="home";
+      if (!only(input,["operation","expectedHead","query","type","source","section",...(home?["entryPoint"]:[])]) ||
+          (home && (query!=="" || type!=="" || source!=="paper")) ||
           !object(expectedHead) || !only(expectedHead,["generation","revision"]) ||
           !headToken(expectedHead.generation) || !headToken(expectedHead.revision) ||
-          !text(query,1000) || query.includes("\0") || typeof type!=="string" || type.length>1000 ||
+          typeof query!=="string" || (!home && !text(query,1000)) || query.includes("\0") || typeof type!=="string" || type.length>1000 ||
           type.includes("\0") || (source!=="" && source!=="paper") || section!=="clues") throw invalid();
       try {
         if(!catalog.comparisonEntry) throw new PaperCatalogError(503);
-        return result(operation,await catalog.comparisonEntry({operation,query:query.trim(),type,source,section,
+        return result(operation,await catalog.comparisonEntry({operation,query:query.trim(),type,source,section,...(home && {entryPoint:"home" as const}),
           expectedHead:{generation:expectedHead.generation,revision:expectedHead.revision}},signal));
       } catch (error) {
         signal.throwIfAborted();

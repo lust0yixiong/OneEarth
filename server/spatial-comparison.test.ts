@@ -204,3 +204,19 @@ test("client cancellation interrupts a large scope without changing the next rea
   await post(open);
   assert.ok(checked<items.length);
 });
+
+test("home returns only cross-cell pairs of exact granted uses with the same DOI",async t=>{
+  const {post}=await setup(t);
+  const empty=await post({action:"home"});
+  assert.deepEqual(empty.relations,[]);
+  assert.deepEqual(empty.arcs,[]);
+  const result=await post({action:"home",...entry(rows)});
+  assert.deepEqual(result.relations,[{...pair,memberIds:["a","c"]}]);
+  assert.deepEqual(result.arcs,[{relationId:pair.relationId,cells:[a,b],uses:[0,2]}]);
+  const direct=await post({...open,memberIds:["a","c"],...entry(rows),withUses:true});
+  assert.deepEqual(direct.uses,[0,2]);
+  await post({...expand,withUses:true},400);
+  await post({action:"home",cursor:"bogus"},400);
+  await post({action:"home",memberIds:["a","c"]},400);
+  await post({action:"home",coverageRevision:"b".repeat(64)},409);
+});

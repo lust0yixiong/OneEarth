@@ -264,11 +264,18 @@ async function resumeExecutorCycle(
       cycleId:targetCycle,query:call.query,callId:call.callId,continuation:call.continuation,reconcile,
       adapter:{kind:adapter.kind,revision:adapter.revision},completion:call.completion,cancelScope:call.cancelScope});
   };
+  const seal=async(targetCycle:number,outcome?:Payload):Promise<boolean>=>{
+    try{return await discovery.sealExecutorCycle(id,targetCycle,outcome);}
+    catch(error){
+      if(error instanceof ExecutorLoopAdmissionInterrupted)return false;
+      throw error;
+    }
+  };
   if(!cycle.ready){
     try{
       const restored=await adapter.reconcile?.(executorContext(id,body),cycleId,authorizeFor(cycleId,true),signal,priorReceiptFor(cycleId));
       if(restored){
-        if(!await discovery.sealExecutorCycle(id,cycleId,restored.kind==="answer"?{kind:"answer",message:answerMessage(restored.message)}:undefined))return new TaskParked();
+        if(!await seal(cycleId,restored.kind==="answer"?{kind:"answer",message:answerMessage(restored.message)}:undefined))return new TaskParked();
         // Re-read every binding and dependency after the missing admissions committed.
         return resumeExecutorCycle({id,body,checkpoint},signal,tasks,operations,adapters,discovery);
       }
@@ -283,7 +290,7 @@ async function resumeExecutorCycle(
       if(Date.now()>=Number(cycle.ready_deadline))return {error:"原执行器会话未能确认停驻，原操作资料已保留。",code:"EXECUTOR_SESSION_UNCONFIRMED",result:finalized("执行器会话未确认停驻。").result};
       return park();
     }
-    await discovery.sealExecutorCycle(id,cycleId);
+    if(!await seal(cycleId))return new TaskParked();
   }
   const dependent=phase.filter(op=>op.input.executorCompletion!=="independent");
   if(dependent.some(op=>op.status==="cancelled"))return {error:"本轮依赖的资料操作已取消。",code:"EXECUTOR_DEPENDENCY_CANCELLED",result:finalized("资料操作已取消，保留已经取得的资料。").result};
@@ -297,7 +304,7 @@ async function resumeExecutorCycle(
     try{
       const confirmed=await adapter.reconcile?.(executorContext(id,body),cycleId,async()=>{throw new ExecutorLoopAdmissionInterrupted("已停驻阶段不能新增操作。");},signal,priorReceiptFor(cycleId));
       if(confirmed?.kind==="answer"){
-        if(!await discovery.sealExecutorCycle(id,cycleId,{kind:"answer",message:answerMessage(confirmed.message)}))return new TaskParked();
+        if(!await seal(cycleId,{kind:"answer",message:answerMessage(confirmed.message)}))return new TaskParked();
         return finalized(answerMessage(confirmed.message));
       }
     }catch(error){
@@ -376,7 +383,7 @@ async function resumeExecutorCycle(
     if(reply?.kind==="handed-off"||handedOff||acceptedNext?.operations.length){
       if(!acceptedNext?.operations.length)throw Error("执行器没有已受理的后续操作。");
       if(!nextValid(acceptedNext))return invalid;
-      if(reply)await discovery.sealExecutorCycle(id,cycleId+1,reply.kind==="answer"?{kind:"answer",message:answerMessage(reply.message)}:undefined);
+      if(reply&&!await seal(cycleId+1,reply.kind==="answer"?{kind:"answer",message:answerMessage(reply.message)}:undefined))return new TaskParked();
       return advance(acceptedNext,!reply);
     }
     if(!reply||checkpoint.resumeStarted===true&&!originalDispatch)

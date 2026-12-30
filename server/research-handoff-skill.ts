@@ -123,7 +123,7 @@ export function attachResearchEvidence(answer:ResearchContinuityAnswer,evidence:
  const rows=readResearchEvidence(evidence,records,allowClaim?answer.message:undefined);
  if(allowDocuments)for(const {use} of rows){
   if(use.origin.kind!=="web")continue;
-  if(use.level!=="locator"||use.witness)invalidResearchEvidence();
+  if(use.level!=="locator"||use.witness)invalidResearchEvidence("web-level");
   use.use=webLocatorUse;
  }
  if(!rows.length)return answer;
@@ -149,16 +149,17 @@ function readTypedResearchHandoff(value:Record<string,unknown>,records:EvidenceR
     !researchDecisionText(value.message,48_000)||!researchDecisionObject(step)||
     Object.keys(step).some(key=>!["purpose","work","deliverable","readyWhen","gaps",compact?"sources":"evidence"].includes(key))||
     !researchDecisionText(step.purpose,1200)||!researchDecisionText(step.work,2400)||
-    !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400))invalidResearchEvidence();
+    !researchDecisionText(step.deliverable,1600)||!researchDecisionText(step.readyWhen,2400))invalidResearchEvidence("handoff-step");
  const rawGaps=compact&&!Object.hasOwn(step,"gaps")?[]:step.gaps;
- if(!Array.isArray(rawGaps)||rawGaps.length>6||!rawGaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence();
+ if(!Array.isArray(rawGaps)||rawGaps.length>6||!rawGaps.every(gap=>researchDecisionText(gap,600)))invalidResearchEvidence("handoff-step");
+ const invalidMarker=()=>invalidResearchEvidence("handoff-step");
  if(compact){
   for(const text of [value.message,step.purpose,step.work,step.deliverable,step.readyWhen,...rawGaps])
-   projectHandoffReferences(text,invalidResearchEvidence,invalidResearchEvidence);
+   projectHandoffReferences(text,invalidMarker,invalidMarker);
  }
  const rows=compact?readResearchEvidenceSelections(step.sources,records,value.message,compact.allowDocuments):
   readResearchEvidence(step.evidence,records,retainedFindingIds?value.message:undefined);
- if(compact)for(const {use} of rows)projectHandoffReferences(use.use,invalidResearchEvidence,invalidResearchEvidence);
+ if(compact)for(const {use} of rows)projectHandoffReferences(use.use,invalidMarker,invalidMarker);
  const gaps=rawGaps.map(gap=>gap.trim().replace(/\s+/gu," "));
  const plan={purpose:step.purpose,work:step.work,deliverable:step.deliverable,readyWhen:step.readyWhen,gaps};
  const parts=[value.message];

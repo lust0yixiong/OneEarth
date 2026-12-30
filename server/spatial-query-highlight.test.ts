@@ -6,9 +6,15 @@ import {once} from "node:events";
 import express from "express";
 import {cellToChildren, getRes0Cells, latLngToCell} from "h3-js";
 import {coveragePublication} from "./coverage-publication";
+import {spatialGrantIndexes} from "./spatial-grant-index";
+import {spatialGrantDigest} from "./paper-projection-contract";
 import {loopbackGuard} from "./paper-internal";
 import {mappabilityPath, spatialAccessMappabilityRouter, spatialMappabilityMaxBytes} from "./spatial-access-mappability";
 import type {HighlightProjection, HighlightPublication} from "./spatial-query-highlight";
+import {queryHighlightReader} from "./access-spatial-client";
+import {dataAccessIndex,dataAccessRouter} from "./data-access";
+import {paperAsset} from "../src/domain/datasets";
+import type {PaperRecord} from "../src/domain/paper-record";
 
 const grid={system:"h3",n:2,key:"h2",label:"H3 R2"};
 const head={generation:"unit-generation",revision:"unit-revision"};
@@ -20,7 +26,7 @@ const papers=Array.from({length:257},(_,i)=>({
   assetId:"earthnano:"+i.toString(16).padStart(64,"0"),datasetId:"doi:10.1234/unit-"+i,
 }));
 const haina={assetId:"haina:100",datasetId:"haina:100"};
-type Grant = HighlightProjection | "denied" | null;
+type Grant = HighlightProjection | "denied" | "expired" | null;
 
 async function fixture(t:TestContext) {
   const publication=coveragePublication();
@@ -34,6 +40,7 @@ async function fixture(t:TestContext) {
   const grants:Record<"paper"|"haina",Grant>={paper:null,haina:null};
   const backend:HighlightPublication={...publication};
   const app=express();
+  app.use((_req,res,next)=>{res.set("X-OneEarth-Service","spatial");next();});
   app.use("/internal/spatial",loopbackGuard);
   app.use(spatialAccessMappabilityRouter(backend,token));
   const server=app.listen(0,"127.0.0.1");
@@ -66,8 +73,89 @@ async function fixture(t:TestContext) {
       authorizationRevision:"unit-authorization",complete:true,precision:"h3-r2",lookup};
   }
   function authorize() { backend.queryHighlight=source=>grants[source]; }
-  return {publication,entries,base,post,query,projection,authorize,grants,ordinary};
+  return {publication,entries,base,post,query,projection,authorize,grants,ordinary,origin:new URL(url).origin};
 }
+
+test("ERA5 search checks all 162 candidates over the real runtime and spatial routes, independent of list paging",async t=>{
+  const {base,authorize,grants,projection,origin,publication}=await fixture(t);
+  authorize();
+  const records=new Map<string,PaperRecord>();
+  for(const {assetId:id,datasetId:dsKey} of papers.slice(0,162)){
+    records.set(id,{id,dsKey,papers:1,paperTitle:"unit",studyContext:"",points:[],
+      need:{name:"unit",product:"ERA5 "+dsKey,type:"unit",detail:"unit",status:"unit",source:"文献资料",
+        profile:{role:"data",spatial:"coverage",coverage:"unit",access:"unit",limitation:"unit"},
+        tabs:[{kind:"table",label:"论文用法（本页）",rows:[["","","","","p","d"]]}]}});
+  }
+  const catalogues={paper:{state:"ready" as const,revision:head.revision},haina:{state:"unavailable" as const}};
+  const index=dataAccessIndex(":memory:",id=>records.get(id));
+  t.after(()=>index.close());
+  index.replace(Array.from(records.values(),paperAsset),[],catalogues);
+  const api=express();
+  api.use("/api/data-access",express.json(),dataAccessRouter(index,()=>{},undefined,()=>catalogues,undefined,queryHighlightReader(origin,token)));
+  const server=api.listen(0,"127.0.0.1");
+  t.after(()=>{server.closeAllConnections();server.close();});
+  await once(server,"listening");
+  const address=server.address();assert.ok(address&&typeof address!=="string");
+  const send=(extra:object={})=>fetch("http://127.0.0.1:"+address.port+"/api/data-access/search",{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+      section:"clues",source:"",type:"",query:"ERA5",page:0,limit:5,
+      highlight:{grid,cells:[a,b],head,coverageRevision:base.coverageRevision,...extra},
+    })});
+  // Feed only the last identity through the real head/page/head checks and index.
+  const rows=[{...papers[161],evidenceRef:"last",basis:"study-center" as const,cells:[b]}];
+  const expiresAt=new Date(Date.now()+60000).toISOString();
+  const indexes=spatialGrantIndexes(()=>({head,coverageRevision:base.coverageRevision,epoch:publication.scopeEpoch()}),
+    publication.isPublishedPaper,async input=>{
+      if(input.source!=="paper"||input.purpose!=="query-highlight")return null;
+      const meta={head,source:input.source,purpose:input.purpose,sourceVersion:"era5",authorizationRevision:"approved",
+        scopeId:"search",expiresAt,complete:true,audience:"public",precision:"h3-r2",total:rows.length,digest:spatialGrantDigest(rows)};
+      return input.operation==="head"?{...meta,operation:"head"}:{...meta,operation:"page",rows,nextCursor:null};
+    });
+  await indexes.refreshGrants(AbortSignal.timeout(5000));
+  const granted=indexes.queryHighlight("paper");
+  assert.ok(granted&&typeof granted==="object");
+  let visited=0;
+  grants.paper={...granted,lookup:(assetId,datasetId)=>{visited++;return granted.lookup(assetId,datasetId);}};
+  assert.equal((await (await send()).json()).highlight.state,"unavailable");
+  visited=0;
+  const result=await (await send({allowPartial:true})).json();
+  assert.equal(result.total,162);assert.equal(result.rows.length,5);assert.equal(visited,162);
+  const {queryId}=result.highlight;
+  assert.match(queryId,/^[0-9a-f]{64}$/u);
+  assert.deepEqual(result.highlight,{state:"ready",queryId,head,coverageRevision:base.coverageRevision,grid,hits:[b],partial:true});
+  const offscreen=await (await send({allowPartial:true,queryId,cells:[a]})).json();
+  assert.deepEqual(offscreen.highlight,{...result.highlight,hits:[]});
+  assert.deepEqual((await (await send({queryId})).json()).highlight,{state:"expired"});
+  for(const bad of [false,1,"true",null])assert.equal((await send({allowPartial:bad})).status,400);
+  for(const bad of [projection("paper",()=>null),null,"denied"] as const){
+    grants.paper=bad;
+    assert.deepEqual((await (await send({allowPartial:true})).json()).highlight,
+      {state:bad==="denied"?"unsupported":"unavailable"});
+  }
+});
+
+test("partial mode skips only absent pairs, never denial, invalid evidence, publication drift or errors",async t=>{
+  const {base,query,authorize,grants,projection}=await fixture(t);
+  authorize();
+  const input={allowPartial:true,items:papers.slice(0,3)};
+  const valid=(assetId:string,datasetId:string)=>({assetId,datasetId,basis:"study-center" as const,evidenceRef:"proof",cells:[a]});
+  for(const flag of [false,1,"true",null])assert.equal((await query({...input,allowPartial:flag})).status,400);
+  grants.paper=projection("paper",valid);
+  assert.deepEqual((await query(input)).body,{head,coverageRevision:base.coverageRevision,matched:true,cells:[a]});
+  assert.equal((await query({...input,items:[papers[0],{...papers[1],datasetId:"wrong"}]})).status,409);
+  for(const bad of ["denied","invalid","error","changed","wrong-pair"]){
+    grants.paper=projection("paper",(id,key)=>{
+      if(id===papers[0].assetId)return valid(id,key);
+      if(id===papers[1].assetId)return null;
+      if(bad==="denied")return "denied";
+      if(bad==="error")throw Error("lookup failed");
+      if(bad==="changed"){grants.paper="expired";return null;}
+      if(bad==="wrong-pair")return valid(id,"other");
+      return {...valid(id,key),cells:["invalid"]};
+    });
+    assert.equal((await query(input)).status,bad==="denied"?403:bad==="changed"?409:503);
+  }
+});
 
 test("independent authorization is mandatory even for empty searches, legacy mappability remains separate",async t=>{
   const {base,post,query,authorize,grants,projection,ordinary}=await fixture(t);

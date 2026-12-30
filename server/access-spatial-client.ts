@@ -1,3 +1,4 @@
+import {validFitRequest, validSpaceFit, type FitRequest, type SpaceFit} from "../src/domain/spatial-fit";
 import {serviceCall} from "./service-access";
 import type {QueryHighlightInput} from "../src/domain/data-access";
 import {runtimeRequestHeaders} from "./runtime-request";
@@ -18,6 +19,7 @@ export interface AccessSpatialMappabilityItem {
 }
 
 export interface AccessSpatialMappabilityResult {
+  space?:SpaceFit;
   key: string;
   mappable: boolean | null;
 }
@@ -61,6 +63,7 @@ export interface AccessSpatialMappabilityClientOptions {
 }
 
 export interface AccessSpatialMappabilityRequestOptions {
+  fit?:FitRequest;
   head?: AccessSpatialMappabilityHead;
   signal?: AbortSignal;
 }
@@ -68,6 +71,7 @@ export interface AccessSpatialMappabilityRequestOptions {
 export type AccessSpatialMappabilityResolver = (
   items: readonly AccessSpatialMappabilityItem[],
   signal?: AbortSignal,
+  fit?:FitRequest,
 ) => Promise<AccessSpatialMappabilityResponse>;
 
 export const accessSpatialMappabilityPath = "/internal/spatial/mappability";
@@ -237,23 +241,29 @@ function validJsonHeaders(response: Response): void {
 }
 
 function parseResponse(text: string, expected: readonly AccessSpatialMappabilityItem[],
-  expectedHead: AccessSpatialMappabilityHead | undefined): AccessSpatialMappabilityResponse {
+  expectedHead: AccessSpatialMappabilityHead | undefined, fit?:FitRequest): AccessSpatialMappabilityResponse {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
     fail("INVALID_RESPONSE", "空间可映射服务响应不是有效 JSON。");
   }
-  if (!isRecord(value) || !exactKeys(value, ["head", "items"]) || !validHeadValue(value.head) ||
+  if (!isRecord(value) || !exactKeys(value, fit?["head","items","cellId","coverageRevision"]:["head", "items"]) || !validHeadValue(value.head) ||
       !Array.isArray(value.items) || value.items.length !== expected.length) {
     fail("INVALID_RESPONSE", "空间可映射服务响应结构无效。");
   }
+  if (fit && (value.cellId!==fit.selection.id || value.coverageRevision!==fit.coverageRevision))
+    fail("HEAD_MISMATCH","选区或覆盖版本不一致。");
   if (!sameHead(expectedHead, value.head)) fail("HEAD_MISMATCH", "空间发布头已变化。");
   const items: AccessSpatialMappabilityResult[] = value.items.map((raw, index) => {
-    if (!isRecord(raw) || !exactKeys(raw, ["key", "mappable"]) ||
+    if (!isRecord(raw) || !exactKeys(raw, fit?["key","mappable","space"]:["key", "mappable"]) ||
         typeof raw.key !== "string" || raw.key !== expected[index].key ||
         !(raw.mappable === true || raw.mappable === false || raw.mappable === null)) {
       fail("INVALID_RESPONSE", "空间可映射服务响应条目无效。");
+    }
+    if(fit){
+      if(!validSpaceFit(raw.space))fail("INVALID_RESPONSE","选区回执无效。");
+      return {key:raw.key,mappable:raw.mappable,space:raw.space};
     }
     return { key: raw.key, mappable: raw.mappable };
   });
@@ -303,8 +313,8 @@ async function postBatch(origin: string, body: string, timeoutMs: number,
   fetchImpl: typeof fetch, signal: AbortSignal | undefined,
   expectedHead: AccessSpatialMappabilityHead | undefined,
   expected: readonly AccessSpatialMappabilityItem[],
-  useNegativeCache: boolean): Promise<AccessSpatialMappabilityResponse> {
-  const permit=serviceCall("mappability",origin,expected.flatMap(item=>[item.assetId,item.datasetId]));
+  useNegativeCache: boolean, fit?:FitRequest): Promise<AccessSpatialMappabilityResponse> {
+  const permit=serviceCall("mappability",origin,[...expected.flatMap(item=>[item.assetId,item.datasetId]),...(fit?[fit.selection.id]:[])]);
   const bodyHash = createHash("sha256").update(body).digest("hex");
   const key = JSON.stringify([
     origin,permit.revision,
@@ -369,7 +379,7 @@ async function postBatch(origin: string, body: string, timeoutMs: number,
       if (error instanceof AccessSpatialMappabilityError) throw error;
       throw new AccessSpatialMappabilityError("INVALID_RESPONSE", "空间可映射服务响应编码无效。");
     }
-    const parsed = parseResponse(text, expected, expectedHead);
+    const parsed = parseResponse(text, expected, expectedHead,fit);
     permit.check();
     if (useNegativeCache) negativeCache.delete(key);
     return parsed;
@@ -391,6 +401,8 @@ export async function resolveAccessSpatialMappability(
   options: AccessSpatialMappabilityClientOptions & AccessSpatialMappabilityRequestOptions = {},
 ): Promise<AccessSpatialMappabilityResponse> {
   const normalized = normalizeItems(items);
+  const fit=options.fit;
+  if(fit!==undefined && (!validFitRequest(fit)||normalized.length>60))fail("INVALID_REQUEST","选区核验参数无效。");
   const initialHead = options.head === undefined ? undefined : options.head;
   if (initialHead !== undefined && !validHeadValue(initialHead)) fail("INVALID_REQUEST", "空间可映射请求版本无效。");
   const origin = loopbackOrigin(options.origin);
@@ -401,17 +413,18 @@ export async function resolveAccessSpatialMappability(
   let head = initialHead;
   let cursor = 0;
   let first = true;
-  const permit=serviceCall("mappability",origin,normalized.flatMap(item=>[item.assetId,item.datasetId]));
+  const permit=serviceCall("mappability",origin,[...normalized.flatMap(item=>[item.assetId,item.datasetId]),...(fit?[fit.selection.id]:[])]);
   const results: AccessSpatialMappabilityResult[] = [];
   while (first || cursor < normalized.length) {
     options.signal?.throwIfAborted();permit.check();
-    const { batch, next, body } = takeBatch(normalized, cursor, first ? initialHead : head);
+    const { batch, next, body:rawBody } = takeBatch(normalized, cursor, first ? initialHead : head);
+    const body=fit?JSON.stringify({...JSON.parse(rawBody),fit:{selection:fit.selection,coverageRevision:fit.coverageRevision}}):rawBody;
     if (first) first = false;
     if (Buffer.byteLength(body, "utf8") > accessSpatialMappabilityMaxBytes) {
       fail("REQUEST_TOO_LARGE", "空间可映射请求超过大小限制。");
     }
     const response = await postBatch(origin, body, timeoutMs, fetchImpl, options.signal,
-      cursor === 0 ? initialHead : head, batch, useNegativeCache);
+      cursor === 0 ? initialHead : head, batch, useNegativeCache,fit);
     if (cursor === 0) head = response.head;
     else if (head && !sameHead(head, response.head)) fail("HEAD_MISMATCH", "空间发布头已变化。");
     head = response.head;
@@ -427,7 +440,8 @@ export async function resolveAccessSpatialMappability(
 export function createAccessSpatialMappabilityClient(
   options: AccessSpatialMappabilityClientOptions = {},
 ): AccessSpatialMappabilityResolver {
-  return (items, signal) => resolveAccessSpatialMappability(items, {
+  return (items, signal, fit) => resolveAccessSpatialMappability(items, {
+    fit,
     ...options,
     ...(signal ? { signal } : {}),
   });
@@ -435,17 +449,19 @@ export function createAccessSpatialMappabilityClient(
 
 export type HighlightItem={assetId:string;datasetId:string};
 export type HighlightRead=(source:"paper"|"haina",scope:QueryHighlightInput,items:HighlightItem[],signal:AbortSignal)=>
- Promise<{matched:boolean;cells:string[];hainaRevision?:string}>;
+ Promise<{matched:boolean;cells:string[];hainaRevision?:string;partial?:true}>;
 
 /** No positive/negative result cache. Each read checks the supplied publication
  * and purpose, even for an empty source. Never attach browser credentials. */
 export function queryHighlightReader(origin:string,token?:string,fetcher:typeof fetch=fetch):HighlightRead{
- return async(source,{head,coverageRevision,grid,cells},items,signal)=>{
+ return async(source,{head,coverageRevision,grid,cells,allowPartial},items,signal)=>{
+  if(allowPartial!==undefined&&allowPartial!==true)fail("INVALID_REQUEST","检索高亮参数无效。");
   if(!token||!/^[-A-Za-z0-9._~+/]{32,512}={0,2}$/u.test(token)||
      !/^http:\/\/127\.0\.0\.1:[0-9]+$/u.test(origin))fail("FORBIDDEN","未核实检索高亮用途。");
   const url=loopbackOrigin(origin)+accessSpatialMappabilityPath;
   if(items.length>accessSpatialMappabilityMaxItems)fail("REQUEST_TOO_LARGE","超过单批上限。");
   const wire=JSON.stringify({operation:"query-highlight",source,head,coverageRevision,grid,cells,
+   ...(allowPartial?{allowPartial}:{}),
    items:items.map(({assetId,datasetId})=>({assetId,datasetId}))});
   const size=Buffer.byteLength(wire);
   if(size>accessSpatialMappabilityMaxBytes)fail("REQUEST_TOO_LARGE","超过单批上限。");
@@ -465,7 +481,9 @@ export function queryHighlightReader(origin:string,token?:string,fetcher:typeof 
    if(source==="haina"?(!hainaRevision||!/^[0-9a-f]{64}$/u.test(hainaRevision)):hainaRevision!==null)
     fail("INVALID_RESPONSE","高亮目录版本未核实。");
    let last=-1;
-   if(!isRecord(value)||!exactKeys(value,["head","coverageRevision","matched","cells"])||
+   const partial=isRecord(value)&&Object.hasOwn(value,"partial");
+   if(!isRecord(value)||!exactKeys(value,["head","coverageRevision","matched","cells",...(partial?["partial"]:[])])||
+     (partial&&(!allowPartial||value.partial!==true||!items.length||(items.length===1&&value.matched)))||
      !validHeadValue(value.head)||!sameHead(head,value.head)||value.coverageRevision!==coverageRevision||
      typeof value.matched!=="boolean"||!Array.isArray(value.cells)||new Set(value.cells).size!==value.cells.length||
      value.cells.some(cell=>{
@@ -474,7 +492,7 @@ export function queryHighlightReader(origin:string,token?:string,fetcher:typeof 
       last=pos;return false;
      })||
      (!value.matched&&value.cells.length>0)||(!items.length&&value.matched))fail("INVALID_RESPONSE","检索高亮回执不一致。");
-   return {matched:value.matched,cells:value.cells,...(hainaRevision?{hainaRevision}:{})};
+   return {matched:value.matched,cells:value.cells,...(hainaRevision?{hainaRevision}:{}),...(partial?{partial:true as const}:{})};
   }finally{await reply.body?.cancel().catch(()=>{});}
  };
 }

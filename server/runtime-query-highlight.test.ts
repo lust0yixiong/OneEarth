@@ -4,7 +4,7 @@ import express from "express";
 import {once} from "node:events";
 import {randomBytes} from "node:crypto";
 import {queryHighlight,validHighlight,type HighlightSource} from "./runtime-query-highlight";
-import {queryHighlightReader} from "./access-spatial-client";
+import {AccessSpatialMappabilityError,queryHighlightReader} from "./access-spatial-client";
 import {dataAccessIndex,dataAccessRouter} from "./data-access";
 import {paperAsset} from "../src/domain/datasets";
 import {cellAt,gridSpec} from "../src/domain/grid-input";
@@ -23,6 +23,60 @@ const domains=()=>({paper:Array.from({length:257},(_,i)=>({assetId:"earthnano:"+
 const domain=(source:HighlightSource)=>domains()[source];
 const dual={...query,highlight:{...highlight,domain:"paper-haina" as const}};
 const signal=()=>AbortSignal.timeout(5000);
+
+test("a missing batch is never a negative source decision, and later failures discard earlier hits",async()=>{
+ const opt={...dual,highlight:{...dual.highlight,allowPartial:true as const}};
+ const calls:string[]=[];
+ const result=await queryHighlight(opt,async(source,scope,items)=>{
+  calls.push(source+"-"+items.length);
+  assert.equal(scope.allowPartial,true);
+  return items.length===256?{matched:false,cells:[],partial:true}:{matched:true,cells:[cells[1]]};
+ },domain,state,signal());
+ assert.deepEqual(calls,["paper-256","paper-1"]);
+ assert.equal(result.state,"ready");assert.equal(result.partial,true);assert.deepEqual(result.hits,[cells[1]]);
+ const other=await queryHighlight(opt,async(_source,_scope,items)=>items.length===1
+  ?{matched:false,cells:[],partial:true}:{matched:true,cells:[]},domain,state,signal());
+ assert.deepEqual(other,{...result,hits:[]});
+ const unknown=await queryHighlight(opt,async source=>{
+  calls.push(source);return {matched:false,cells:[],partial:true};
+ },domain,state,signal());
+ assert.deepEqual(unknown,{state:"unavailable"});assert.ok(!calls.includes("haina"));
+ for(const code of ["HEAD_MISMATCH","FORBIDDEN","UNAVAILABLE"] as const){
+  const failed=await queryHighlight(opt,async(_source,_scope,items)=>{
+   if(items.length===1)throw new AccessSpatialMappabilityError(code,"failed");
+   return {matched:true,cells,partial:true};
+  },domain,state,signal());
+  assert.deepEqual(failed,{state:code==="HEAD_MISMATCH"?"expired":code==="FORBIDDEN"?"unsupported":"unavailable"});
+ }
+ const secondary=await queryHighlight(opt,async source=>source==="paper"?{matched:false,cells:[]}:
+  {matched:true,cells,partial:true,hainaRevision:catalogues.haina.revision},source=>source==="paper"?[]:
+  [...domains().haina,{assetId:"haina:2",datasetId:"haina:2"}],state,signal());
+ assert.equal(secondary.state,"ready");assert.equal(secondary.partial,true);
+});
+
+test("the spatial client rejects unsolicited, malformed and impossible partial receipts",async()=>{
+ const token=randomBytes(32).toString("hex"),opt={...highlight,allowPartial:true as const};
+ const items=domain("paper").slice(0,2);
+ let extra:object={partial:true};
+ const read=queryHighlightReader("http://127.0.0.1:12345",token,async(_url,init)=>{
+  const body=JSON.parse(String(init?.body));
+  assert.equal("queryId" in body,false);
+  assert.equal("domain" in body,false);
+  return Response.json({head,coverageRevision,matched:true,cells,...extra},{
+   headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-OneEarth-Service":"spatial"}});
+ });
+ const invalid={code:"INVALID_RESPONSE"};
+ await assert.rejects(read("paper",highlight,items,signal()),invalid);
+ await assert.rejects(read("paper",opt,items.slice(0,1),signal()),invalid);
+ assert.deepEqual(await read("paper",opt,items,signal()),{matched:true,cells,partial:true});
+ for(extra of [{partial:false},{partial:1},{partial:null},{partial:"true"},{partial:true,skipped:1},
+   {partial:true,matched:false},{partial:true,coverageRevision:"b".repeat(64)}])
+  await assert.rejects(read("paper",opt,items,signal()),invalid);
+ extra={partial:true,matched:false,cells:[]};
+ await assert.rejects(read("paper",opt,[],signal()),invalid);
+ extra={};
+ assert.deepEqual(await read("paper",opt,items,signal()),{matched:true,cells});
+});
 
 test("outside-viewport primary hit on a later batch prevents fallback; page and view keep the query identity",async()=>{
  const calls:string[]=[];

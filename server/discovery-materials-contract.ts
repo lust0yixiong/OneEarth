@@ -40,7 +40,7 @@ type PaperQuestion = NonNullable<PaperRecord["researchQuestions"]>[number];
 export type PaperCurrentHead = {generation:string;revision:string};
 export type ComparisonEntryItem = {assetId:string;dsKey:string;paperId:string;usageId:string};
 export type ComparisonEntryQuery = {
-  operation:"comparison-entry"; expectedHead:PaperCurrentHead; query:string; type:string; source:""|"paper"; section:"clues";
+  operation:"comparison-entry"; entryPoint?:"home"; expectedHead:PaperCurrentHead; query:string; type:string; source:""|"paper"; section:"clues";
 };
 export type ComparisonEntryResult = {
   head:PaperCurrentHead; purpose:"comparison-geo"; complete:true; sourceVersion:string;
@@ -61,7 +61,25 @@ export function comparisonEntryDigest(items:readonly ComparisonEntryItem[]) {
     hash.update(JSON.stringify([assetId,dsKey,paperId,usageId])+"\n","utf8");
   return hash.digest("hex");
 }
+export type StudyUse={titleZh?:string;paperZh?:string;usageZh?:string;id:string;title:string;doi:string;paper:string;usage:string;variables:string;year?:number;cell:string};
+export type StudyGroup={fullZh?:string;translationStatus?:"seed"|"machine"|"reviewed"|"pending"|"unavailable";
+ translationRevision?:string;canTranslate?:boolean;cardPending?:boolean;key:string;title:string;original:string;topic:string;uses:StudyUse[];total:number};
+export type StudyQuery={operation:"study-index";view:"question-index";expectedHead:PaperCurrentHead;mode:"home"|"grid"|"question"|"match"|"translate";key:string;offset:number};
+export type StudyPage={head:PaperCurrentHead;scopeId:string;sourceVersion:string;authorizationRevision:string;expiresAt:string;
+ groups:StudyGroup[];total:number;leads?:{name:string;version:string}[];hainaRevision?:string;locations?:{cell:string;topic:string;count:number;haina?:number}[]};
+export function studyRequest(input:unknown):input is StudyQuery{
+ if(!input||typeof input!=="object"||Array.isArray(input))return false;
+ const q=input as StudyQuery;
+ return Object.keys(q).length===6&&q.operation==="study-index"&&q.view==="question-index"&&
+  !!q.expectedHead&&Object.keys(q.expectedHead).length===2&&
+  [q.expectedHead.generation,q.expectedHead.revision].every(t=>typeof t==="string"&&/^[^\s\x00-\x1f]{1,200}$/u.test(t))&&
+  typeof q.key==="string"&&Number.isSafeInteger(q.offset)&&q.offset>=0&&q.offset<100000&&
+  (q.mode==="home"&&q.key===""&&q.offset===0||q.mode==="grid"&&/^82[a-f0-9]{13}$/.test(q.key)&&q.offset%10===0||
+   (q.mode==="question"||q.mode==="translate")&&/^[a-f0-9]{64}$/.test(q.key)&&q.offset===0||
+   q.mode==="match"&&q.offset===0&&q.key.length>=2&&q.key.length<=250&&q.key===q.key.trim()&&!/[\x00-\x1f\x7f]/.test(q.key));
+}
 export interface PaperQueryOutput {
+  "study-index":StudyPage;
   "comparison-entry": ComparisonEntryResult;
   current: {head:PaperCurrentHead;records:PaperRecord[]};
   records: PaperRecord[];
@@ -85,6 +103,7 @@ export interface PaperQueryOutput {
 }
 
 export type PaperQuery =
+  | StudyQuery
   | ComparisonEntryQuery
   | { operation: "current"; ids: string[]; expectedHead?: PaperCurrentHead }
   | { operation: "records"; ids: string[] }

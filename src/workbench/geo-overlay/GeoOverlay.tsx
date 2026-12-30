@@ -38,7 +38,7 @@ function relationPath({ runs }: VisibleGeoRelation) {
 
 export function GeoOverlay({
   size, occluders, labelExclusions, callout, endpoints, relations, card, relationHover,
-  selectedEndpointId, sameCellLabel, onActivate, onCalloutEngagedChange,
+  selectedEndpointId, sameCellLabel, onActivate, onLeadersChange, onCalloutEngagedChange,
 }: GeoOverlayProps) {
   const cardId = useId();
   const maskId = useId();
@@ -67,8 +67,22 @@ export function GeoOverlay({
   const { root, boxes } = useMeasuredBoxes(JSON.stringify([callout?.title, groupContents, sameCellLabel, detail?.content, detail?.role]));
 
   const calloutSize = boxes.get("callout");
-  const calloutPlacement = callout && calloutSize && placeGeoCallout({
-    size, box: calloutSize, anchor: callout.anchor, occluders, nodes: callout.nodes,
+  const previous = useRef<{ id:string; direction:GeoPlacement["direction"] } | undefined>(undefined);
+  const gold = visibleRelations.filter(item => item.relation.role === "topic");
+  // Position the label near an outside branch of a dense network, so
+  // central branches remain unobstructed while the geography rotates.
+  const first = (gold.length>4 ? gold.reduce((best,item)=>{
+    const distance=(r:typeof item)=>{
+      const line=r.runs[0],mid=line[Math.floor(line.length/2)];
+      return Math.hypot(mid.x-size.width/2,mid.y-size.height/2);
+    };
+    return distance(item)>distance(best)?item:best;
+  }) : gold[0])?.runs[0];
+  const anchor = first?.length ? {visible:true,point:first[Math.floor(first.length / 2)]} : callout?.anchor;
+  const calloutPlacement = callout && calloutSize && anchor && placeGeoCallout({
+    size, box: calloutSize, anchor, occluders, nodes: callout.nodes,
+    paths:visibleRelations.flatMap(item => item.runs.flat()),
+    previous:previous.current?.id === callout.id ? previous.current.direction : undefined,
   });
   const showCallout = !!calloutPlacement;
   const occupied: GeoRect[] = [...(occluders ?? []), ...(labelExclusions ?? [])];
@@ -111,11 +125,28 @@ export function GeoOverlay({
   }, []);
 
   const topicNodes = callout?.nodes?.filter(node => node.visible && pointVisible(size, node.point, occluders)) ?? [];
+  // A label may point to several locations of a single source. Those
+  // leaders activate only the question and never enter the DOI relation set.
+  const targets = !callout || gold.length ? []
+    : topicNodes.filter(({ point }, i) => topicNodes.slice(0, i).every(({ point: other }) =>
+      Math.hypot(other.x - point.x, other.y - point.y) >= 12)).slice(0, 5);
+  const leaders = !callout || !calloutPlacement ? undefined : {
+    id: callout.id,
+    lines:targets.map(({point}) => [point, {
+      x: Math.max(calloutPlacement.x + 14, Math.min(point.x, calloutPlacement.x + calloutPlacement.width - 14)),
+      y: Math.max(calloutPlacement.y + 2, Math.min(point.y, calloutPlacement.y + calloutPlacement.height - 2)),
+    }] as const),
+  };
+  useLayoutEffect(() => {
+    previous.current = callout && calloutPlacement ? {id:callout.id,direction:calloutPlacement.direction} : undefined;
+    onLeadersChange?.(leaders);
+  });
   const drawingOccluders = occluders?.filter(validRect) ?? [];
   const drawRelation = (item: VisibleGeoRelation) => {
     const { relation } = item;
     const d = relationPath(item);
-    const hot = relation.id === requestedRelation?.relation.id || (engaged && relation.role === "topic");
+    const hot = relation.id === requestedRelation?.relation.id ||
+      ((engaged || card?.role === "topic") && relation.role === "topic");
     return <g className="oe-go-relation" key={relation.id} data-role={relation.role} data-hot={hot}>
       <path className="oe-go-relation-glow" d={d} aria-hidden="true" />
       <path className="oe-go-relation-line" d={d} role="button" tabIndex={0} aria-label={relation.label}
@@ -169,11 +200,11 @@ export function GeoOverlay({
           </g>;
         })}
         {visibleRelations.filter(({ relation }) => relation.role === "topic").map(drawRelation)}
-        {callout && calloutPlacement && topicNodes.length > 0 &&
-          <line className="oe-go-leader" aria-hidden="true"
-            x1={callout.anchor.point.x} y1={callout.anchor.point.y}
-            x2={Math.max(calloutPlacement.x + 14, Math.min(callout.anchor.point.x, calloutPlacement.x + calloutPlacement.width - 14))}
-            y2={Math.max(calloutPlacement.y + 2, Math.min(callout.anchor.point.y, calloutPlacement.y + calloutPlacement.height - 2))} />}
+        {leaders?.lines.map(([a,b],index) =>
+          <g key={leaders.id + "/leader/" + index} aria-hidden="true">
+            <line className="oe-go-leader-edge" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+            <line className="oe-go-leader" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+          </g>)}
         {topicNodes.map(({ point, kind }, index) => <g className="oe-go-question-marker" key={callout?.id + "/" + index} aria-hidden="true">
           <circle className="oe-go-topic-halo" cx={point.x} cy={point.y} r={engaged ? 11 : 8} />
           <circle className="oe-go-topic-dot" data-kind={kind} cx={point.x} cy={point.y} r={engaged ? 5.6 : 5} />
@@ -198,7 +229,7 @@ export function GeoOverlay({
       </div>;
     })}
     <button type="button" className="oe-go-callout" data-geo-callout="" data-geo-measure="callout"
-      data-placed={showCallout} inert={!showCallout} hidden={!callout} title={callout?.title} style={placementStyle(calloutPlacement)}
+      data-placed={showCallout} inert={!showCallout} hidden={!callout} title={detailVisible ? undefined : callout?.title} style={placementStyle(calloutPlacement)}
       aria-describedby={detailVisible && detail === calloutCard ? cardId : undefined}
       onPointerEnter={event => {
         if (!showCallout || event.pointerType === "touch") return;

@@ -68,6 +68,13 @@ export function explicitDiscoverySourcePolicy(question:string):DiscoverySourcePo
     }
     return {mode,sources};
   }
+  // A catalogue-only request names the two published discovery indexes.
+  // It never implies permission to run a separate public web lookup.
+  const onlyCatalogue=/(?:只|仅|仅限)(?:在|从)?(?:查询|查找|查|检索|搜索|使用|用|看|找)?(?:已有|已发布|当前|内部|现有|本地|平台)?(?:资料|数据)?目录/gu;
+  for(const match of q.matchAll(onlyCatalogue)){
+    if(negated.test(q.slice(0,match.index)))continue;
+    return {mode:"restricted",sources:["paper","haina"]};
+  }
   const sequence=new RegExp("先\\s*(?:从|在)?(?:查询|查|检索|搜索|使用|用|看|找)?\\s*("+namedList+")"+
     "([^。！？\\n]{0,100}?)(?:再|然后|接着)\\s*(?:从|在)?(?:查询|查|检索|搜索|使用|用|看|找)?\\s*("+namedList+")","iu").exec(q);
   if(sequence && !negated.test(q.slice(0,sequence.index))){

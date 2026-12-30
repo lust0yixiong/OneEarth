@@ -1,3 +1,4 @@
+import {planningTurn,spatialPeer} from "./fixtures/spatial-turn";
 import {mountSpatialResearch} from "./fixtures/spatial";
 import {coverageWatermarkFixture} from "./fixtures/coverage-watermark";
 import assert from "node:assert/strict";
@@ -31,7 +32,7 @@ function decision(action="respond",workspaceAction:unknown=null,extra:Record<str
 }
 function reverse(value:any):any{if(Array.isArray(value))return value.map(reverse);if(value&&typeof value==="object")return Object.fromEntries(Object.keys(value).reverse().map(key=>[key,reverse(value[key])]));return value;}
 
-async function fixture(t:TestContext){
+async function fixture(t:TestContext,spatial=false){
   const dir=mkdtempSync(path.join(tmpdir(),"oe-foreground-turn-")),replies=path.join(dir,"replies.json"),log=path.join(dir,"calls.jsonl");
   const oldPath=process.env.PATH,oldSpatial=process.env.ONEEARTH_SPATIAL_URL,oldDiscovery=process.env.ONEEARTH_DISCOVERY_URL,originalFetch=globalThis.fetch;
   writeFileSync(path.join(dir,"codex"),`#!${process.execPath}\nimport fs from 'node:fs';let prompt='';for await(const chunk of process.stdin)prompt+=chunk;const at=process.argv.indexOf('--output-schema');const schema=at<0?null:JSON.parse(fs.readFileSync(process.argv[at+1],'utf8'));fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({prompt,schema})+'\\n');const r=JSON.parse(fs.readFileSync(${JSON.stringify(replies)},'utf8'));let answer;if(schema?.properties?.summaries){const source=JSON.parse(prompt.slice(prompt.lastIndexOf('\\n')+1));answer={summaries:source.slice(0,16).map(turn=>({taskId:turn.taskId,turnId:turn.turnId,blockIds:turn.blocks.map(block=>block.id),text:'先前讨论了仪器比较的用途与未核条件。'}))};}else if(prompt.startsWith('仅做本轮')){answer=Array.isArray(r.decisions)?r.decisions.shift():r.decision;fs.writeFileSync(${JSON.stringify(replies)},JSON.stringify(r));}else answer=r.synthesis;process.stdout.write(JSON.stringify(answer));\n`,{mode:0o700});
@@ -47,15 +48,18 @@ async function fixture(t:TestContext){
   });
   mountSpatialResearch(app,t);
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const origin="http://127.0.0.1:"+address.port;
-  process.env.ONEEARTH_SPATIAL_URL=origin;process.env.ONEEARTH_DISCOVERY_URL=origin;
-  globalThis.fetch=(url,init)=>{assert.equal(new URL(String(url)).origin,origin,"no uncontrolled model, source or geocoder traffic");return originalFetch(url,init);};
   const tasks=openTaskStore(":memory:"),services={tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no authority scope supplied"),researchRegionService:{locate:async()=>null},adminBoundaryDir:dir,canonicalCache:new Map()} as unknown as RuntimeServices;
-  t.after(async()=>{globalThis.fetch=originalFetch;tasks.close();process.env.PATH=oldPath;if(oldSpatial===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldSpatial;if(oldDiscovery===undefined)delete process.env.ONEEARTH_DISCOVERY_URL;else process.env.ONEEARTH_DISCOVERY_URL=oldDiscovery;
+  t.after(async()=>{globalThis.fetch=originalFetch;tasks.close();if(oldPath===undefined)delete process.env.PATH;else process.env.PATH=oldPath;if(oldSpatial===undefined)delete process.env.ONEEARTH_SPATIAL_URL;else process.env.ONEEARTH_SPATIAL_URL=oldSpatial;if(oldDiscovery===undefined)delete process.env.ONEEARTH_DISCOVERY_URL;else process.env.ONEEARTH_DISCOVERY_URL=oldDiscovery;
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(dir,{recursive:true,force:true});});
+  const peer=spatial?await spatialPeer(t,"workbench","coordinates"):undefined;
+  process.env.ONEEARTH_SPATIAL_URL=peer?.origin??origin;process.env.ONEEARTH_DISCOVERY_URL=origin;
+  globalThis.fetch=(url,init)=>{
+    if(peer&&String(url)===peer.endpoint)return peer.request(url,init);
+    assert.equal(new URL(String(url)).origin,origin,"no uncontrolled model, source or geocoder traffic");return originalFetch(url,init);};
   function calls():Array<{prompt:string;schema:any}>{try{return readFileSync(log,"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line));}catch{return [];}}
   function body(query:string,overrides:Partial<RuntimeTurnInput>={}):RuntimeTurnInput{return {query,conversationId:randomUUID(),turnId:randomUUID(),context:context(),history:[],config:{executor:"codex",model:""},...overrides};}
   const reply=(output:unknown)=>writeFileSync(replies,JSON.stringify({decision:output,synthesis:{message:"按实际提供的内容作答。",sections:[],limitation:"依据本轮已提供内容。",followUp:"",researchNotes:[],calculationRequests:[]}}));
-  return {tasks,services,requests,body,calls,revision,reply,
+  return {tasks,services,requests,body,calls,revision,reply,peer,
     async chat(input:RuntimeTurnInput,rows:HistoryTurn[],decisions:unknown[]){
       const id=randomUUID();let reads=0;
       services.tasks={...tasks,conversationHistory:async(conversationId,currentTaskId)=>{reads++;assert.equal(conversationId,input.conversationId);assert.equal(currentTaskId,id);assert.ok(tasks.get(id),"history read must follow acceptance");return rows;}};
@@ -70,7 +74,8 @@ async function fixture(t:TestContext){
     async run(input:RuntimeTurnInput,output:unknown,options:RuntimeTurnOptions={},signal=new AbortController().signal){
       reply(output);
       const id=randomUUID(),before=calls().length,events:Record<string,unknown>[]=[];
-      const outcome=await runForegroundTurn(services,id,input,signal,event=>events.push(event),options);
+      const execute=()=>runForegroundTurn(services,id,input,signal,event=>events.push(event),options);
+      const outcome=peer?await planningTurn(tasks,id,input,execute):await execute();
       return {id,input,outcome,calls:calls().slice(before),events,result:outcome.kind==="reply"?outcome.payload.result as DiscoveryResponse:undefined};
     }};
 }
@@ -268,11 +273,13 @@ test("handoff fingerprint mismatches, terminal cancellation and aborted foregrou
 });
 
 test("observation presence is not a queue decision; only a semantic selected marker hands off",async t=>{
-  const f=await fixture(t),options={observationAvailable:true,observationMaterials:[{artifactId:"weather",version:"A",title:"获准资料",variables:["WSPD"]}]};
+  const f=await fixture(t,true),options={observationAvailable:true,observationMaterials:[{artifactId:"weather",version:"A",title:"获准资料",variables:["WSPD"]}]};
   const ui=await f.run(f.body("带我到这里 120.2E, 30.3N"),decision("workspace",{kind:"navigate-map",place:"120.2E, 30.3N"},{observationUse:"unrelated"}),options);
   assert.equal(ui.outcome.kind,"reply");assert.deepEqual(ui.result?.camera?.center,[120.2,30.3]);assert.equal(ui.calls.length,1);
   const scientific=await f.run(f.body("这份观测的非空起止是什么"),decision("read",null,{observationUse:"selected"}),options);
   assert.equal(scientific.outcome.kind,"research");if(scientific.outcome.kind==="research")assert.equal(scientific.outcome.checkpoint.plan.observationUse,"selected");
+  assert.deepEqual(f.peer?.calls,[{id:ui.id,operation:"coordinates",label:"120.2E, 30.3N"}]);
+  assert.equal(f.tasks.get(ui.id),undefined);assert.equal(f.tasks.get(scientific.id),undefined);
   assert.equal(f.requests.length,0);
 });
 

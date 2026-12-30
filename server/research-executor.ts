@@ -1,5 +1,5 @@
 import {delegatedResearchProgress,type ResearchProgressFact} from "./research-progress";
-import {runtimeStepContext} from "./runtime-step";
+import {DiscoveryContinuityError,runtimeStepContext} from "./runtime-step";
 import {TaskParked} from "./task-store";
 import type {ChatModel} from "../src/domain/chat-model";
 import type {DeepSeekTools} from "../src/domain/deepseek-tools";
@@ -27,8 +27,7 @@ export function discoveryProtocol():"a2a"|"v1"{
 }
 
 /** Bind the turn's authorized model and channel configuration once. */
-export function researchExecutor(config:ChatModel,deepseekTools:DeepSeekTools|undefined,signal:AbortSignal,webTools?:RuntimeWebToolContext,providerReasoning?:ProviderReasoningSink){
-  const protocol=discoveryProtocol();
+export function researchExecutor(config:ChatModel,deepseekTools:DeepSeekTools|undefined,signal:AbortSignal,webTools?:RuntimeWebToolContext,providerReasoning?:ProviderReasoningSink,protocol:"a2a"|"v1"=discoveryProtocol()){
   const cancellation=protocol==="v1"?discoveryCancellation(signal):undefined;
   const a2aCancellation=discoveryA2ACancellation(signal);
   const granted=new Set<string>();
@@ -55,15 +54,21 @@ export function researchExecutor(config:ChatModel,deepseekTools:DeepSeekTools|un
     },
     discover:async(id:string,input:Omit<DiscoveryBusinessInput,"deepseekTools">|DiscoveryClarificationInput,emit:(event:DiscoveryEvent)=>void,options:DiscoveryA2AOptions&{webToolQuestion?:string;executionSignal?:AbortSignal}={})=>{
       const operationSignal=options.executionSignal?AbortSignal.any([signal,options.executionSignal]):signal;operationSignal.throwIfAborted();
-      if(protocol==="v1"&&("clarificationReply" in input||options.target))throw Error("该研究记录需要原发现服务的 A2A 续行接口。");
-      const entry=await step?.delegation("discover",id,{input,target:options.target,afterSeq:options.afterSeq});
-      if(entry)id=entry.messageId;
+      const active=runtimeStepContext.getStore();
+      if(options.durable||typeof id!=="string"||!id.trim()||active&&active!==step||step&&webTools&&webTools.researchTaskId!==step.taskId)
+        throw new DiscoveryContinuityError();
+      if(protocol==="v1"&&("clarificationReply" in input||options.target)){
+        if(step)throw new DiscoveryContinuityError();
+        throw Error("该研究记录需要原发现服务的 A2A 续行接口。");
+      }
+      const saved=await step?.discovery(id,{input,target:options.target,afterSeq:options.afterSeq},protocol,operationSignal);
+      const entry=saved?.entry;
       const question="clarificationReply" in input?options.webToolQuestion:input.query;
-      const grant=entry?.reserved?entry.grant:question?await reserve(id,{kind:"discovery",question}):undefined;
-      if(entry&&!entry.reserved){entry.grant=grant;entry.reserved=true;await step!.save();}
+      const grant=saved&&!saved.fresh?saved.entry.grant:question?await reserve(id,{kind:"discovery",question}):undefined;
+      if(saved?.fresh)await step!.saveDiscovery(saved.entry,{grant,reserved:true},operationSignal);
       const bind=async(taskId:string)=>{if(grant)await webTools!.authority.bind(grant,taskId);};
       const callbacks:DiscoveryA2AOptions={...options,authorizeReplay:()=>canReplay(grant,id),onAccepted:async binding=>{await options.onAccepted?.(binding);if(!entry?.binding)await bind(binding.discoveryId);}};
-      const boundOptions=entry?step!.options(entry,callbacks):callbacks;
+      const boundOptions=entry?step!.options(entry,callbacks):{...callbacks,recovery:"lookup-only" as const};
       try{
       if("clarificationReply" in input){
         return await discoverThroughA2A(id,{...input,runtimeWebToolGrant:grant},operationSignal,emit,boundOptions,a2aCancellation);
@@ -71,8 +76,12 @@ export function researchExecutor(config:ChatModel,deepseekTools:DeepSeekTools|un
       const safeInput={...input,history:modelSafeValue(input.history),references:modelSafeValue(input.references),conversationEvidence:modelSafeValue(input.conversationEvidence),
         conversationContext:input.conversationContext?modelSafeText(input.conversationContext):input.conversationContext,
         scope:input.scope?{...input.scope,citation:modelSafeValue(input.scope.citation)}:input.scope};
-      return protocol==="a2a"?await discoverThroughA2A(id,{...safeInput,deepseekTools,runtimeWebToolGrant:grant},operationSignal,emit,boundOptions,a2aCancellation):
-        await discoverThroughService(id,{...safeInput,config,deepseekTools,runtimeWebToolGrant:grant},operationSignal,emit,cancellation,bind);
+      if(protocol==="a2a")return await discoverThroughA2A(id,{...safeInput,deepseekTools,runtimeWebToolGrant:grant},operationSignal,emit,boundOptions,a2aCancellation);
+      // Only the final result, never a 202 or progress, closes a durable v1 attempt.
+      if(entry)await step!.saveDiscovery(entry,{v1Attempted:true},operationSignal);
+      const result=await discoverThroughService(id,{...safeInput,config,deepseekTools,runtimeWebToolGrant:grant},operationSignal,emit,cancellation,bind);
+      if(entry)await step!.saveDiscovery(entry,{v1Completed:true},operationSignal);
+      return result;
       }catch(error){if(error instanceof TaskParked)parked=true;throw error;}finally{if(!parked)await revoke(grant);}
     },
     read:async(plan:TurnPlan,question:string,deps:ReadDependencies):Promise<SearchRun[]>=>{

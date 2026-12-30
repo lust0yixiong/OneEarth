@@ -1,17 +1,18 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { accountSignal } from "../domain/account-runtime";
 import { ResearchObjectView } from "./objects/ResearchObjectView";
-import { researchObjectKey, type ObjectAction, type ObjectEvent, type ObjectViewState, type ResearchObject } from "./objects/types";
+import { researchObjectKey, type ObjectAction, type ObjectSelection, type ObjectEvent, type ObjectViewState, type ResearchObject } from "./objects/types";
 
-export function ArchivedObject({ object, onAction, onExpandedChange, onModalChange, directCanvas, onClose }: {
+export function ArchivedObject({ object, onAction, onExpandedChange, onModalChange, directCanvas, onClose, initialExpanded }: {
   object: ResearchObject;
-  onAction?: (action: ObjectAction) => (() => void) | undefined;
+  initialExpanded?: boolean;
+  onAction?: (action: ObjectAction, selection?: ObjectSelection) => (() => void) | undefined;
   onExpandedChange?: (expanded: boolean) => void;
   onModalChange?: (open: boolean) => void;
   directCanvas?: HTMLElement;
   onClose?: () => void;
 }) {
-  const [surface, setSurface] = useState<"compact" | "expanded" | "canvas">(directCanvas ? "canvas" : "compact");
+  const [surface, setSurface] = useState<"compact" | "expanded" | "canvas">(directCanvas ? "canvas" : initialExpanded ? "expanded" : "compact");
   const [view, setView] = useState<ObjectViewState>();
   const [fullscreen, setFullscreen] = useState(false);
   const previous = useRef<"compact" | "expanded">("compact");
@@ -91,7 +92,7 @@ export function ArchivedObject({ object, onAction, onExpandedChange, onModalChan
       case "view-change": if (event.view.kind === object.ref.kind) setView(event.view); return;
       case "action": {
         const action = object.actions?.find(item => item.id === event.actionId && item.target === event.target);
-        const navigate = action && onAction?.(action);
+        const navigate = action && onAction?.(action, event.selection);
         if (!navigate) return;
         if (shown === "canvas") {
           dialog.current?.close();

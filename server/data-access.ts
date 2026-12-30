@@ -1,3 +1,7 @@
+import {accessRegionalScorer} from "./regional-discovery";
+import {paperNameIdentity} from "./paper-name-identity";
+import {assessTimeFit, fitEligible, validFitRequest, validSpaceFit, type FitRequest, type SpaceFit} from "../src/domain/spatial-fit";
+import {cellAt} from "../src/domain/grid-input";
 import type {runtimeComparisons} from "./runtime-comparison";
 import {queryHighlight,validHighlight,type HighlightSource} from "./runtime-query-highlight";
 import type {HighlightRead,HighlightItem} from "./access-spatial-client";
@@ -98,12 +102,42 @@ export function dataAccessIndex(file:string,publishedPaper?:(id:string)=>PaperRe
       }
     }finally{writing=false;finishClose();}
   }
+  // A single list of allowed IDs and their rank is shared by counts, pages,
+  // mappability, highlight and comparison. Keep only the most recent query,
+  // bound to the committed WAL revision and visibility policy.
+  let rankedCache:{revision:number;visible:string;query:string;ids:string}|undefined;
+  function regionalIds(query:string,visible:string){
+    if(rankedCache && rankedCache.revision===revision && rankedCache.query===query && rankedCache.visible===visible)
+      return rankedCache.ids;
+    const regional=accessRegionalScorer(query);
+    if(!regional)return;
+    const {score,prefilter}=regional;
+    const indexed=prefilter.length?" AND r.id IN (SELECT id FROM access_fts WHERE body MATCH ?)":"";
+    const args=prefilter.length?[prefilter.map(word=>'"'+word.replace(/"/g,'""')+'"').join(" OR ")]:[];
+    const ranked:{id:string;rank:number}[]=[];
+    const rows=db.prepare(`SELECT r.id,r.title,json_extract(r.payload,'$.asset.description') AS description,
+      json_extract(r.payload,'$.asset.profile.coverage') AS coverage,json_extract(r.payload,'$.asset.profile.extent') AS extent
+      FROM access_records r WHERE ${visible}${indexed}`);
+    for(const row of rows.iterate(...args)){
+      const rank=score(String(row.title),String(row.description??""),String(row.coverage??""),row.extent==="world");
+      if(rank!==undefined)ranked.push({id:String(row.id),rank});
+    }
+    const ids=JSON.stringify(ranked.sort((a,b)=>b.rank-a.rank||a.id.localeCompare(b.id)).map(item=>item.id));
+    rankedCache={revision,visible,query,ids};
+    return ids;
+  }
   function baseConditions(q:AccessQuery){
     const conditions:string[]=[],args:SQLInputValue[]=[];
     const visible=accountsEnabled()?"json_extract(r.payload,'$.observation') IS NULL AND r.id NOT LIKE 'observation:%' AND NOT EXISTS(SELECT 1 FROM json_each(r.origins) WHERE value='constellation')":"1";
     conditions.push(visible);
     const query=q.query.trim();
-    if(query){
+    const ranking=regionalIds(query,visible);
+    const doi=/^(?:(?:https?:\/\/(?:dx\.)?doi\.org\/)|doi:\s*)?10\.\d{4,9}\/\S+$/iu.test(query)?paperNameIdentity(query):undefined;
+    if(doi?.kind==="unique"){
+      conditions.push("r.dataset_key=?");args.push("doi:"+doi.doi);
+    }else if(ranking!==undefined){
+      conditions.push("r.id IN (SELECT value FROM json_each(?))");args.push(ranking);
+    }else if(query){
       const terms=[...new Set(query.split(/\s+/))],long=terms.filter(t=>[...t].length>=3),short=terms.filter(t=>[...t].length<3);
       if(long.length){conditions.push("r.id IN (SELECT id FROM access_fts WHERE body MATCH ?)");args.push(long.map(t=>'"'+t.replace(/"/g,'""')+'"').join(" AND "));}
       for(const term of short){conditions.push("r.id IN (SELECT id FROM access_fts WHERE instr(lower(body),lower(?))>0)");args.push(term);}
@@ -114,10 +148,10 @@ export function dataAccessIndex(file:string,publishedPaper?:(id:string)=>PaperRe
     if(q.savedIdentities){conditions.push("json_extract(r.payload,'$.identity') IN (SELECT value FROM json_each(?))");args.push(JSON.stringify(q.savedIdentities));}
     if(q.scope?.period){conditions.push("r.year_start IS NOT NULL AND r.year_start<=? AND coalesce(r.year_end,9999)>=?");args.push(q.scope.period[1],q.scope.period[0]);}
     if(q.scope?.utcWindow&&q.section==="timely"){conditions.push("r.observed>=? AND r.observed<?");args.push(new Date(q.scope.utcWindow[0]).toISOString(),new Date(q.scope.utcWindow[1]).toISOString());}
-    return {conditions,args,visible};
+    return {conditions,args,visible,ranking};
   }
   function matchingConditions(q:AccessQuery,options?:{mappableIds?:ReadonlySet<string>}){
-    const {conditions,args,visible}=baseConditions(q);
+    const {conditions,args,visible,ranking}=baseConditions(q);
     if(q.capability){
       if(q.capability==="map"){
         if(!options?.mappableIds)throw Error("空间可映射状态暂不可用。");
@@ -127,7 +161,7 @@ export function dataAccessIndex(file:string,publishedPaper?:(id:string)=>PaperRe
       }else conditions.push(q.capability==="request"?"r.restricted=1":"r.local=1");
     }
     const where=conditions.length?conditions.join(" AND "):"1";
-    return {where,args,visible,sectionWhere:where+` AND r.${q.section}=1`};
+    return {where,args,visible,ranking,sectionWhere:where+` AND r.${q.section}=1`};
   }
   function highlightDomain(q:AccessQuery,source:HighlightSource,options?:{mappableIds?:ReadonlySet<string>}):HighlightItem[]|undefined{
     const section=source==="paper"?"clues":"entities";
@@ -146,13 +180,21 @@ export function dataAccessIndex(file:string,publishedPaper?:(id:string)=>PaperRe
     return items;
   }
   function search(q:AccessQuery,options?:{mappableIds?:ReadonlySet<string>}):AccessMappabilityPage{
-    const {where,sectionWhere,args,visible}=matchingConditions(q,options);
+    const {where,sectionWhere,args,visible,ranking}=matchingConditions(q,options);
     const counts={entities:0,clues:0,timely:0};
     for(const section of Object.keys(counts) as AccessSection[])counts[section]=Number(db.prepare(`SELECT count(DISTINCT r.dataset_key) AS n FROM access_records r WHERE ${where} AND r.${section}=1`).get(...args)!.n);
     const pages=Math.max(1,Math.ceil(counts[q.section]/q.limit)),page=Math.min(q.page,pages-1);
-    const keys=db.prepare(`SELECT r.dataset_key FROM access_records r WHERE ${sectionWhere} GROUP BY r.dataset_key ORDER BY ${q.section==="timely"?"max(r.received) DESC,r.dataset_key DESC":"min(r.title) COLLATE NOCASE,r.dataset_key"} LIMIT ? OFFSET ?`).all(...args,q.limit,page*q.limit);
+    const query=q.query.trim();
+    const join=ranking!==undefined?" JOIN json_each(?) AS hit ON hit.value=r.id":"";
+    const order=ranking!==undefined?"hit.key":query?"CASE WHEN r.title=? COLLATE NOCASE THEN 0 ELSE 1 END":"";
+    const joinArgs=ranking!==undefined?[ranking]:[];
+    const exactArgs=ranking===undefined&&query?[query]:[];
+    const sort=q.section==="timely"?"max(r.received) DESC,r.dataset_key DESC":
+      (order?"min("+order+"),":"")+"min(r.title) COLLATE NOCASE,r.dataset_key";
+    const keys=db.prepare(`SELECT r.dataset_key FROM access_records r${join} WHERE ${sectionWhere} GROUP BY r.dataset_key ORDER BY ${sort} LIMIT ? OFFSET ?`)
+      .all(...joinArgs,...args,...(q.section==="timely"?[]:exactArgs),q.limit,page*q.limit);
     const rows:AccessMappabilityRow[]=keys.map(({dataset_key})=>{
-      const matching=db.prepare(`SELECT r.payload FROM access_records r WHERE ${sectionWhere} AND r.dataset_key=? ORDER BY r.title,r.id`).all(...args,String(dataset_key)).map(r=>JSON.parse(String(r.payload)) as Entry);
+      const matching=db.prepare(`SELECT r.payload FROM access_records r${join} WHERE ${sectionWhere} AND r.dataset_key=? ORDER BY ${order?order+",":""}r.title,r.id`).all(...joinArgs,...args,String(dataset_key),...exactArgs).map(r=>JSON.parse(String(r.payload)) as Entry);
       const related=db.prepare(`SELECT r.payload FROM access_records r WHERE r.dataset_key=? AND ${visible} ORDER BY r.entities DESC,r.title,r.id`).all(String(dataset_key)).map(r=>JSON.parse(String(r.payload)) as Entry);
       const main=matching[0];
       return {key:String(dataset_key),asset:main.asset,ids:matching.map(r=>r.asset.id),relatedIds:related.map(r=>r.asset.id),evidenceKinds:[...new Set(related.flatMap(r=>r.evidenceKinds))],
@@ -177,7 +219,7 @@ export function dataAccessIndex(file:string,publishedPaper?:(id:string)=>PaperRe
   }
   return {replace,replaceAsync,search,highlightDomain,mappabilityCandidates,currentRevision:()=>revision,initialized:()=>initialized,snapshot:()=>snapshot?JSON.parse(String(snapshot)) as AccessCatalogues:undefined,close:()=>{closed=true;finishClose();}};
 }
-function validMappabilityResponse(value:unknown,items:readonly AccessSpatialMappabilityItem[]):value is {head:{generation:string;revision:string};items:{key:string;mappable:boolean|null}[]}{
+function validMappabilityResponse(value:unknown,items:readonly AccessSpatialMappabilityItem[],fit?:FitRequest):value is {head:{generation:string;revision:string};items:{key:string;mappable:boolean|null;space?:SpaceFit}[]}{
   if(!value||typeof value!=="object"||Array.isArray(value))return false;
   const record=value as {head?:unknown;items?:unknown};
   const keys=Object.keys(value);
@@ -189,7 +231,7 @@ function validMappabilityResponse(value:unknown,items:readonly AccessSpatialMapp
   return record.items.every((raw:unknown,index:number)=>{
     if(!raw||typeof raw!=="object"||Array.isArray(raw))return false;
     const item=raw as Record<string,unknown>;
-    return Object.keys(item).length===2&&Object.hasOwn(item,"key")&&Object.hasOwn(item,"mappable")&&
+    return Object.keys(item).length===(fit?3:2)&&(!fit||validSpaceFit(item.space))&&Object.hasOwn(item,"key")&&Object.hasOwn(item,"mappable")&&
       typeof item.key==="string"&&item.key===items[index].key&&
       (item.mappable===true||item.mappable===false||item.mappable===null);
   });
@@ -198,7 +240,13 @@ export function dataAccessRouter(index:ReturnType<typeof dataAccessIndex>,refres
   const router=Router();
   router.post("/search",async(req,res)=>{
     const q=req.body;
-    if(q?.highlight!==undefined&&(!validHighlight(q.highlight)||Object.keys(q).some(key=>!["section","query","type","source","scope","capability","page","limit","highlight"].includes(key))||
+    if(q?.fit!==undefined && (!validFitRequest(q.fit) || q.comparison!==undefined ||
+      ["x-oneearth-map-purpose","x-oneearth-spatial-map-token","x-oneearth-haina-revision","x-oneearth-discovery-projection-token"].some(name=>req.get(name)!==undefined)||
+      cellAt(q.fit.selection.point,q.fit.selection.grid)!==q.fit.selection.id ||
+      q.highlight && q.highlight.coverageRevision!==q.fit.coverageRevision)){
+      res.status(400).set("Cache-Control","no-store").json({error:"选区或时段核验参数无效。"});return;
+    }
+    if(q?.highlight!==undefined&&(!validHighlight(q.highlight)||Object.keys(q).some(key=>!["section","query","type","source","scope","capability","page","limit","highlight","fit"].includes(key))||
       ["authorization","x-oneearth-map-purpose","x-oneearth-spatial-map-token","x-oneearth-haina-revision","x-oneearth-discovery-projection-token"].some(name=>req.get(name)!==undefined))){
       res.status(400).set("Cache-Control","no-store").json({error:"检索高亮参数无效。"});return;
     }
@@ -225,19 +273,22 @@ export function dataAccessRouter(index:ReturnType<typeof dataAccessIndex>,refres
         }
       }
       const at=index.currentRevision(),version=index.snapshot()?.paper.revision;
-      const resolve=async(items:readonly AccessSpatialMappabilityItem[])=>{
+      const fit:FitRequest|undefined=q.fit;
+      const resolve=async(items:readonly AccessSpatialMappabilityItem[],scope?:FitRequest)=>{
         const controller=new AbortController();
         const close=()=>{if(!res.writableEnded)controller.abort();};
         res.once("close",close);
         try{
-          const response=await mappability!(items,controller.signal);
-          if(at!==index.currentRevision()||(version&&version!==response.head.revision))throw Error("目录版本已变化。");
+          const response=await mappability!(items,controller.signal,scope);
+          if(at!==index.currentRevision()||(version&&version!==response.head.revision))
+            throw Object.assign(Error("目录版本已变化。"),{code:"HEAD_MISMATCH"});
           return response;
         }
         finally{res.off("close",close);}
       };
       let page:AccessMappabilityPage;
       let mapped:ReadonlySet<string>|undefined,wrongHead=false;
+      let fitFailure:SpaceFit["status"]="unavailable";
       if(q.capability==="map"){
         if(!mappability){res.status(503).json({error:"空间可映射状态暂不可用，请稍后重试。"});return;}
         const candidates=index.mappabilityCandidates(q);
@@ -259,21 +310,28 @@ export function dataAccessRouter(index:ReturnType<typeof dataAccessIndex>,refres
         mapped=allowed;
         page=index.search(q,{mappableIds:allowed});
         for(const row of page.rows)row.mappable=true;
-      }else{
-        page=index.search(q);
-        if(page.rows.length&&mappability){
-          const items:AccessSpatialMappabilityItem[]=page.rows.map(row=>spatialInput(row.asset.id,row.asset.datasetId,row.asset.title,row.observation?.geometry));
-          try{
-            const response=await resolve(items);
-            if(res.destroyed)return;
-            if(validMappabilityResponse(response,items)){
-              const status=new Map(response.items.map(item=>[item.key,item.mappable]));
-              for(const row of page.rows)row.mappable=status.has(row.asset.id)?status.get(row.asset.id)!:null;
+      }else page=index.search(q);
+      if(page.rows.length&&mappability&&(q.capability!=="map"||fit)){
+        const items:AccessSpatialMappabilityItem[]=page.rows.map(row=>spatialInput(row.asset.id,row.asset.datasetId,row.asset.title,row.observation?.geometry));
+        try{
+          const response=await resolve(items,fit);
+          if(res.destroyed)return;
+          if(validMappabilityResponse(response,items,fit)){
+            for(const [i,row] of page.rows.entries()){
+              const {mappable,space}=response.items[i];
+              row.mappable=mappable;
+              if(!fit || !space)continue;
+              const a=row.asset;
+              const current=fitEligible(a);
+              row.fit={cellId:fit.selection.id,coverageRevision:fit.coverageRevision,
+                space:current?space:{status:"unknown",basis:"unknown"},
+                time:assessTimeFit(current?a.profile:undefined,fit.utcWindow)};
             }
-          }catch{
-            // Non-spatial search stays available; unresolved rows remain unknown (null), never false/0.
-            if(res.destroyed)return;
           }
+        }catch(error){
+          // Ordinary search remains useful on a spatial outage; don't downgrade it to an empty result.
+          if(res.destroyed)return;
+          if(index.currentRevision()!==at||(error as {code?:unknown})?.code==="HEAD_MISMATCH")fitFailure="expired";
         }
       }
       if(q.highlight){
@@ -290,6 +348,16 @@ export function dataAccessRouter(index:ReturnType<typeof dataAccessIndex>,refres
       if(q.comparison!==undefined){
         page.comparison=comparison?await comparison.list(req,res,q,at):{state:"unavailable"};
         if(res.destroyed)return;
+      }
+      if(fit){
+        const now=catalogueStatus?.();
+        for(const row of page.rows){
+          const domain=row.asset.origins.includes("haina")?"haina":"paper";
+          const stale=index.currentRevision()!==at || !catalogue?.[domain].revision ||
+            now?.[domain].state!=="ready" || now[domain].revision!==catalogue[domain].revision;
+          if(!row.fit||stale)row.fit={cellId:fit.selection.id,coverageRevision:fit.coverageRevision,
+            space:{status:stale?"expired":fitFailure,basis:"unknown"},time:assessTimeFit(undefined,fit.utcWindow)};
+        }
       }
       registerObservations(page.rows.flatMap(r=>r.observation?[r.observation]:[]));
       res.set("Cache-Control","no-store").json({...page,stream:accountsEnabled()?undefined:streamStatus?.(),catalogues:catalogueStatus?.()});

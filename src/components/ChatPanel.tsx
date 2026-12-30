@@ -19,7 +19,7 @@ import {useSurface} from "../shell/Surface";
 import {createPortal as intoShell} from "react-dom";
 import {isImeKey} from "../domain/ime-key";
 import {useResearchRegionView} from "./use-research-region-view";
-import {nativeAgUiStepLabels} from "../domain/native-agui-progress";
+import {discoveryWaitLabel,nativeAgUiStepLabels} from "../domain/native-agui-progress";
 import {CatalogueResultCard} from "./CatalogueResultCard";
 import {WorkspaceActionHistoryPanel} from "./WorkspaceActionHistoryPanel";
 import {answerDeliveryLabel} from "../domain/research-delivery";
@@ -229,6 +229,8 @@ const runtimePhaseLabels={
   "cancel-pending":"正在取消本地任务",complete:"本轮已完成",failed:"本轮执行未完成",cancelled:"本地任务已取消",
 } as const;
 function runtimePhaseLabel(phase:NonNullable<TaskLifecycle["runtimePhase"]>){
+  const label=phase.acceptance==="unconfirmed" ? discoveryWaitLabel(phase) : undefined;
+  if(label)return label;
   return phase.phase==="waiting-discovery" && phase.operation==="read" ? "等待读取资料" : runtimePhaseLabels[phase.phase];
 }
 

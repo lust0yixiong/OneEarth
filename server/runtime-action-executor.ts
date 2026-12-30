@@ -12,7 +12,8 @@ import {runtimeActionDecisionIssueMessage,type RuntimeActionDecisionIssue,type R
 
 export class RuntimeActionDecisionInvalid extends Error {
  readonly code="EXECUTOR_DECISION_INVALID";
- constructor(message:string,readonly issue?:RuntimeActionDecisionIssue,readonly shapeIssue?:RuntimeActionDecisionShapeIssue){super(message);}
+ constructor(message:string,readonly issue?:RuntimeActionDecisionIssue,readonly shapeIssue?:RuntimeActionDecisionShapeIssue,
+  readonly repair?:import("./runtime-action-adapter-contract").DecisionRepair){super(message);}
 }
 function invalidDecision(issue:RuntimeActionDecisionIssue,shapeIssue?:RuntimeActionDecisionShapeIssue):never{
  throw new RuntimeActionDecisionInvalid(runtimeActionDecisionIssueMessage(issue)!,issue,shapeIssue);

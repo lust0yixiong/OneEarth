@@ -1,3 +1,4 @@
+import {isolatedHaina} from "./haina-unit.fixture";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {PaperEvidenceCard} from "../components/PaperEvidenceCard";
@@ -37,7 +38,9 @@ test("a URL-less saved literature index enters the drawer without changing citat
   assert.deepEqual(message.answerNotes?.references,[haina]);
 });
 
-test("source tabs keep publisher catalogues apart from Haina data and paper evidence",()=>{
+test("source tabs keep publisher catalogues apart from Haina data and paper evidence",async t=>{
+  const {assets,load}=await isolatedHaina(t);
+  const {evidenceGroups}=await load<typeof import("./answer-sources")>("./answer-sources.ts");
   const local=assets.find(a=>a.origins.includes("haina"))!;
   const refs:AnswerReference[]=[
     {kind:"asset",id:"Q05-1",title:"OISST",source:"NOAA NCEI"},
@@ -64,7 +67,9 @@ test("public catalogue entries are not assertion evidence merely because they li
   assert.match(assets.find(a=>a.id==="Q20-1")!.paperSource!.title,/Frontal ablation/);
 });
 
-test("Haina data with a paper link belongs only to the local source group",()=>{
+test("Haina data with a paper link belongs only to the local source group",async t=>{
+  const {assets,load}=await isolatedHaina(t);
+  const {evidenceGroups}=await load<typeof import("./answer-sources")>("./answer-sources.ts");
   const local=assets.find(a=>a.origins.includes("haina"))!;
   const prior=local.paperSource;
   try{
@@ -78,7 +83,10 @@ test("Haina data with a paper link belongs only to the local source group",()=>{
 });
 
 
-test("Haina paper links list multiple papers without duplicating a legacy link",()=>{
+test("Haina paper links list multiple papers without duplicating a legacy link",async t=>{
+  const {assets,load}=await isolatedHaina(t);
+  const {evidenceGroups,linkedPapers}=await load<typeof import("./answer-sources")>("./answer-sources.ts");
+  const {PaperEvidenceCard}=await load<typeof import("../components/PaperEvidenceCard")>("../components/PaperEvidenceCard.tsx");
   const local=assets.find(a=>a.origins.includes("haina"))!;
   const prior=local.paperSources,legacy=local.paperSource;
   try{

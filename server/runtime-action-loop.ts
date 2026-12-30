@@ -1,3 +1,5 @@
+import {decisionLayout,restoreLayout,invalidSavedLayout} from "./answer-layout";
+import {projectLayout,type AnswerLayout} from "../src/domain/answer-composition";
 import {captureDecision,finishDecision,restoreDecision,type DecisionPositions} from "./synthesis-projection";
 import {describeComposerContext} from "./composer-context";
 import {bindAnswerSelection} from "./runtime-answer-selection";
@@ -13,7 +15,8 @@ import {explicitDiscoverySourcePolicy,releasesDiscoverySourcePolicy} from "../sr
 import {buildRuntimeWebTargets,pendingWorkspaceWebHandoff,webEvidenceFromReceipt} from "./workspace-web-research";
 import {hasWorkspaceCollectionGrant} from "./workspace-collection-operation";
 import {hasMapControlGrant} from "./workspace-control-action";
-import {RuntimeActionExecutionStopped,runtimeActionDecisionIssueMessage} from "./runtime-action-adapter-contract";
+import {RuntimeActionExecutionStopped,runtimeActionDecisionIssueMessage,isDecisionRepair} from "./runtime-action-adapter-contract";
+import {webReadRecovery,webRecoveryMessage,repeatedWebSearch} from "./runtime-web-recovery";
 import {isResearchCheck,runResearchCheck,type ResearchCheck} from "./runtime-research-check";
 import {AgUiInputError} from "./ag-ui-input";
 import {readOriginalRuntimeReceipts} from "./runtime-action-receipt-read";
@@ -29,6 +32,8 @@ import {isDeepStrictEqual} from "node:util";
 import {validResearchIntent} from "../src/domain/research-intent";
 import {readResearchFocus} from "../src/domain/research-region";
 import {changesTopic} from "./plan-adaptation";
+import {researchThread} from "./runtime-action-thread";
+import {catalogueOnly,catalogueAssessment} from "./runtime-action-materials";
 import {modelSafeValue} from "./model-context-safety";
 import type {RuntimeAction,RuntimeActionReceipt} from "../src/domain/runtime-action";
 import {validWorkspaceDiscoveryKey,readWorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
@@ -45,6 +50,7 @@ import type {AnswerNotes,AnswerReference,AnswerReferenceFact,DiscoveryResponse} 
 import type {CaseObservationBinding} from "./runtime-case-observation";
 import type {LayerObservationBinding} from "./runtime-layer-observation";
 import type {RuntimeActionContext,RuntimeActionDomains,ExecutorBinding} from "./runtime-action-domain";
+import {accountsEnabled,lockWorkspaceAdmissionAccount} from "./account-ownership";
 import {runtimeActionAdmission,resolveRuntimeAction,lockActionRun,runtimeActionDigest} from "./runtime-action-admission";
 import {runtimeActionAdapterRevision,RuntimeActionDecisionInvalid,RuntimeActionPhaseUnsupported,assertRuntimeActionPhase,type RuntimeActionDecision} from "./runtime-action-executor";
 import {runtimeActionCheckpointKind,actionSessionForRun,executorWaitEvent} from "./runtime-action-session";
@@ -60,11 +66,12 @@ import type {ChatPreparation} from "./runtime-chat-channel";
 import {workspaceDiscoveryReply} from "./ag-ui-persistence";
 import {assertPublicAnswerSafe} from "./public-answer-stream";
 import {groundCatalogueTimeDelivery,type CatalogueDeliveryIdentity} from "./runtime-catalogue-delivery";
+import {claudeGlmAdapterId} from "./runtime-model-catalog";
 import {ModelCapacityUnavailable} from "./runtime-model-capacity";
 
 type Tasks=TaskStore&{operations:RuntimeOperationsStore;chat:PostgresChatMessages};
 type Call={input:unknown;decision:RuntimeActionDecision|null;ready:boolean;error?:Payload|null;
- metadata?:Omit<RuntimeActionAdapterResult,"decision">&{answerPositions?:DecisionPositions;decisionCorrection?:unknown;factorResultPhase?:unknown;webHandoffOperation?:string;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
+ metadata?:Omit<RuntimeActionAdapterResult,"decision">&{answerLayout?:AnswerLayout;answerPositions?:DecisionPositions;decisionCorrection?:unknown;factorResultPhase?:unknown;webHandoffOperation?:string;factorResolution?:{schema:"standalone-factor.v1";origin:FactorClarificationOrigin}};state:string;admission_recovery_deadline:string|null};
 function assertCandidateMaterialAnswer(input:RuntimeActionAdapterInput,decision:RuntimeActionDecision,plan:unknown){
  const readiness=isReadinessPreparation(input);
  const facts=readiness?readinessPlanCatalogueFacts(input):candidatePlanCatalogueFacts(input);
@@ -90,10 +97,11 @@ const acceptsDecisionCorrection=(binding:ExecutorBinding)=>["flash-structured.v7
 
 function scheduledDecisionCorrection(call:Call|undefined,phase:number):RuntimeDecisionCorrection|undefined{
  if(call?.state!=="complete"||call.decision!==null||call.ready||call.error?.code!=="EXECUTOR_DECISION_INVALID")return;
- const diagnostic=call.error.decisionDiagnostic as {reason?:unknown;phase?:unknown}|undefined;
+ const diagnostic=call.error.decisionDiagnostic as {reason?:unknown;phase?:unknown;repair?:unknown}|undefined;
  const reason=diagnostic?.reason;
  if(diagnostic?.phase!==phase||reason!=="invalid-json"&&reason!=="invalid-shape")return;
- const correction:RuntimeDecisionCorrection={previousPhase:phase,reason};
+ const correction:RuntimeDecisionCorrection={previousPhase:phase,reason,
+  ...(isDecisionRepair(diagnostic.repair)?{repair:diagnostic.repair}:{})};
  if(isDeepStrictEqual(call.metadata?.decisionCorrection,correction))return correction;
 }
 const admissionRecoveryWindow=120_000;
@@ -239,14 +247,24 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const payload=await deliver(context,all,decision.message,decision.kind==="clarify"?{clarification:true,clarificationPrompt:decision.prompt}:{});
   const binding=context.executorBinding;
   if(decision.kind==="answer"&&!payload.error&&payload.result&&binding?.originRunId===id&&binding.conversationId===context.conversationId&&
-     binding.originTurnId===context.body?.turnId&&binding.researchDelivery==="unified-v1"){
-   finishDecision(decision,context.citationReferences,payload.result as DiscoveryResponse,
+     binding.originTurnId===context.body?.turnId){
+   const result=payload.result as DiscoveryResponse;
+   const composition=invalidSavedLayout(decision)?{version:1,view:"none",invalid:true} as const:
+    projectLayout({id,turnId:binding.originTurnId,conversationId:context.conversationId,result},decisionLayout(decision));
+   if(composition)result.answerComposition=composition;
+   // Layout is bound to this delivered turn. The separate, unified citation protocol remains opt-in.
+   if(binding.researchDelivery==="unified-v1")finishDecision(decision,context.citationReferences,payload.result as DiscoveryResponse,
     {taskId:id,turnId:binding.originTurnId,conversationId:context.conversationId});
   }
   return payload;
  }
  function deliverFailure(context:RuntimeActionContext,all:RuntimeOperation[],failure:Payload){
   const runtimeActionOperationHistory=all.length?"recorded":"none";
+  if(failure.code==="EXECUTOR_DECISION_INVALID"){
+   const recovery=webReadRecovery(all.map(op=>admission.receipt(op)));
+   const message=webRecoveryMessage(recovery);
+   if(message)return deliver(context,all,message,{...failure,runtimeActionOperationHistory,runtimeActionRecovery:recovery});
+  }
   return deliver(context,all,all.length?"可查看原执行器会话的操作记录及已有结果。":"本轮未受理资料或工作台操作。",{...failure,runtimeActionOperationHistory});
  }
  function withCitationReferences(context:RuntimeActionContext,all:RuntimeOperation[],originalCall?:Call):RuntimeActionContext{
@@ -314,6 +332,8 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    await domains.find(d=>d.capabilities.includes(action.capability))?.preflight?.(opContext,action);
    await operations.transaction(async db=>{
     await lockActionRun(db,id,body.conversationId,body.turnId,recovering);
+    // Preserve the existing run/lease fence before account and domain locks.
+    await lockWorkspaceAdmissionAccount(db,body.conversationId);
     const active=await actionSessionForRun(db,id);
     if(phase===0&&!(await db.query("SELECT 1 FROM runtime_action_admissions WHERE context#>>'{executorBinding,sessionId}'=$1 LIMIT 1",[binding.sessionId])).rowCount){
      const current=await lockWorkspaceResearchState(db,body.conversationId);
@@ -327,6 +347,10 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     const op=await admission.admit(db,identity,opContext,action,{executorCycle:phase,executorCallOrder:index,executorCallId:callId,executorCompletion:spec.completion,executorCancelScope:spec.cancelScope,
      executorSessionId:binding.sessionId,runtimeActionStepId:opContext.stepId,...(savedCall?.metadata?.native?{nativeExecutorCall:savedCall.metadata.native.toolCalls.find(call=>call.operationIndex===index),nativeSessionId:savedCall.metadata.native.sessionId,nativeTurnId:savedCall.metadata.native.turnId}:{})});
     if(id!==binding.originRunId)await operations.linkRunInTransaction(db,op.operationId,{runId:id,conversationId:body.conversationId,turnId:body.turnId});
+    // Waiting on the account or range may outlive a background lease.
+    // Reject the whole transaction before handing the operation to the queue.
+    if(accountsEnabled()&&modelExecutionContext.getStore()?.role==="background")
+      await lockActionRun(db,id,body.conversationId,body.turnId,recovering);
     await queue(db,id,phase);
    });
   }
@@ -488,7 +512,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    const answerPositions=decision.kind==="answer"?captureDecision(decision,context.citationReferences):undefined;
    return {
     decision:replacement?bindResearchReview(replacement):decision,
-    metadata:{...(answerPositions?{answerPositions}:{}),native:result.native,usage:result.usage,...(plan!==undefined?{candidateMaterialPlan:plan}:{}),...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
+    metadata:{...(decisionLayout(decision)?{answerLayout:decisionLayout(decision)}:{}),...(answerPositions?{answerPositions}:{}),native:result.native,usage:result.usage,...(plan!==undefined?{candidateMaterialPlan:plan}:{}),...(replacement?{factorResolution:{schema:"standalone-factor.v1",origin}}:{})},
    };
   }
   // Only the runtime's typed capability refusal is a known phase outcome.
@@ -500,12 +524,57 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
    await db.query("UPDATE runtime_action_calls SET state='complete',error=$3 WHERE session_id=$1 AND phase=$2 AND decision IS NULL AND error IS NULL AND input=$4::jsonb",[binding.sessionId,phase,{error:error.message,code:error.code},input]);
   });
+  // Claim a decision repair only against an authenticated receipt from this
+  // exact adapter and phase. Native MCP sessions never enter this branch.
+  const decisionTransport=adapter.capabilities.transport==="flash-structured"?"responses-api":
+    adapter.capabilities.identity.id===claudeGlmAdapterId&&adapter.capabilities.tools==="structured-decision"?"claude-messages":undefined;
   const saveDirectFailure=async(expected?:Pick<NonNullable<ReturnType<typeof readModelDirectTerminal>>,"status"|"outcome">)=>{
-   if(signal.aborted||adapter.capabilities.transport!=="flash-structured")return;
+   if(signal.aborted||!decisionTransport)return;
    return operations.transaction(async db=>{
     const {rows:[receipt]}=await db.query<{http_delivery:unknown}>(`
      SELECT http_delivery FROM runtime_model_request_receipts WHERE action_session_id=$1 AND action_phase=$2
-      AND execution_task_id=$3 AND task_id=$4 AND transport='responses-api'`,[binding.sessionId,phase,id,binding.budgetOwnerId]);
+      AND execution_task_id=$3 AND task_id=$4 AND transport=$5`,[binding.sessionId,phase,id,binding.budgetOwnerId,decisionTransport]);
+    // Only recovery may consume a local, pre-transport witness. The original
+    // transport-filtered lookup above cannot establish phase uniqueness.
+    if(!expected&&isDeepStrictEqual(receipt?.http_delivery,{state:"not-sent"})){
+     if(signal.aborted||!existing||existing.state!=="started"||existing.ready!==false||
+       existing.decision!==null||existing.error!=null||binding.version!==2||
+       binding.sessionId!==binding.originRunId||binding.budgetOwnerId!==binding.originRunId||
+       binding.conversationId!==body.conversationId||!isDeepStrictEqual(binding.config,body.config)||
+       binding.adapter.revision===runtimeActionAdapterRevision||adapter.capabilities.tools!=="structured-decision"||
+       binding.adapter.id!==adapter.capabilities.identity.id||binding.adapter.kind!==adapter.capabilities.executor||
+       binding.config.executor!==binding.adapter.kind||
+       (decisionTransport==="responses-api"?binding.adapter.id!=="flash-structured"||binding.adapter.kind!=="codex":
+        binding.adapter.id!==claudeGlmAdapterId||binding.adapter.kind!=="claude"||
+        adapter.capabilities.transport!=="claude-stream-json"||!adapter.accepts(binding.config)))return;
+     await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);
+     const evidence=await db.query<{exact:boolean}>(`
+      SELECT (execution_task_id=$3 AND task_id=$4 AND transport=$5
+        AND http_delivery='{"state":"not-sent"}'::jsonb
+        AND provider_input_tokens IS NULL AND provider_output_tokens IS NULL) AS exact
+      FROM runtime_model_request_receipts WHERE action_session_id=$1 AND action_phase=$2 FOR SHARE`,
+      [binding.sessionId,phase,id,binding.budgetOwnerId,decisionTransport]);
+     if(evidence.rows.length!==1||evidence.rows[0].exact!==true||signal.aborted)return;
+     const active=await actionSessionForRun(db,id);
+     if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))
+      throw new TaskConflict("原执行器会话所有权已改变。");
+     if(signal.aborted)return;
+     const failure={error:"原阶段已确认未发送模型请求。",code:"EXECUTOR_REQUEST_NOT_SENT",modelDelivery:{state:"not-sent"}};
+     const saved=await db.query(`UPDATE runtime_action_calls SET state='complete',error=$3
+      WHERE session_id=$1 AND phase=$2 AND state='started' AND NOT ready
+        AND decision IS NULL AND error IS NULL AND input=$4::jsonb
+        AND admission_recovery_deadline IS NULL
+        AND (metadata IS NULL OR metadata='{}'::jsonb OR
+          (jsonb_typeof(metadata->'localStop')='object' AND metadata=jsonb_build_object('localStop',metadata->'localStop')))
+        AND EXISTS(SELECT 1 FROM runtime_action_sessions s
+          JOIN runtime_model_budget_owners b ON b.execution_task_id=s.active_run_id
+          WHERE s.session_id=$1 AND s.active_run_id=$5 AND s.active_turn_id=$6
+            AND s.binding=$7::jsonb AND s.context=$8::jsonb AND b.owner_id=$9 FOR SHARE OF s,b)
+        AND NOT EXISTS(SELECT 1 FROM runtime_action_calls later WHERE later.session_id=$1 AND later.phase>$2)
+        AND NOT EXISTS(SELECT 1 FROM runtime_action_admissions WHERE starts_with(identity,'executor:'||$1::uuid::text||':'||$2::integer::text||':'))`,
+      [binding.sessionId,phase,failure,input,id,body.turnId,binding,body.serverRuntimeAction!.context,binding.budgetOwnerId]);
+     return saved.rowCount===1?failure.error:null;
+    }
     const modelDelivery=readModelDirectTerminal(receipt?.http_delivery);
     if(!modelDelivery||expected&&(modelDelivery.status!==expected.status||modelDelivery.outcome!==expected.outcome)||signal.aborted)return;
     await lockActionRun(db,id,body.conversationId,body.turnId,!allowDispatch);
@@ -549,7 +618,15 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     return saved.rowCount?runtimeDelivery.decision:undefined;
    });
   }
-  const handoff=!reviewStage&&!routedFactor&&!correction&&adapter.capabilities.actions.includes("research_web")?
+  const catalogueReady=revision==="flash-structured.v12"&&catalogueAssessment(context.body?.query??"")&&
+   all.some(op=>{
+    if(op.kind!=="discover-materials" || op.status!=="complete" || op.runId!==binding.originRunId ||
+       op.input.executorCycle!==phase-1 || op.input.researchRevision!==context.frozen.researchRevision)return false;
+    const r=admission.receipt(op);
+    return r?.capability==="find_materials" && r.status==="complete" && !!r.result?.items.length;
+   });
+  const handoff=!catalogueReady&&!reviewStage&&!routedFactor&&!correction&&adapter.capabilities.actions.includes("research_web")&&
+   !(revision==="flash-structured.v12"&&catalogueOnly(context.body?.query??""))?
    pendingWorkspaceWebHandoff(context,all.filter(op=>Number(op.input.executorCycle)<phase),phase):undefined;
   const handoffDecision:RuntimeActionDecision|undefined=handoff?
    {kind:"operations",operations:[{action:{capability:"research_web",proposal:handoff.proposal},completion:"await-result",cancelScope:"run"}]}:undefined;
@@ -561,10 +638,12 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     assertFactorResolution(adapterInput,all.length>0,existing.decision,existing.metadata?.factorResolution);
     if(!isDeepStrictEqual(bindResearchReview(existing.decision,existing.metadata?.candidateMaterialPlan),existing.decision))
      throw new TaskConflict("已保存的科研答复未通过复核阶段。");
+    restoreLayout(existing.decision,existing.metadata);
     restoreDecision(existing.decision,existing.metadata?.answerPositions);
     return existing.decision;
    }
    const failure=await saveDirectFailure();
+   if(failure===null)return; // A lost CAS is not a recovered outcome.
    if(failure)throw new TaskConflict(failure);
    let recovered:RuntimeActionAdapterResult|undefined;
    try{recovered=await adapter.recover?.(adapterInput);}catch(error){
@@ -599,6 +678,9 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
    await recheckPaperUse(context,signal);
    const result=await adapter.decide(adapterInput,signal);signal.throwIfAborted();
    await recheckPaperUse(context,signal);
+   if(decisionTransport&&humanAnswer===undefined&&
+      repeatedWebSearch(result.decision,all,op=>admission.receipt(op),context.body?.query,context.frozen.researchRevision))
+    throw new RuntimeActionDecisionInvalid("本轮同一检索已有回执，请核对原记录。","invalid-shape","operation-entry","duplicate-search");
    const {decision,metadata}=adaptedDecision(result);
    await operations.transaction(async db=>{await lockActionRun(db,id,body.conversationId,body.turnId);await db.query("UPDATE runtime_action_calls SET state='complete',decision=$3,metadata=COALESCE(metadata,'{}'::jsonb)||$4::jsonb WHERE session_id=$1 AND phase=$2 AND decision IS NULL",[binding.sessionId,phase,decision,metadata]);});
    await assertObservationContextGranted(context);
@@ -619,29 +701,30 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     // A transport-confirmed empty response still follows JSON parsing, but
     // cannot release the repair reserved for a malformed nonempty response.
     if(error instanceof RuntimeActionDecisionInvalid&&error.issue==="invalid-json"&&await saveDirectFailure({status:200,outcome:"completed-empty"}))throw error;
+    const repair=error instanceof RuntimeActionDecisionInvalid&&isDecisionRepair(error.repair)?{repair:error.repair}:{};
     const failure={error:error.message,code:error.code,...(error instanceof ModelRequestNotSent
      ?{modelDelivery:{state:"not-sent",reason:error.reason,stage:error.stage}}
-     :error.issue?{decisionDiagnostic:{stage:"structured-decision",phase,reason:error.issue}}:{})};
+     :error.issue?{decisionDiagnostic:{stage:"structured-decision",phase,reason:error.issue,...repair}}:{})};
     await operations.transaction(async db=>{
      await lockActionRun(db,id,body.conversationId,body.turnId);
      // This is a local schema category. Never retain supplier keys, values or output text.
      const shapeIssue=error instanceof RuntimeActionDecisionInvalid?error.shapeIssue:undefined;
      const reason=error instanceof RuntimeActionDecisionInvalid?error.issue:undefined;
      let next:RuntimeDecisionCorrection|undefined;
-     if(!signal.aborted&&!correction&&acceptsDecisionCorrection(binding)&&adapter.capabilities.transport==="flash-structured"&&
+     if(!signal.aborted&&!correction&&acceptsDecisionCorrection(binding)&&decisionTransport&&
       (reason==="invalid-json"||reason==="invalid-shape")){
       const active=await actionSessionForRun(db,id);
       if(active?.session_id!==binding.sessionId||!isDeepStrictEqual(active.binding,binding))throw new TaskConflict("原执行器会话所有权已改变。");
       const {rows:[proof]}=await db.query<{allowed:boolean}>(`SELECT EXISTS(
        SELECT 1 FROM runtime_model_request_receipts
-       WHERE action_session_id=$1 AND action_phase=$2 AND execution_task_id=$3 AND task_id=$4 AND transport='responses-api'
+       WHERE action_session_id=$1 AND action_phase=$2 AND execution_task_id=$3 AND task_id=$4 AND transport=$5
         AND http_delivery='{"state":"http-response","status":200,"outcome":"completed"}'::jsonb
       ) AND NOT EXISTS(
        SELECT 1 FROM runtime_action_admissions WHERE starts_with(identity,'executor:'||$1::uuid::text||':'||$2::integer::text||':')
       ) AND NOT EXISTS(
        SELECT 1 FROM runtime_action_calls WHERE session_id=$1 AND (phase>$2 OR metadata ? 'decisionCorrection')
-      ) AS allowed`,[binding.sessionId,phase,id,binding.budgetOwnerId]);
-      if(proof?.allowed)next={previousPhase:phase,reason};
+      ) AS allowed`,[binding.sessionId,phase,id,binding.budgetOwnerId,decisionTransport]);
+      if(proof?.allowed)next={previousPhase:phase,reason,...repair};
      }
      const saved=await db.query(`UPDATE runtime_action_calls SET state='complete',error=$3,
       metadata=CASE WHEN $4::text IS NULL AND $5::jsonb IS NULL THEN metadata ELSE COALESCE(metadata,'{}'::jsonb)
@@ -868,10 +951,19 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
   const targets=await operations.transaction(db=>targetBuilder(db,body,sources?.discoveryRunReference?executorAccessHash(sources.discoveryRunReference.accessKey):executorAccessHash(key))),context:RuntimeActionContext={operationId:id,stepId:id,actionId:"session",conversationId:body.conversationId,accessHash:executorAccessHash(key),confirmed:false,body:JSON.parse(JSON.stringify(body)),pageHash,executorBinding:binding,
    frozen:{researchRevision:state.revision,...(body.serverExecutorInput.scope?{scope:body.serverExecutorInput.scope}:{})},
    ...(previousResearchIntent?{previousResearchIntent}:{}),...targets,...(inheritedRestriction?{independentDiscoveryBlocked:true as const}:{}),...(webTargets?{webTargets}:{}),...(observationAuthorized?{observationTargets}:{}),...(observationHistory.length?{observationHistory}:{})};
+  if(revision==="flash-structured.v12"&&!authorized.protectedObservationParent){
+   const linked=parent&&parent.runId===body.previousTaskId&&parent.runId===authorized.parentRunId?parent.runId:undefined;
+   const previous=linked?await operations.transaction(db=>actionSessionForRun(db,linked)):undefined;
+   context.researchThread=researchThread(body.query,authorized,body.conversationId,linked,previous);
+  }
+  if(revision==="flash-structured.v12"&&sources?.discoveryReference){
+   const {operationId,batchId}=sources.discoveryReference;
+   context.selectedDiscovery={operationId,batchId};
+  }
   const paperUse=await bindPaperUse(body.serverExecutorInput,AbortSignal.timeout(12000),undefined,undefined,selectedHead);
   if(paperUse)context.paperUse=paperUse;
   const keys=[key,sources?.discoveryReference?.accessKey,sources?.discoveryRunReference?.accessKey,...(sources?.answerReferenceSources??[]).map(source=>source.accessKey)].filter((v):v is string=>typeof v==="string");
-  assertRuntimeActionPrivateInput({query:body.query,authorized:body.serverExecutorInput,targets},keys.map(executorAccessHash),keys);
+  assertRuntimeActionPrivateInput({query:body.query,authorized:body.serverExecutorInput,targets,researchThread:context.researchThread},keys.map(executorAccessHash),keys);
   body.serverRuntimeAction={binding,context,phase:0};
   return {kind:"foreground",executorAuthority:{accessHash:executorAccessHash(key),sources:authorized.sources,...(answerReferences.length?{answerReferences}:{}),...(authorized.parentRunId?{parentRunId:authorized.parentRunId}:{})},async run(_id,signal){
    const executionContext=withCitationReferences(context,[]);
@@ -975,6 +1067,7 @@ export async function runtimeActionLoop(tasks:Tasks,domains:RuntimeActionDomains
     }
    }
    else {
+    restoreLayout(call.decision,call.metadata);
     restoreDecision(call.decision,call.metadata?.answerPositions);
     const payload=await deliverDecision(id,context,await sessionOps(data.binding.sessionId),call.decision);
     await tasks.chat.finish(id,payload.error?"failed":"complete",payload);

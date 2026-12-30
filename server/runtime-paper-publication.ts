@@ -6,7 +6,11 @@ import type {RuntimeActionContext} from "./runtime-action-domain";
 import type {ExecutorAuthorizedContext} from "./executor-run-authority";
 import type {PaperCurrentHead} from "./discovery-materials-contract";
 
-const unavailable=()=>new AgUiInputError("当前资料发布状态无法核对。",503,"EXECUTOR_DATASET_UNAVAILABLE");
+// Only explicit detail responses qualify. Unknown errors also map to 503
+// below, but must never be treated as an optional catalogue omission.
+export class PaperDetailGap extends AgUiInputError {}
+
+const unavailable=(Failure=AgUiInputError)=>new Failure("当前资料发布状态无法核对。",503,"EXECUTOR_DATASET_UNAVAILABLE");
 const changed=()=>new AgUiInputError("资料已撤下或发布版本已改变，请重新选择。",409,"EXECUTOR_DATASET_CHANGED");
 
 // Non-spatial uses only. Neither the archive nor the workbench search index
@@ -43,7 +47,12 @@ export async function currentPaperRecords(ids:readonly string[],signal:AbortSign
   if(error instanceof DiscoveryA2AError){
    if(error.status===401||error.status===403||error.status===410)throw new AgUiInputError("当前资料读取许可不可用。",error.status,"EXECUTOR_DATASET_FORBIDDEN");
    if(error.status===409)throw changed();
-   if(error.status===404)throw new AgUiInputError("当前发布中找不到所选资料。",404,"EXECUTOR_DATASET_NOT_FOUND");
+   const detailGap=!expectedHead&&ids.length<=20&&(
+    (error.reason==="CURRENT_DETAIL_HTTP_GAP"&&(error.status===404||error.status===503))||
+    (error.reason==="CURRENT_DETAIL_WRONG_ID"&&error.status===undefined));
+   const Failure=detailGap?PaperDetailGap:AgUiInputError;
+   if(error.status===404)throw new Failure("当前发布中找不到所选资料。",404,"EXECUTOR_DATASET_NOT_FOUND");
+   throw unavailable(Failure);
   }
   throw unavailable();
  }

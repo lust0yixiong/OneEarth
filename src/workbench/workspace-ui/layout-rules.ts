@@ -45,3 +45,16 @@ export function visiblePanes(mode: WorkbenchMode, view: WorkbenchView, narrow: b
     reading: view === "reading",
   };
 }
+
+// Compare in the split layout, before a width change reflows the paragraphs.
+// Input events are not guaranteed for native scrollbar and keyboard scrolling.
+export function sameReadingPosition(atSplit:number|undefined, current:number) {
+  return atSplit !== undefined && Number.isFinite(atSplit) && Math.abs(atSplit - current) < 1;
+}
+
+// Keep the original offset whenever the same paragraph still intersects
+// the viewport. A wider column may wrap it into fewer lines.
+export function visibleReadingOffset(offset:number, height:number, lineHeight:number) {
+  if (offset >= 0 || offset + height > 2) return offset;
+  return Number.isFinite(lineHeight) && lineHeight > 0 ? Math.min(0, lineHeight - height) : 0;
+}

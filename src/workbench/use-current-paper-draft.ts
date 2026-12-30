@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from "react";
+import { randomId } from "../domain/id";
 import type { ChatResponseError } from "../domain/chat-response";
 import { samePaperHead, type PaperHead } from "../domain/current-paper";
 import { accountSignal } from "../domain/account-runtime";
@@ -97,7 +98,7 @@ export function useCurrentPaperDraft(draft: ComposerState, setDraft: (change: Se
     return () => { task.controller.abort(); task.finish(); };
   }, [check, conversation, notice, pendingKey, refresh, setDraft, withdraw]);
 
-  async function add(parent: CurrentPaper, stillActive: () => boolean) {
+  async function add(parent: CurrentPaper, stillActive: () => boolean, intent: "verify" | "follow-up" = "verify") {
     if (!stillActive() || accountSignal.aborted) return false;
     const find = (state: ComposerState) => state.attachments.find(row => row.locator.kind === "dataset" && row.locator.id === parent.id);
     const original = find(live.current);
@@ -135,10 +136,15 @@ export function useCurrentPaperDraft(draft: ComposerState, setDraft: (change: Se
         });
       }
       unavailable.current.delete(parent.id);
+      // An explicit follow-up owns this selection even when the paper and its
+      // publication are unchanged. A background proof refresh keeps the old ID.
+      const instance = original && intent === "follow-up" ? randomId() : undefined;
       setDraft(state => {
         if (state.conversation !== conversation || !owns(state, replacement)) return state;
-        return original ? applyPaperProofs(state, conversation, [original], [confirmed])
-          : addPaperDraftAttachment(state, confirmed, limit);
+        if (!original) return addPaperDraftAttachment(state, confirmed, limit);
+        if (!instance) return applyPaperProofs(state, conversation, [original], [confirmed]);
+        return { ...state, attachments: state.attachments.map(row =>
+          row === original || row === replacement ? { ...row, ...confirmed, instance } : row) };
       });
       return true;
     } catch (error) {

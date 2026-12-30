@@ -1,3 +1,4 @@
+import {lockRunningLease} from "./runtime-lease-check";
 import {randomUUID} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import type {Pool,PoolClient} from "pg";
@@ -121,13 +122,11 @@ export function postgresWorkspaceEffects(pool:Pool,transaction:Transaction){
     },
     execution:(id:string)=>transaction(async db=>{
       const lease=runtimeTaskLease.getStore();
-      const now=Date.now();
-      const task=(await db.query<{status:string}>(`SELECT status FROM runtime_tasks WHERE id=$1 AND
-        lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,[id,lease?.owner,lease?.fence,now])).rows[0];
-      if(task?.status!=="running")return;
+      if(!await lockRunningLease(db,id,lease))return;
       const row=await find(db,id,true);
       if(!row)return;
       if(row.effect.status==="waiting"){
+        const now=Date.now();
         if(row.effect.expiresAt<=now){
           row.effect={...row.effect,status:"expired"};
           await update(db,row.effect,true);

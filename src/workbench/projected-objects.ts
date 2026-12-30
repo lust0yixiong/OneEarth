@@ -5,7 +5,7 @@ import type { ResearchRecord } from "../domain/runtime-client";
 import { savedEvidence, savedSourceDisplay } from "./saved-evidence";
 import type { ResearchObject } from "./objects/types";
 
-export type ProjectedCitation = { start: number; end: number; object: ResearchObject<"evidence"> };
+export type ProjectedCitation<T extends ResearchObject = ResearchObject> = { start: number; end: number; object: T };
 
 function sameTarget(a: ResearchObjectRef, b: ResearchObjectRef) {
   return a.kind === b.kind && a.objectId === b.objectId && a.version === b.version;
@@ -44,7 +44,7 @@ export function projectedObjects(record: ResearchRecord | undefined) {
   const projection = readAnswerProjection(record);
   if (!projection || projection.runId !== record.id || projection.turnId !== record.turnId) return;
   const archive = archivedResearchObjects(record);
-  const citations: ProjectedCitation[] = [];
+  const citations: ProjectedCitation<ResearchObject<"evidence">>[] = [];
   const targets = new Map<number, ResearchObjectRef>();
   for (const anchor of projection.anchors) {
     if (anchor.target.kind !== "citation") continue;

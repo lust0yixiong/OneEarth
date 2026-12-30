@@ -327,7 +327,7 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
     return {kind:paperProjectionResultKind,value:await paperProjection!.projectionPage(generation,cursor,limit,baseGeneration)};
   }
   function directQuery(kind: unknown) {
-    if (kind === paperQueryKind && catalog) return (input:Record<string,unknown>,signal:AbortSignal) => queryPaperCatalog(catalog,input,signal);
+    if (kind === paperQueryKind && catalog) return (input:Record<string,unknown>,signal:AbortSignal) => queryPaperCatalog(catalog,input,signal,materials?.grantHaina);
     if (kind === hainaCatalogQueryKind && haina) return queryHaina;
     if (kind === sceneCatalogQueryKind) return queryScenes;
     if (kind === paperProjectionQueryKind && paperProjection) return queryProjection;
@@ -353,9 +353,10 @@ export function discoveryA2aRouter(delegations: DiscoveryA2aStore, prepare: Prep
     };
     const index=request.kind===paperQueryKind&&request.input.view==="question-index";
     const ordinary=request.kind===paperProjectionQueryKind&&!Object.hasOwn(request.input,"purpose");
-    if(index&&request.input.operation!=="list")throw invalid("仅列表允许此视图。");
+    if(index&&request.input.operation!=="list"&&request.input.operation!=="study-index")throw invalid("仅列表允许此视图。");
     if(ordinary&&req.get("x-oneearth-map-purpose")!==undefined)throw new A2aError(403,"PERMISSION_DENIED","普通投影不能使用地图许可。");
     let grant:ReturnType<typeof servicePermit>|undefined;
+    if(request.kind===paperQueryKind&&request.input.operation==="study-index"&&!index)throw invalid("研究目录须使用授权视图。");
     if(index)grant=checkService("question-index");
     if(ordinary){
       if(request.input.operation==="head"){

@@ -1,3 +1,5 @@
+import {hasRunningLease,lockRunningLease} from "./runtime-lease-check";
+import {accountsEnabled,lockWorkspaceAdmissionAccount} from "./account-ownership";
 import {RuntimeFreshAdmissionPaused} from "./runtime-fresh-admission";
 import {runtimeActionAdmission} from "./runtime-action-admission";
 import {authorizedDiscoveryDelegationQuery,discoveryActionDomain} from "./workspace-discovery-action-domain";
@@ -70,6 +72,8 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
       throw new WorkspaceDiscoveryConflict(409,"DISCOVERY_QUERY_REQUIRES_REDACTION","请删去问题中的内部地址或凭据信息再提交。");
     }
     const expected=digest(JSON.stringify(action));
+    // Do not infer lock ownership from an optional origin. Nested calls re-enter on the same client.
+    await lockWorkspaceAdmissionAccount(db,conversationId);
     const state=await lockWorkspaceResearchState(db,conversationId);
     const saved=await previous(db,conversationId,action.actionId);
     if(saved){
@@ -125,8 +129,8 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
     if(!action||!definition||action.query.includes(accessKey)||JSON.stringify(definition).includes(accessKey))
       throw new TaskConflict("原工具调用的内容或续接标识无效。");
     return operations.transaction(async db=>{
-      // Research mutations lock the conversation before the original run.
-      await lockWorkspaceResearchState(db,conversationId);
+      const accountMode=accountsEnabled();
+      if(!accountMode)await lockWorkspaceResearchState(db,conversationId);
       const {rows:[original]}=await db.query<{status:string;terminal:boolean;handoff:unknown;research_revision:string|null;question:string}>(`
         SELECT m.status,a.terminal,m.handoff,m.body::jsonb#>>'{serverWorkspaceResearch,revision}' AS research_revision,m.body::jsonb->>'query' AS question
         FROM runtime_chat_messages m JOIN runtime_agui_runs a ON a.id=m.id
@@ -135,6 +139,10 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
           AND m.body::jsonb#>>'{config,executor}'=$4
         FOR UPDATE OF m`,[runId,conversationId,turnId,definition.executorLoop.adapter.kind]);
       if(!original)throw new TaskConflict("找不到工具调用所属的原运行。");
+      if(accountMode){
+        await lockWorkspaceAdmissionAccount(db,conversationId);
+        await lockWorkspaceResearchState(db,conversationId);
+      }
 
       const existing=await operations.readForRunInTransaction(db,runId);
       if(existing){
@@ -176,13 +184,22 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
     if(!["await-result","independent"].includes(completion)||!["run","independent"].includes(cancelScope)||
       cancelScope==="independent"&&completion!=="independent")throw conflict();
     return operations.transaction(async db=>{
-      const research=await lockWorkspaceResearchState(db,conversationId);
+      // Keep the original anonymous path, including its lease-renewal window.
+      const anonymousState=accountsEnabled()?undefined:await lockWorkspaceResearchState(db,conversationId);
       const {rows:[original]}=await db.query<{status:string;terminal:boolean;handoff:unknown;body:string;question:string}>(`
         SELECT m.status,a.terminal,m.handoff,m.body,m.body::jsonb->>'query' AS question FROM runtime_chat_messages m
         JOIN runtime_agui_runs a ON a.id=m.id WHERE m.id=$1 AND a.thread_id=$2 AND a.turn_id=$3
           AND m.body::jsonb->>'conversationId'=a.thread_id::text AND m.body::jsonb->>'turnId'=a.turn_id::text
           AND m.body::jsonb#>>'{config,executor}'=$4 FOR UPDATE OF m`,[runId,conversationId,turnId,adapter.kind]);
       if(!original)throw conflict();
+      // Match lockActionRun: message, background task, account, then range.
+      // Revalidate the lease after any wait at the original fence below.
+      if(!anonymousState){
+        if(background)await db.query("SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_fence=$3 FOR UPDATE",
+          [runId,lease!.owner,lease!.fence]);
+        await lockWorkspaceAdmissionAccount(db,conversationId);
+      }
+      const research=anonymousState??await lockWorkspaceResearchState(db,conversationId);
       const all=await operations.listForRunInTransaction(db,runId);
       const base=all.find(op=>op.operationId===authorizationOperationId)??all.find(op=>op.input.executorCycle===0);
       const current=await operations.executorCycleInTransaction(db,runId,cycleId);
@@ -205,16 +222,14 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
         }else if(base.input.accessHash!==authority.access_hash)throw conflict();
       }
       if(background){
-        const held=await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_owner=$2
-          AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,[runId,lease!.owner,lease!.fence,Date.now()]);
-        if(!held.rowCount)throw new ExecutorLoopAdmissionInterrupted("原运行租约已经改变。");
+        if(!await lockRunningLease(db,runId,lease))throw new ExecutorLoopAdmissionInterrupted("原运行租约已经改变。");
         const saved=await db.query("SELECT checkpoint FROM runtime_steps WHERE id=$1",[runId]);
         const checkpoint=saved.rows[0]?.checkpoint;
         const next=checkpoint?.cycleId===cycleId-1&&checkpoint?.resumeStarted===true;
         const repairing=input.reconcile===true&&checkpoint?.cycleId===cycleId&&checkpoint?.resumeStarted!==true&&current&&!current.ready;
         if(!base||base.conversationId!==conversationId||base.turnId!==turnId||
           base.input.researchRevision!==input.expectedRevision||!next&&!repairing)throw new ExecutorLoopAdmissionInterrupted("原受理恢复阶段已经改变。");
-      }else if((await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND lease_until>$2`,[runId,Date.now()])).rowCount)
+      }else if(await hasRunningLease(db,runId))
         throw new ExecutorLoopAdmissionInterrupted("原运行已经由后台接手。");
       const matches=all.filter(op=>op.input.executorCallId===callId);
       if(matches.length){
@@ -238,6 +253,8 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
         {executorCycle:cycleId,executorCallOrder:all.filter(op=>op.input.executorCycle===cycleId).length,executorLoop:definition.executorLoop,executorCompletion:completion,executorCancelScope:cancelScope,
           ...(delegationQuery!==action.query?{delegationQuery}:{})},frozen);
       await chat.handoffExecutorCycleInTransaction(db,runId,{...definition,operationId},Date.now());
+      // The task row stays locked, but admission and handoff can outlast the lease.
+      if(background&&!await lockRunningLease(db,runId,lease))throw new ExecutorLoopAdmissionInterrupted("原运行租约已经改变。");
       return {operationId,callId};
     });
   }
@@ -274,12 +291,12 @@ export function workspaceDiscoveryOperations(operations:RuntimeOperationsStore,p
       const {rows:[original]}=await db.query(`SELECT m.id FROM runtime_chat_messages m JOIN runtime_agui_runs a ON a.id=m.id
         WHERE m.id=$1 AND m.status='handed_off' AND NOT a.terminal FOR UPDATE OF m`,[runId]);
       if(!original)return false;
-      if(execution.role==="background"&&(!lease||lease.id!==runId||!(await db.query(`SELECT id FROM runtime_tasks
-        WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,
-        [runId,lease.owner,lease.fence,Date.now()])).rowCount))return false;
+      if(execution.role==="background"&&!await lockRunningLease(db,runId,lease))return false;
       const saved=await operations.executorCycleInTransaction(db,runId,cycleId);
       if(saved?.outcome&&outcome&&!isDeepStrictEqual(saved.outcome,outcome))throw new TaskConflict("原执行器停驻结果存在冲突。");
-      return operations.sealExecutorCycleInTransaction(db,runId,cycleId,outcome);
+      const sealed=await operations.sealExecutorCycleInTransaction(db,runId,cycleId,outcome);
+      if(execution.role==="background"&&!await lockRunningLease(db,runId,lease))throw new ExecutorLoopAdmissionInterrupted("原运行租约已经改变。");
+      return sealed;
     }),
     admit:(conversationId:string,action:WorkspaceDiscoveryAction,key:string)=>
       operations.transaction(db=>admitInTransaction(db,conversationId,action,key)),

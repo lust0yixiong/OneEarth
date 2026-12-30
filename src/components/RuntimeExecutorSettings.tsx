@@ -1,8 +1,8 @@
 import {useEffect,useId,useState} from "react";
 import {SlidersHorizontal} from "lucide-react";
 import {chatModelChoiceKey,type ChatExecutorId} from "../domain/chat-executor-selection";
-import {readChatModel,readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
-import {runtimeExecutorProfileForConfig,runtimeExecutorCatalog,type RuntimeExecutorCatalog} from "../domain/runtime-executor-client";
+import {readSavedChatExecutorSelection,rememberedModel,saveChatModel,type ChatModel} from "../domain/chat-model";
+import {preferredResearchProfile,runtimeExecutorLabel,runtimeExecutorCatalog,type RuntimeExecutorCatalog} from "../domain/runtime-executor-client";
 import {allowsPersonalModelProfiles,localModelProfiles,modelProfileSecureAccessMessage,rememberModelProfile,submitModelProfile} from "../domain/user-model-profile-client";
 import {modelCredentialIssue,savedMessagesAuth,type MessagesAuth,readModelProfileDraft,type ModelApiFormat,type ModelLanAccess,type ModelProfileDraft,type SavedModelProfile} from "../domain/user-model-profile";
 
@@ -32,7 +32,7 @@ export function RuntimeExecutorSettings(){
   setLoading(true);setError("");
   runtimeExecutorCatalog(controller.signal).then(result=>{
    if(controller.signal.aborted)return;
-   const saved=readSavedChatExecutorSelection()??runtimeExecutorProfileForConfig(result.profiles,readChatModel())?.selection;
+   const saved=readSavedChatExecutorSelection()??preferredResearchProfile(result.profiles)?.selection;
    setCatalog(result);
    if(saved){setExecutor(saved.executorId);setConnection(chatModelChoiceKey(saved));}
   }).catch(reason=>{if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:"无法读取运行时设置。");})
@@ -93,6 +93,7 @@ export function RuntimeExecutorSettings(){
    {catalog.models.map(row=><option key={chatModelChoiceKey(row)} value={chatModelChoiceKey(row)}>{row.serviceLabel} · {row.modelId}（部署预设）</option>)}
   </select></label>
   {selected&&<p><code>{selected.baseUrl}</code> · {protocolNames[selected.protocol]}{selected.lanAccess&&` · 局域网 ${selected.lanAccess.toUpperCase()}`}</p>}
+  {preset?.effort&&<p>{runtimeExecutorLabel(preset)}</p>}
   {issue&&<p role="status">{issue}</p>}
   <div className="provider-settings-buttons">
    <button type="button" disabled={busy} aria-expanded={personalModelAccess?undefined:accessHelp}

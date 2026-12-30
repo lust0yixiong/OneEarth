@@ -1,3 +1,7 @@
+import {AgUiInputError} from "./ag-ui-input";
+import {assertRuntimeFreshAdmissionOpen} from "./runtime-fresh-admission";
+import {advanceSchema} from "./research-advance";
+import {workspaceResearchSchema} from "./workspace-research-state";
 import {sameSelectedCell} from "./research-authority";
 import {researchDeliverySchema} from "./runtime-research-context";
 import {accountSchema} from "./account-store";
@@ -11,11 +15,12 @@ import {finishAgUi,projectAgUiProgress,projectAgUiResearchProgress,projectAgUiSu
 import type {RuntimePhase,RemoteStop} from "../src/domain/runtime-status";
 import {randomUUID} from "node:crypto";
 import {runtimeTaskLease,runtimeTaskLeaseMs,runtimeStepConcurrency,type RuntimeTaskLease} from "./runtime-task-lease";
+import {forgetTaskLease,renewTaskLease,taskLeaseNowSql} from "./postgres-task-lease";
 import type { PoolClient } from "pg";
 import { productDatabase } from "./product-database";
 import { cancellationReceipt,TaskConflict,type CancelledStepQuery,type ResearchExecutionReceipt,type TaskStore,type Task,type Payload,type TaskStatus } from "./task-store";
 import {conversationHistorySchema, postgresConversationHistory} from "./postgres-conversation-history";
-import {chatSchema, claimClarificationAnswer, lockRuntimeSubmission, postgresChatMessages, submissionFingerprint, type PostgresChatMessages} from "./postgres-chat-messages";
+import {chatSchema, readAdvanceEnforcement, claimClarificationAnswer, lockRuntimeSubmission, postgresChatMessages, submissionFingerprint, type PostgresChatMessages} from "./postgres-chat-messages";
 import {cataloguePresentationSchema,postgresCataloguePresentation,type CataloguePresentationStore} from "./postgres-catalogue-presentation";
 import {cancelWorkspaceEffect,postgresWorkspaceEffects,workspaceEffectsSchema,type WorkspaceEffectsStore} from "./postgres-workspace-effects";
 import {postgresRuntimeOperations,runtimeOperationsSchema,runtimeOperationTransactions,type RuntimeOperationsStore,type RuntimeOperationBody} from "./runtime-operations";
@@ -25,7 +30,7 @@ import {readResearchProgressFact} from "./research-progress";
 import {runtimeModelBudgetSchema} from "./runtime-model-budget";
 import {executorWaitEvent,runtimeActionCheckpointKind} from "./runtime-action-session";
 
-import {isRuntimeStep,workspaceDiscoveryStepKind} from "./runtime-step";
+import {isRuntimeStep,stopRecheckIntervalMs,workspaceDiscoveryStepKind} from "./runtime-step";
 
 type StoreTask=Task&{task_type?:"run"|"operation"};
 function isRuntimeActionDiscoveryWait(checkpoint?:Payload|null){
@@ -36,9 +41,32 @@ function isRuntimeActionWait(checkpoint?:Payload|null){
   return isRuntimeActionDiscoveryWait(checkpoint)||checkpoint?.kind===runtimeActionCheckpointKind&&typeof checkpoint.executorWaitStarted==="number";
 }
 
-export function postgresTaskStore(namespace:"runtime"):Promise<TaskStore & {chat:PostgresChatMessages;cataloguePresentation:CataloguePresentationStore;workspaceEffects:WorkspaceEffectsStore;operations:RuntimeOperationsStore}>;
+// Called with the running task row locked. Only the last delegation can be
+// awaiting acceptance; an earlier unresolved entry must not mask a later step.
+async function keepRuntimeWait(db:PoolClient,id:string,checkpoint?:Payload|null){
+  if(isRuntimeActionWait(checkpoint))return true;
+  if(!isRuntimeStep(checkpoint)||!Array.isArray(checkpoint.delegations))return false;
+  const entry=checkpoint.delegations.at(-1);
+  if(!entry||(entry.operation!=="discover"&&entry.operation!=="read"))return false;
+  if(entry.protocol==="v1"||entry.v1Attempted||entry.v1Completed||entry.binding||entry.receipt||entry.result!==undefined)return false;
+  const attempts=entry.submissionAttempts??0;
+  if(entry.submitted!==true&&!(Number.isSafeInteger(attempts)&&attempts>0))return false;
+  if(entry.issue!==undefined&&entry.issue!=="unconfirmed"&&entry.issue!=="unavailable")return false;
+
+  // durableTask clears issue before lookup. Preserve only the latest public
+  // wait for this operation, never infer a pending phase from a legacy checkpoint.
+  const {rows}=await db.query<{phase:RuntimePhase|null}>(`SELECT payload->'runtimePhase' AS phase FROM runtime_events
+    WHERE id=$1 AND payload ? 'runtimePhase' ORDER BY seq DESC LIMIT 1`,[id]);
+  const latest=rows[0]?.phase;
+  return latest?.phase==="waiting-discovery"&&latest.operation===entry.operation&&latest.acceptance==="unconfirmed";
+}
+
+export type RuntimeAdvanceMode=NonNullable<Parameters<typeof postgresChatMessages>[3]>;
+
+export function postgresTaskStore(namespace:"runtime",advanceMode?:RuntimeAdvanceMode):Promise<TaskStore & {chat:PostgresChatMessages;cataloguePresentation:CataloguePresentationStore;workspaceEffects:WorkspaceEffectsStore;operations:RuntimeOperationsStore}>;
 export function postgresTaskStore(namespace:"discovery"):Promise<TaskStore>;
-export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise<TaskStore>{
+export async function postgresTaskStore(namespace:"runtime"|"discovery",advanceMode:RuntimeAdvanceMode="compat"):Promise<TaskStore>{
+  if(namespace==="runtime"&&advanceMode!=="compat"&&advanceMode!=="enforce")throw new TypeError("Invalid runtime advance mode");
   const pool=productDatabase(namespace==="runtime"?"RUNTIME":"DISCOVERY");
   const tasks=namespace+"_tasks", events=namespace+"_events";
   const lock=namespace==="runtime"?7142501:7142502;
@@ -96,10 +124,16 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
             source_channel text, reference jsonb NOT NULL, PRIMARY KEY(task_id,ordinal)
           );`);
         await db.query(chatSchema);
+        if(await readAdvanceEnforcement(db,"read") && !accountsEnabled())
+          throw Error("已收紧推进策略的运行时库不能匿名打开。");
         await db.query(researchDeliverySchema);
         await db.query(cataloguePresentationSchema);
         await db.query(workspaceEffectsSchema);
         await db.query(conversationHistorySchema);
+        if(accountsEnabled()){
+          await db.query(workspaceResearchSchema);
+          await db.query(advanceSchema);
+        }
         // Chat startup can reconcile request receipts before acquiring any model capacity.
         await db.query(runtimeModelBudgetSchema);
         await db.query(runtimeOperationsSchema);
@@ -141,7 +175,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
   }
   async function owns(db:PoolClient,id:string,strict=false){
     const lease=runtimeTaskLease.getStore();if(namespace!=="runtime"||!lease||lease.id!==id)return !strict;
-    return !!(await db.query("SELECT 1 FROM runtime_tasks WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4",[id,lease.owner,lease.fence,Date.now()])).rowCount;
+    return !!(await db.query(`SELECT 1 FROM runtime_tasks WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND lease_until>${taskLeaseNowSql}`,[id,lease.owner,lease.fence])).rowCount;
   }
   async function lockRunningTaskWithCheckpoint(db:PoolClient,id:string){
     const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">&{checkpoint:Payload|null}>(`SELECT t.task_type,s.checkpoint
@@ -149,15 +183,26 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     return task;
   }
   async function submit(db:PoolClient,id:string,body:unknown,checkpoint?:Payload,options?:{created:number;handoff:true;workspaceEffectExpires?:number}){
+    // Only Chat supplies the private queue options. Neither body nor checkpoint
+    // can turn the public submit method into a handoff or a proved admission.
+    const replayOnly=namespace==="runtime"&&!options?.handoff&&advanceMode==="enforce"&&accountsEnabled();
     if(namespace==="runtime")await bindAccountTask(db,id,body);
     const raw=JSON.stringify(body), hash=submissionFingerprint(raw), now=Date.now();
     if(namespace==="runtime"&&!options?.handoff){
-      await lockRuntimeSubmission(db,id);
+      // A replay-only caller already holds the account and resource locks and
+      // cannot insert. Do not wait for a Chat submission lock while holding them.
+      if(!replayOnly)await lockRuntimeSubmission(db,id);
       const existing=await chat?.existing(db,id);
-      if(existing){
-        if(existing.fingerprint!==hash)throw new TaskConflict("该编号已用于另一条 Chat 消息。");
+      if(existing||replayOnly||await readAdvanceEnforcement(db,"share")){
+        if(existing&&existing.fingerprint!==hash)throw new TaskConflict("该编号已用于另一条 Chat 消息。");
         const current=(await db.query<Task>("SELECT * FROM runtime_tasks WHERE id=$1",[id])).rows[0];
-        return current?row(current):existing;
+        if(existing)return current?row(current):existing;
+        if(current){
+          if(current.fingerprint!==hash)throw new TaskConflict("该任务编号已经用于另一份提交。");
+          return row(current);
+        }
+        assertRuntimeFreshAdmissionOpen();
+        throw new AgUiInputError("请刷新当前会话后重新提交。",409,"ADVANCE_REFRESH_REQUIRED");
       }
     }
     const executorWaiting=options?.handoff&&checkpoint?.kind===runtimeActionCheckpointKind&&typeof checkpoint.executorWaitStarted==="number";
@@ -185,7 +230,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     }else await write(db,id,{queued:true,queuedAt:now,runtimePhase:{phase:"queued"},...(options?.handoff?{chatPhase:"research"}:{})},now);
     return row(inserted.rows[0]);
   }
-  const chat=namespace==="runtime"?postgresChatMessages(pool,transaction,submit):undefined;
+  const chat=namespace==="runtime"?postgresChatMessages(pool,transaction,submit,advanceMode):undefined;
   const cataloguePresentation=namespace==="runtime"?postgresCataloguePresentation(pool,transaction):undefined;
   const workspaceEffects=namespace==="runtime"?postgresWorkspaceEffects(pool,transaction):undefined;
   const operations=namespace==="runtime"?postgresRuntimeOperations(pool,transaction):undefined;
@@ -291,15 +336,18 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     },
     async claim(){
       return transaction(async db=>{
+        // Keep application time for wake_at, updated and events. Lease time comes from PostgreSQL.
         const now=Date.now();
         if(namespace==="runtime"){
           await db.query("SELECT pg_advisory_xact_lock(7142541)");
-          const count=Number((await db.query(`SELECT count(*) AS n FROM runtime_tasks t WHERE status='running' AND lease_until>$1
-            ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}`,[now])).rows[0].n);
+          const count=Number((await db.query(`WITH tick AS MATERIALIZED (SELECT ${taskLeaseNowSql} AS ms)
+            SELECT count(*) AS n FROM runtime_tasks t WHERE status='running' AND lease_until>(SELECT ms FROM tick)
+            ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}`)).rows[0].n);
           if(count>=runtimeStepConcurrency())return;
         }
-        const selected=(await db.query<StoreTask>(namespace==="runtime"?`SELECT t.* FROM runtime_tasks t LEFT JOIN runtime_steps s ON s.id=t.id
-          WHERE (t.status='queued' OR (t.status='running' AND s.wake_at<=$1)) AND (t.lease_until IS NULL OR t.lease_until<$1)
+        const selected=(await db.query<StoreTask>(namespace==="runtime"?`WITH tick AS MATERIALIZED (SELECT ${taskLeaseNowSql} AS ms)
+          SELECT t.* FROM runtime_tasks t LEFT JOIN runtime_steps s ON s.id=t.id
+          WHERE (t.status='queued' OR (t.status='running' AND s.wake_at<=$1)) AND (t.lease_until IS NULL OR t.lease_until<=(SELECT ms FROM tick))
           ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}
           ORDER BY t.updated,t.created,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`:`SELECT * FROM ${tasks} WHERE status='queued'
           ORDER BY created,id LIMIT 1 FOR UPDATE SKIP LOCKED`,namespace==="runtime"?[now]:[])).rows[0];
@@ -307,7 +355,8 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         let lease:RuntimeTaskLease|undefined;
         if(namespace==="runtime"){
           const owner=randomUUID();
-          const {rows:[saved]}=await db.query<{lease_fence:string}>("UPDATE runtime_tasks SET status='running',updated=$2,lease_owner=$3,lease_until=$4,lease_fence=lease_fence+1 WHERE id=$1 RETURNING lease_fence",[selected.id,now,owner,now+runtimeTaskLeaseMs]);
+          const {rows:[saved]}=await db.query<{lease_fence:string}>(`UPDATE runtime_tasks SET status='running',updated=$2,lease_owner=$3,
+            lease_until=${taskLeaseNowSql}+$4::bigint,lease_fence=lease_fence+1 WHERE id=$1 RETURNING lease_fence`,[selected.id,now,owner,runtimeTaskLeaseMs]);
           lease={id:selected.id,owner,fence:Number(saved.lease_fence)};owned.set(selected.id,lease);
         }else await db.query(`UPDATE ${tasks} SET status='running',updated=$1 WHERE id=$2`,[now,selected.id]);
         let body=JSON.parse(selected.body);
@@ -317,7 +366,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
           body=operation.body;
         }
         const step=namespace==="runtime"?(await db.query<{checkpoint:Payload}>("UPDATE runtime_steps SET wake_at=NULL WHERE id=$1 RETURNING checkpoint",[selected.id])).rows[0]:undefined;
-        if(selected.task_type!=="operation"&&(selected.status==="queued"||!isRuntimeActionWait(step?.checkpoint))){
+        if(selected.task_type!=="operation"&&(selected.status==="queued"||!await keepRuntimeWait(db,selected.id,step?.checkpoint))){
           await write(db,selected.id,{...(selected.status==="queued"?{started:true,startedAt:now}:{}),runtimePhase:{phase:selected.status==="queued"?"executing":"resuming"}},now);
         }
         return {id:selected.id,body,...(step?{checkpoint:step.checkpoint}:{}),...(lease?{lease}:{})};
@@ -370,7 +419,7 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         const {rows:[row]}=await pool.query<{body:string;epoch:string}>(lease?
           `SELECT t.body, t.lease_fence::text AS epoch FROM runtime_tasks t
             WHERE t.id=$1 AND t.status='running' AND t.lease_owner=$2 AND t.lease_fence=$3
-              AND t.lease_until>extract(epoch FROM clock_timestamp())*1000 AND ${accountTaskEnabledSql("t")}`:
+              AND t.lease_until>${taskLeaseNowSql} AND ${accountTaskEnabledSql("t")}`:
           `SELECT t.body, t.created::text || ':' || t.fingerprint AS epoch FROM runtime_chat_messages t
             WHERE t.id=$1 AND t.status='planning' AND ${accountTaskEnabledSql("t")}`,
           lease?[id,lease.owner,lease.fence]:[id]);
@@ -383,8 +432,21 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         }
         return row.epoch;
       },
-      async renewLease(lease:RuntimeTaskLease){return !!(await pool.query(`UPDATE runtime_tasks SET lease_until=$4 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3 AND status='running' AND lease_until>$5 AND ${accountTaskEnabledSql("runtime_tasks")}`,[lease.id,lease.owner,lease.fence,Date.now()+runtimeTaskLeaseMs,Date.now()])).rowCount;},
-      async releaseLease(lease:RuntimeTaskLease){owned.delete(lease.id);await pool.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]);},
+      async renewLease(lease:RuntimeTaskLease,onCancelled?:()=>void){
+        let cancelled=false;
+        const renewed=await transaction(db=>renewTaskLease(db,lease,runtimeTaskLeaseMs,
+          accountTaskEnabledSql,()=>{cancelled=true;}));
+        // Only advertise cancellation after the transaction succeeded.
+        if(cancelled)onCancelled?.();
+        return renewed;
+      },
+      async releaseLease(lease:RuntimeTaskLease){
+        try{
+          await pool.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]);
+        }finally{
+          forgetTaskLease(owned,lease);
+        }
+      },
       async step(id:string){return (await pool.query<{checkpoint:Payload}>("SELECT checkpoint FROM runtime_steps WHERE id=$1",[id])).rows[0]?.checkpoint;},
       async clearStep(id:string){return transaction(async db=>{
         if(!(await db.query("SELECT id FROM runtime_tasks WHERE id=$1 AND status='running' AND task_type='run' FOR UPDATE",[id])).rowCount||!await owns(db,id))return false;
@@ -405,9 +467,19 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         return true;
       });},
       async cancelStep(id:string,cancellation:Payload,event?:Payload){return transaction(async db=>{
-        const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">>(`SELECT t.task_type FROM runtime_tasks t JOIN runtime_steps s ON t.id=s.id
-          WHERE t.id=$1 AND t.status='cancelled' AND ${accountTaskEnabledSql("t")} AND (t.task_type='run' OR s.checkpoint->>'kind'=$2) FOR UPDATE OF t`,[id,workspaceDiscoveryStepKind]);
+        // Finish both row-lock waits before reading account state on a fresh snapshot.
+        const {rows:[task]}=await db.query<Pick<StoreTask,"task_type">>(
+          "SELECT task_type FROM runtime_tasks WHERE id=$1 AND status='cancelled' FOR UPDATE",[id]);
         if(!task)return false;
+        const {rows:[step]}=await db.query<{kind:string|null}>(
+          "SELECT checkpoint->>'kind' AS kind FROM runtime_steps WHERE id=$1 AND ($2::boolean OR checkpoint->>'kind'=$3) FOR UPDATE",
+          [id,task.task_type==="run",workspaceDiscoveryStepKind]);
+        if(!step)return false;
+        if(isRuntimeStep(step)||step.kind===workspaceDiscoveryStepKind){
+          // Discovery admission may hold the account before locking this operation.
+          if(accountsEnabled()&&!(await db.query(`SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id
+            WHERE o.kind='task' AND o.id=$1 AND a.enabled FOR SHARE OF a SKIP LOCKED`,[id])).rowCount)return false;
+        }else if(!await accountTaskActive(db,id))return false;
         const saved=(await db.query<{checkpoint:Payload}>(`UPDATE runtime_steps SET checkpoint=jsonb_set(checkpoint,'{cancellation}',COALESCE(checkpoint->'cancellation','{}'::jsonb)||$2::jsonb)
           WHERE id=$1 RETURNING checkpoint`,[id,JSON.stringify(cancellation)])).rows[0];
         if(!saved)return false;
@@ -433,7 +505,31 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         LEFT JOIN runtime_operations op ON op.operation_id=t.id
         WHERE t.status='cancelled' AND (t.task_type='run' OR s.checkpoint->>'kind'=$1)
           ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners o JOIN account_accounts a ON a.id=o.account_id WHERE o.kind='task' AND o.id=t.id AND a.enabled)":""}
-          AND (s.checkpoint->'cancellation'->>'reconciled') IS DISTINCT FROM 'true'
+          AND ($3::bigint IS NULL OR s.checkpoint#>>'{cancellation,manualOnly}' IS DISTINCT FROM 'true')
+          AND ((s.checkpoint->'cancellation'->>'reconciled') IS DISTINCT FROM 'true'
+            OR ($3::bigint IS NOT NULL AND t.task_type='operation' AND s.checkpoint->>'kind'=$1
+              AND op.body->>'type'='workspace-operation' AND op.body->>'operationId'=t.id::text
+              AND op.body->>'kind' IN ('discover-materials','research-web')
+              AND jsonb_typeof(op.body->'conversationId')='string'
+              AND jsonb_typeof(s.checkpoint#>'{delegation,messageId}')='string'
+              AND jsonb_typeof(s.checkpoint#>'{delegation,request}')='object'
+              AND EXISTS (
+                SELECT 1 FROM runtime_remote_stops r WHERE r.task_id=t.id
+                  AND (r.state='pending' OR (r.state='unconfirmed' AND r.updated<=$3::bigint-${stopRecheckIntervalMs}))
+                  AND to_jsonb(r.discovery_id)=COALESCE(
+                    s.checkpoint#>'{delegation,binding,discoveryId}',s.checkpoint#>'{delegation,receipt,taskId}',
+                    (SELECT c#>'{receipt,taskId}' FROM jsonb_array_elements(CASE
+                       WHEN jsonb_typeof(s.checkpoint#>'{cancellation,checks}')='array'
+                       THEN s.checkpoint#>'{cancellation,checks}' ELSE '[]'::jsonb END) AS saved(c)
+                     WHERE c->>'messageId'=s.checkpoint#>>'{delegation,messageId}' LIMIT 1))))
+            OR (s.checkpoint->>'kind'='runtime-turn-step.v1' AND EXISTS(
+              SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.checkpoint->'delegations')='array'
+                THEN s.checkpoint->'delegations' ELSE '[]'::jsonb END) AS d(e)
+              WHERE (e->'v1Attempted'='true'::jsonb AND e->'v1Completed' IS DISTINCT FROM 'true'::jsonb)
+                 OR (e->>'operation'='discover' AND NOT (e ? 'protocol') AND e->'reserved'='true'::jsonb
+                   AND e->'v1Attempted' IS DISTINCT FROM 'true'::jsonb AND e->'submitted' IS DISTINCT FROM 'true'::jsonb
+                   AND COALESCE(e->>'submissionAttempts','0')='0' AND e->>'binding' IS NULL AND e->>'receipt' IS NULL
+                   AND e->>'owner' IS NULL AND e->>'request' IS NULL AND e->>'envelope' IS NULL))))
           AND ($2::text[] IS NULL OR s.checkpoint->>'kind'=ANY($2))
           AND ($3::bigint IS NULL OR (CASE WHEN jsonb_typeof(s.checkpoint#>'{cancellation,nextCheckAt}')='number'
             THEN (s.checkpoint#>>'{cancellation,nextCheckAt}')::numeric ELSE 0 END)<=$3)
@@ -443,18 +539,19 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
     async recoverInterrupted(){
       if(namespace==="runtime"){
         await transaction(async db=>{
-          const {rows}=await db.query<{id:string;checkpoint:Payload|null;task_type:StoreTask["task_type"]}>(`SELECT t.id,s.checkpoint,t.task_type
+          const {rows}=await db.query<{id:string;checkpoint:Payload|null;task_type:StoreTask["task_type"]}>(`WITH tick AS MATERIALIZED (SELECT ${taskLeaseNowSql} AS ms)
+            SELECT t.id,s.checkpoint,t.task_type
             FROM runtime_tasks t LEFT JOIN runtime_steps s ON s.id=t.id LEFT JOIN runtime_operations o ON o.operation_id=t.id
-            WHERE t.status='running' AND (t.lease_until IS NULL OR t.lease_until<$1)
+            WHERE t.status='running' AND (t.lease_until IS NULL OR t.lease_until<=(SELECT ms FROM tick))
               ${accountsEnabled()?"AND EXISTS(SELECT 1 FROM account_resource_owners a JOIN account_accounts ac ON ac.id=a.account_id WHERE a.kind='task' AND a.id=t.id AND ac.enabled)":""}
-              AND (t.lease_owner IS NOT NULL OR (o.suspended IS DISTINCT FROM true AND (s.wake_at IS NULL OR ($2 AND t.recovered_fence<t.lease_fence))))
-            ORDER BY t.updated FOR UPDATE OF t SKIP LOCKED`,[Date.now(),firstRecovery]);
+              AND (t.lease_owner IS NOT NULL OR (o.suspended IS DISTINCT FROM true AND (s.wake_at IS NULL OR ($1 AND t.recovered_fence<t.lease_fence))))
+            ORDER BY t.updated FOR UPDATE OF t SKIP LOCKED`,[firstRecovery]);
           for(const item of rows){
             if(item.checkpoint){
               await db.query("UPDATE runtime_tasks SET lease_owner=NULL,lease_until=NULL,recovered_fence=lease_fence WHERE id=$1",[item.id]);
               await db.query("UPDATE runtime_steps SET wake_at=LEAST(coalesce(wake_at,$2),$2) WHERE id=$1",[item.id,Date.now()]);
               if(item.task_type!=="operation")await write(db,item.id,{stepRecovered:true,
-                ...(!isRuntimeActionWait(item.checkpoint)?{runtimePhase:{phase:"resuming"}}:{})});
+                ...(!await keepRuntimeWait(db,item.id,item.checkpoint)?{runtimePhase:{phase:"resuming"}}:{})});
             }else{
               const now=Date.now(),payload={error:"后台进程中断，原执行结果不确定；未重复启动。",code:"worker_interrupted",runtimePhase:{phase:"failed"}};
               await db.query("UPDATE runtime_tasks SET status='failed',updated=$2,lease_owner=NULL,lease_until=NULL WHERE id=$1",[item.id,now]);
@@ -489,7 +586,13 @@ export async function postgresTaskStore(namespace:"runtime"|"discovery"):Promise
         ORDER BY seq LIMIT 128`,[id,after]);
       return result.rows.map(({seq,at,payload})=>({...payload,seq:Number(seq),at:Number(at),taskId:id}));
     },
-    async close(){for(const lease of owned.values())await pool.query("UPDATE runtime_tasks SET lease_until=0 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]).catch(()=>{});owned.clear();workerConnection?.release(true);chat?.release();await pool.end();},
+    async close(){
+      for(const lease of [...owned.values()]){
+        await pool.query("UPDATE runtime_tasks SET lease_until=0 WHERE id=$1 AND lease_owner=$2 AND lease_fence=$3",[lease.id,lease.owner,lease.fence]).catch(()=>{});
+        forgetTaskLease(owned,lease);
+      }
+      workerConnection?.release(true);chat?.release();await pool.end();
+    },
   } satisfies TaskStore & {chat?: PostgresChatMessages};
   return store;
 }

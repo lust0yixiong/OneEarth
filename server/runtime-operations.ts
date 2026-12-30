@@ -1,3 +1,4 @@
+import {lockRunningLease,taskLeaseNowSql} from "./runtime-lease-check";
 import {createHash, randomUUID} from "node:crypto";
 import {bindAccountTask} from "./account-ownership";
 import {isDeepStrictEqual} from "node:util";
@@ -124,7 +125,7 @@ type OperationRow = {
   turn_id:string|null;
   lease_owner:string|null;
   lease_fence:string;
-  lease_until:string|null;
+  lease_live:boolean|null;
   admitted_here:boolean;
 };
 type StepRow = {
@@ -157,7 +158,7 @@ async function find(db:Reader,operationId:string,lock=false):Promise<OperationRo
   if(!uuid(operationId))return;
   if(lock&&!(await db.query("SELECT id FROM runtime_tasks WHERE id=$1 AND task_type='operation' FOR UPDATE",[operationId])).rowCount)return;
   const {rows:[row]}=await db.query<OperationRow>(`
-    SELECT o.body,o.result,o.current_step_id,s.checkpoint,t.status,t.lease_owner,t.lease_fence,t.lease_until,
+    SELECT o.body,o.result,o.current_step_id,s.checkpoint,t.status,t.lease_owner,t.lease_fence,t.lease_until>${taskLeaseNowSql} AS lease_live,
       attached.run_id,attached.turn_id,${lock?"o.admission_transaction=txid_current()":"false"} AS admitted_here
     FROM runtime_tasks t JOIN runtime_operations o ON o.operation_id=t.id
     LEFT JOIN runtime_steps s ON s.id=t.id
@@ -169,18 +170,20 @@ async function findStep(db:Reader,operationId:string,stepId:string):Promise<Step
   if(!uuid(operationId)||!uuid(stepId))return;
   return (await db.query<StepRow>("SELECT * FROM runtime_operation_steps WHERE operation_id=$1 AND step_id=$2",[operationId,stepId])).rows[0];
 }
-function currentLease(row:OperationRow,now=Date.now()) {
+function currentLease(row:OperationRow) {
   const lease=runtimeTaskLease.getStore();
   return row.status==="running" && lease?.id===row.body.operationId && lease.owner===row.lease_owner &&
-    lease.fence===Number(row.lease_fence) && Number(row.lease_until)>now;
+    lease.fence===Number(row.lease_fence) && row.lease_live===true;
 }
 async function lockActiveRun(db:PoolClient,runId:string,allowUnleasedCancellation=false) {
   if(!uuid(runId))return false;
-  const lease=runtimeTaskLease.getStore(),current=Date.now();
+  const lease=runtimeTaskLease.getStore();
   if(lease?.id===runId){
-    return !!(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND task_type='run' AND lease_owner=$2
-      AND lease_fence=$3 AND lease_until>$4 AND (status='running' OR (status IN ('complete','failed','cancelled') AND xmin::text=mod(txid_current(),4294967296)::text)) FOR UPDATE`,
-      [runId,lease.owner,lease.fence,current])).rowCount;
+    return !!(await db.query(`WITH held AS MATERIALIZED (
+      SELECT lease_until FROM runtime_tasks WHERE id=$1 AND task_type='run' AND lease_owner=$2
+      AND lease_fence=$3 AND (status='running' OR (status IN ('complete','failed','cancelled') AND xmin::text=mod(txid_current(),4294967296)::text)) FOR UPDATE
+    ) SELECT 1 FROM held WHERE lease_until>${taskLeaseNowSql}`,
+      [runId,lease.owner,lease.fence])).rowCount;
   }
   if(lease)return false;
   if((await db.query(`SELECT id FROM runtime_chat_messages WHERE id=$1 AND
@@ -215,9 +218,7 @@ async function recordExecutorCycleRecoveryInTransaction(db:PoolClient,runId:stri
     recovery.resumeId!==runId+":"+cycleId||recovery.nextCycleId!==cycleId+1||!/^[a-f0-9]{64}$/u.test(recovery.receiptFingerprint))
     throw new TaskConflict("原执行器未知续接事实无效。");
   const lease=runtimeTaskLease.getStore();
-  if(lease?.id!==runId||!(await db.query(`SELECT id FROM runtime_tasks WHERE id=$1 AND task_type='run'
-    AND status='running' AND lease_owner=$2 AND lease_fence=$3 AND lease_until>$4 FOR UPDATE`,
-    [runId,lease.owner,lease.fence,Date.now()])).rowCount)return false;
+  if(!await lockRunningLease(db,runId,lease,"run"))return false;
   const {rows:[step]}=await db.query<{checkpoint:Payload}>("SELECT checkpoint FROM runtime_steps WHERE id=$1",[runId]);
   if(step?.checkpoint.cycleId!==cycleId||step.checkpoint.resumeStarted!==true)return false;
   if(step.checkpoint.resumeId!==undefined&&step.checkpoint.resumeId!==recovery.resumeId||

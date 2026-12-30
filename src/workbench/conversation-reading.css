@@ -1,0 +1,175 @@
+/* V2.1 Conversation. Keep the same measure while an answer is streaming.
+   Scope all text rules to research turns, not the document or evidence reader. */
+.oe-workspace .oe-research-turn {
+  --answer-gap: 12px;
+  --answer-section-gap: 24px;
+  --answer-object-gap: 18px;
+  min-inline-size: 0;
+  max-inline-size: 740px;
+  overflow-wrap: anywhere;
+}
+
+.oe-workspace .oe-research-turn > .v21-question {
+  font-size: var(--oe-read-title);
+  line-height: var(--oe-read-title-line);
+  margin-block-end: 20px;
+}
+
+.oe-workspace .oe-research-turn :is(.markdown-reading, .v21-stream) {
+  min-inline-size: 0;
+  margin: 0 0 var(--answer-gap);
+  color: var(--oe-copy);
+  font-size: var(--oe-read-text);
+  line-height: var(--oe-read-text-line);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.oe-workspace .oe-research-turn .markdown-reading > :is(p, ul, ol, blockquote, pre) {
+  margin-block: var(--answer-gap);
+}
+
+.oe-workspace .oe-research-turn .markdown-reading > :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--oe-ink);
+  font-size: var(--oe-read-title);
+  line-height: var(--oe-read-title-line);
+  font-weight: 600;
+  margin-block: var(--answer-section-gap) 8px;
+  text-wrap: balance;
+}
+
+.oe-workspace .oe-research-turn .markdown-reading > :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre),
+.oe-workspace .oe-research-turn .markdown-reading > :first-child { margin-block-start: 0; }
+
+.oe-workspace .oe-research-turn .markdown-reading > :last-child { margin-block-end: 0; }
+
+.oe-workspace .oe-research-turn .markdown-reading strong {
+  color: var(--oe-ink);
+  font-weight: 600;
+}
+
+.oe-workspace .oe-research-turn .markdown-reading > :is(ul, ol) li + li { margin-block-start: 6px; }
+.oe-workspace .oe-research-turn .markdown-reading > :is(ul, ol) li::marker { color: var(--oe-muted); }
+.oe-workspace .oe-research-turn .markdown-reading > :is(ul, ol, blockquote) p { margin-block: 0; }
+.oe-workspace .oe-research-turn .markdown-reading > :is(ul, ol, blockquote) p + p { margin-block-start: 8px; }
+
+.oe-workspace .oe-research-turn .markdown-reading blockquote {
+  font-size: var(--oe-read-quote);
+  line-height: var(--oe-read-quote-line);
+  margin-inline: 0;
+}
+
+.oe-research-turn .markdown-reading :is(pre, code) {
+  font-size: var(--oe-read-data);
+  line-height: var(--oe-read-data-line);
+}
+.oe-research-turn .markdown-reading hr { border: 0; border-block-start: 1px solid var(--oe-rule); margin-block: var(--answer-object-gap); }
+
+/* An inline reference remains distinguishable without a hover gesture.
+   Preserve its sentence's line box, including in lists and quotes. */
+.oe-research-turn .markdown-reading :is(a, .oe-ro-inline) {
+  color: var(--oe-primary);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 60%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+}
+.oe-research-turn .markdown-reading .oe-ro-inline-host > .oe-ro-inline {
+  font: inherit;
+  /* V2.1 exempts prose links from the 44px minimum for standalone controls. */
+  min-inline-size: 0;
+  min-block-size: 0;
+  max-inline-size: 100%;
+  vertical-align: baseline;
+}
+.oe-research-turn .markdown-reading :is(a, .oe-ro-inline):is(:hover, :focus-visible, [aria-expanded="true"]) {
+  text-decoration-color: currentColor;
+  color: var(--oe-hover);
+  background-color: var(--oe-selected);
+}
+.oe-research-turn .markdown-reading :is(a, .oe-ro-inline):focus-visible {
+  outline: 2px solid var(--oe-focus);
+  outline-offset: 2px;
+}
+
+/* Keep wide tables scrollable locally, even in the desktop split view. */
+.oe-workspace .oe-research-turn :is(.markdown-table, .oe-answer-insert) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: var(--answer-object-gap);
+}
+.oe-research-turn .markdown-reading .markdown-table {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.oe-research-turn :is(.markdown-table table, .oe-answer-insert .oe-ro-table) {
+  font-size: var(--oe-read-data);
+  line-height: var(--oe-read-data-line);
+  font-variant-numeric: tabular-nums;
+}
+.oe-research-turn :is(.markdown-table, .oe-answer-insert .oe-ro-table) :is(th, td) {
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.oe-research-turn .oe-answer-insert .oe-ro-table tbody th[scope="row"] { min-inline-size: 11em; }
+.oe-research-turn .oe-answer-insert .oe-ro-table td:not(:has(.oe-ro-check)) { min-inline-size: 7em; }
+.oe-research-turn .oe-answer-insert .oe-ro-table :is(.oe-ro-references, [data-column="doi"]) { min-inline-size: 15em; }
+
+/* The shared 05A container owns its header and controls. Do not let the
+   surrounding Markdown's heading/list margins leak into those components. */
+.oe-research-turn .oe-answer-insert .oe-ro-header { block-size: 48px; flex-basis: 48px; }
+.oe-research-turn .oe-answer-insert .oe-ro-header h3 { margin: 0; font: var(--oe-v20-module-title); }
+.oe-research-turn .oe-answer-insert .oe-ro-references { margin: 0; padding: 0; }
+.oe-research-turn .oe-answer-insert .oe-ro-list { margin: 4px 0; padding: 0; }
+.oe-workspace .oe-research-turn .oe-answer-insert > :is(p, .v21-muted) {
+  color: var(--oe-muted);
+  font-size: var(--oe-read-note);
+  line-height: var(--oe-read-note-line);
+  margin-block: 8px 0;
+}
+
+@media (max-width: 780px) {
+  .oe-workspace .oe-research-turn {
+    --answer-section-gap: 20px;
+    --answer-object-gap: 16px;
+  }
+  .oe-workspace .oe-research-turn > .v21-question { max-inline-size: 95%; margin-block-end: 16px; }
+}
+
+@media (forced-colors: active) {
+  .oe-research-turn .markdown-reading :is(a, .oe-ro-inline) { color: LinkText; text-decoration-color: currentColor; }
+}
+
+/* A long title or DOI must never push either of the two commands off screen. */
+.oe-ro.oe-ro-popover {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  gap: 4px;
+}
+.oe-ro-popover .oe-ro-preview-title, .oe-ro-popover > .oe-ro-control { flex: none; }
+.oe-ro-popover .oe-ro-preview-title strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.oe-ro-popover .oe-ro-preview-content {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
+}
+.oe-ro-popover > .oe-ro-control { align-self: flex-start; }
+@media (max-height: 460px) {
+  .oe-ro-popover .oe-ro-preview-title strong { -webkit-line-clamp: 1; }
+  .oe-ro.oe-ro-popover { padding-block: 3px; gap: 0; }
+}
+.oe-answer-insert .oe-ro-card[data-mode="expanded"] .oe-ro-table-scroll {
+  max-block-size: min(460px, 47dvh);
+  padding-block-end: 6px;
+}
+.oe-answer-insert .oe-ro-source { padding-block-start: 6px; }
+.oe-answer-insert .oe-ro-table thead th:first-child { min-inline-size: 3.5em; }

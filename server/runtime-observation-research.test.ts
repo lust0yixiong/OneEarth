@@ -1,3 +1,4 @@
+import {workerSpatial} from "./fixtures/spatial-turn";
 import {startSpatialFixture} from "./fixtures/spatial";
 import assert from "node:assert/strict";
 import test,{type TestContext} from "node:test";
@@ -34,8 +35,8 @@ function saveParent(store:TaskStore,conversationId:string,e:ObservationEvidence=
   const id=randomUUID(),input={...body(),conversationId};return Promise.resolve(store.submit(id,input)).then(async()=>{assert.equal((await store.claim())?.id,id);await store.finish(id,"complete",{result:{message:"原始已读事实",observationCheckResult:{status:"verified",evidence:e}}});return id;});
 }
 
-async function fixture(t:TestContext,options:{final?:ObservationResearchResult;check?:ObservationRequest;lostInitial?:boolean;lostReply?:boolean;pendingFinal?:boolean;recoveryUnavailable?:boolean;alterDemand?:(d:any)=>any;alterAnswer?:(answer:any)=>any}={}){
-  await startSpatialFixture(t);
+async function fixture(t:TestContext,options:{spatial?:boolean;final?:ObservationResearchResult;check?:ObservationRequest;lostInitial?:boolean;lostReply?:boolean;pendingFinal?:boolean;recoveryUnavailable?:boolean;alterDemand?:(d:any)=>any;alterAnswer?:(answer:any)=>any}={}){
+  if(!options.spatial)await startSpatialFixture(t);
   const tasks=openTaskStore(":memory:"),app=express();let grants=[structuredClone(material)],grantReads=0,release=!options.pendingFinal;
   const authority:ObservationAuthority=async()=>{grantReads++;return structuredClone(grants);};
   const jobs=new Map<string,SkillExecutionRequest>(),results=new Map<string,ObservationCheckResult>(),requests:any[]=[],accepted=new Map<string,{input:any;task:any}>();let cancels=0,deliveries=0;
@@ -80,12 +81,20 @@ async function fixture(t:TestContext,options:{final?:ObservationResearchResult;c
   app.post(/^\/tasks\/([^/]+):cancel$/,(req,res)=>{const s=[...accepted.values()].find(s=>s.task.id===req.params[0]);assert.ok(s);cancels++;s.task.status.state="TASK_STATE_CANCELED";res.json(s.task);});
   taskRoutes(app,"/api/tasks",tasks,input=>validateTurn(tasks,input),{researchRecords:true,prepareWhen:input=>hasObservationResearch(tasks,input),prepare:(id,input)=>prepareObservationResearch(tasks,id,input,authority),recoverRecord:task=>recoverObservationResearchRecord(tasks,task)});
   const server=app.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const origin="http://127.0.0.1:"+address.port;
-  const client=observationDiscoveryClient({base:origin,token,recoveryToken}),services={tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no spatial scope"),researchRegionService:{locate:async()=>null},adminBoundaryDir:"/tmp",canonicalCache:new Map()} as unknown as RuntimeServices;
-  const runner=runtimeWorkerRunner(services,engine,{client,authority,pollMs:10});let stop:(()=>Promise<void>)|undefined;
-  const submit=async(input=body(),id=randomUUID())=>({id,response:await fetch(origin+"/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,input})})});
+  let stop:(()=>Promise<void>)|undefined;
   t.after(async()=>{await stop?.();server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));tasks.close();});
-  return {tasks,origin,runner,requests,jobs,results,accepted,submit,authority,start:async()=>{stop=await workTasks(tasks,runner.run,{maintenance:runner.maintenance});},stop:async()=>{await stop?.();stop=undefined;},
+  const spatial=options.spatial?await workerSpatial(t,tasks,origin):undefined;
+  const client=observationDiscoveryClient({base:origin,token,recoveryToken}),services={tasks:spatial?.tasks??tasks,push:{latest:()=>({records:[]})},coverage:async()=>assert.fail("no spatial scope"),researchRegionService:{locate:async()=>null},adminBoundaryDir:"/tmp",canonicalCache:new Map()} as unknown as RuntimeServices;
+  const runner=runtimeWorkerRunner(services,engine,{client,authority,pollMs:10});
+  const submit=async(input=body(),id=randomUUID())=>({id,response:await fetch(origin+"/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,input})})});
+  return {tasks,spatial,origin,runner,requests,jobs,results,accepted,submit,authority,start:async()=>{stop=await workTasks(spatial?.tasks??tasks,runner.run,{maintenance:runner.maintenance});},stop:async()=>{await stop?.();stop=undefined;},
     grants:(value:PinnedObservationMaterial[])=>{grants=value;},grantReads:()=>grantReads,cancels:()=>cancels,deliveries:()=>deliveries,release:()=>{release=true;}};
+}
+
+function noObservationReceipt(result:any){
+  assert.equal(result.observationCheckResult,undefined);
+  assert.equal(result.observationResearchResult,undefined);
+  assert.ok(!(result.answerNotes?.references??[]).some((r:any)=>r.observationEvidence||r.evidenceLevel==="observation-file"||r.id?.startsWith("observation:")));
 }
 
 test("natural API freezes trusted material and server-only digest; list projects only approved metadata",async t=>{
@@ -97,13 +106,19 @@ test("natural API freezes trusted material and server-only digest; list projects
 });
 
 test("natural describe releases the production worker, keeps no sentinel compare fields, and reopens one real receipt",async t=>{
-  const f=await fixture(t),{id}=await f.submit();await f.start();await until(()=>f.jobs.size===1);
+  const f=await fixture(t,{spatial:true}),{id}=await f.submit();await f.start();await until(()=>f.jobs.size===1);
   const job=[...f.jobs.values()][0];assert.deepEqual(job.check,describe);assert.equal(job.modelAuthorized,true);assert.equal(job.expectedSha256,material.sha256);
-  const ordinary=body();delete ordinary.context.attachedScope;ordinary.query="把地图移动到 120.2E, 30.3N";const other=await f.submit(ordinary);await until(()=>f.tasks.get(other.id)?.status==="complete");
-  assert.equal(f.tasks.get(id)?.status,"running");assert.equal(f.tasks.step(id)?.phase,"engine");assert.deepEqual((f.tasks.terminal(other.id)?.result as any).camera.center,[120.2,30.3]);
+  const ordinary=body();delete ordinary.context.attachedScope;ordinary.query="把地图移动到 120.2E, 30.3N";const otherId=randomUUID();
+  assert.ok(f.spatial);f.spatial.bind(otherId,ordinary);
+  const other=await f.submit(ordinary,otherId);assert.equal(other.response.status,202);await until(()=>f.tasks.get(other.id)?.status==="complete");
+  assert.equal(f.tasks.get(id)?.status,"running");assert.equal(f.tasks.step(id)?.phase,"engine");assert.deepEqual(f.spatial.calls,[{id:other.id,operation:"coordinates",label:"120.2E, 30.3N"}]);
+  noObservationReceipt(f.tasks.terminal(other.id)?.result);
+  assert.deepEqual((f.tasks.terminal(other.id)?.result as any).camera.center,[120.2,30.3]);
   f.results.set(job.requestId,{status:"verified",evidence});await until(()=>f.tasks.get(id)?.status==="complete");
   const record=await (await fetch(f.origin+"/api/tasks/"+id+"/record")).json();assert.equal(record.result.observationResearchResult.basedOn,"read");assert.equal(record.result.observationCheckResult.matches,undefined);
   assert.equal(record.result.answerNotes.references.length,1);assert.deepEqual(record.result.answerNotes.references[0].observationEvidence,evidence);assert.match(record.result.message,/单位为「K」/);assert.match(record.result.message,/非空记录共 2 条/);assert.ok(!record.result.message.includes("符合本次"));
+  assert.equal(f.jobs.size,1);assert.equal(f.deliveries(),1);assert.equal(f.accepted.size,1);
+  assert.equal(f.spatial.calls.length,1);
   const wire=f.requests[0].message.parts[0].data.input;assert.equal(wire.materials[0].title,material.title);assert.equal(wire.materials[0].sha256,undefined);assert.equal(wire.config,undefined);assert.ok(!JSON.stringify(f.requests[0]).includes(material.sha256));
 });
 for(const lost of ["lostInitial","lostReply"] as const)test("natural stable message identity reconciles lost acknowledgement: "+lost,async t=>{
@@ -126,10 +141,17 @@ test("foreign previous task and frontend history cannot establish observation au
   assert.equal(await hasObservationResearch(f.tasks,input),false);const {id}=await f.submit({...input,query:"把地图移动到 120.2E, 30.3N"});assert.equal(f.tasks.step(id),undefined);await f.start();await until(()=>f.tasks.get(id)?.status==="complete");assert.equal(f.requests.length,0);assert.equal(f.grantReads(),0);
 });
 for(const change of ["revoke","sha","variable"] as const)test("unattached persisted evidence is not disclosed after current authorization changes: "+change,async t=>{
-  const f=await fixture(t),input=body();input.previousTaskId=await saveParent(f.tasks,input.conversationId);delete input.context.attachedScope;
+  const f=await fixture(t,{spatial:true}),input=body();input.previousTaskId=await saveParent(f.tasks,input.conversationId);delete input.context.attachedScope;
   f.grants(change==="revoke"?[]:[{...material,...(change==="sha"?{sha256:"b".repeat(64)}:{variables:["other"]})}]);
-  input.query="把地图移动到 120.2E, 30.3N";const {id,response}=await f.submit(input);assert.equal(response.status,202);assert.equal(f.tasks.step(id)?.ordinaryFallback,true);
+  input.query="把地图移动到 120.2E, 30.3N";const issued=randomUUID();
+  assert.ok(f.spatial);f.spatial.bind(issued,input);
+  const {id,response}=await f.submit(input,issued);assert.equal(response.status,202);assert.equal(f.tasks.step(id)?.ordinaryFallback,true);
+  assert.deepEqual(f.tasks.step(id)?.history,[]);assert.deepEqual(f.tasks.step(id)?.materials,[]);
   await f.start();await until(()=>f.tasks.get(id)?.status==="complete");assert.deepEqual((f.tasks.terminal(id)?.result as any).camera.center,[120.2,30.3]);assert.equal(f.requests.length,0);
+  assert.deepEqual(f.spatial.calls,[{id,operation:"coordinates",label:"120.2E, 30.3N"}]);
+  assert.equal(f.jobs.size,0);assert.equal(f.deliveries(),0);noObservationReceipt(f.tasks.terminal(id)?.result);
+  const visible=JSON.stringify([f.tasks.terminal(id),f.tasks.events(id,0)]);
+  assert.ok(!visible.includes(material.sha256)&&!visible.includes("原始已读事实"));
 });
 test("ordinary prior answer needs no registry query or new observation checkpoint",async t=>{
   const f=await fixture(t),input=body();delete input.context.attachedScope;const parent=randomUUID();f.tasks.submit(parent,{...input});f.tasks.claim();f.tasks.finish(parent,"complete",{result:{message:"ordinary"}});input.previousTaskId=parent;input.query="把地图移动到 120.2E, 30.3N";
@@ -142,9 +164,14 @@ test("observation attachment never bypasses stored human confirmation validation
   const f=await fixture(t),input=body();input.questionDecision={checkMessageId:randomUUID(),choice:"proposed",originalQuestion:input.query,dataQuestion:"另一个目的"};assert.equal((await f.submit(input)).response.status,400);assert.equal(f.grantReads(),0);assert.equal(f.requests.length,0);
 });
 for(const action of ["clarify","general"] as const)test("provider action "+action+" uses no observation read or fabricated receipt",async t=>{
-  const f=await fixture(t,{final:action==="clarify"?{action,message:"请说明要核对哪个变量。"}:{action}}),input=body();if(action==="general")input.query="把地图移动到 120.2E, 30.3N";
-  const {id}=await f.submit(input);await f.start();await until(()=>f.tasks.get(id)?.status==="complete");const result=f.tasks.terminal(id)?.result as any;assert.equal(f.jobs.size,0);
-  if(action==="general"){assert.equal(f.tasks.step(id),undefined);assert.deepEqual(result.camera.center,[120.2,30.3]);assert.ok(f.tasks.events(id,0).some(e=>(e.observationResearchDecision as any)?.action==="general"));}
+  const f=await fixture(t,{spatial:action==="general",final:action==="clarify"?{action,message:"请说明要核对哪个变量。"}:{action}}),input=body();if(action==="general")input.query="把地图移动到 120.2E, 30.3N";
+  const issued=randomUUID();
+  if(action==="general"){assert.ok(f.spatial);f.spatial.bind(issued,input);}
+  const {id}=await f.submit(input,issued);await f.start();await until(()=>f.tasks.get(id)?.status==="complete");const result=f.tasks.terminal(id)?.result as any;assert.equal(f.jobs.size,0);
+  if(action==="general"){assert.equal(f.tasks.step(id),undefined);
+    assert.deepEqual(f.spatial?.calls,[{id,operation:"coordinates",label:"120.2E, 30.3N"}]);
+    assert.equal(f.accepted.size,1);assert.equal(f.deliveries(),0);noObservationReceipt(result);
+    assert.deepEqual(result.camera.center,[120.2,30.3]);assert.ok(f.tasks.events(id,0).some(e=>(e.observationResearchDecision as any)?.action==="general"));}
   else{assert.equal(result.clarification,true);assert.deepEqual(result.answerNotes.references,[]);assert.equal(result.observationCheckResult,undefined);}
 });
 for(const wrong of ["foreign","variable","digest","matches","fabricated"] as const)test("untrusted demand or answer cannot fabricate a read: "+wrong,async t=>{

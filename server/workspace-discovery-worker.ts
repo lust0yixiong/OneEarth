@@ -9,7 +9,7 @@ import {supportsDiscoverySourceAuthority} from "./research-summary";
 import {createHash} from "node:crypto";
 import type {PoolClient} from "pg";
 import {toolsOff,validDeepSeekTools} from "../src/domain/deepseek-tools";
-import {paperId} from "../src/domain/paper-record";
+import {doiIdentifier,paperId,type PaperRecord} from "../src/domain/paper-record";
 import {scopedQuestionContext} from "../src/domain/question-scope";
 import {readResearchRangeScope} from "../src/domain/research-range";
 import {readWorkspaceDiscoveryResult,workspaceDiscoveryQuery,workspaceCatalogueTextLimits,type WorkspaceDiscoveryCatalogue,type WorkspaceDiscoveryResult} from "../src/domain/workspace-discovery";
@@ -28,7 +28,7 @@ import {workspaceDiscoveryStepKind,type WorkspaceDiscoveryStepState} from "./run
 import type {RuntimeServices} from "./runtime-turn";
 import {TaskConflict,TaskParked} from "./task-store";
 import {readWorkspaceResearchCoverage} from "./workspace-research-state";
-import {projectResearchChannels,researchFailure} from "./research-receipt-projection";
+import {projectResearchChannels,projectWebSearches,researchFailure} from "./research-receipt-projection";
 import {readDiscoverySourceAuthority} from "./discovery-source-authority";
 import {unconfirmedDiscoverySubmission} from "./discovery-delegation-recovery";
 import {allowsIndependentResearch,projectManagedDiscoveryWeb,readWebHandoffQuery} from "./workspace-web-research";
@@ -133,6 +133,26 @@ function catalogueFacts(title:string,level:WorkspaceDiscoveryCatalogue["level"],
   return evidence;
 }
 
+// Preserve the original citation identity. Only project a related product
+// when its DOI agrees with the independently bound catalogue key and URL.
+export function relatedProduct(paper:Pick<PaperRecord,"dsKey"|"need"|"assertionCatalogKind">){
+  if(paper.assertionCatalogKind!=="metadata-with-usage" && paper.assertionCatalogKind!=="metadata-only")return {};
+  const doi=doiIdentifier(paper.dsKey);
+  const title=paper.need?.product?.trim();
+  if(!doi || !title || title.length>240 || doi.length>240 || doiIdentifier(paper.need.url)!==doi ||
+    /[?#]/u.test(doi) || modelSafeText(title)!==title || modelSafeText(doi)!==doi)return {};
+  try{assertPublicAnswerSafe(title);assertPublicAnswerSafe(doi);}catch{return {};}
+  const official=paper.need.tabs?.find(t=>t.kind==="table" && t.label==="官方元数据")?.rows??[];
+  const field=(name:string)=>{
+    const values=official.filter(row=>Array.isArray(row) && row[0]===name);
+    return values.length===1 && typeof values[0][1]==="string"?values[0][1].trim():undefined;
+  };
+  if(field("doi") && doiIdentifier(field("doi"))!==doi)return {};
+  const terms=field("constraints"),publisher=field("publisher");
+  return {datasetTitle:title,datasetDoi:doi,license:terms && terms.length<=200?terms:undefined,
+    publisher:publisher && publisher.length<=140?publisher:undefined};
+}
+
 function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchResult,limited?:string,diagnostic?:ResearchReceiptDiagnostic):WorkspaceDiscoveryResult {
   const items=new Map<string,Item>();
   const projectedCounts=new Map<string,number>();
@@ -159,7 +179,7 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
         ?usage.rows.filter(Array.isArray).map(row=>text(row[variableColumn],120)).filter(Boolean).join("；"):undefined;
       const catalogue=catalogueFacts(item.title,metadata?"catalogue-metadata":"literature-index",{
         description:metadata?paper.need?.detail:paper.studyContext||paper.need?.paperSource?.abstract||paper.need?.detail,
-        version:version==="未提供"?undefined:version,studyVariables:variables,
+        ...relatedProduct(paper),version:version==="未提供"?undefined:version,studyVariables:variables,
         resourceType:paper.need?.type,reportedCoverage:profile?.coverage,
       },profile);
       add({...item,catalogue},discoverySourceNames.paper);
@@ -176,12 +196,14 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
     const catalogue=catalogueFacts(item.title,"catalogue-metadata",{
       description:record?.description||dataset.description,version:record?.version||dataset.version,
       resourceType:dataset.type,reportedCoverage:dataset.profile?.coverage,
+      publisher:record?.provider,license:record?.license && record.license.length<=200?record.license:undefined,
+      fileSize:record?.card?.size,
     },dataset.profile);
     if(record?.access==="Public"||record?.access==="Limited")catalogue.access=record.access==="Public"?"public":"restricted";
     add({...item,catalogue},discoverySourceNames.haina);
     if(catalogue.descriptionExcerpt)truncated=true;
   }
-  const channels=projectResearchChannels(material?.sourceStatus).map(channel=>{
+  const channels=projectResearchChannels(material?.sourceStatus,projectWebSearches(material?.searches).searches).map(channel=>{
     const projectedCount=projectedCounts.get(channel.source)??0;
     if(operation.input.searchScope==="discovery-managed"&&channel.source===discoverySourceNames.web||
        !Object.values(discoverySourceNames).some(source=>source===channel.source)||projectedCount>=channel.count)return channel;
@@ -202,7 +224,8 @@ function resultFor(operation:RuntimeOperation,query:string,material?:DataSearchR
   const result=readWorkspaceDiscoveryResult({batchId:operation.operationId,query,items:[...items.values()],complete,receiptVersion:1,
     ...(channels.length?{channels}:{}),...(diagnostic?{diagnostic}:{}),
     ...(truncated||itemsTruncated||channels.some(channel=>channel.truncated)?{truncated:true}:{}),
-    ...(!complete?{limitation:limited??(itemsTruncated?"本次记录保留了前 24 项资料。":partialLimitation)}:{})});
+    ...(!complete?{limitation:limited??(itemsTruncated?"本次记录保留了前 24 项资料。":partialLimitation)}:
+      material?.paperNotices?.length?{limitation:"目录、论文使用记录仅为线索。未命中不代表外部没有，已收录也不能证明选区有效或文件可下载。"}:{})});
   if(!result)throw Error("发现资料未通过公共结果校验。");
   return result;
 }

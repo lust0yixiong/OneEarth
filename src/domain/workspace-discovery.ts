@@ -23,6 +23,12 @@ export type WorkspaceDiscoveryCatalogue = {
   resourceType?: string;
   studyVariables?: string;
   reportedCoverage?: string;
+  // A named data product used by a paper is distinct from the paper itself.
+  datasetTitle?: string;
+  datasetDoi?: string;
+  publisher?: string;
+  license?: string;
+  fileSize?: string;
   reportedYears?: [number, number | null];
   catalogueYears?: [number, number | null];
   reportedUtcWindow?: [number, number];
@@ -87,7 +93,7 @@ function publicUrl(value:unknown):value is string{
     return (url.protocol==="https:"||url.protocol==="http:")&&!url.username&&!url.password;
   }catch{return false;}
 }
-export const workspaceCatalogueTextLimits = {description:320,version:64,resourceType:72,studyVariables:120,reportedCoverage:160} as const;
+export const workspaceCatalogueTextLimits = {description:320,version:64,resourceType:72,studyVariables:120,reportedCoverage:160,datasetTitle:240,datasetDoi:240,publisher:140,license:200,fileSize:48} as const;
 function readCatalogue(value:unknown):WorkspaceDiscoveryCatalogue|undefined{
   if(!object(value)||(value.level!=="catalogue-metadata"&&value.level!=="literature-index"))return;
   const catalogue:WorkspaceDiscoveryCatalogue={level:value.level};
@@ -102,6 +108,8 @@ function readCatalogue(value:unknown):WorkspaceDiscoveryCatalogue|undefined{
       catalogue[key]=field;
     }
   }
+  if (catalogue.datasetDoi!==undefined &&
+    (!catalogue.datasetTitle || !/^10\.\d{4,9}\/[^\s?#\p{C}]+$/u.test(catalogue.datasetDoi)))return;
   if(value.descriptionExcerpt!==undefined){
     if(value.descriptionExcerpt!==true||!catalogue.description)return;
     catalogue.descriptionExcerpt=true;

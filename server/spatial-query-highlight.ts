@@ -18,6 +18,7 @@ type HighlightQuery = {
   grid:{system:"h3"; n:number; key:string; label?:string};
   cells:string[];
   items:Identity[];
+  allowPartial?:true;
 };
 
 // Only a trusted publisher can bind the entire authorized domain to a head.
@@ -56,7 +57,8 @@ function cellAtLevel(cell:unknown, level:number):cell is string {
   return typeof cell==="string" && /^[0-9a-f]{15}$/u.test(cell) && isValidCell(cell) && getResolution(cell)===level;
 }
 function validQuery(value:unknown, maxItems:number):value is HighlightQuery {
-  if (!exact(value,["operation","source","head","coverageRevision","grid","cells","items"])) return false;
+  const fields=["operation","source","head","coverageRevision","grid","cells","items"];
+  if (!exact(value,fields) && !(exact(value,[...fields,"allowPartial"]) && value.allowPartial===true)) return false;
   const {operation,source,head,coverageRevision,grid,cells,items}=value;
   if (operation!=="query-highlight" || (source!=="paper" && source!=="haina") ||
       !exact(head,["generation","revision"]) || !text(head.generation) || !text(head.revision) ||
@@ -115,13 +117,19 @@ export function queryHighlightHandler(publication:HighlightPublication, maxItems
     if (typeof projection==="number") return reject(projection);
     const {sourceVersion,authorizationRevision,scopeId,hainaRevision,expiresAt}=projection;
     const view=new Set(cells), hits=new Set<string>();
-    let matched=false;
+    let matched=false,partial=false;
     let visited=0;
     for (const {assetId,datasetId} of items) {
       if (res.destroyed || req.aborted) return;
       if (source==="paper" && !publication.isPublishedPaper(assetId,datasetId)) return reject(409);
       const record=projection.lookup(assetId,datasetId);
       if (record==="denied") return reject(403);
+      // Only an absent pair in a complete, current grant can be skipped.
+      // An explicit empty cells array is still a verified negative.
+      if (record===null && query.allowPartial) {
+        partial=true;
+        continue;
+      }
       if (!record || record.assetId!==assetId || record.datasetId!==datasetId || !text(record.evidenceRef) ||
           record.basis!==(source==="paper"?"study-center":"public-catalogue") ||
           !Array.isArray(record.cells) || record.cells.length>maxCenters)
@@ -145,6 +153,6 @@ export function queryHighlightHandler(publication:HighlightPublication, maxItems
         current.expiresAt!==expiresAt || current.hainaRevision!==hainaRevision ||
         current.sourceVersion!==sourceVersion) return reject(409);
     if (source==="haina") res.set("X-OneEarth-Haina-Revision",hainaRevision!);
-    return res.json({head,coverageRevision,matched,cells:cells.filter(id=>hits.has(id))});
+    return res.json({head,coverageRevision,matched,cells:cells.filter(id=>hits.has(id)),...(partial?{partial:true}:{})});
   };
 }

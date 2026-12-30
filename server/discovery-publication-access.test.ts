@@ -110,11 +110,79 @@ test("questions bind page cursor to the record and revision and reject missing o
   assert.equal((await catalog.questions(a.id,first.nextCursor)).items[0].rqId,"RQ51");
   cache.save({...b,researchQuestions:[],researchPaths:[]});
   await assert.rejects(catalog.questions(a.id,first.nextCursor),{status:400});
-  await assert.rejects(catalog.questions(b.id),{status:503});
+  await assert.rejects(catalog.questions(b.id),{status:404});
+  const unpublished=example("d");
+  delete unpublished.researchQuestions;
+  delete unpublished.researchPaths;
+  cache.save(unpublished);
+  await assert.rejects(catalog.questions(unpublished.id),{status:404});
+  const foreignOnly=example("e");
+  foreignOnly.researchQuestions=[{...foreignOnly.researchQuestions![0],datasetId:"foreign-member"}];
+  delete foreignOnly.researchPaths;
+  cache.save(foreignOnly);
+  await assert.rejects(catalog.questions(foreignOnly.id),{status:503});
+  const verifiedEmpty:PaperRecord={...example("f"),researchQuestions:[],researchPaths:undefined,questionSource:"postgres-readonly"};
+  cache.save(verifiedEmpty);
+  assert.deepEqual(await catalog.questions(verifiedEmpty.id),{items:[],nextCursor:null});
+  await assert.rejects(catalog.questions(verifiedEmpty.id,"stale-cursor"),{status:400});
+  const metaBase=example("1");
+  const metadataOnly:PaperRecord={...metaBase,assertionCatalogKind:"metadata-only",papers:0,paperTitle:"",researchQuestions:[],researchPaths:undefined,
+    need:{...metaBase.need,tabs:[{kind:"table",label:"数据集时空元数据",rows:[["数据集标识",metaBase.dsKey,""]]}]}};
+  cache.save(metadataOnly);
+  assert.deepEqual(await catalog.questions(metadataOnly.id),{items:[],nextCursor:null});
+  await assert.rejects(catalog.questions(metadataOnly.id,"stale-cursor"),{status:400});
   const c=example("c");
   c.researchQuestions!.push({...c.researchQuestions![0],question:"Conflicting title"});
   cache.save(c);
   await assert.rejects(catalog.questions(c.id),{status:503});
+});
+
+test("published questions accept only a proven prefix of one complete value per field",async t=>{
+  const cache=paperCache(":memory:");t.after(()=>cache.close());
+  const catalog=paperCatalogAccess(cache);
+  const a=example("a"),q=a.researchQuestions![0],path=a.researchPaths![0];
+  const short={question:"Published…",paperTitle:"Published p..."};
+  let edition=0;
+  function publish(left:Partial<typeof q>,right:Partial<typeof q>,extra:typeof q[]=[]){
+    const id="earthnano:"+(++edition).toString(16).padStart(64,"0");
+    cache.save({...a,id,researchQuestions:[{...q,...left},...extra],researchPaths:[{...path,...right}]});
+    return catalog.questions(id);
+  }
+  for(const result of [await publish(short,{}),await publish({},short),
+      await publish({question:short.question},{paperTitle:short.paperTitle}),
+      await publish(short,{},[{...q,question:"Pub…"}])])
+    assert.deepEqual(result,{items:[q],nextCursor:null});
+  for(const bad of [
+    {question:"Published"}, {question:"published…"}, {question:"Published question…"},
+    {question:"…"}, {question:"..."}, {question:"Published… question"}, {question:"Different question"},
+    {question:short.question,paperTitle:"Other paper"}, {paperTitle:"Different…"},
+    {question:"Different question",paperTitle:short.paperTitle},
+  ]) await assert.rejects(publish(bad,{}),{status:503});
+  await assert.rejects(publish(short,{question:"Published ques…"}),{status:503});
+  await assert.rejects(publish(short,{},[{...q,question:"Published alternative"}]),{status:503});
+});
+
+test("study tables and usage counts cannot certify an empty question snapshot",async t=>{
+  const cache=paperCache(":memory:");t.after(()=>cache.close());
+  const catalog=paperCatalogAccess(cache);
+  const record=example("b");
+  record.assertionCatalogKind="metadata-with-usage";
+  record.need.tabs.push({kind:"table",label:"论文中的研究问题与步骤",rows:[["Paper","Study","Steps"]]});
+  delete record.researchPaths;
+  delete record.researchQuestions;
+  cache.save(record);
+  await assert.rejects(catalog.questions(record.id),{status:404});
+  cache.save({...record,id:example("c").id,questionSource:"postgres-readonly"});
+  await assert.rejects(catalog.questions(example("c").id),{status:404});
+  cache.save({...record,id:example("d").id,researchQuestions:[]});
+  await assert.rejects(catalog.questions(example("d").id),{status:404});
+  const verified={...record,id:example("e").id,questionSource:"postgres-readonly" as const,researchQuestions:[]};
+  cache.save(verified);
+  assert.deepEqual(await catalog.questions(verified.id),{items:[],nextCursor:null});
+  const failing=paperCatalogAccess(cache,{assertion:()=>({
+    async questions(){throw Error("collection failed");},async evidence(){throw Error("unexpected");},
+  })});
+  await assert.rejects(failing.questions(verified.id),{status:503});
 });
 
 test("source read rejects mixed, expired and mid-read revoked selections before other tools or delivery",async t=>{
@@ -222,5 +290,31 @@ test("published evidence joins the exact usage, original locator and block index
     await assert.rejects(catalog.evidence(changed.id,{expectedHead:head}),{status:409});
     await assert.rejects(catalog.evidence(source.id),{status:404});
     assert.ok(!(await catalog.detail(changed.id)).need.tabs.some(tab=>tab.kind==="text"));
+  }
+});
+
+test("only an explicit same-record preview may yield to its stored complete reading",async t=>{
+  function setup() {
+    const cache=paperCache(":memory:");t.after(()=>cache.close());
+    return {cache,data:example("e"),catalog:paperCatalogAccess(cache)};
+  }
+  const title="A study across two watersheds";
+  const question="Where does groundwater recharge occur?";
+  for (const reverse of [false,true]) {
+    const {cache,data,catalog}=setup();
+    const preview={paperTitle:title.slice(0,19)+"…",question:question.slice(0,22)+"..."};
+    const complete={paperTitle:title,question};
+    data.researchQuestions=[{...data.researchQuestions![0],...(reverse?complete:preview)}];
+    Object.assign(data.researchPaths![0],reverse?preview:complete);cache.save(data);
+    const result=await catalog.questions(data.id);
+    assert.equal(result.items.length,1);
+    assert.equal(result.items[0].question,question);
+    assert.equal(result.items[0].paperTitle,title);
+  }
+  for (const bad of ["Where does groundwater","Where does rainfall…","…","Where does groundwater originate?"]) {
+    const {cache,data,catalog}=setup();
+    data.researchQuestions![0].question=question;
+    data.researchPaths![0].question=bad;cache.save(data);
+    await assert.rejects(catalog.questions(data.id),{status:503});
   }
 });

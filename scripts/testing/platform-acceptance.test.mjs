@@ -74,10 +74,10 @@ function revise(input,id,edit){
 test("platform plans separate native cases and keep overlapping suites and duplicate names",()=>{
   const linux=platformPlan("linux"),mac=platformPlan("mac-native");
   assert.deepEqual(linux.outside,mac.cases);
-  assert.equal(linux.cases.filter(c=>c.suite==="default").length,2172);
+  assert.equal(linux.cases.filter(c=>c.suite==="default").length,2704);
   assert.equal(mac.cases.filter(c=>c.suite==="default").length,5);
   assert.equal(mac.cases.filter(c=>c.suite==="mac-native").length,3);
-  assert.equal(linux.cases.filter(c=>c.suite==="pg").length,192);
+  assert.equal(linux.cases.filter(c=>c.suite==="pg").length,194);
   assert.deepEqual(linux.cases.filter(c=>c.suite==="pg"&&c.name==="rendered").map(c=>c.occurrence),[1,2,3]);
   assert.equal(linux.scenarios.length,16);
   assert.equal(new Set(linux.extensions.map(e=>e.id)).size,174);

@@ -41,11 +41,16 @@ function readStoredChatConfig(): unknown {
   catch { return null; }
 }
 
-export function readChatModel(): ChatModel {
+/** Distinguish explicit choices from the legacy fallback when a deployment supplies a default. */
+export function readExplicitChatModel(): ChatModel | undefined {
   const stored = readStoredChatConfig();
-  if (!validChatModel(stored)) return defaultChatModel;
+  if (!validChatModel(stored)) return;
   const {executorSelection: _selection, ...legacy} = stored as ChatModel & {executorSelection?: ChatExecutorSelection};
   return resolvedChatModel(legacy);
+}
+
+export function readChatModel(): ChatModel {
+  return readExplicitChatModel() ?? defaultChatModel;
 }
 
 export function readSavedChatExecutorSelection(): ChatExecutorSelection | undefined {
